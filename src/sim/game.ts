@@ -405,6 +405,15 @@ export class Game {
     return this.total[kind] - this.reserved[kind];
   }
 
+  /**
+   * A light wants coal when it has gone out, or is on its last piece and near the end of it. Not before:
+   * a torch that filled itself the moment it was hung would cost four coal, not the one it says.
+   */
+  private lightWants(l: Light): boolean {
+    if (!l.lit) return true;
+    return l.fuel <= 0 && l.burn <= (l.kind === TORCH ? LIGHT_CFG.torchBurn : LIGHT_CFG.lanternBurn) * LIGHT_CFG.feedWhen;
+  }
+
   /** Coal the furnaces may have: what is left when the lights, burning and planned, have been seen to. */
   private spareCoal(): number {
     return Math.max(0, this.avail(R_COAL) - this.keptCoal);
@@ -696,7 +705,7 @@ export class Game {
       return (f.ore <= FURNACE_CFG.feedAt && ore > 0) || (f.coal <= FURNACE_CFG.feedAt && coal > 0) ? 3 : 0;
     }
     const l = this.lights.get(key);
-    if (l && l.fuel <= LIGHT_CFG.feedAt && d.pack[R_COAL] + this.avail(R_COAL) > 0) return 4;
+    if (l && this.lightWants(l) && d.pack[R_COAL] + this.avail(R_COAL) > 0) return 4;
     return 0;
   }
 
@@ -1145,7 +1154,7 @@ export class Game {
           l.lit = true;
           this.world.set(x, y, z, l.kind | (this.world.get(x, y, z) & DUG));
         }
-        if (l.fuel > LIGHT_CFG.feedAt) this.sites.set(x, y, z, false);
+        if (!this.lightWants(l)) this.sites.set(x, y, z, false);
       }
     }
     this.dropTask(d);
@@ -1503,7 +1512,7 @@ export class Game {
           }
         }
       }
-      if (l.fuel <= LIGHT_CFG.feedAt && !this.builds.has(key)) this.sites.set(x, y, z, true);
+      if (this.lightWants(l) && !this.builds.has(key)) this.sites.set(x, y, z, true);
     }
     // Scaffolding nobody has used for a while is struck, from the top down.
     if (this.scaffolds.size > 0 && Math.floor(this.time) % 5 === 0) {

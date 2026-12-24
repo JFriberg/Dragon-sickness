@@ -116,9 +116,9 @@ export const LIGHT_CFG = {
   /** Seconds one coal burns in a torch and in a lantern, and how many each holds. */
   torchBurn: 480,
   lanternBurn: 960,
-  holds: 4,
-  /** Coal left when someone is sent to feed it. */
-  feedAt: 1,
+  holds: 3,
+  /** Someone is sent to feed it when it is on its last piece and this much of that is left to burn. */
+  feedWhen: 0.25,
 };
 
 // ---- pieces ------------------------------------------------------------------------------------------
