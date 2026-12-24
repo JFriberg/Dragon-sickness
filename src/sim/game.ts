@@ -203,6 +203,8 @@ export class Game {
   events: GameEvent[] = [];
   /** The camera may go inside. */
   unlocked = false;
+  /** Coal kept back from the furnaces, so that smelting never puts the lights out. */
+  keptCoal = 0;
   /** The lowest level dug to, in levels below the gate. */
   deepest = 0;
   /** How far in from the gate the digging has got, in cells: ten of them open the mountain to the camera. */
@@ -401,6 +403,11 @@ export class Game {
 
   avail(kind: number): number {
     return this.total[kind] - this.reserved[kind];
+  }
+
+  /** Coal the furnaces may have: what is left when the lights, burning and planned, have been seen to. */
+  private spareCoal(): number {
+    return Math.max(0, this.avail(R_COAL) - this.keptCoal);
   }
 
   private addPile(x: number, y: number, z: number): boolean {
@@ -684,7 +691,7 @@ export class Game {
     const f = this.furnaces.get(key);
     if (f) {
       // It is fed when either side runs low - but only if there is, or will be, both ore and coal to burn.
-      const ore = d.pack[R_ORE] + this.avail(R_ORE), coal = d.pack[R_COAL] + this.avail(R_COAL);
+      const ore = d.pack[R_ORE] + this.avail(R_ORE), coal = d.pack[R_COAL] + this.spareCoal();
       if (f.ore + ore <= 0 || f.coal + coal <= 0 || f.iron >= FURNACE_CFG.plate) return 0;
       return (f.ore <= FURNACE_CFG.feedAt && ore > 0) || (f.coal <= FURNACE_CFG.feedAt && coal > 0) ? 3 : 0;
     }
@@ -858,7 +865,7 @@ export class Game {
           kind = 'feed';
           const fu = this.furnaces.get(cell)!;
           if (fu.ore <= FURNACE_CFG.feedAt) need[R_ORE] = Math.min(4, FURNACE_CFG.hopper - fu.ore, d.pack[R_ORE] + this.avail(R_ORE));
-          if (fu.coal <= FURNACE_CFG.feedAt) need[R_COAL] = Math.min(4, FURNACE_CFG.hopper - fu.coal, d.pack[R_COAL] + this.avail(R_COAL));
+          if (fu.coal <= FURNACE_CFG.feedAt) need[R_COAL] = Math.min(4, FURNACE_CFG.hopper - fu.coal, d.pack[R_COAL] + this.spareCoal());
         } else {
           kind = 'fuel';
           const l = this.lights.get(cell)!;
@@ -1476,6 +1483,10 @@ export class Game {
       }
       this.sites.set(x, y, z, f.ore <= FURNACE_CFG.feedAt || f.coal <= FURNACE_CFG.feedAt);
     }
+    // Two fills for every light there is, and one for every light that is planned.
+    let kept = this.lights.size * 2;
+    for (const plan of this.builds.values()) if (plan.piece === 'torch' || plan.piece === 'lantern') kept++;
+    this.keptCoal = Math.min(30, kept);
     for (const [key, l] of this.lights) {
       const x = keyX(key), y = keyY(key), z = keyZ(key);
       if (l.lit) {

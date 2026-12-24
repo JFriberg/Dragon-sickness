@@ -30,6 +30,7 @@ interface Saved {
   unlocked: boolean;
   deepest: number;
   dug: number;
+  reach?: number;
   camera: CameraState;
   chunks: { i: number; d: Uint8Array }[];
   marks: { i: number; d: Uint8Array }[];
@@ -81,6 +82,7 @@ function snapshot(game: Game, camera: CameraState): Saved {
     unlocked: game.unlocked,
     deepest: game.deepest,
     dug: game.dug,
+    reach: game.reach,
     camera,
     chunks,
     marks,
@@ -122,6 +124,7 @@ function restore(s: Saved): Game {
   game.unlocked = s.unlocked;
   game.deepest = s.deepest;
   game.dug = s.dug;
+  game.reach = s.reach ?? (s.unlocked ? 10 : 0);
   for (const d of s.dwarfs) {
     const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
     const pack = new Array(R_COUNT).fill(0);

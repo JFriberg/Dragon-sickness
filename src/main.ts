@@ -178,8 +178,11 @@ function cameraState(): CameraState {
   };
 }
 
+// A game started from the address bar, for looking at or testing, is not kept: it would replace the real one.
+const kept = !params.has('play') && !params.has('demo');
 let saveFailed = false;
 async function save(say: boolean): Promise<void> {
+  if (!kept && !say) return;
   const ok = await saveGame(game, cameraState());
   if (ok && say) hud.toast('Saved.', 'good', 2.5);
   if (!ok && (say || !saveFailed)) hud.toast('This browser would not keep the game.', 'bad');
@@ -190,6 +193,7 @@ function setCut(level: number | null): void {
   const l = level === null ? null : Math.max(3, Math.min(WY, Math.round(level)));
   link.cut = l;
   marker.cut = l;
+  actors.cut = l;
   view.setCut(l);
 }
 

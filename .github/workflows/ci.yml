@@ -1,0 +1,59 @@
+name: CI
+
+# Every push is tested: the types, the game played without a screen, and the build. A push to main that
+# passes publishes the `deploy` branch: the built game as plain files with index.html at its root, which is
+# what a site that keeps its games up to date by itself fetches. See "Publishing" in the README.
+on:
+  push:
+    branches-ignore: [deploy]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test, and publish from main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # used by the publishing step alone, to write the deploy branch
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false # the token goes to the publishing step and nowhere else
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Types
+        run: npm run typecheck
+
+      - name: The game, played without a screen
+        run: npm run simtest
+
+      - name: Build
+        run: npm run build
+
+      # Exactly the files the deploy branch gets.
+      - name: Put together what a site gets
+        run: npm run release -- out "$GITHUB_SHA"
+
+      - name: Publish the deploy branch
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init -q -b deploy
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Dragon-sickness built from ${GITHUB_SHA}"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" deploy

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { CLOTH, HAIR, JOINT, dwarfParts } from '../art/dwarf';
 import { box } from '../art/kit';
 import { flatten, propLib, type PropGeo } from '../art/props';
-import { COAL, GOLD, IRON, PILLAR, SOLID, STAIRS } from '../sim/blocks';
+import { COAL, GOLD, IRON, OPAQUE, PILLAR, SOLID, STAIRS } from '../sim/blocks';
 import { PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_RIG, A_STUN, A_WALK, type BuildPlan, type Box, type Dwarf, type Game } from '../sim/game';
 import type { World } from '../sim/world';
@@ -135,6 +135,11 @@ export class ActorsView {
   private readonly piles: Batch[][] = [];
   private readonly marks: Boxes;
   private readonly preview: Boxes;
+  private readonly capMarks: Boxes;
+  /** The level the mountain is cut open at, or null: what is marked under the cut is shown on it. */
+  cut: number | null = null;
+  private capT = 0;
+  private readonly capSeen = new Set<number>();
   private ghost: THREE.Mesh | null = null;
   private readonly ghostMat = modelMaterial({ ghost: 0.62 });
   private readonly blockGeo: PropGeo;
@@ -163,6 +168,7 @@ export class ActorsView {
     for (let k = 0; k < lib.piles.length; k++) this.piles.push(lib.piles[k].map((geo) => new Batch(geo, 16, mat, g)));
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
     this.preview = new Boxes(512, flatMaterial([1, 1, 1, 1], { instanced: true, grid: true, depthTest: false }), g, 20);
+    this.capMarks = new Boxes(8192, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 6);
     const cube = box(0.98, 0.98, 0.98, { c: 0xb2ac9e, vary: 0.08 });
     cube.translate(0, 0.5, 0);
     this.blockGeo = flatten(cube);
@@ -321,6 +327,26 @@ export class ActorsView {
     }
   }
 
+  /** With the mountain cut open, what is marked for digging just under the cut is drawn on the cut itself. */
+  private rebuildCapMarks(game: Game): void {
+    const m = this.capMarks, L = this.cut;
+    m.begin();
+    if (L !== null) {
+      const w = game.world, seen = this.capSeen;
+      seen.clear();
+      w.dig.each((x, y, z) => {
+        if (y >= L || y < L - 6) return;
+        const col = x + z * 256;
+        if (seen.has(col)) return;
+        // Only where the cut is closed over: an open cell shows its marks by itself.
+        if (!OPAQUE[w.get(x, L - 1, z)] || !OPAQUE[w.get(x, L, z)]) return;
+        seen.add(col);
+        m.add(x + 0.03, L + 0.012, z + 0.03, 0.94, 0.02, 0.94, 1, 0.78, 0.22, y === L - 1 ? 0.42 : 0.26);
+      });
+    }
+    m.end();
+  }
+
   private rebuildMarks(game: Game): void {
     const m = this.marks;
     m.begin();
@@ -365,6 +391,11 @@ export class ActorsView {
 
   /** Bring the picture up to date. `alpha` is how far the present moment lies between two steps of the game. */
   update(game: Game, alpha: number, time: number, dt: number): void {
+    this.capT -= dt;
+    if (this.capT <= 0) {
+      this.capT = 0.25;
+      this.rebuildCapMarks(game);
+    }
     const all = [this.body, this.head, this.beard, this.arm, this.leg, this.pick, this.hammer, this.pack, this.hood];
     for (const b of all) b.begin();
     for (const d of game.dwarfs) this.drawDwarf(d, alpha, time);

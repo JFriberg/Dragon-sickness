@@ -19,7 +19,7 @@ export const U = {
   uFogDen: { value: 0.002 },
   /** A light that goes with the camera: where it is, and how far it reaches. */
   uWisp: { value: new THREE.Vector4(0, 0, 0, 0) },
-  uWispCol: { value: new THREE.Color(0.5, 0.62, 0.7) },
+  uWispCol: { value: new THREE.Color(0.4, 0.5, 0.58) },
   /** Nothing above this height is drawn. */
   uCut: { value: 1e9 },
 };
@@ -47,7 +47,8 @@ vec3 lightAt(vec3 lit, vec3 n, vec3 world) {
   vec3 tw = uWisp.xyz - world;
   float d = length(tw);
   float f = max(0.0, 1.0 - d / max(uWisp.w, 0.001));
-  l += uWispCol * f * f * (0.45 + 0.55 * max(dot(n, tw / max(d, 0.001)), 0.0)) * step(0.001, uWisp.w);
+  // Never bright, even on a wall an arm's length away: it is there to find the way by, not to light a hall.
+  l += uWispCol * min(f * f, 0.5) * (0.45 + 0.55 * max(dot(n, tw / max(d, 0.001)), 0.0)) * step(0.001, uWisp.w);
   return l + uAmbient;
 }
 `;
@@ -153,8 +154,13 @@ void main() {
 
   if (vKind == 13) {
     // Rock that has been cut through, for the view from above: it tells nothing of what is in it.
-    float hatch = step(0.5, fract((vWorld.x + vWorld.z) * 0.5));
-    outColor = vec4(finish(fogged(mix(vec3(0.016, 0.018, 0.024), vec3(0.03, 0.033, 0.042), hatch) * (0.75 + 0.5 * seam), vDist)), 1.0);
+    // The hatching is drawn no finer than the screen can show, and fades out where it would shimmer.
+    float hp = (vWorld.x + vWorld.z) * 0.5;
+    float hw = fwidth(hp) * 1.5;
+    float hatch = smoothstep(0.5 - hw, 0.5 + hw, abs(fract(hp) - 0.5) * 2.0);
+    float fine = clamp(hw * 2.2, 0.0, 1.0);
+    hatch = mix(hatch, 0.5, fine);
+    outColor = vec4(finish(fogged(mix(vec3(0.016, 0.018, 0.024), vec3(0.03, 0.033, 0.042), hatch) * (0.75 + 0.5 * mix(seam, 0.6, fine)), vDist)), 1.0);
     return;
   }
 

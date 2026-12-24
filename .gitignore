@@ -5,3 +5,4 @@ dist
 .vite
 .claude/settings.local.json
 shots
+out

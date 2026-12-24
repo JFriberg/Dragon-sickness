@@ -171,7 +171,7 @@ export class Marker {
     this.my = 0;
     this.wheel = 0;
     // Looked down on through a cut, what is marked is a room: three high, to begin with.
-    this.depth = this.tool === 'dig' && this.cut !== null && this.anchor.ny === 1 && this.anchor.y === this.cut - 1 ? 3 : 1;
+    this.depth = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && this.anchor.ny === 1 && this.anchor.y === this.cut - 1 ? 3 : 1;
   }
 
   private eachFront(fn: (x: number, y: number, z: number) => void): void {
@@ -416,7 +416,7 @@ export class Marker {
       } else if (def.how === 'out') pull = 1 + this.pulled(a.nx, a.ny, a.nz);
       else pull = 1 - this.pulled(a.nx, a.ny, a.nz);
       // A room looked down on through a cut begins three high.
-      const start = this.tool === 'dig' && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 2 : 0;
+      const start = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 2 : 0;
       let d = Math.round(pull + start + this.wheel);
       if (def.how === 'both') d = clamp(d, -MARK_SIDE, MARK_SIDE);
       else d = clamp(d, 1, MARK_SIDE);

@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "simtest": "tsx scripts/simtest.ts"
+    "simtest": "tsx scripts/simtest.ts",
+    "release": "node scripts/release.mjs"
   },
   "dependencies": {
     "three": "^0.188.0"
