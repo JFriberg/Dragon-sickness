@@ -1,0 +1,182 @@
+// What a cell of the world can hold: one byte a cell.
+//
+// A cell is either a void (nothing solid in it: ids below 16) or a solid. A void may hold something a
+// dwarf walks past or climbs - a ladder, a torch - and bit 7 on a void says that it was dug out, as
+// against having always been open. That one bit is what the cave-in rule goes by: rock that has hung
+// over a natural hollow for ten thousand years stays up; rock over a hollow somebody made has to be held.
+
+export const AIR = 0;
+export const LADDER = 1;
+export const SCAFFOLD = 2;
+export const TORCH = 3;
+export const LANTERN = 4;
+/** A natural hollow nobody has found yet. Dark, and treated as rock by everything that looks at it. */
+export const CAVERN = 5;
+/** The camp fire. */
+export const FIRE = 6;
+export const TORCH_OUT = 7;
+export const LANTERN_OUT = 8;
+/** The two leaves of the main gate, standing open. */
+export const DOOR_L = 9;
+export const DOOR_R = 10;
+/** Set on a void that was dug out. */
+export const DUG = 0x80;
+
+export const SOIL = 16;
+export const GRASS = 17;
+export const STONE = 18;
+export const COAL = 19;
+export const IRON = 20;
+export const GOLD = 21;
+export const CRYSTAL = 22;
+export const RUBBLE = 23;
+export const MAGMA = 24;
+export const BLOCK = 26;
+export const PILLAR = 27;
+/** Four of them: STAIRS + d climbs towards +x, -x, +z, -z. */
+export const STAIRS = 28;
+export const FURNACE = 32;
+/** The masonry of the main gate. Nobody digs it. */
+export const GATEWORK = 33;
+/** Trodden earth: the road and the camp. */
+export const PATH = 34;
+/** Snow on the heights. */
+export const SNOW = 35;
+/** A stone of the gate with a rune cut in it, which gives a little light. */
+export const RUNE = 36;
+
+/** What a void holds, without the dug bit; a solid as it is. */
+export const base = (id: number): number => id & 0x7f;
+export const isVoid = (id: number): boolean => (id & 0x7f) < 16;
+export const isDug = (id: number): boolean => id >= 0x80;
+
+// ---- resources -------------------------------------------------------------------------------------
+
+export const R_STONE = 0;
+export const R_COAL = 1;
+export const R_ORE = 2;
+export const R_IRON = 3;
+export const R_GOLD = 4;
+export const R_COUNT = 5;
+export const RES_NAME = ['Stone', 'Coal', 'Iron ore', 'Iron', 'Gold'] as const;
+export const RES_KEY = ['stone', 'coal', 'ore', 'iron', 'gold'] as const;
+
+// ---- what each id is like ----------------------------------------------------------------------------
+// Tables over the whole byte, so that a lookup needs no masking.
+
+/** Fills its cell: something stands on it, nothing walks through it, and it can hold up what is over it. */
+export const SOLID = new Uint8Array(256);
+/** Lets no light through and hides the faces behind it. (An unfound cavern does both.) */
+export const OPAQUE = new Uint8Array(256);
+/** Drawn as a cube by the mesher. Everything else that shows is a model. */
+export const CUBE = new Uint8Array(256);
+/** A dwarf, and the free camera, can be in it. */
+export const PASS = new Uint8Array(256);
+/** Can be climbed. */
+export const CLIMB = new Uint8Array(256);
+/** Can be dug, or taken down. */
+export const DIGGABLE = new Uint8Array(256);
+/** Rock as the mountain made it (what the cave-in rule lets hang over a natural hollow). */
+export const NATURAL = new Uint8Array(256);
+/** Light given off, 0..15: warm (fire, lamps, magma) and cold (crystal). */
+export const EMIT_WARM = new Uint8Array(256);
+export const EMIT_COLD = new Uint8Array(256);
+/** Seconds of work to dig one, at the surface. */
+export const HARD = new Float32Array(256);
+/** What digging one gives: a resource, or -1. */
+export const YIELD = new Int8Array(256).fill(-1);
+/** A void that was never dug: open air or a cavern, with or without something standing in it. */
+export const NATURAL_VOID = new Uint8Array(256);
+
+for (let id = 0; id < 256; id++) {
+  const b = id & 0x7f;
+  if (b >= 16 && id < 128) {
+    SOLID[id] = 1;
+    const model = b === PILLAR || (b >= STAIRS && b < STAIRS + 4) || b === FURNACE;
+    if (!model) {
+      OPAQUE[id] = 1;
+      CUBE[id] = 1;
+    }
+  } else if (b < 16) {
+    if (b === CAVERN) OPAQUE[id] = 1;
+    else if (b !== FIRE) PASS[id] = 1;
+    if (b === LADDER || b === SCAFFOLD) CLIMB[id] = 1;
+    // Whatever stands in it, a void that nobody dug is as the mountain left it.
+    if (id < 128) NATURAL_VOID[id] = 1;
+  }
+}
+for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, FURNACE, PATH, SNOW]) DIGGABLE[id] = 1;
+for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAGMA]) NATURAL[id] = 1;
+
+for (const dug of [0, DUG]) {
+  EMIT_WARM[TORCH | dug] = 12;
+  EMIT_WARM[LANTERN | dug] = 15;
+  EMIT_WARM[FIRE | dug] = 13;
+}
+EMIT_WARM[MAGMA] = 15;
+EMIT_WARM[FURNACE] = 7;
+EMIT_COLD[CRYSTAL] = 11;
+EMIT_COLD[RUNE] = 8;
+
+HARD[SOIL] = 0.7;
+HARD[GRASS] = 0.7;
+HARD[PATH] = 0.7;
+HARD[SNOW] = 0.5;
+HARD[STONE] = 1.8;
+HARD[COAL] = 2.0;
+HARD[IRON] = 2.4;
+HARD[GOLD] = 2.6;
+HARD[CRYSTAL] = 2.2;
+HARD[RUBBLE] = 0.8;
+HARD[BLOCK] = 1.2;
+HARD[PILLAR] = 1.2;
+for (let d = 0; d < 4; d++) HARD[STAIRS + d] = 1.0;
+HARD[FURNACE] = 2.0;
+
+YIELD[STONE] = R_STONE;
+YIELD[RUBBLE] = R_STONE;
+YIELD[COAL] = R_COAL;
+YIELD[IRON] = R_ORE;
+YIELD[GOLD] = R_GOLD;
+YIELD[BLOCK] = R_STONE;
+YIELD[PILLAR] = R_STONE;
+for (let d = 0; d < 4; d++) YIELD[STAIRS + d] = R_STONE;
+YIELD[FURNACE] = R_STONE;
+
+export const BLOCK_NAME: Record<number, string> = {
+  [AIR]: 'Open air',
+  [LADDER]: 'Ladder',
+  [SCAFFOLD]: 'Scaffold',
+  [TORCH]: 'Torch',
+  [LANTERN]: 'Lantern',
+  [CAVERN]: 'Rock',
+  [FIRE]: 'Camp fire',
+  [TORCH_OUT]: 'Torch (burnt out)',
+  [LANTERN_OUT]: 'Lantern (burnt out)',
+  [SOIL]: 'Soil',
+  [GRASS]: 'Turf',
+  [STONE]: 'Rock',
+  [COAL]: 'Coal seam',
+  [IRON]: 'Iron ore',
+  [GOLD]: 'Gold',
+  [CRYSTAL]: 'Deep crystal',
+  [RUBBLE]: 'Rubble',
+  [MAGMA]: 'Lava',
+  [BLOCK]: 'Stone block',
+  [PILLAR]: 'Pillar',
+  [STAIRS]: 'Stairs',
+  [STAIRS + 1]: 'Stairs',
+  [STAIRS + 2]: 'Stairs',
+  [STAIRS + 3]: 'Stairs',
+  [FURNACE]: 'Furnace',
+  [GATEWORK]: 'The gate',
+  [RUNE]: 'Rune stone',
+  [DOOR_L]: 'The gate',
+  [DOOR_R]: 'The gate',
+  [PATH]: 'Trodden earth',
+  [SNOW]: 'Snow',
+};
+
+/** The way a flight of stairs climbs: a step of one in x or z. */
+export const STAIR_DX = [1, -1, 0, 0] as const;
+export const STAIR_DZ = [0, 0, 1, -1] as const;

@@ -1,0 +1,548 @@
+// Every material in the game. Nothing here asks the graphics card for a light or a shadow: how bright a
+// place is was worked out by the simulation and is carried in the corners of what is drawn, so a hall
+// with a hundred torches in it costs what an empty one does.
+import * as THREE from 'three';
+
+/** Values every material shares: the hour, the weather of the place the camera is in, the cut. */
+export const U = {
+  uTime: { value: 0 },
+  /** Daylight: its colour where the sun strikes, and where only the sky does. */
+  uSun: { value: new THREE.Color(1.0, 0.95, 0.84) },
+  uSkyAmb: { value: new THREE.Color(0.3, 0.4, 0.55) },
+  uSunDir: { value: new THREE.Vector3(0.4, 0.8, 0.45).normalize() },
+  /** Fire and lamps; crystal. */
+  uWarm: { value: new THREE.Color(1.6, 0.86, 0.36) },
+  uCold: { value: new THREE.Color(0.3, 1.05, 1.1) },
+  /** What there is where no light reaches. */
+  uAmbient: { value: new THREE.Color(0.012, 0.014, 0.02) },
+  uFogCol: { value: new THREE.Color(0.5, 0.6, 0.7) },
+  uFogDen: { value: 0.002 },
+  /** A light that goes with the camera: where it is, and how far it reaches. */
+  uWisp: { value: new THREE.Vector4(0, 0, 0, 0) },
+  uWispCol: { value: new THREE.Color(0.5, 0.62, 0.7) },
+  /** Nothing above this height is drawn. */
+  uCut: { value: 1e9 },
+};
+
+const COMMON = /* glsl */ `
+precision highp float;
+precision highp int;
+uniform float uTime;
+uniform vec3 uSun, uSkyAmb, uSunDir, uWarm, uCold, uAmbient, uFogCol, uWispCol;
+uniform float uFogDen, uCut;
+uniform vec4 uWisp;
+`;
+
+/** How bright each of the three lights is at a corner, from its strength of 0..1. */
+const LIGHT_FN = /* glsl */ `
+vec3 curve(vec3 l) {
+  return (pow(vec3(0.8), 15.0 * (1.0 - l)) - 0.0352) / 0.9648;
+}
+vec3 lightAt(vec3 lit, vec3 n, vec3 world) {
+  vec3 c = curve(lit);
+  float sun = max(dot(n, uSunDir), 0.0);
+  vec3 l = c.x * (uSun * (0.34 + 0.66 * sun) + uSkyAmb * (0.62 + 0.38 * n.y));
+  l += c.y * uWarm * (1.0 + 0.035 * sin(uTime * 11.0 + world.x * 0.7 + world.z * 0.9) + 0.025 * sin(uTime * 17.3 + world.y));
+  l += c.z * uCold;
+  vec3 tw = uWisp.xyz - world;
+  float d = length(tw);
+  float f = max(0.0, 1.0 - d / max(uWisp.w, 0.001));
+  l += uWispCol * f * f * (0.45 + 0.55 * max(dot(n, tw / max(d, 0.001)), 0.0)) * step(0.001, uWisp.w);
+  return l + uAmbient;
+}
+`;
+
+/** From light to what goes on the screen. */
+const FINISH_FN = /* glsl */ `
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+float hash13(vec3 p3) {
+  p3 = fract(p3 * 0.1031);
+  p3 += dot(p3, p3.zyx + 31.32);
+  return fract((p3.x + p3.y) * p3.z);
+}
+vec3 finish(vec3 col) {
+  col = max(col, 0.0);
+  col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+  col = pow(clamp(col, 0.0, 1.0), vec3(0.4545));
+  return col + (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
+}
+vec3 fogged(vec3 col, float dist) {
+  return mix(uFogCol, col, exp(-dist * uFogDen));
+}
+`;
+
+// ---- the rock ----------------------------------------------------------------------------------------
+
+const TERRAIN_VERT = /* glsl */ `
+${COMMON}
+in vec4 aPos;
+in vec4 aCol;
+in vec4 aLit;
+uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+out vec3 vWorld;
+out vec3 vCol;
+out vec3 vLight;
+out vec3 vView;
+flat out vec3 vN;
+flat out int vKind;
+flat out float vMark;
+${LIGHT_FN}
+const vec3 SIDE[6] = vec3[6](vec3(1., 0., 0.), vec3(-1., 0., 0.), vec3(0., 1., 0.), vec3(0., -1., 0.), vec3(0., 0., 1.), vec3(0., 0., -1.));
+void main() {
+  vec4 w = modelMatrix * vec4(aPos.xyz, 1.0);
+  vec4 mv = viewMatrix * w;
+  gl_Position = projectionMatrix * mv;
+  vec3 n = SIDE[int(aPos.w + 0.5)];
+  int k = int(aCol.a * 255.0 + 0.5);
+  vMark = k >= 64 ? 1.0 : 0.0;
+  vKind = k >= 64 ? k - 64 : k;
+  vN = n;
+  vWorld = w.xyz;
+  vCol = aCol.rgb * aCol.rgb;
+  vLight = lightAt(aLit.xyz, n, w.xyz) * mix(0.4, 1.0, aLit.w);
+  vView = mv.xyz;
+}
+`;
+
+const TERRAIN_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vWorld;
+in vec3 vCol;
+in vec3 vLight;
+in vec3 vView;
+flat in vec3 vN;
+flat in int vKind;
+flat in float vMark;
+out vec4 outColor;
+${FINISH_FN}
+// A mark like a rune: a stem, and strokes off it that differ from stone to stone.
+float seg(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+float rune(vec2 uv, float seed) {
+  vec2 p = (uv - 0.5) * 2.0;
+  float d = seg(p, vec2(0.0, -0.6), vec2(0.0, 0.6));
+  float a = floor(seed * 3.0), b = floor(fract(seed * 3.0) * 3.0), c = fract(seed * 9.0);
+  float y1 = 0.45 - a * 0.25, y2 = -0.05 - b * 0.22;
+  d = min(d, seg(p, vec2(0.0, y1), vec2(0.38, y1 - 0.3)));
+  d = min(d, seg(p, vec2(0.0, y2), vec2(c > 0.5 ? -0.38 : 0.38, y2 + (c > 0.25 ? 0.3 : -0.3))));
+  if (c > 0.6) d = min(d, seg(p, vec2(0.0, y1), vec2(-0.38, y1 - 0.3)));
+  return 1.0 - smoothstep(0.07, 0.11, d);
+}
+void main() {
+  if (vWorld.y > uCut + 0.002) discard;
+  float vDist = length(vView);
+  vec3 f = fract(vWorld);
+  vec2 uv = abs(vN.x) > 0.5 ? f.zy : (abs(vN.y) > 0.5 ? f.xz : f.xy);
+  vec3 inner = vWorld - vN * 0.03;
+  vec3 cell = floor(inner);
+  vec3 q8 = floor(inner * 8.0);
+  vec3 q4 = floor(inner * 4.0);
+  float h = hash13(q8);
+  float m = hash13(q4 + 3.7);
+  vec2 e = min(uv, 1.0 - uv);
+  float seam = smoothstep(0.0, 0.06, min(e.x, e.y));
+  vec3 alb = vCol;
+  vec3 emis = vec3(0.0);
+  float lum = dot(vLight, vec3(0.3, 0.5, 0.2));
+
+  if (vKind == 13) {
+    // Rock that has been cut through, for the view from above: it tells nothing of what is in it.
+    float hatch = step(0.5, fract((vWorld.x + vWorld.z) * 0.5));
+    outColor = vec4(finish(fogged(mix(vec3(0.016, 0.018, 0.024), vec3(0.03, 0.033, 0.042), hatch) * (0.75 + 0.5 * seam), vDist)), 1.0);
+    return;
+  }
+
+  // Fine grain is only drawn near to: far off it would be nothing but shimmer.
+  float near = clamp(1.0 - (vDist - 26.0) / 70.0, 0.0, 1.0);
+#ifdef DETAIL
+  float grit = mix(1.0, 0.86 + 0.28 * h, near);
+#else
+  float grit = 1.0;
+#endif
+  seam = mix(1.0, seam, near);
+  h = mix(0.5, h, near);
+
+  if (vKind == 0) {
+    alb *= grit * (0.93 + 0.14 * m) * mix(0.8, 1.0, seam);
+  } else if (vKind == 1 || vKind == 12) {
+    alb *= (0.8 + 0.4 * h) * mix(0.86, 1.0, seam);
+    if (m > 0.86) alb = mix(alb, vec3(0.32, 0.3, 0.27), 0.6);
+  } else if (vKind == 2) {
+    alb *= (0.8 + 0.4 * h) * (0.94 + 0.12 * m) * mix(0.93, 1.0, seam);
+  } else if (vKind == 3) {
+    alb *= grit * mix(0.8, 1.0, seam);
+    if (m > 0.4) {
+      alb = vec3(0.012, 0.012, 0.016) * (0.6 + 0.9 * h);
+      emis += vec3(0.5, 0.55, 0.7) * step(0.955, h) * lum * 0.5;
+    }
+  } else if (vKind == 4) {
+    alb *= grit * mix(0.8, 1.0, seam);
+    if (m > 0.5) alb = mix(vec3(0.36, 0.115, 0.045), vec3(0.2, 0.19, 0.2), step(0.72, h)) * (0.75 + 0.5 * h);
+  } else if (vKind == 5) {
+    alb *= grit * mix(0.8, 1.0, seam);
+    if (m > 0.52) {
+      alb = vec3(1.0, 0.56, 0.06) * (0.7 + 0.6 * h);
+      float tw = pow(max(0.0, sin(uTime * 1.6 + h * 60.0)), 24.0);
+      emis += vec3(1.0, 0.7, 0.2) * (0.012 + tw * (0.05 + 0.9 * lum));
+    }
+  } else if (vKind == 6) {
+    alb *= grit * mix(0.8, 1.0, seam);
+    if (m > 0.45) {
+      float pulse = 0.75 + 0.25 * sin(uTime * 1.3 + cell.x * 1.7 + cell.y * 2.3 + cell.z * 1.1);
+      alb = vec3(0.05, 0.3, 0.32);
+      emis += vec3(0.2, 1.0, 0.95) * (0.35 + 0.9 * h) * pulse;
+    }
+  } else if (vKind == 7) {
+    vec3 p = vWorld * 1.6 + vec3(0.0, 0.0, uTime * 0.05);
+    float a = hash13(floor(p * 2.0)), b = hash13(floor(p * 2.0 + 0.5 + vec3(uTime * 0.07)));
+    float heat = 0.45 + 0.55 * a * b + 0.2 * sin(uTime * 0.8 + cell.x + cell.z * 1.3);
+    alb = vec3(0.05, 0.01, 0.0);
+    emis += mix(vec3(0.8, 0.07, 0.0), vec3(2.6, 1.3, 0.25), clamp(heat, 0.0, 1.0));
+  } else if (vKind == 8) {
+    vec2 b = abs(vN.y) > 0.5 ? uv * 2.0 : vec2(uv.x * 2.0 + floor(uv.y * 3.0) * 0.5, uv.y * 3.0);
+    vec2 fb = fract(b);
+    vec2 eb = min(fb, 1.0 - fb);
+    float brick = hash13(vec3(floor(b), dot(cell, vec3(1.0, 17.0, 31.0))));
+    alb *= (0.88 + 0.2 * brick) * grit * mix(0.62, 1.0, smoothstep(0.0, 0.09, min(eb.x, eb.y)));
+  } else if (vKind == 9) {
+    float lump = hash13(floor(inner * 3.0) + 1.3);
+    alb *= (0.62 + 0.55 * lump) * grit;
+    alb *= mix(0.7, 1.0, smoothstep(0.0, 0.1, abs(fract(inner.x * 3.0 + lump) - 0.5)));
+  } else if (vKind == 10 || vKind == 14) {
+    alb *= grit * (0.94 + 0.1 * m) * mix(0.5, 1.0, smoothstep(0.0, 0.07, min(e.x, e.y)));
+    if (vKind == 14 && abs(vN.y) < 0.5) {
+      float r = rune(uv, hash13(cell + 5.5));
+      float pulse = 0.7 + 0.3 * sin(uTime * 0.9 + cell.x * 2.1 + cell.y);
+      alb = mix(alb, vec3(0.02, 0.06, 0.07), r);
+      emis += vec3(0.25, 1.0, 0.9) * r * pulse * 1.1;
+    }
+  } else if (vKind == 11) {
+    alb *= 0.93 + 0.1 * h;
+    emis += vec3(0.6, 0.7, 0.9) * step(0.985, h) * lum * 0.25;
+  }
+
+  vec3 col = alb * vLight + emis;
+  if (vMark > 0.5) {
+    // Marked for digging: bands of amber that creep across the face, and show in the dark.
+    float band = step(0.5, fract((uv.x + uv.y) * 2.0 - uTime * 0.35));
+    vec3 amber = vec3(1.0, 0.56, 0.1);
+    col = mix(col, amber * (0.5 * lum + 0.12), 0.3 + 0.3 * band) + amber * (0.04 + 0.05 * band);
+  }
+  outColor = vec4(finish(fogged(col, vDist)), 1.0);
+}
+`;
+
+export function terrainMaterial(detail: boolean): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: U,
+    vertexShader: TERRAIN_VERT,
+    fragmentShader: TERRAIN_FRAG,
+    defines: detail ? { DETAIL: 1 } : {},
+  });
+}
+
+// ---- models ------------------------------------------------------------------------------------------
+
+const MODEL_VERT = /* glsl */ `
+${COMMON}
+in vec3 position;
+#ifdef BAKED
+// Things that never move carry their light with them, and are packed small: the normal's fourth part is
+// how metallic the place is, the colour's fourth how strongly it glows.
+in vec4 normal;
+in vec4 color;
+in vec4 aLit;
+#else
+in vec3 normal;
+in vec3 color;
+in vec3 surf;
+uniform vec3 uLit;
+#endif
+#ifdef INSTANCED
+in mat4 instanceMatrix;
+in vec3 instanceColor;
+in vec3 iLit;
+#endif
+uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+uniform vec3 cameraPosition;
+uniform float uGhost;
+out vec3 vCol;
+out vec3 vLight;
+out vec3 vEmis;
+out float vDist;
+out float vY;
+${LIGHT_FN}
+void main() {
+  vec3 p = position;
+#ifdef BAKED
+  vec3 nrm = normal.xyz;
+  vec3 c = color.rgb * color.rgb;
+  float metal = normal.w, glow = color.a * 4.0;
+#else
+  vec3 nrm = normal;
+  vec3 c = color;
+  float metal = surf.y, glow = surf.z;
+#endif
+  mat4 mm = modelMatrix;
+#ifdef INSTANCED
+  mm = modelMatrix * instanceMatrix;
+#endif
+  vec4 w = mm * vec4(p, 1.0);
+  // What burns, wavers.
+  float flame = step(1.5, glow);
+  float ph = floor(w.x) * 3.1 + floor(w.z) * 1.7;
+  w.x += flame * sin(uTime * 9.0 + w.y * 9.0 + ph) * 0.035;
+  w.z += flame * cos(uTime * 7.3 + w.y * 8.0 + ph) * 0.035;
+  w.y += flame * sin(uTime * 12.0 + ph) * 0.02;
+  vec3 n = normalize(mat3(mm) * nrm);
+  vec4 mv = viewMatrix * w;
+  gl_Position = projectionMatrix * mv;
+#ifdef BAKED
+  vec3 lit = aLit.xyz;
+#elif defined(INSTANCED)
+  vec3 lit = iLit;
+#else
+  vec3 lit = uLit;
+#endif
+  vec3 l = lightAt(lit, n, w.xyz);
+#ifdef INSTANCED
+  c *= instanceColor;
+#endif
+  // Metal catches the light at a glancing angle.
+  vec3 v = normalize(cameraPosition - w.xyz);
+  float rim = pow(1.0 - abs(dot(n, v)), 3.0) * metal;
+  vLight = l * (1.0 + rim * 1.6);
+  vCol = c;
+  vEmis = c * glow * (flame > 0.5 ? 0.85 + 0.15 * sin(uTime * 13.0 + ph) : 1.0);
+  vDist = length(mv.xyz);
+  vY = w.y;
+}
+`;
+
+const MODEL_FRAG = /* glsl */ `
+${COMMON}
+in vec3 vCol;
+in vec3 vLight;
+in vec3 vEmis;
+in float vDist;
+in float vY;
+uniform float uGhost;
+out vec4 outColor;
+${FINISH_FN}
+void main() {
+  if (vY > uCut + 0.002) discard;
+  vec3 col = vCol * vLight + vEmis;
+  if (uGhost > 0.0) {
+    // Something planned and not yet made: a pale shape that shows through the dark.
+    vec3 g = mix(vec3(0.35, 0.8, 1.0), vCol, 0.25) * (0.3 + 0.12 * sin(uTime * 3.0));
+    outColor = vec4(finish(g + col * 0.3), uGhost);
+    return;
+  }
+  outColor = vec4(finish(fogged(col, vDist)), 1.0);
+}
+`;
+
+export interface ModelMatOpts {
+  /** Light is carried in the corners (things that never move). */
+  baked?: boolean;
+  instanced?: boolean;
+  /** Drawn as a plan: translucent, 0..1. */
+  ghost?: number;
+}
+
+export function modelMaterial(o: ModelMatOpts = {}): THREE.RawShaderMaterial {
+  const defines: Record<string, number> = {};
+  if (o.baked) defines.BAKED = 1;
+  if (o.instanced) defines.INSTANCED = 1;
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { ...U, uLit: { value: new THREE.Vector3(1, 0, 0) }, uGhost: { value: o.ghost ?? 0 } },
+    vertexShader: MODEL_VERT,
+    fragmentShader: MODEL_FRAG,
+    defines,
+    transparent: !!o.ghost,
+    depthWrite: !o.ghost,
+  });
+}
+
+// ---- the sky -----------------------------------------------------------------------------------------
+
+export const SKY = {
+  uZenith: { value: new THREE.Color(0.16, 0.32, 0.62) },
+  uHorizon: { value: new THREE.Color(0.62, 0.72, 0.82) },
+  uSunCol: { value: new THREE.Color(1.0, 0.9, 0.7) },
+  uNight: { value: 0 },
+  uRidge: { value: new THREE.Color(0.3, 0.36, 0.46) },
+  /** Where the sun stands in the sky (the light itself comes from the moon by night). */
+  uSkySun: { value: new THREE.Vector3(0.4, 0.8, 0.45).normalize() },
+};
+
+const SKY_VERT = /* glsl */ `
+precision highp float;
+in vec3 position;
+uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+out vec3 vDir;
+void main() {
+  vDir = position;
+  vec4 p = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
+  gl_Position = p.xyww;
+}
+`;
+
+const SKY_FRAG = /* glsl */ `
+${COMMON}
+uniform vec3 uZenith, uHorizon, uSunCol, uRidge, uSkySun;
+uniform float uNight;
+in vec3 vDir;
+out vec4 outColor;
+${FINISH_FN}
+float vn(float x, float s) {
+  float i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(hash12(vec2(i, s)), hash12(vec2(i + 1.0, s)), f);
+}
+void main() {
+  vec3 d = normalize(vDir);
+  float up = max(d.y, 0.0);
+  vec3 col = mix(uHorizon, uZenith, pow(up, 0.55));
+  float s = max(dot(d, uSkySun), 0.0);
+  col += uSunCol * (pow(s, 900.0) * 6.0 + pow(s, 12.0) * 0.22) * (1.0 - uNight);
+  // The moon, opposite the sun, and the stars.
+  float mo = max(dot(d, -uSkySun), 0.0);
+  col += vec3(0.75, 0.82, 1.0) * (smoothstep(0.9993, 0.9996, mo) * 1.4 + pow(mo, 40.0) * 0.06) * uNight;
+  vec3 g = floor(d * 190.0);
+  float st = hash13(g);
+  col += vec3(0.8, 0.88, 1.0) * step(0.9972, st) * (0.5 + 0.5 * sin(uTime * 2.0 + st * 900.0)) * uNight * smoothstep(0.02, 0.3, d.y);
+  // A range of mountains along the sky's edge, nearer and taller to the north.
+  float az = atan(d.x, -d.z);
+  float north = 0.5 + 0.5 * cos(az);
+  float r1 = (0.035 + 0.11 * north) * (0.55 + 0.9 * vn(az * 5.0 + 3.0, 1.0) + 0.35 * vn(az * 17.0, 2.0));
+  float r2 = (0.02 + 0.06 * north) * (0.5 + 1.0 * vn(az * 9.0 + 11.0, 3.0) + 0.3 * vn(az * 31.0, 4.0));
+  col = mix(col, mix(uRidge, uHorizon, 0.55), smoothstep(r1 + 0.004, r1, d.y));
+  col = mix(col, mix(uRidge, uHorizon, 0.25), smoothstep(r2 + 0.004, r2, d.y));
+  col = mix(col, uFogCol, smoothstep(0.012, -0.03, d.y));
+  outColor = vec4(finish(col), 1.0);
+}
+`;
+
+export function skyMaterial(): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { ...U, ...SKY },
+    vertexShader: SKY_VERT,
+    fragmentShader: SKY_FRAG,
+    side: THREE.BackSide,
+    depthWrite: false,
+    depthTest: true,
+  });
+}
+
+// ---- plain colour: marks, outlines, dust ---------------------------------------------------------------
+
+const FLAT_VERT = /* glsl */ `
+precision highp float;
+in vec3 position;
+#ifdef INSTANCED
+in mat4 instanceMatrix;
+in vec4 iTint;
+out vec4 vTint;
+#endif
+uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+out vec3 vWorld;
+out vec3 vLocal;
+void main() {
+  mat4 mm = modelMatrix;
+#ifdef INSTANCED
+  mm = modelMatrix * instanceMatrix;
+  vTint = iTint;
+#endif
+  vec4 w = mm * vec4(position, 1.0);
+  vWorld = w.xyz;
+  vLocal = position;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}
+`;
+
+const FLAT_FRAG = /* glsl */ `
+${COMMON}
+uniform vec4 uTint;
+uniform float uStripe;
+in vec3 vWorld;
+in vec3 vLocal;
+#ifdef INSTANCED
+in vec4 vTint;
+#endif
+out vec4 outColor;
+void main() {
+  if (vWorld.y > uCut + 0.03) discard;
+  vec4 t = uTint;
+#ifdef INSTANCED
+  t = vTint;
+#endif
+  float band = step(0.5, fract((vWorld.x + vWorld.y + vWorld.z) * 1.5 - uTime * 0.4));
+  float a = t.a * mix(1.0, 0.55 + 0.45 * band, uStripe);
+  outColor = vec4(pow(t.rgb, vec3(0.4545)), a);
+}
+`;
+
+export function flatMaterial(tint: [number, number, number, number], o: { stripe?: boolean; instanced?: boolean; depthTest?: boolean; side?: THREE.Side } = {}): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { ...U, uTint: { value: new THREE.Vector4(...tint) }, uStripe: { value: o.stripe ? 1 : 0 } },
+    vertexShader: FLAT_VERT,
+    fragmentShader: FLAT_FRAG,
+    defines: o.instanced ? { INSTANCED: 1 } : {},
+    transparent: true,
+    depthWrite: false,
+    depthTest: o.depthTest ?? true,
+    side: o.side ?? THREE.DoubleSide,
+  });
+}
+
+// ---- dust and sparks ---------------------------------------------------------------------------------
+
+const DUST_VERT = /* glsl */ `
+precision highp float;
+in vec3 position;
+in vec4 aTint;
+in float aSize;
+uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+uniform float uScale;
+out vec4 vTint;
+void main() {
+  vec4 mv = viewMatrix * modelMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_PointSize = aSize * uScale / max(-mv.z, 0.1);
+  vTint = aTint;
+}
+`;
+
+const DUST_FRAG = /* glsl */ `
+precision highp float;
+in vec4 vTint;
+out vec4 outColor;
+void main() {
+  vec2 p = gl_PointCoord - 0.5;
+  float a = smoothstep(0.5, 0.15, length(p)) * vTint.a;
+  if (a < 0.01) discard;
+  outColor = vec4(pow(vTint.rgb, vec3(0.4545)), a);
+}
+`;
+
+export function dustMaterial(): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: { uScale: { value: 600 } },
+    vertexShader: DUST_VERT,
+    fragmentShader: DUST_FRAG,
+    transparent: true,
+    depthWrite: false,
+  });
+}

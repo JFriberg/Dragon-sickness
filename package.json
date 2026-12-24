@@ -1,0 +1,23 @@
+{
+  "name": "dragon-sickness",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Dragon-sickness - dig a dwarven fortress a thousand levels down, in the browser.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "simtest": "tsx scripts/simtest.ts"
+  },
+  "dependencies": {
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.3",
+    "vite": "^5.4.0"
+  }
+}
