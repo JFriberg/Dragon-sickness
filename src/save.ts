@@ -1,0 +1,207 @@
+// Keeping a game between visits: in the browser's own store, on this machine only.
+//
+// Only what differs from the mountain as it is made from its seed is written down: the chunks that have
+// been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
+// who is where with what.
+import { R_COUNT } from './sim/blocks';
+import { CHUNKS, CS, CX, CZ, keyX, keyY, keyZ, type PieceId } from './sim/config';
+import { Game } from './sim/game';
+
+const DB = 'dragon-sickness';
+const STORE = 'games';
+const SLOT = 'main';
+const VERSION = 1;
+
+export interface CameraState {
+  mode: 'orbit' | 'fly';
+  cut: number | null;
+  orbit: number[];
+  fly: number[];
+  day: number;
+  seenInside: boolean;
+}
+
+interface Saved {
+  v: number;
+  when: number;
+  seed: number;
+  time: number;
+  nextKnock: number;
+  unlocked: boolean;
+  deepest: number;
+  dug: number;
+  camera: CameraState;
+  chunks: { i: number; d: Uint8Array }[];
+  marks: { i: number; d: Uint8Array }[];
+  dwarfs: { name: string; look: number; x: number; y: number; z: number; pack: number[] }[];
+  piles: number[][];
+  builds: [number, PieceId, number][];
+  carve: number[][];
+  furnaces: number[][];
+  lights: number[][];
+  removals: number[];
+  scaffolds: number[];
+}
+
+/** Runs of the same byte, as (count, value) pairs; a count of 255 says the run goes on. */
+function pack(src: Uint8Array): Uint8Array {
+  const out: number[] = [];
+  let i = 0;
+  while (i < src.length) {
+    const v = src[i];
+    let n = 1;
+    while (i + n < src.length && src[i + n] === v && n < 255) n++;
+    out.push(n, v);
+    i += n;
+  }
+  return Uint8Array.from(out);
+}
+
+function unpack(src: Uint8Array, out: Uint8Array): void {
+  let o = 0;
+  for (let i = 0; i + 1 < src.length && o < out.length; i += 2) {
+    const n = src[i], v = src[i + 1];
+    out.fill(v, o, Math.min(out.length, o + n));
+    o += n;
+  }
+}
+
+function snapshot(game: Game, camera: CameraState): Saved {
+  const w = game.world;
+  const chunks: Saved['chunks'] = [];
+  for (const ch of w.chunks) if (ch && ch.modified) chunks.push({ i: ch.index, d: pack(ch.blocks) });
+  const marks: Saved['marks'] = [];
+  for (let ci = 0; ci < CHUNKS; ci++) if (w.dig.count[ci]) marks.push({ i: ci, d: pack(w.dig.bits[ci]!) });
+  return {
+    v: VERSION,
+    when: Date.now(),
+    seed: game.seed,
+    time: game.time,
+    nextKnock: game.nextKnock,
+    unlocked: game.unlocked,
+    deepest: game.deepest,
+    dug: game.dug,
+    camera,
+    chunks,
+    marks,
+    dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack] })),
+    piles: [...game.piles].map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
+    builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
+    carve: [...game.carve],
+    furnaces: [...game.furnaces].map(([k, f]) => [k, f.ore, f.coal, f.iron, f.t]),
+    lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
+    removals: [...game.removals],
+    scaffolds: game.scaffoldKeys(),
+  };
+}
+
+function restore(s: Saved): Game {
+  const game = new Game(s.seed, false);
+  const w = game.world;
+  for (const c of s.chunks) {
+    const ch = w.materialize(c.i);
+    unpack(c.d, ch.blocks);
+    ch.modified = true;
+  }
+  w.relightAll();
+  const bits = new Uint8Array((CS * CS * CS) >> 3);
+  for (const m of s.marks) {
+    unpack(m.d, bits);
+    const x0 = (m.i % CX) * CS, z0 = (((m.i / CX) | 0) % CZ) * CS, y0 = ((m.i / (CX * CZ)) | 0) * CS;
+    for (let b = 0; b < bits.length; b++) {
+      if (!bits[b]) continue;
+      for (let k = 0; k < 8; k++) {
+        if (!((bits[b] >> k) & 1)) continue;
+        const li = b * 8 + k;
+        w.dig.set(x0 + (li & 31), y0 + (li >> 10), z0 + ((li >> 5) & 31), true);
+      }
+    }
+  }
+  game.time = s.time;
+  game.nextKnock = Math.max(s.nextKnock, s.time + 30);
+  game.unlocked = s.unlocked;
+  game.deepest = s.deepest;
+  game.dug = s.dug;
+  for (const d of s.dwarfs) {
+    const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
+    const pack = new Array(R_COUNT).fill(0);
+    for (let k = 0; k < R_COUNT; k++) pack[k] = d.pack[k] ?? 0;
+    game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
+  }
+  for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
+  for (const [k, piece, id] of s.builds) game.restorePlan(k, piece, id);
+  for (const [k, id] of s.carve) game.carve.set(k, id);
+  for (const [k, ore, coal, iron, t] of s.furnaces) game.restoreFurnace(k, { ore, coal, iron, t });
+  for (const [k, kind, fuel, burn, lit] of s.lights) game.restoreLight(k, { kind, fuel, burn, lit: lit === 1 });
+  for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
+  for (const k of s.scaffolds) game.restoreScaffold(k);
+  game.resetClaims();
+  game.events.length = 0;
+  return game;
+}
+
+function open(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB, 1);
+    req.onupgradeneeded = () => req.result.createObjectStore(STORE);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('could not open the store'));
+  });
+}
+
+function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return open().then(
+    (db) =>
+      new Promise<T>((resolve, reject) => {
+        const tx = db.transaction(STORE, mode);
+        const req = fn(tx.objectStore(STORE));
+        tx.oncomplete = () => {
+          db.close();
+          resolve(req.result);
+        };
+        tx.onabort = tx.onerror = () => {
+          db.close();
+          reject(tx.error ?? new Error('the store refused'));
+        };
+      }),
+  );
+}
+
+/** Write the game down. Says whether that worked; a browser that keeps nothing is no reason to stop playing. */
+export async function saveGame(game: Game, camera: CameraState): Promise<boolean> {
+  try {
+    await run('readwrite', (s) => s.put(snapshot(game, camera), SLOT));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The game that was written down, if there is one and it can still be read. */
+export async function loadGame(): Promise<{ game: Game; camera: CameraState; when: number } | null> {
+  try {
+    const s = (await run('readonly', (st) => st.get(SLOT))) as Saved | undefined;
+    if (!s || s.v !== VERSION) return null;
+    return { game: restore(s), camera: s.camera, when: s.when };
+  } catch {
+    return null;
+  }
+}
+
+/** Is there a game written down? And when was it? */
+export async function savedAt(): Promise<number | null> {
+  try {
+    const s = (await run('readonly', (st) => st.get(SLOT))) as Saved | undefined;
+    return s && s.v === VERSION ? s.when : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function clearSave(): Promise<void> {
+  try {
+    await run('readwrite', (s) => s.delete(SLOT));
+  } catch {
+    // Nothing to clear, or nowhere to clear it from.
+  }
+}

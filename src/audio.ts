@@ -1,0 +1,182 @@
+// Every sound is made on the spot from oscillators and noise: there is not a recorded note in it.
+
+export class Sound {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private noise: AudioBuffer | null = null;
+  private drone: GainNode | null = null;
+  private wind: GainNode | null = null;
+  private lastPick = 0;
+  on = true;
+  volume = 0.6;
+
+  /** Sound may only begin once something has been pressed; call this then. */
+  start(): void {
+    if (this.ctx) {
+      void this.ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return;
+    const ctx = (this.ctx = new AC());
+    this.master = ctx.createGain();
+    this.master.gain.value = this.on ? this.volume : 0;
+    this.master.connect(ctx.destination);
+    const len = ctx.sampleRate * 2;
+    this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = this.noise.getChannelData(0);
+    let b = 0;
+    for (let i = 0; i < len; i++) {
+      // Brownish: each sample leans on the one before.
+      b = (b + (Math.random() * 2 - 1) * 0.12) * 0.985;
+      d[i] = b * 3.2;
+    }
+    // The deep: two low notes a little apart, that beat slowly against each other.
+    this.drone = ctx.createGain();
+    this.drone.gain.value = 0;
+    this.drone.connect(this.master);
+    for (const f of [41.2, 41.75, 61.9]) {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      g.gain.value = f > 60 ? 0.16 : 0.42;
+      o.connect(g).connect(this.drone);
+      o.start();
+    }
+    // The open air: wind.
+    this.wind = ctx.createGain();
+    this.wind.gain.value = 0;
+    this.wind.connect(this.master);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 420;
+    f.Q.value = 0.5;
+    src.connect(f).connect(this.wind);
+    src.start();
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 0.09;
+    const lg = ctx.createGain();
+    lg.gain.value = 160;
+    lfo.connect(lg).connect(f.frequency);
+    lfo.start();
+  }
+
+  setOn(on: boolean): void {
+    this.on = on;
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? this.volume : 0, this.ctx.currentTime, 0.05);
+  }
+
+  /** How far under the mountain the listener is, 0..1: wind above, the drone below. */
+  ambience(under: number): void {
+    if (!this.ctx || !this.drone || !this.wind) return;
+    const t = this.ctx.currentTime;
+    this.drone.gain.setTargetAtTime(0.12 * under, t, 0.8);
+    this.wind.gain.setTargetAtTime(0.1 * (1 - under), t, 0.8);
+  }
+
+  private burst(freq: number, q: number, dur: number, gain: number, type: BiquadFilterType = 'bandpass'): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.noise) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    src.playbackRate.value = 0.8 + Math.random() * 0.5;
+    const f = ctx.createBiquadFilter();
+    f.type = type;
+    f.frequency.value = freq;
+    f.Q.value = q;
+    const g = ctx.createGain();
+    const t = ctx.currentTime;
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    src.connect(f).connect(g).connect(this.master);
+    src.start(t, Math.random() * 1.5, dur + 0.05);
+  }
+
+  private tone(freq: number, dur: number, gain: number, type: OscillatorType = 'sine', slide = 1, when = 0): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.master) return;
+    const o = ctx.createOscillator();
+    o.type = type;
+    const t = ctx.currentTime + when;
+    o.frequency.setValueAtTime(freq, t);
+    if (slide !== 1) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
+    o.connect(g).connect(this.master);
+    o.start(t);
+    o.stop(t + dur + 0.05);
+  }
+
+  /** A pick on rock. `near` 0..1 is how close it is to the listener. */
+  pick(near: number): void {
+    if (!this.ctx || near <= 0.02) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastPick < 0.07) return;
+    this.lastPick = now;
+    const k = near * near;
+    this.tone(1500 + Math.random() * 900, 0.09, 0.07 * k, 'triangle', 0.7);
+    this.burst(2600, 1.2, 0.07, 0.22 * k);
+    this.burst(300, 0.8, 0.14, 0.22 * k, 'lowpass');
+  }
+
+  /** Something set in place. */
+  place(near: number): void {
+    if (near <= 0.02) return;
+    this.burst(520, 1.4, 0.12, 0.3 * near);
+    this.tone(150, 0.12, 0.1 * near, 'sine', 0.6);
+  }
+
+  /** The roof coming down. */
+  rumble(near: number): void {
+    const k = 0.25 + 0.75 * near;
+    this.burst(90, 0.6, 2.4, 1.1 * k, 'lowpass');
+    this.burst(260, 0.7, 1.1, 0.5 * k, 'lowpass');
+    this.tone(38, 1.8, 0.5 * k, 'sine', 0.6);
+  }
+
+  /** One block landing. */
+  thud(near: number): void {
+    if (near <= 0.02) return;
+    this.burst(140, 0.8, 0.3, 0.5 * near, 'lowpass');
+  }
+
+  /** Three knocks on the gate. */
+  knock(): void {
+    for (let i = 0; i < 3; i++) {
+      this.tone(92, 0.22, 0.6, 'sine', 0.55, i * 0.3);
+      this.tone(184, 0.1, 0.18, 'triangle', 0.6, i * 0.3);
+    }
+  }
+
+  /** Something good: a few notes going up, as on a horn. */
+  chime(): void {
+    const notes = [196, 261.6, 293.7, 392];
+    notes.forEach((f, i) => {
+      this.tone(f, 0.9, 0.11, 'triangle', 1, i * 0.13);
+      this.tone(f * 2, 0.7, 0.03, 'sine', 1, i * 0.13);
+    });
+  }
+
+  /** Something to mind. */
+  warn(): void {
+    this.tone(220, 0.35, 0.12, 'triangle', 0.84);
+    this.tone(165, 0.5, 0.12, 'triangle', 0.84, 0.22);
+  }
+
+  /** A button, a mark made. */
+  click(): void {
+    this.tone(660, 0.05, 0.05, 'triangle', 1.3);
+  }
+
+  /** A bar out of the furnace. */
+  hiss(near: number): void {
+    if (near <= 0.02) return;
+    this.burst(5200, 0.7, 0.5, 0.12 * near, 'highpass');
+  }
+}

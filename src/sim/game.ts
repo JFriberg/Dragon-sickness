@@ -205,6 +205,8 @@ export class Game {
   unlocked = false;
   /** The lowest level dug to, in levels below the gate. */
   deepest = 0;
+  /** How far in from the gate the digging has got, in cells: ten of them open the mountain to the camera. */
+  reach = 0;
   dug = 0;
   /** Counts up whenever plans or stores change, for whoever draws them. */
   planVersion = 0;
@@ -357,6 +359,7 @@ export class Game {
       this.deepest = depth;
       if (Math.floor(depth / 50) > Math.floor(before / 50)) this.events.push({ type: 'depth', depth: Math.floor(depth / 50) * 50 });
     }
+    this.reach = Math.max(this.reach, GATE_Z - 1 - z, depth);
     if (!this.unlocked && (GATE_Z - 1 - z >= 10 || depth >= 10)) {
       this.unlocked = true;
       this.events.push({ type: 'unlock' });
@@ -552,6 +555,16 @@ export class Game {
           this.builds.set(key, { piece: 'stairs', id: stairId });
           this.sites.set(sx, sy, sz, true);
           n++;
+          // A step in the open has to stand on something: masonry under it, down to the ground.
+          for (let b = 1; b <= 16; b++) {
+            const under = this.world.get(sx, sy - b, sz);
+            if ((under & 0x7f) !== AIR || !PASS[under] || sy - b < 2) break;
+            const uk = cellKey(sx, sy - b, sz);
+            if (this.piles.has(uk)) break;
+            this.builds.set(uk, { piece: 'block', id: BLOCK });
+            this.sites.set(sx, sy - b, sz, true);
+            n++;
+          }
         }
         // Room to walk over it.
         for (let h = 1; h <= 3; h++) {
@@ -1622,5 +1635,16 @@ export class Game {
 
   restoreScaffold(key: number): void {
     this.scaffolds.set(key, this.time);
+  }
+
+  scaffoldKeys(): number[] {
+    return [...this.scaffolds.keys()];
+  }
+
+  /** For reading a game back: the plans, as they were. */
+  restorePlan(key: number, piece: PieceId, id: number): void {
+    this.builds.set(key, { piece, id });
+    this.sites.set(keyX(key), keyY(key), keyZ(key), true);
+    this.planVersion++;
   }
 }

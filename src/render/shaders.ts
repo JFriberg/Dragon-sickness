@@ -472,8 +472,9 @@ void main() {
 
 const FLAT_FRAG = /* glsl */ `
 ${COMMON}
+uniform vec3 cameraPosition;
 uniform vec4 uTint;
-uniform float uStripe;
+uniform float uStripe, uGrid;
 in vec3 vWorld;
 in vec3 vLocal;
 #ifdef INSTANCED
@@ -488,14 +489,22 @@ void main() {
 #endif
   float band = step(0.5, fract((vWorld.x + vWorld.y + vWorld.z) * 1.5 - uTime * 0.4));
   float a = t.a * mix(1.0, 0.55 + 0.45 * band, uStripe);
-  outColor = vec4(pow(t.rgb, vec3(0.4545)), a);
+  // The lines between cells, so that what is marked can be counted.
+  vec3 f = abs(fract(vWorld + 0.5) - 0.5);
+  float wd = 0.035 + 0.0022 * distance(vWorld, cameraPosition);
+  float lines = step(1.5, step(f.x, wd) + step(f.y, wd) + step(f.z, wd));
+  a = mix(a, min(1.0, a * 2.0 + 0.3), lines * uGrid);
+  outColor = vec4(pow(t.rgb, vec3(0.4545)) * (1.0 + 0.5 * lines * uGrid), a);
 }
 `;
 
-export function flatMaterial(tint: [number, number, number, number], o: { stripe?: boolean; instanced?: boolean; depthTest?: boolean; side?: THREE.Side } = {}): THREE.RawShaderMaterial {
+export function flatMaterial(
+  tint: [number, number, number, number],
+  o: { stripe?: boolean; grid?: boolean; instanced?: boolean; depthTest?: boolean; side?: THREE.Side } = {},
+): THREE.RawShaderMaterial {
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
-    uniforms: { ...U, uTint: { value: new THREE.Vector4(...tint) }, uStripe: { value: o.stripe ? 1 : 0 } },
+    uniforms: { ...U, uTint: { value: new THREE.Vector4(...tint) }, uStripe: { value: o.stripe ? 1 : 0 }, uGrid: { value: o.grid ? 1 : 0 } },
     vertexShader: FLAT_VERT,
     fragmentShader: FLAT_FRAG,
     defines: o.instanced ? { INSTANCED: 1 } : {},

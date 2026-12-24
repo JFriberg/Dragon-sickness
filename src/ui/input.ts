@@ -39,7 +39,8 @@ export class Input {
       this.keys.clear();
       this.down.fill(false);
     });
-    el.addEventListener('pointermove', (e) => {
+    // Followed over the whole window, so that a pull that strays over a panel is not lost.
+    window.addEventListener('pointermove', (e) => {
       const r = el.getBoundingClientRect();
       if (this.locked) {
         this.dx += e.movementX;
@@ -53,7 +54,7 @@ export class Input {
         this.x = nx;
         this.y = ny;
       }
-      this.over = true;
+      this.over = e.target === el || this.locked;
     });
     el.addEventListener('pointerleave', () => (this.over = false));
     el.addEventListener('pointerdown', (e) => {

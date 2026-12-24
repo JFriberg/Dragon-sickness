@@ -116,8 +116,8 @@ export class FlyRig {
     this.pos.set(x, y, z);
   }
 
-  update(dt: number, input: Input, world: World): void {
-    if (input.down[2] || input.locked) {
+  update(dt: number, input: Input, world: World, look = true): void {
+    if (look && (input.down[2] || input.locked)) {
       this.yaw -= input.dx * 0.0042;
       this.pitch = clamp(this.pitch - input.dy * 0.0042, -1.5, 1.5);
     }

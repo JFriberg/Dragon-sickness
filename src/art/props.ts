@@ -43,7 +43,7 @@ export interface PropGeo {
   glow: Float32Array;
 }
 
-function flatten(g: Geo): PropGeo {
+export function flatten(g: Geo): PropGeo {
   const pos = g.getAttribute('position').array as Float32Array;
   const nor = g.getAttribute('normal').array as Float32Array;
   const colour = g.getAttribute('color').array as Float32Array;
