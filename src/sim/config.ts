@@ -94,7 +94,7 @@ export const COST = {
 // ---- stores and works --------------------------------------------------------------------------------
 
 /** How much of one thing lies on one cell of a stockpile. */
-export const PILE = 40;
+export const PILE = 60;
 /** What the camp starts with. */
 export const START_STORES: readonly [number, number][] = [
   [R_STONE, 24],

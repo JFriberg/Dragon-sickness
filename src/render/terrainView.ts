@@ -238,7 +238,7 @@ export class TerrainView {
     e.version = ch.version;
     this.gather(ch);
     const x0 = ch.cx * CS, y0 = ch.cy * CS, z0 = ch.cz * CS;
-    const f = meshChunk(this.pb, this.pl, x0, y0, z0, this.world.markCount[ch.index] ? this.world.marks[ch.index] : null);
+    const f = meshChunk(this.pb, this.pl, x0, y0, z0, this.world.dig.count[ch.index] ? this.world.dig.bits[ch.index] : null);
     if (e.rock) {
       this.quads -= e.rock.userData.quads as number;
       e.rock.geometry.dispose();

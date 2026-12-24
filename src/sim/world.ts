@@ -12,6 +12,136 @@ export const L_SKY = 0;
 export const L_WARM = 4;
 export const L_COLD = 8;
 
+/** A set of cells, kept as a bit a cell in whichever chunks have any: cheap to ask of, and cheap to ask "is there one near here?". */
+export class MarkSet {
+  readonly bits: (Uint8Array | null)[] = new Array(CHUNKS).fill(null);
+  readonly count = new Uint16Array(CHUNKS);
+  total = 0;
+
+  constructor(private readonly changed: ((ci: number) => void) | null = null) {}
+
+  has(x: number, y: number, z: number): boolean {
+    if (x < 0 || z < 0 || y < 0 || x >= WX || z >= WZ || y >= WY) return false;
+    const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
+    if (this.count[ci] === 0) return false;
+    const li = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
+    return ((this.bits[ci]![li >> 3] >> (li & 7)) & 1) === 1;
+  }
+
+  /** Put a cell in the set, or take it out. Says whether that changed anything. */
+  set(x: number, y: number, z: number, on: boolean): boolean {
+    if (x < 0 || z < 0 || y < 0 || x >= WX || z >= WZ || y >= WY) return false;
+    const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
+    const li = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
+    let m = this.bits[ci];
+    if (!m) {
+      if (!on) return false;
+      m = this.bits[ci] = new Uint8Array(CS3 >> 3);
+    }
+    const bit = 1 << (li & 7);
+    if (((m[li >> 3] & bit) !== 0) === on) return false;
+    if (on) {
+      m[li >> 3] |= bit;
+      this.count[ci]++;
+      this.total++;
+    } else {
+      m[li >> 3] &= ~bit;
+      this.count[ci]--;
+      this.total--;
+    }
+    this.changed?.(ci);
+    return true;
+  }
+
+  /** Is any cell of the set in the box from (x0, y0, z0) to (x1, y1, z1)? Quick; may say yes when the answer is no. */
+  near(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    if (this.total === 0) return false;
+    const ax = (x0 < 0 ? 0 : x0) >> CS_BITS, bx = (x1 >= WX ? WX - 1 : x1) >> CS_BITS;
+    const ay = (y0 < 0 ? 0 : y0) >> CS_BITS, by = (y1 >= WY ? WY - 1 : y1) >> CS_BITS;
+    const az = (z0 < 0 ? 0 : z0) >> CS_BITS, bz = (z1 >= WZ ? WZ - 1 : z1) >> CS_BITS;
+    for (let cy = ay; cy <= by; cy++) for (let cz = az; cz <= bz; cz++) for (let cx = ax; cx <= bx; cx++) if (this.count[(cy * CZ + cz) * CX + cx]) return true;
+    return false;
+  }
+
+  /**
+   * A cell of the set near (x, y, z): the nearest one in the nearest chunk that holds any - or, with `skip`,
+   * in the next nearest but `skip`. Its key (x + z * 256 + y * 65536), or -1 if the set is empty.
+   */
+  nearest(x: number, y: number, z: number, skip = 0): number {
+    if (this.total === 0) return -1;
+    const top = [-1, -1, -1, -1];
+    const topD = [Infinity, Infinity, Infinity, Infinity];
+    const want = Math.min(3, skip) + 1;
+    for (let ci = 0; ci < CHUNKS; ci++) {
+      if (!this.count[ci]) continue;
+      const x0 = (ci % CX) << CS_BITS, z0 = (((ci / CX) | 0) % CZ) << CS_BITS, y0 = ((ci / (CX * CZ)) | 0) << CS_BITS;
+      const dx = x < x0 ? x0 - x : x > x0 + CS_MASK ? x - x0 - CS_MASK : 0;
+      const dy = y < y0 ? y0 - y : y > y0 + CS_MASK ? y - y0 - CS_MASK : 0;
+      const dz = z < z0 ? z0 - z : z > z0 + CS_MASK ? z - z0 - CS_MASK : 0;
+      const d = dx + dz + dy * 1.5;
+      for (let i = 0; i < want; i++) {
+        if (d < topD[i]) {
+          for (let j = want - 1; j > i; j--) {
+            top[j] = top[j - 1];
+            topD[j] = topD[j - 1];
+          }
+          top[i] = ci;
+          topD[i] = d;
+          break;
+        }
+      }
+    }
+    let pick = want - 1;
+    while (pick > 0 && top[pick] < 0) pick--;
+    const ci = top[pick];
+    if (ci < 0) return -1;
+    const m = this.bits[ci]!;
+    const x0 = (ci % CX) << CS_BITS, z0 = (((ci / CX) | 0) % CZ) << CS_BITS, y0 = ((ci / (CX * CZ)) | 0) << CS_BITS;
+    let best = -1, bestD = Infinity;
+    for (let b = 0; b < m.length; b++) {
+      const v = m[b];
+      if (!v) continue;
+      for (let k = 0; k < 8; k++) {
+        if (!((v >> k) & 1)) continue;
+        const li = b * 8 + k;
+        const cx = x0 + (li & CS_MASK), cy = y0 + (li >> 10), cz = z0 + ((li >> 5) & CS_MASK);
+        const d = Math.abs(cx - x) + Math.abs(cz - z) + Math.abs(cy - y) * 1.5;
+        if (d < bestD) {
+          bestD = d;
+          best = cx + (cz << 8) + cy * 65536;
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Every cell of the set, in no particular order. */
+  each(fn: (x: number, y: number, z: number) => void): void {
+    for (let ci = 0; ci < CHUNKS; ci++) {
+      if (!this.count[ci]) continue;
+      const m = this.bits[ci]!;
+      const x0 = (ci % CX) << CS_BITS, z0 = (((ci / CX) | 0) % CZ) << CS_BITS, y0 = ((ci / (CX * CZ)) | 0) << CS_BITS;
+      for (let b = 0; b < m.length; b++) {
+        if (!m[b]) continue;
+        for (let k = 0; k < 8; k++) {
+          if (!((m[b] >> k) & 1)) continue;
+          const li = b * 8 + k;
+          fn(x0 + (li & CS_MASK), y0 + (li >> 10), z0 + ((li >> 5) & CS_MASK));
+        }
+      }
+    }
+  }
+
+  clear(): void {
+    for (let ci = 0; ci < CHUNKS; ci++) {
+      if (this.count[ci]) this.changed?.(ci);
+      this.bits[ci] = null;
+      this.count[ci] = 0;
+    }
+    this.total = 0;
+  }
+}
+
 export class Chunk {
   readonly blocks = new Uint8Array(CS3);
   readonly light = new Uint16Array(CS3);
@@ -48,10 +178,8 @@ export class World {
   readonly dirty = new Set<number>();
   /** How many chunks exist. */
   live = 0;
-  /** Cells marked to be dug: a bit a cell, kept by chunk, whether or not the chunk has been worked out. */
-  readonly marks: (Uint8Array | null)[] = new Array(CHUNKS).fill(null);
-  readonly markCount = new Uint16Array(CHUNKS);
-  marksTotal = 0;
+  /** Cells marked to be dug. Marking one puts its chunk's picture out of date, since the mark shows on the rock. */
+  readonly dig = new MarkSet((ci) => this.touch(ci));
   private readonly watchers: ChangeFn[] = [];
   private readonly lq: Int32Array[] = [new Int32Array(1 << 15)];
   private lqN = 0;
@@ -137,6 +265,14 @@ export class World {
     return this.kind[ci] === K_SKY ? AIR : STONE;
   }
 
+  /** What a cell truly holds, working its chunk out if nobody has had cause to yet. */
+  real(x: number, y: number, z: number): number {
+    if (!this.inWorld(x, y, z)) return this.get(x, y, z);
+    const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
+    const ch = this.chunks[ci] ?? this.materialize(ci);
+    return ch.blocks[((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK)];
+  }
+
   /** All three lights of a cell, packed. */
   lightAt(x: number, y: number, z: number): number {
     if (y >= WY) return 15;
@@ -204,52 +340,6 @@ export class World {
     }
     if (OPAQUE[was] !== OPAQUE[id] || EMIT_WARM[was] !== EMIT_WARM[id] || EMIT_COLD[was] !== EMIT_COLD[id]) this.relight(x, y, z, id);
     for (const fn of this.watchers) fn(x, y, z, was, id);
-  }
-
-  // ---- marks ---------------------------------------------------------------------------------------
-
-  marked(x: number, y: number, z: number): boolean {
-    if (x < 0 || z < 0 || y < 0 || x >= WX || z >= WZ || y >= WY) return false;
-    const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
-    if (this.markCount[ci] === 0) return false;
-    const li = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
-    return ((this.marks[ci]![li >> 3] >> (li & 7)) & 1) === 1;
-  }
-
-  /** Mark a cell to be dug, or take the mark off. Says whether anything changed. */
-  setMark(x: number, y: number, z: number, on: boolean): boolean {
-    if (!this.inWorld(x, y, z)) return false;
-    const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
-    const li = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
-    let m = this.marks[ci];
-    if (!m) {
-      if (!on) return false;
-      m = this.marks[ci] = new Uint8Array(CS3 >> 3);
-    }
-    const bit = 1 << (li & 7);
-    const had = (m[li >> 3] & bit) !== 0;
-    if (had === on) return false;
-    if (on) {
-      m[li >> 3] |= bit;
-      this.markCount[ci]++;
-      this.marksTotal++;
-    } else {
-      m[li >> 3] &= ~bit;
-      this.markCount[ci]--;
-      this.marksTotal--;
-    }
-    this.touch(ci);
-    return true;
-  }
-
-  /** Is anything marked in the box of cells from (x0, y0, z0) to (x1, y1, z1)? Quick, and may say yes when the answer is no. */
-  marksNear(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
-    if (this.marksTotal === 0) return false;
-    const ax = Math.max(0, x0) >> CS_BITS, bx = Math.min(WX - 1, x1) >> CS_BITS;
-    const ay = Math.max(0, y0) >> CS_BITS, by = Math.min(WY - 1, y1) >> CS_BITS;
-    const az = Math.max(0, z0) >> CS_BITS, bz = Math.min(WZ - 1, z1) >> CS_BITS;
-    for (let cy = ay; cy <= by; cy++) for (let cz = az; cz <= bz; cz++) for (let cx = ax; cx <= bx; cx++) if (this.markCount[(cy * CZ + cz) * CX + cx]) return true;
-    return false;
   }
 
   // ---- light ---------------------------------------------------------------------------------------
