@@ -255,7 +255,7 @@ void main() {
     vec2 fb = fract(b);
     vec2 eb = min(fb, 1.0 - fb);
     float brick = hash13(vec3(floor(b), dot(cell, vec3(1.0, 17.0, 31.0))));
-    alb *= (0.88 + 0.2 * brick) * grit * mix(0.62, 1.0, smoothstep(0.0, 0.09, min(eb.x, eb.y)));
+    alb *= (0.96 + 0.06 * brick) * mix(1.0, grit, 0.3) * mix(0.86, 1.0, smoothstep(0.0, 0.07, min(eb.x, eb.y)));
   } else if (vKind == 9) {
     float lump = hash13(floor(inner * 3.0) + 1.3);
     alb *= (0.62 + 0.55 * lump) * grit;
@@ -275,10 +275,11 @@ void main() {
 
   vec3 col = alb * vLight + emis;
   if (vMark > 0.5) {
-    // Marked for digging: bands of amber that creep across the face, and show in the dark.
-    float band = step(0.5, fract((uv.x + uv.y) * 2.0 - uTime * 0.35));
-    vec3 amber = vec3(1.0, 0.56, 0.1);
-    col = mix(col, amber * (0.5 * lum + 0.12), 0.3 + 0.3 * band) + amber * (0.04 + 0.05 * band);
+    // Marked for digging: a faint wash of amber, a little stronger along the joints, that just shows in
+    // the dark. It does not move.
+    vec3 amber = vec3(1.0, 0.62, 0.2);
+    float edge = 1.0 - smoothstep(0.0, 0.05, min(e.x, e.y));
+    col = mix(col, amber * (0.42 * lum + 0.05), 0.15 + 0.13 * edge) + amber * (0.008 + 0.014 * edge);
   }
   outColor = vec4(finish(fogged(col, vDist)), 1.0);
 }
@@ -725,14 +726,15 @@ void main() {
 #ifdef INSTANCED
   t = vTint;
 #endif
-  float band = step(0.5, fract((vWorld.x + vWorld.y + vWorld.z) * 1.5 - uTime * 0.4));
-  float a = t.a * mix(1.0, 0.55 + 0.45 * band, uStripe);
+  // Bands that stand still: enough to tell a mark from a shadow, and no more.
+  float band = step(0.5, fract((vWorld.x + vWorld.y + vWorld.z) * 1.5));
+  float a = t.a * mix(1.0, 0.8 + 0.2 * band, uStripe);
   // The lines between cells, so that what is marked can be counted.
   vec3 f = abs(fract(vWorld + 0.5) - 0.5);
-  float wd = 0.011 + 0.0028 * distance(vWorld, cameraPosition);
+  float wd = 0.009 + 0.0024 * distance(vWorld, cameraPosition);
   float lines = step(1.5, step(f.x, wd) + step(f.y, wd) + step(f.z, wd));
-  a = mix(a, min(1.0, a * 2.0 + 0.3), lines * uGrid);
-  outColor = vec4(pow(t.rgb, vec3(0.4545)) * (1.0 + 0.5 * lines * uGrid), a);
+  a = mix(a, min(1.0, a * 1.6 + 0.16), lines * uGrid);
+  outColor = vec4(pow(t.rgb, vec3(0.4545)) * (1.0 + 0.25 * lines * uGrid), a);
 }
 `;
 

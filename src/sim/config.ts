@@ -1,6 +1,6 @@
 // Sizes and tunables of the simulation. Free of DOM and rendering code, so the game can be played headless
 // (see scripts/simtest.ts).
-import { R_COAL, R_IRON, R_STONE } from './blocks';
+import { R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_STONE, R_TORCH, R_WOOD } from './blocks';
 
 /** A chunk is a cube this many cells a side. */
 export const CS = 32;
@@ -45,8 +45,9 @@ export const depthOf = (y: number): number => GROUND - y;
 export const SUPPORT = {
   /** Rock holds this far out sideways from a wall or a column that stands on something. */
   span: 4,
-  /** A built pillar under the roof carries this much further. */
+  /** A built pillar under the roof carries this much further, and a great pillar this much. */
   pillar: 2,
+  bigPillar: 4,
   /** Seconds between rock losing its hold and coming down: the first of it, and the spread. */
   delay: 0.7,
   jitter: 0.9,
@@ -67,18 +68,26 @@ export const DWARF = {
   /** Cells a second. */
   walk: 3.1,
   loaded: 2.5,
-  /** Seconds for a step up or down, a rung of a ladder, and to rig a new rung. */
+  /** Seconds for a step up or down, a rung of a ladder, and to make a ladder fast to the wall. */
   step: 0.42,
   stairs: 0.34,
   rung: 0.36,
-  rig: 0.55,
-  /** How much one carries before going to a stockpile. */
+  rig: 0.8,
+  /** How much one carries before going to a stockpile, and how many ladders at once. */
   pack: 8,
-  /** Reach of a pick: one cell sideways, and from one below the feet to this far above them. */
-  reachUp: 3,
+  ladders: 2,
+  /**
+   * Reach of a pick: one cell away from the dwarf, every way. A dwarf is two cells tall, so that is one
+   * cell sideways (and cornerwise), from one below its feet to one above its head.
+   */
+  reachUp: 2,
   reachDown: -1,
-  /** The highest a scaffold is raised in open air. */
-  scaffoldMax: 40,
+  /** One who stands on another's shoulders reaches this much higher; and how long one waits to be lifted. */
+  lift: 1,
+  liftWait: 30,
+  /** How near the king has to come to be greeted, and how long before the same dwarf greets him again. */
+  hailNear: 3.4,
+  hailEvery: 80,
 };
 
 /** Path costs, in cells of level walking. */
@@ -100,17 +109,63 @@ export const START_STORES: readonly [number, number][] = [
   [R_STONE, 24],
   [R_COAL, 16],
   [R_IRON, 6],
+  [R_WOOD, 8],
+  [R_TORCH, 4],
+  [R_LADDER, 2],
 ];
 
 export const FURNACE_CFG = {
-  /** Ore and coal the hopper holds, and bars the plate holds. */
-  hopper: 8,
+  /** Ore and coal the furnace holds, and bars that lie on its plate before it stops. */
+  hopper: 10,
   plate: 20,
-  /** Seconds a bar. */
-  smelt: 8,
-  /** It is fed when either falls to this. */
-  feedAt: 3,
+  /** Seconds a bar: one ore and one coal make one. */
+  smelt: 30,
+  /** It is fed when either falls to this; and how much of each is brought at a time. */
+  feedAt: 4,
+  bring: 4,
 };
+
+/** What is made at the workbench: what of, how long one takes, and how many are made at a time. */
+export interface Recipe {
+  /** The thing made. */
+  out: number;
+  name: string;
+  cost: readonly (readonly [number, number])[];
+  work: number;
+  batch: number;
+}
+export const RECIPES: readonly Recipe[] = [
+  { out: R_TORCH, name: 'Torch', cost: [[R_IRON, 1]], work: 2.2, batch: 4 },
+  { out: R_LANTERN, name: 'Lantern', cost: [[R_IRON, 2]], work: 3.2, batch: 2 },
+  { out: R_LADDER, name: 'Ladder', cost: [[R_WOOD, 2]], work: 2.6, batch: 2 },
+];
+
+export const MARKET = {
+  /** A trader comes up the road this often, while there is a place free. */
+  every: 60,
+  /** And stays this long. */
+  stay: 300,
+  /** Places for a table within the wall. */
+  spots: 6,
+  /** How wide the way in is. */
+  gap: 4,
+  /** Cells a second, behind a barrow. */
+  walk: 2.5,
+};
+
+/** What the traders give and take: so many of one thing for so many of another. */
+export interface Trade {
+  give: number;
+  n: number;
+  get: number;
+  m: number;
+}
+export const TRADES: readonly Trade[] = [
+  { give: R_STONE, n: 100, get: R_GOLD, m: 1 },
+  { give: R_COAL, n: 100, get: R_GOLD, m: 1 },
+  { give: R_IRON, n: 10, get: R_GOLD, m: 1 },
+  { give: R_GOLD, n: 1, get: R_WOOD, m: 20 },
+];
 
 export const LIGHT_CFG = {
   /** Seconds one coal burns in a torch and in a lantern, and how many each holds. */
@@ -123,7 +178,7 @@ export const LIGHT_CFG = {
 
 // ---- pieces ------------------------------------------------------------------------------------------
 
-export type PieceId = 'block' | 'pillar' | 'stairs' | 'furnace' | 'torch' | 'lantern';
+export type PieceId = 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'torch' | 'lantern' | 'ladder';
 
 export interface PieceDef {
   id: PieceId;
@@ -138,10 +193,34 @@ export interface PieceDef {
 export const PIECES: Record<PieceId, PieceDef> = {
   block: { id: 'block', name: 'Stone block', cost: [[R_STONE, 1]], work: 1.0, blurb: 'Dressed stone. Walls, floors, and something to stand on.' },
   pillar: { id: 'pillar', name: 'Pillar', cost: [[R_STONE, 2]], work: 1.4, blurb: 'Holds the roof six cells out, where bare rock holds four.' },
+  bigpillar: { id: 'bigpillar', name: 'Great pillar', cost: [[R_STONE, 2]], work: 1.6, blurb: 'Two cells by two, two stone a quarter. Holds the roof eight cells out.' },
   stairs: { id: 'stairs', name: 'Stairs', cost: [[R_STONE, 1]], work: 1.2, blurb: 'A flight up one level. Quicker than scrambling.' },
-  furnace: { id: 'furnace', name: 'Furnace', cost: [[R_STONE, 8]], work: 4, blurb: 'Smelts a bar of iron from one ore and one coal, by itself.' },
-  torch: { id: 'torch', name: 'Torch', cost: [[R_IRON, 1], [R_COAL, 1]], work: 0.8, blurb: 'A bracket of iron on a wall or the floor. Burns coal.' },
-  lantern: { id: 'lantern', name: 'Lantern', cost: [[R_IRON, 2], [R_COAL, 1]], work: 1.0, blurb: 'Brighter and thriftier than a torch. Hangs from a roof too.' },
+  torch: { id: 'torch', name: 'Torch', cost: [[R_TORCH, 1], [R_COAL, 1]], work: 0.8, blurb: 'A bracket of iron on a wall or the floor. Burns coal.' },
+  lantern: { id: 'lantern', name: 'Lantern', cost: [[R_LANTERN, 1], [R_COAL, 1]], work: 1.0, blurb: 'Brighter and thriftier than a torch. Hangs from a roof too.' },
+  ladder: { id: 'ladder', name: 'Ladder', cost: [[R_LADDER, 1]], work: 0.8, blurb: 'Made fast to a wall. Each one takes a dwarf a cell higher.' },
+};
+
+// ---- works ---------------------------------------------------------------------------------------------
+// Things bigger than a cell: so wide across the front, so deep, so high.
+
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market';
+
+export interface StructDef {
+  kind: StructKind;
+  name: string;
+  w: number;
+  d: number;
+  h: number;
+  cost: readonly (readonly [number, number])[];
+  work: number;
+  blurb: string;
+}
+
+export const STRUCTS: Record<StructKind, StructDef> = {
+  yard: { kind: 'yard', name: 'Stockpile', w: 4, d: 4, h: 2, cost: [[R_STONE, 4]], work: 3, blurb: 'A stone fence, four cells by four. What is dug is carried here.' },
+  bench: { kind: 'bench', name: 'Workbench', w: 2, d: 1, h: 2, cost: [[R_STONE, 6]], work: 4, blurb: 'Torches, lanterns and ladders are made here.' },
+  furnace: { kind: 'furnace', name: 'Furnace', w: 2, d: 2, h: 4, cost: [[R_STONE, 8]], work: 6, blurb: 'Smelts a bar of iron from one ore and one coal, every half minute.' },
+  market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_STONE, 80]], work: 0, blurb: 'A walled yard where traders set up their tables.' },
 };
 
 /** The most cells one stroke of the marker takes. */

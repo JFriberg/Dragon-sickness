@@ -8,7 +8,7 @@ Five dwarfs, a fire, and a gate in the foot of a mountain with nothing behind it
 out a tunnel and they cut it. Ten cells in, you go under the mountain yourself, as their king
 and on your own feet. Every ten minutes someone knocks at the gate and asks to join.
 
-This is the second iteration. What is in it, and what is not, is listed under
+This is the third iteration. What is in it, and what is not, is listed under
 [What is here, and what is to come](#what-is-here-and-what-is-to-come).
 
 ## Playing
@@ -24,15 +24,18 @@ and when the page is left.
 ### Looking
 
 Out of doors you look through a camera that keeps low and near: the mountain is meant to stand
-over you. Nothing that grows stops it: a tree in the way of what you look at is drawn seen
-through. Ground in the way lifts it, and only the mountain itself brings it nearer. Under the mountain you are a dwarf, the king, and see with his eyes. For now he looks
-like any of the others.
+over you. It is the camera of [Tidehold](https://github.com/JFriberg/tidehold): it looks at a
+point on the ground and circles, pans and zooms about it, and it follows what it is asked for
+smoothly. Rough ground does not shake it, because what it goes by is the ground with the bumps
+smoothed out. Nothing that grows stops it: a tree in the way of what you look at is drawn seen
+through. Only the mountain itself brings it nearer. Under the mountain you are a dwarf, the king,
+and see with his eyes. For now he looks like any of the others.
 
 | | Out of doors | Under the mountain |
 |---|---|---|
-| Move | `W` `A` `S` `D` or the arrows | `W` `A` `S` `D` walk, `Shift` runs |
+| Move | `W` `A` `S` `D` or the arrows; or drag the ground with the middle button | `W` `A` `S` `D` walk, `Shift` runs |
 | Turn | `Q` `E`, or drag with the right button | the mouse: click the view once and it is held; `Esc` lets it go |
-| Closer | the wheel | |
+| Closer | the wheel: it goes towards what the cursor is on | |
 | The other view | bring the camera up close to the gate, or `Tab` | walk out of the gate, or `Tab` |
 
 Going in is open once the tunnel is ten cells deep. The camera then goes in at the gate, through
@@ -50,56 +53,91 @@ head. Every dwarf carries a lantern, and so does the king (`L` puts his out).
 
 ### Marking
 
-Everything is done by marking; the dwarfs do the work. Pick a tool from the list or by its
-number, then:
+Everything is done by marking; the dwarfs do the work. The tools are in five groups. A number
+opens a group, and a number again picks a tool from it: `1` `1` digs. `0`, or `Esc`, goes back.
 
-1. **drag** across a wall, a floor or a roof for the outline, and let go;
-2. **scroll**, or press `↑` and `↓`, for how deep it goes (with `Shift`, five at a time). Moving
-   the mouse changes nothing;
-3. **click** to mark it. The right button takes it back.
+| | `1` | `2` | `3` | `4` |
+|---|---|---|---|---|
+| `1` **Dig** | Flat | Up stairs | Down stairs | |
+| `2` **Build** | Stone block | Pillar | Great pillar | |
+| `3` **Construct** | Workbench | Furnace | Market | Stockpile |
+| `4` **Place** | Torch | Lantern | Ladder | |
+| `5` **Clear** | Take down | Cancel orders | | |
+
+With a tool in hand:
+
+1. **drag** across a wall, a floor or a roof for the outline, and let go. Until then what you
+   point at and what you drag is shown flat, on the face of the rock;
+2. **scroll**, or press `↑` and `↓`, for how deep it goes (with `Shift`, five at a time). Now it
+   is shown in the round, faintly. Moving the mouse changes nothing;
+3. **click**, or press `Enter`, to mark it. The right button takes it back.
 
 It works the same from outside, as the king, and on the face of a cut. As the king the mouse is
 held, so what is pointed at is the middle of the view: hold the button and turn his head to drag.
 
-| Key | Tool | Costs | |
-|---|---|---|---|
-| `1` | Dig | | Into rock, whether or not anyone has seen what is in it |
-| `2` | Dig up/down | | Marked like Dig. Scroll up and it climbs a step for every cell it goes in; scroll down and it goes down. The steps are left standing in the rock |
-| `3` | Stone block | 1 stone | Out from a wall or up from a floor |
-| `4` | Pillar | 2 stone a cell | Click a floor: planned up to the roof |
-| `5` | Furnace | 8 stone | Makes one iron of one ore and one coal, by itself |
-| `6` | Torch | 1 iron, 1 coal | On a wall or a floor |
-| `7` | Lantern | 2 iron, 1 coal | On a wall, a floor or under a roof. Brighter, and burns half the coal |
-| `8` | Stockpile | | Drag across a floor: what is dug is carried there |
-| `9` | Remove | | What was built or placed |
-| `0` | Cancel | | What is marked or planned |
+- **Up stairs** and **Down stairs** are marked like Flat. Scroll up for more steps climbing, one
+  for every cell they go in; scroll down for steps going down. The steps are left in the rock.
+- **Pillar** and **Great pillar** (two cells by two) are planned from the floor to the roof by
+  one click. A plain pillar holds the roof six cells out, a great one eight.
+- **Workbench**, **Furnace**, **Stockpile** and **Market** are set down by a click on a floor,
+  turned with the wheel, and confirmed by a second click. They are shown green where there is
+  room, and say why where there is not: the cells that are in the way are shown red. Pointed
+  at a wall, they stand with their back against it. What is as wide as it is deep keeps its
+  place as it is turned, and only its way in goes round.
+- A **Ladder** marked on a wall is planned from there down to the floor: one that hangs in the
+  air takes nobody anywhere. Drag up the wall for a longer one.
+- With **nothing in hand**, a click on a furnace banks it or lights it, a click on a workbench
+  says what is to be made there, and a click on a trader trades.
+
+`Enter` also opens the gate to whoever knocks.
 
 ### What to know
 
+- **Reach.** A dwarf digs only what is next to it: one cell away, level, up, down or
+  cornerwise. So a tall cut is taken from the top down: they dig the top layer first and leave
+  steps of rock to stand on, and take the steps last. Where that is not enough one dwarf lifts
+  another onto its shoulders, to reach one cell higher. For anything further they want a
+  **ladder**: one takes a dwarf up one cell against a wall, more of them go higher, and every
+  dwarf carries two. If something marked cannot be reached at all, the game says so.
 - **The roof.** Rock over a hollow holds four cells out from a wall, or from a column that
   stands on something. Dig wider than that and it comes down, a piece at a time, until what is
-  left is an arch that holds. A built pillar under it carries it two cells further. Rock that
-  falls lands as rubble, and is marked to be cleared.
+  left is an arch that holds. A built pillar under it carries it two cells further, a great
+  pillar four. Rock that falls lands as rubble, and is marked to be cleared.
 - **Light.** It is dark under the mountain. Every dwarf carries a lantern at the belt, which
   lights the rock some twenty cells round and costs nothing. Torches and lanterns on the walls
   burn coal: a torch one piece in eight minutes, a lantern one in sixteen. The dwarfs keep them
   filled while there is coal, and the furnaces leave enough for them.
-- **Stores.** A stockpile cell holds sixty of one thing. Stone may take half the cells and no
-  more, so that there is always room for coal, ore and iron; stone there is no room for is
-  left where it fell. Dwarfs who stand about with full packs want more stockpile.
+- **The workbench** (two cells wide, one deep, two high; 6 stone). Torches are made there of
+  1 iron, lanterns of 2 iron, ladders of 2 wood. The dwarfs make what the plans call for by
+  themselves; click the bench to ask for more.
+- **The furnace** (two by two, four high; 8 stone). It holds ten ore and ten coal, and makes one
+  bar of iron of one ore and one coal every thirty seconds. The dwarfs keep it fed. A click
+  banks it or lights it again.
+- **Stockpiles** (four cells by four, behind a stone fence; 4 stone). A place in one holds
+  sixty of one thing. Stone may take half the places and no more, so that there is always room
+  for the rest; stone there is no room for is left where it fell. Dwarfs who stand about with
+  full packs want another stockpile.
+- **The market** (twenty cells by twenty of level ground out of doors; 80 stone). The dwarfs
+  build a wall round it with a way in four cells wide. Then people come up the road from the
+  valley with barrows, one a minute: each sets up a table at one of six places, stays five
+  minutes and goes home. Click one to trade, as much as you like: 100 stone, 100 coal or
+  10 iron for 1 gold, and 1 gold for 20 wood.
 - **What is in the rock** is not seen until it has been dug to: coal, iron ore and gold in
   seams, crystal that gives a cold light, great caverns in the deep, and fire under the bottom.
 - **The gate.** A newcomer waits two and a half minutes for an answer, and goes away again
   without one. There is room for thirty dwarfs. The gate is plain for now; a better one is to
   be built later.
+- **The king.** The dwarfs know him: they greet him as he comes by, each in its own way.
 
 ## What is here, and what is to come
 
 Here: the mountain (256 by 256 cells, a little over a thousand levels below the gate and one
 peak 226 above it, with snow on it, a sheer face round the gate, water coming down to either
-side of it, and woods and hills before it), digging level and on the slant, carrying and stockpiles, building with blocks, pillars,
-furnaces, torches and lanterns, cave-ins, the king and the camera outside, the cut, a gate that
-shuts, arrivals at it, saving, and sound.
+side of it, and woods and hills before it), digging level and in stairs by dwarfs who reach one
+cell, lift each other and set ladders, carrying and fenced stockpiles, building with blocks,
+pillars and great pillars, the workbench, the furnace, torches and lanterns, the market and its
+traders, cave-ins, the king and the camera outside, the cut, a gate that shuts, arrivals at it,
+saving, and sound.
 
 To come, none of it started:
 
@@ -154,17 +192,19 @@ npm run build       # the game, built into dist/
 |---|---|
 | `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the numbers (`config.ts`) |
 | `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
-| `src/art` | Shapes made in code: the dwarf, and what is built |
+| `src/art` | Shapes made in code: the dwarf, the people of the valley, and what is built (`stone.ts` is the one colour of dressed stone) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts` | Keeping the game in the browser; sound, all of it made in code |
 | `scripts` | `simtest.ts`, and `release.mjs`, which puts together what is published |
 
 For looking at a state without playing up to it, the address takes `?demo=hall&run=120`
-(a hall cut by hand, then two minutes of work) and `?play=1` (no title screen); `&view=king`
-begins as the king. Games started that way are not saved by themselves.
+(a hall cut by hand with a furnace, a workbench and a stockpile in it, then two minutes of
+work), `?demo=market&run=700` (a market before the gate, built and visited), `?demo=town` (both)
+and `?play=1` (no title screen); `&view=king` begins as the king. Games started that way are
+not saved by themselves.
 
-A game saved by the first iteration cannot be read by this one: the mountain itself is another.
-The title screen says so, and begins a new one.
+A game saved by an earlier iteration cannot be read by this one: stockpiles, benches and
+furnaces are kept differently. The title screen says so, and begins a new one.
 
 ## Publishing
 

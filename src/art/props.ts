@@ -1,7 +1,9 @@
-// What stands in a cell and is not a cube of rock: ladders, lights, pillars, stairs, the furnace, the gate's
-// doors. Each is modelled once, about the middle of the floor of its cell, and turned to face each way.
+// What stands in a cell and is not a cube of rock: ladders, lights, pillars, stairs, the gate's doors - and
+// the bigger things the dwarfs build: the workbench, the furnace, the fence of a stockpile. Each is
+// modelled once, about the middle of the floor it stands on, and turned to face each way.
 import * as THREE from 'three';
-import { ball, boulder, box, cone, cyl, dress, ico, jitter, model, topTint, torus, type Geo } from './kit';
+import { ball, boulder, box, cone, cyl, dress, ico, jitter, model, taper, topTint, torus, type Geo, type Skin } from './kit';
+import { DRESSED } from './stone';
 
 export const C = {
   wood: 0x7d5c3d,
@@ -9,7 +11,8 @@ export const C = {
   woodPale: 0x9a7650,
   iron: 0x3c4048,
   ironDark: 0x25282e,
-  stone: 0xb2ac9e,
+  // Dressed stone: the one colour of everything the dwarfs build of it - blocks, stairs, pillars.
+  stone: DRESSED,
   stoneDark: 0x8c877c,
   stoneWarm: 0x9c8f7c,
   flame: 0xff7a1a,
@@ -27,8 +30,10 @@ const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z
 const wood = { c: C.wood, vary: 0.1 };
 const woodD = { c: C.woodDark, vary: 0.1 };
 const iron = { c: C.iron, metal: 0.8, rough: 0.5, vary: 0.05 };
-const stone = { c: C.stone, vary: 0.09 };
+const stone = { c: C.stone, vary: 0.05 };
 const stoneD = { c: C.stoneDark, vary: 0.09 };
+const rough = { c: DRESSED, vary: 0.1 };
+const X90 = Math.PI / 2;
 const flameSkin = { c: C.flame, glow: 2.3 };
 const coreSkin = { c: C.flameCore, glow: 3.2 };
 
@@ -72,17 +77,6 @@ function ladder(): Geo {
   const parts: Geo[] = [];
   for (const x of [-0.23, 0.23]) parts.push(at(box(0.07, 1.0, 0.06, wood), x, 0.5, -0.42));
   for (const y of [0.17, 0.5, 0.83]) parts.push(at(box(0.52, 0.05, 0.05, woodD), 0, y, -0.42));
-  return model(parts, false);
-}
-
-function scaffold(): Geo {
-  const parts: Geo[] = [];
-  for (const [x, z] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) parts.push(at(box(0.07, 1.0, 0.07, wood), x, 0.5, z));
-  for (const z of [-0.42, 0.42]) parts.push(at(box(0.84, 0.05, 0.05, woodD), 0, 0.92, z));
-  for (const x of [-0.42, 0.42]) parts.push(at(box(0.05, 0.05, 0.84, woodD), x, 0.92, 0));
-  // Rungs up one side, and a brace across another.
-  for (const y of [0.2, 0.56]) parts.push(at(box(0.84, 0.045, 0.045, woodD), 0, y, -0.42));
-  parts.push(at(box(0.04, 0.045, 1.1, { c: C.woodPale, vary: 0.1 }).rotateX(0.72), 0.42, 0.5, 0));
   return model(parts, false);
 }
 
@@ -174,16 +168,46 @@ function pillar(foot: boolean, head: boolean): Geo {
   const y0 = foot ? 0.22 : 0, y1 = head ? 0.74 : 1;
   parts.push(at(cyl(0.3, 0.3, y1 - y0, 8, stone), 0, (y0 + y1) / 2, 0));
   if (foot) {
-    parts.push(at(box(0.94, 0.12, 0.94, stoneD), 0, 0.06, 0));
+    parts.push(at(box(0.94, 0.12, 0.94, stone), 0, 0.06, 0));
     parts.push(at(cyl(0.34, 0.42, 0.1, 8, stone), 0, 0.17, 0));
   }
   if (head) {
     parts.push(at(cyl(0.44, 0.31, 0.14, 8, stone), 0, 0.81, 0));
-    parts.push(at(box(0.96, 0.12, 0.96, stoneD), 0, 0.94, 0));
+    parts.push(at(box(0.96, 0.12, 0.96, stone), 0, 0.94, 0));
     // A band of old writing under the capital, that never quite goes dark.
     parts.push(at(cyl(0.308, 0.308, 0.035, 8, { c: C.rune, glow: 0.7 }, true), 0, 0.68, 0));
   } else if (!foot) {
-    parts.push(at(cyl(0.315, 0.315, 0.05, 8, stoneD, true), 0, 0.5, 0));
+    parts.push(at(cyl(0.315, 0.315, 0.05, 8, stone, true), 0, 0.5, 0));
+  }
+  return model(parts, false);
+}
+
+/**
+ * A quarter of one level of a great pillar, two cells by two: the quarter whose cell lies towards -x and
+ * -z of the pillar's middle, so that the middle is this cell's +x, +z corner.
+ */
+function pillarBig(foot: boolean, head: boolean): Geo {
+  const parts: Geo[] = [];
+  const arc = (r0: number, r1: number, ya: number, yb: number, skin: Skin = stone): Geo =>
+    at(dress(new THREE.CylinderGeometry(r1, r0, yb - ya, 5, 1, false, Math.PI, X90), { smooth: true, ...skin }), 0.5, (ya + yb) / 2, 0.5);
+  const y0 = foot ? 0.34 : 0, y1 = head ? 0.62 : 1;
+  parts.push(arc(0.74, 0.74, y0, y1));
+  // Flutes: shallow ribs up the shaft.
+  for (let i = 0; i < 3; i++) {
+    const a = Math.PI + (i + 0.5) * (X90 / 3);
+    parts.push(at(box(0.09, y1 - y0, 0.09, stone).rotateY(a), 0.5 + Math.sin(a) * 0.74, (y0 + y1) / 2, 0.5 + Math.cos(a) * 0.74));
+  }
+  if (foot) {
+    parts.push(at(box(1, 0.16, 1, stone), 0, 0.08, 0));
+    parts.push(arc(0.92, 0.8, 0.16, 0.34));
+  }
+  if (head) {
+    parts.push(arc(0.76, 0.94, 0.62, 0.82));
+    parts.push(at(box(1, 0.18, 1, stone), 0, 0.91, 0));
+    // A band of the old script under the capital: it glows, but only just.
+    parts.push(arc(0.748, 0.748, 0.53, 0.56, { c: 0x5fb8b0, glow: 0.22 }));
+  } else if (!foot) {
+    parts.push(arc(0.77, 0.77, 0.47, 0.53));
   }
   return model(parts, false);
 }
@@ -191,27 +215,210 @@ function pillar(foot: boolean, head: boolean): Geo {
 /** A flight that climbs towards +x. */
 function stairs(): Geo {
   const parts: Geo[] = [];
-  for (let i = 0; i < 4; i++) parts.push(at(box(0.25, (i + 1) * 0.25, 1, { c: i % 2 ? C.stone : 0xa9a395, vary: 0.07 }), -0.375 + i * 0.25, (i + 1) * 0.125, 0));
+  for (let i = 0; i < 4; i++) parts.push(at(box(0.25, (i + 1) * 0.25, 1, stone), -0.375 + i * 0.25, (i + 1) * 0.125, 0));
   return model(parts, false);
 }
 
-/** The furnace, its mouth towards +z. */
-function furnace(): Geo {
+// ---- works: what the dwarfs build that is bigger than a cell -------------------------------------------
+// Each stands about the middle of its floor, with its front towards +z.
+
+/** Iron bars over an opening that looks towards +z: so wide, so high, with its middle at (x, y, z). */
+function grate(x: number, y: number, z: number, w: number, h: number, bars: number): Geo[] {
+  const out: Geo[] = [];
+  for (let i = 0; i < bars; i++) out.push(at(box(0.035, h, 0.035, iron), x - w / 2 + ((i + 0.5) * w) / bars, y, z));
+  out.push(at(box(w + 0.06, 0.045, 0.045, iron), x, y, z));
+  return out;
+}
+
+/**
+ * The furnace: two cells by two, and four high. A stack of dressed stone that draws in as it rises, bound
+ * in iron, with a barred mouth in front where the fire is fed and the bars are drawn, and vents in its
+ * sides that glow when it burns.
+ */
+function forge(lit: boolean): Geo {
   const parts: Geo[] = [];
-  const brick = { c: 0x8a8378, vary: 0.12 };
-  parts.push(at(box(0.98, 0.3, 0.98, { c: 0x7b756b, vary: 0.1 }), 0, 0.15, 0));
-  parts.push(at(box(0.9, 0.42, 0.9, brick), 0, 0.51, 0));
-  parts.push(at(cyl(0.3, 0.44, 0.2, 8, brick), 0, 0.82, 0));
-  parts.push(at(cyl(0.2, 0.24, 0.1, 8, { c: 0x4a4640, vary: 0.1 }), 0, 0.95, 0));
-  // The mouth, and the fire in it.
-  parts.push(at(box(0.44, 0.3, 0.05, { c: C.ember, glow: 1.9 }), 0, 0.47, 0.44));
-  parts.push(at(box(0.3, 0.16, 0.06, { c: C.flameCore, glow: 2.8 }), 0, 0.42, 0.445));
-  parts.push(at(box(0.56, 0.07, 0.1, iron), 0, 0.66, 0.44));
-  parts.push(at(box(0.07, 0.36, 0.1, iron), -0.27, 0.47, 0.44));
-  parts.push(at(box(0.07, 0.36, 0.1, iron), 0.27, 0.47, 0.44));
-  // The plate the bars are set down on.
-  parts.push(at(box(0.5, 0.05, 0.22, iron), 0, 0.325, 0.6));
-  return model(parts, false);
+  const dark = { c: 0x77726a, vary: 0.1 };
+  const body = { c: 0x8f897e, vary: 0.11 };
+  const fire = lit ? { c: C.ember, glow: 2.1 } : { c: 0x1b1512, vary: 0.2 };
+  const core = lit ? { c: C.flameCore, glow: 2.9 } : { c: 0x241a14, vary: 0.2 };
+  const hot = lit ? { c: 0xff8a2a, glow: 1.3 } : { c: 0x1b1512 };
+  // The plinth, in two steps.
+  parts.push(at(box(1.98, 0.3, 1.98, dark), 0, 0.15, 0));
+  parts.push(at(box(1.84, 0.26, 1.84, dark), 0, 0.43, 0));
+  // The body: courses of stone, each a little less than the one under it.
+  const courses: [number, number, number][] = [[1.7, 0.56, 0.5], [1.62, 1.06, 0.5], [1.52, 1.56, 0.46], [1.4, 2.02, 0.42], [1.26, 2.44, 0.4], [1.1, 2.84, 0.38]];
+  for (const [wd, y, h] of courses) parts.push(at(box(wd, h, wd, body), 0, y + h / 2, 0));
+  // Buttresses at the corners, that lean in.
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    const b = taper(box(0.34, 1.9, 0.34, dark), 0.55);
+    parts.push(at(b, sx * 0.8, 1.5, sz * 0.8));
+  }
+  // Iron bands.
+  for (const [wd, y] of [[1.66, 1.06], [1.44, 2.02], [1.14, 2.84]]) parts.push(at(box(wd, 0.07, wd, iron), 0, y, 0));
+  // The crown: a collar of stone, and the throat of the flue within it.
+  parts.push(at(box(1.0, 0.36, 1.0, body), 0, 3.4, 0));
+  parts.push(at(box(1.2, 0.16, 1.2, dark), 0, 3.66, 0));
+  parts.push(at(box(0.92, 0.2, 0.92, body), 0, 3.84, 0));
+  parts.push(at(box(0.6, 0.03, 0.6, hot), 0, 3.945, 0));
+  parts.push(at(cyl(0.52, 0.52, 0.04, 8, { c: C.rune, glow: 0.7 }, true).rotateY(Math.PI / 8), 0, 3.3, 0));
+  // The mouth: an arch, the fire behind its bars, and the plate the bars of iron are drawn out on.
+  parts.push(at(box(0.98, 0.9, 0.2, dark), 0, 1.06, 0.82));
+  parts.push(at(box(0.7, 0.62, 0.06, fire), 0, 0.98, 0.915));
+  parts.push(at(box(0.46, 0.3, 0.07, core), 0, 0.86, 0.92));
+  parts.push(...grate(0, 0.98, 0.955, 0.7, 0.62, 5));
+  parts.push(at(box(1.1, 0.1, 0.26, iron), 0, 1.52, 0.86));
+  parts.push(at(box(1.0, 0.07, 0.34, iron), 0, 0.6, 0.8));
+  // Vents in the sides and the back, and smaller ones higher up.
+  for (const r of [1, 2, 3]) {
+    const a = (r * Math.PI) / 2;
+    const face = (g: Geo): Geo => g.rotateY(a);
+    parts.push(face(at(box(0.5, 0.36, 0.06, fire), 0, 1.0, 0.83)));
+    for (const g of grate(0, 1.0, 0.87, 0.5, 0.36, 4)) parts.push(face(g));
+  }
+  for (const r of [0, 1, 2, 3]) {
+    const a = (r * Math.PI) / 2;
+    parts.push(at(box(0.3, 0.2, 0.05, hot), 0, 2.3, 0.7).rotateY(a));
+    for (const g of grate(0, 2.3, 0.73, 0.3, 0.2, 3)) parts.push(g.rotateY(a));
+  }
+  return model(parts, { dist: 0.5, strength: 0.75, ground: 0 });
+}
+
+/**
+ * The workbench: two cells wide, one deep, two high. An oak top on stone trestles, with what is made at
+ * it lying about: a ladder half pegged together, torches, the frame of a lantern in the vice.
+ */
+function bench(): Geo {
+  const parts: Geo[] = [];
+  const oak = { c: 0x8a6642, vary: 0.1 };
+  const oakD = { c: 0x5c4129, vary: 0.1 };
+  const steel = { c: C.bar, metal: 0.85, rough: 0.4 };
+  // Trestles of stone, the top, and a rail to rest a foot on.
+  for (const x of [-0.72, 0.72]) parts.push(at(box(0.3, 0.66, 0.74, rough), x, 0.33, 0.04));
+  parts.push(at(box(1.94, 0.13, 0.88, oak, 0.015), 0, 0.725, 0.02));
+  parts.push(at(box(1.2, 0.08, 0.09, oakD), 0, 0.22, 0.2));
+  // The rack behind: two posts, a beam, and a shelf.
+  for (const x of [-0.9, 0.9]) parts.push(at(box(0.1, 1.9, 0.1, oakD), x, 0.95, -0.4));
+  parts.push(at(box(1.92, 0.1, 0.12, oakD), 0, 1.86, -0.4));
+  parts.push(at(box(1.72, 0.05, 0.26, oak), 0, 1.36, -0.34));
+  for (const x of [-0.8, 0.8]) parts.push(at(box(0.05, 0.3, 0.05, oakD).rotateX(0.7), x, 1.24, -0.3));
+  // Hung from the beam: two lanterns, finished, and a pair of tongs.
+  for (const x of [-0.5, 0.12]) {
+    parts.push(at(cyl(0.01, 0.01, 0.2, 4, iron), x, 1.71, -0.38));
+    for (const g of lanternBody(1.28, false)) parts.push(g.translate(x, 0, -0.38));
+    parts.push(at(box(0.11, 0.17, 0.11, { c: C.glass, glow: 1.1 }), x, 1.415, -0.38));
+  }
+  parts.push(at(box(0.02, 0.4, 0.02, iron).rotateZ(0.06), 0.56, 1.6, -0.4));
+  parts.push(at(box(0.02, 0.4, 0.02, iron).rotateZ(-0.06), 0.6, 1.6, -0.4));
+  // On the shelf: torch heads in a row, and a coil of wick.
+  for (let i = 0; i < 4; i++) parts.push(at(cyl(0.05, 0.04, 0.1, 6, { c: 0x2a1c12, vary: 0.2 }), 0.3 + i * 0.13, 1.435, -0.33));
+  parts.push(at(torus(0.07, 0.022, 8, 5, { c: 0xc8b890, vary: 0.1 }), -0.74, 1.4, -0.33));
+  // On the bench: an anvil, a vice with the frame of a lantern in it, a hammer, bars of iron.
+  parts.push(at(box(0.3, 0.1, 0.16, iron), -0.62, 0.84, 0.02));
+  parts.push(at(box(0.16, 0.08, 0.1, iron), -0.62, 0.92, 0.02));
+  parts.push(at(box(0.4, 0.07, 0.15, steel, 0.01), -0.6, 0.995, 0.02));
+  parts.push(at(cone(0.06, 0.2, 6, steel).rotateZ(X90), -0.88, 0.995, 0.02));
+  parts.push(at(box(0.05, 0.3, 0.05, oak).rotateZ(1.2).rotateY(0.5), -0.28, 0.815, 0.26));
+  parts.push(at(box(0.13, 0.08, 0.08, iron).rotateY(0.5), -0.16, 0.84, 0.19));
+  parts.push(at(box(0.22, 0.16, 0.2, iron), 0.1, 0.87, 0.3));
+  parts.push(at(box(0.05, 0.05, 0.3, steel), 0.1, 0.9, 0.42));
+  for (const [x, z] of [[-0.06, -0.06], [0.06, -0.06], [-0.06, 0.06], [0.06, 0.06]]) parts.push(at(box(0.02, 0.24, 0.02, iron), 0.1 + x, 1.07, 0.3 + z));
+  for (let i = 0; i < 3; i++) parts.push(at(taper(box(0.26, 0.06, 0.09, steel), 0.82), 0.12 + (i % 2) * 0.04, 0.82 + i * 0.062, -0.12));
+  // A ladder half made, lying along the front; and torches standing in a tub at the end.
+  for (const z of [0.2, 0.42]) parts.push(at(box(0.9, 0.05, 0.05, { c: C.wood, vary: 0.1 }), 0.48, 0.82, z - 0.3 + 0.36));
+  for (let i = 0; i < 3; i++) parts.push(at(box(0.045, 0.045, 0.27, { c: C.woodDark, vary: 0.1 }), 0.2 + i * 0.26, 0.82, 0.37));
+  parts.push(at(cyl(0.15, 0.13, 0.26, 8, oakD, true), 0.82, 0.92, -0.14));
+  parts.push(at(torus(0.152, 0.012, 8, 4, iron), 0.82, 0.98, -0.14));
+  for (let i = 0; i < 4; i++) {
+    const a = i * 1.7;
+    const st = cyl(0.022, 0.022, 0.5, 5, { c: C.woodDark, vary: 0.1 });
+    st.rotateZ(Math.cos(a) * 0.16).rotateX(Math.sin(a) * 0.16);
+    parts.push(at(st, 0.82 + Math.cos(a) * 0.05, 1.08, -0.14 + Math.sin(a) * 0.05));
+    parts.push(at(cyl(0.04, 0.035, 0.09, 6, { c: 0x2a1c12, vary: 0.2 }), 0.82 + Math.cos(a) * 0.085, 1.34, -0.14 + Math.sin(a) * 0.085));
+  }
+  return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
+}
+
+/**
+ * The fence of a stockpile, four cells by four: two courses of field stone laid dry, a post at each
+ * corner, and a gap in the front of it with a post either side.
+ */
+function yardFence(): Geo {
+  const parts: Geo[] = [];
+  const R = 1.86;
+  let seed = 11;
+  const course = (x0: number, x1: number, zc: number, turn: boolean): void => {
+    for (let layer = 0; layer < 2; layer++) {
+      let x = x0 + (layer ? 0.12 : 0);
+      while (x < x1 - 0.12) {
+        const len = Math.min(x1 - x, 0.34 + ((seed * 7) % 5) * 0.045);
+        const h = 0.2 + ((seed * 3) % 4) * 0.02;
+        const g = boulder(len + 0.03, h, 0.26, 4, seed++, { c: DRESSED, vary: 0.11 });
+        g.translate(x + len / 2, 0.11 + layer * 0.205, zc);
+        if (turn) g.rotateY(X90);
+        parts.push(g);
+        x += len;
+      }
+    }
+  };
+  // The back and the two sides, whole; the front in two parts.
+  course(-R, R, -R, false);
+  course(-R, R, -R, true);
+  course(-R, R, R, true);
+  course(-R, -0.62, R, false);
+  course(0.62, R, R, false);
+  for (const [x, z] of [[-R, -R], [R, -R], [-R, R], [R, R], [-0.62, R], [0.62, R]]) {
+    parts.push(at(box(0.32, 0.72, 0.32, rough), x, 0.36, z));
+    parts.push(at(taper(box(0.38, 0.1, 0.38, stone), 0.7), x, 0.77, z));
+  }
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+}
+
+/** A trader's table: boards on trestles, a cloth, and what is for sale laid out on it. It is as high as a tall man's hip. */
+function stallTable(): Geo {
+  const parts: Geo[] = [];
+  const pale = { c: C.woodPale, vary: 0.1 };
+  parts.push(at(box(1.3, 0.07, 0.78, pale), 0, 1.06, 0));
+  for (const x of [-0.5, 0.5]) {
+    for (const k of [-1, 1]) parts.push(at(box(0.07, 1.1, 0.07, woodD).rotateX(k * 0.24), x, 0.52, k * 0.13));
+    parts.push(at(box(0.06, 0.06, 0.5, woodD), x, 0.4, 0));
+  }
+  // A cloth over one end, and on the table: a stack of cut boards, a chest of coin, a scale.
+  parts.push(at(box(0.6, 0.02, 0.84, { c: 0x7a2c26, vary: 0.06 }), -0.3, 1.105, 0));
+  parts.push(at(box(0.6, 0.3, 0.02, { c: 0x7a2c26, vary: 0.06 }), -0.3, 0.96, 0.42));
+  for (let i = 0; i < 5; i++) parts.push(at(box(0.56, 0.05, 0.14, { c: i % 2 ? 0x9a7650 : 0x8a6844, vary: 0.1 }), 0.3, 1.125 + Math.floor(i / 2) * 0.052, -0.14 + (i % 2) * 0.16));
+  parts.push(at(box(0.26, 0.16, 0.18, wood), -0.36, 1.2, -0.12));
+  parts.push(at(box(0.27, 0.03, 0.19, iron), -0.36, 1.285, -0.12));
+  for (let i = 0; i < 5; i++) parts.push(at(cyl(0.035, 0.035, 0.012, 7, { c: C.gold, metal: 0.9, rough: 0.3, glow: 0.14 }), -0.12 + (i % 3) * 0.05, 1.125 + (i % 2) * 0.012, 0.16 + Math.floor(i / 3) * 0.06));
+  parts.push(at(cyl(0.012, 0.012, 0.34, 5, iron), -0.34, 1.29, 0.2));
+  parts.push(at(box(0.3, 0.014, 0.014, iron), -0.34, 1.45, 0.2));
+  for (const k of [-1, 1]) parts.push(at(cyl(0.05, 0.03, 0.02, 7, { c: C.bar, metal: 0.8 }), -0.34 + k * 0.14, 1.33, 0.2));
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+}
+
+/** A barrow, pushed towards +z: one wheel before, two shafts behind, and a load of cut wood under a rope. */
+function barrow(): Geo {
+  const parts: Geo[] = [];
+  const pale = { c: C.woodPale, vary: 0.1 };
+  const wheel = cyl(0.3, 0.3, 0.07, 10, woodD).rotateZ(X90);
+  parts.push(at(wheel, 0, 0.3, 0.72));
+  parts.push(at(cyl(0.31, 0.31, 0.04, 10, iron, true).rotateZ(X90), 0, 0.3, 0.72));
+  parts.push(at(cyl(0.035, 0.035, 0.3, 6, iron).rotateZ(X90), 0, 0.3, 0.72));
+  // The tray, wider at the top than at the bottom.
+  parts.push(at(box(0.62, 0.05, 0.9, pale), 0, 0.52, 0.1));
+  for (const k of [-1, 1]) parts.push(at(box(0.05, 0.3, 0.92, wood).rotateZ(k * -0.22), k * 0.34, 0.68, 0.1));
+  parts.push(at(box(0.7, 0.3, 0.05, wood).rotateX(-0.25), 0, 0.68, 0.56));
+  // Shafts, from the wheel back to the hands; and the legs it rests on.
+  for (const k of [-1, 1]) {
+    parts.push(at(box(0.05, 0.05, 1.85, woodD).rotateX(0.2), k * 0.3, 0.6, -0.2));
+    parts.push(at(box(0.05, 0.5, 0.05, woodD), k * 0.3, 0.25, -0.3));
+  }
+  // The load.
+  for (let i = 0; i < 6; i++) {
+    const log = cyl(0.085, 0.085, 0.8, 6, { c: i % 2 ? 0x7a5a3a : 0x6a4c30, vary: 0.1 }).rotateX(X90);
+    parts.push(at(log, -0.17 + (i % 3) * 0.17, 0.66 + Math.floor(i / 3) * 0.15, 0.08));
+  }
+  parts.push(at(box(0.6, 0.02, 0.04, { c: 0xc8b890 }), 0, 0.9, 0.08));
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
 }
 
 /**
@@ -387,44 +594,138 @@ function grown(g: Geo, sway: number): PropGeo {
 
 // ---- stores ------------------------------------------------------------------------------------------
 
-/** What lies on a stockpile cell, at four stages of fullness, for each kind of thing. */
+/**
+ * What lies on one place in a stockpile, at four stages of fullness, for each kind of thing: stone, coal,
+ * ore, iron, gold, wood, torches, lanterns, ladders. All of it keeps within its own cell.
+ */
 function piles(): Geo[][] {
-  const stageOf = (items: Geo[][]): Geo[] => items.map((list) => model(list.map((g) => g.clone()), false));
-  // Thirty-odd things to a full cell, laid three by three and heaped in layers that draw in as they rise.
-  const grid = (count: number, make: (i: number, x: number, y: number, z: number) => Geo): Geo[][] => {
-    const all: Geo[] = [];
-    for (let i = 0; i < count; i++) {
-      const layer = Math.floor(i / 9), k = i % 9;
-      const sx = (k % 3) - 1, sz = Math.floor(k / 3) - 1;
-      const shrink = 1 - layer * 0.22;
-      all.push(make(i, sx * 0.28 * shrink, layer, sz * 0.28 * shrink));
+  const stage = (all: Geo[], counts: number[]): Geo[] => counts.map((n) => model(all.slice(0, n).map((g) => g.clone()), { dist: 0.16, strength: 0.6, ground: 0 }));
+  const quarters = (n: number): number[] => [1, 2, 3, 4].map((k) => Math.max(1, Math.ceil((n * k) / 4)));
+  const r = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
+
+  // Stone: dressed blocks, laid in courses that break joint.
+  const stoneAll: Geo[] = [];
+  for (let layer = 0; layer < 3; layer++) {
+    const n = 3 - layer;
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < n; b++) {
+        const i = stoneAll.length;
+        const g = box(0.25, 0.19, 0.25, { c: [0x8f8a80, 0xa39d92, 0x7d7870][i % 3], vary: 0.12 }, 0.018);
+        g.rotateY((r(i, 1) - 0.5) * 0.24);
+        stoneAll.push(at(g, (a - (n - 1) / 2) * 0.265, 0.096 + layer * 0.192, (b - (n - 1) / 2) * 0.265));
+      }
     }
-    return [1, 2, 3, 4].map((s) => all.slice(0, Math.ceil((count * s) / 4)));
+  }
+
+  // A heap of lumps: laid in rings that draw in as it rises.
+  const heap = (count: number, make: (i: number) => Geo, size = 0.105): Geo[] => {
+    const out: Geo[] = [];
+    // Ten at the foot, then eight, five and three: a low heap, wider than it is high.
+    const caps = [10, 8, 5, 3];
+    let layer = 0, inLayer = 0;
+    for (let i = 0; i < count; i++) {
+      const cap = caps[Math.min(layer, caps.length - 1)];
+      if (inLayer >= cap) {
+        layer++;
+        inLayer = 0;
+      }
+      const n = caps[Math.min(layer, caps.length - 1)];
+      const ring = Math.max(0.05, 0.33 - layer * 0.088);
+      const a = (inLayer / n) * Math.PI * 2 + layer * 0.7 + r(i, 2) * 0.3;
+      // Every third of the lowest ring lies further in, to fill its middle.
+      const rad = ring * (layer === 0 && inLayer % 3 === 2 ? 0.4 : 1);
+      const g = make(i);
+      g.rotateY(r(i, 3) * 6).rotateX(r(i, 4) * 2);
+      out.push(at(g, Math.cos(a) * rad, size * 0.8 + Math.min(layer, caps.length - 1) * size * 1.2, Math.sin(a) * rad));
+      inLayer++;
+    }
+    return out;
   };
-  const lump = (c1: number, c2: number, extra: object = {}) => (i: number, x: number, layer: number, z: number): Geo => {
-    const r = 0.13 + ((i * 7) % 5) * 0.012;
-    return at(ico(r, 0, { c: i % 2 ? c1 : c2, vary: 0.16, ...extra }), x + (((i * 13) % 7) - 3) * 0.012, 0.11 + layer * 0.19, z + (((i * 5) % 7) - 3) * 0.012);
-  };
-  const stoneP = grid(18, (i, x, layer, z) => at(box(0.25, 0.19, 0.25, { c: i % 3 === 0 ? 0x8b877f : i % 3 === 1 ? 0x9a958b : 0x7e7a73, vary: 0.1 }).rotateY(((i * 37) % 10) * 0.05), x, 0.1 + layer * 0.2, z));
-  const coalP = grid(24, lump(0x17181c, 0x0e0f12, { rough: 0.35 }));
-  const oreP = grid(24, lump(0x8a4a2c, 0x5f5a58));
-  const barP = grid(18, (i, x, layer, z) => {
-    const cross = layer % 2 === 1;
-    const g = box(0.24, 0.07, 0.085, { c: i % 2 ? 0x767d89 : 0x666c77, metal: 0.85, rough: 0.4 });
-    if (cross) g.rotateY(Math.PI / 2);
-    const k = i % 9;
-    return at(g, ((k % 3) - 1) * 0.27, 0.04 + layer * 0.075, (Math.floor(k / 3) - 1) * 0.27);
+  // Coal: black and faceted, with a face here and there that catches the light.
+  const coalAll = heap(26, (i) => ico(0.085 + r(i, 5) * 0.045, 0, i % 5 === 0 ? { c: 0x2c2e36, metal: 0.6, rough: 0.25 } : { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 }));
+  // Ore: rusty rock with the grey of the metal showing through.
+  const oreAll = heap(26, (i) => {
+    const g = boulder(0.2 + r(i, 5) * 0.07, 0.15 + r(i, 6) * 0.05, 0.18 + r(i, 7) * 0.06, 4, i + 3, { c: i % 3 === 0 ? 0x6a6660 : i % 3 === 1 ? 0x93502e : 0x7a4228, vary: 0.16 });
+    return i % 4 === 0 ? topTint(g, 0x9aa0aa, 0.5, 2) : g;
   });
-  const goldP = grid(27, lump(0xf6b21a, 0xffcf3a, { metal: 0.9, rough: 0.3, glow: 0.16 }));
-  return [stageOf(stoneP), stageOf(coalP), stageOf(oreP), stageOf(barP), stageOf(goldP)];
+  // Gold: nuggets, and a scatter of coin over them.
+  const goldAll = heap(24, (i) => (i % 3 === 2 ? cyl(0.06, 0.06, 0.018, 8, { c: 0xffd04a, metal: 0.95, rough: 0.25, glow: 0.2 }) : ico(0.07 + r(i, 5) * 0.04, 0, { c: i % 2 ? 0xf6b21a : 0xe09a12, metal: 0.9, rough: 0.3, glow: 0.14, vary: 0.1 })), 0.09);
+
+  // Iron: bars with sloped sides, each layer laid across the one under it.
+  const barAll: Geo[] = [];
+  for (let layer = 0; layer < 5; layer++) {
+    for (let k = 0; k < 4; k++) {
+      const g = taper(box(0.6, 0.075, 0.125, { c: (layer + k) % 2 ? 0x7a828e : 0x6a717c, metal: 0.85, rough: 0.38 }, 0.008), 0.86, 0.72);
+      g.translate(0, 0.04 + layer * 0.078, (k - 1.5) * 0.15);
+      if (layer % 2) g.rotateY(X90);
+      barAll.push(g);
+    }
+  }
+
+  // Wood: logs in a stack between two stakes, their cut ends pale.
+  const woodAll: Geo[] = [];
+  for (const x of [-0.31, 0.31]) woodAll.push(at(box(0.05, 0.56, 0.05, woodD), x, 0.28, 0.33), at(box(0.05, 0.56, 0.05, woodD), x, 0.28, -0.33));
+  for (let layer = 0; layer < 4; layer++) {
+    const n = layer % 2 ? 4 : 5;
+    for (let k = 0; k < n; k++) {
+      const rad = 0.062 + r(layer * 5 + k, 8) * 0.012;
+      const log = cyl(rad, rad, 0.74, 7, { c: (layer + k) % 2 ? 0x6e4f33 : 0x5c4129, vary: 0.1 }).rotateX(X90);
+      const ex = (k - (n - 1) / 2) * 0.128, ey = 0.068 + layer * 0.118;
+      woodAll.push(at(log, ex, ey, 0));
+      for (const z of [-0.372, 0.372]) woodAll.push(at(cyl(rad * 0.86, rad * 0.86, 0.004, 7, { c: 0xc9a66f, vary: 0.08 }).rotateX(X90), ex, ey, z));
+    }
+  }
+
+  // Torches: stood on end in a tub.
+  const torchAll: Geo[] = [at(cyl(0.3, 0.26, 0.34, 10, { c: 0x5c4129, vary: 0.1 }, true), 0, 0.17, 0), at(cyl(0.262, 0.262, 0.03, 10, woodD), 0, 0.016, 0), at(torus(0.3, 0.016, 10, 4, iron), 0, 0.27, 0)];
+  for (let i = 0; i < 12; i++) {
+    const a = i * 2.4, rad = 0.07 + (i % 3) * 0.07;
+    const st = cyl(0.024, 0.02, 0.6, 5, { c: C.woodDark, vary: 0.1 });
+    st.translate(0, 0.3, 0).rotateZ(Math.cos(a) * 0.14).rotateX(-Math.sin(a) * 0.14);
+    const head = cyl(0.046, 0.04, 0.11, 6, { c: i % 2 ? 0x2a1c12 : 0x3a2616, vary: 0.2 });
+    head.translate(0, 0.62, 0).rotateZ(Math.cos(a) * 0.14).rotateX(-Math.sin(a) * 0.14);
+    torchAll.push(at(st, Math.cos(a) * rad, 0.05, Math.sin(a) * rad), at(head, Math.cos(a) * rad, 0.05, Math.sin(a) * rad));
+  }
+
+  // Lanterns: set down in rows, dark, on a board.
+  const lampAll: Geo[] = [at(box(0.8, 0.04, 0.8, { c: C.woodPale, vary: 0.1 }), 0, 0.02, 0)];
+  for (let i = 0; i < 9; i++) {
+    const x = ((i % 3) - 1) * 0.25, z = (Math.floor(i / 3) - 1) * 0.25;
+    for (const g of lanternBody(0.04, false)) lampAll.push(g.translate(x, 0, z));
+    lampAll.push(at(torus(0.05, 0.01, 8, 4, iron).rotateX(X90), x, 0.42, z));
+  }
+
+  // Ladders: laid flat, one on another, each a little askew.
+  const ladderAll: Geo[] = [];
+  for (let i = 0; i < 6; i++) {
+    const turn = (r(i, 9) - 0.5) * 0.36, y = 0.035 + i * 0.075;
+    for (const x of [-0.19, 0.19]) ladderAll.push(at(box(0.06, 0.055, 0.84, { c: i % 2 ? C.wood : 0x73553a, vary: 0.1 }), x, y, 0).rotateY(turn));
+    for (let k = 0; k < 4; k++) ladderAll.push(at(box(0.44, 0.04, 0.045, woodD), 0, y, -0.3 + k * 0.2).rotateY(turn));
+  }
+
+  return [
+    stage(stoneAll, quarters(stoneAll.length)),
+    stage(coalAll, quarters(coalAll.length)),
+    stage(oreAll, quarters(oreAll.length)),
+    stage(barAll, quarters(barAll.length)),
+    stage(goldAll, quarters(goldAll.length)),
+    // Stakes, then logs with their two ends: three pieces a log.
+    stage(woodAll, [4 + 3 * 4, 4 + 3 * 9, 4 + 3 * 14, woodAll.length]),
+    // The tub, then torches of two pieces each.
+    stage(torchAll, [3 + 2 * 2, 3 + 2 * 5, 3 + 2 * 8, torchAll.length]),
+    // The board, then lanterns of six pieces each.
+    stage(lampAll, [1 + 6 * 1, 1 + 6 * 3, 1 + 6 * 6, lampAll.length]),
+    // Six pieces a ladder.
+    stage(ladderAll, [6, 12, 24, ladderAll.length]),
+  ];
 }
+
 // ---- the library -------------------------------------------------------------------------------------
 
 export interface PropLib {
   /** By the side the wall is on: -z, +x, +z, -x. */
   ladder: PropGeo[];
   ladderFree: PropGeo;
-  scaffold: PropGeo;
   torchWall: PropGeo[];
   torchFloor: PropGeo;
   torchWallOut: PropGeo[];
@@ -438,10 +739,10 @@ export interface PropLib {
   fire: PropGeo;
   /** [stands on the floor][meets the roof] */
   pillar: PropGeo[][];
+  /** A great pillar, by the quarter (see PILLAR_BIG): [quarter][stands on the floor][meets the roof]. */
+  pillarBig: PropGeo[][][];
   /** By the way it climbs: +x, -x, +z, -z. */
   stairs: PropGeo[];
-  /** By the side its mouth is on: +z, +x, -z, -x. */
-  furnace: PropGeo[];
   /** Trees: three pines, three broad trees, three whose leaves have turned gold; each small, middling and tall. */
   tree: PropGeo[];
   /** What grows low: two bushes, two tufts, two stands of flowers, a fern, a mossed stone. */
@@ -450,6 +751,13 @@ export interface PropLib {
   gate: THREE.BufferGeometry[];
   /** [kind][stage] as geometry, for drawing many at once. */
   piles: THREE.BufferGeometry[][];
+  /** The bigger things, each about the middle of its floor with its front towards +z. */
+  bench: THREE.BufferGeometry;
+  /** Cold, and burning. */
+  forge: THREE.BufferGeometry[];
+  yard: THREE.BufferGeometry;
+  table: THREE.BufferGeometry;
+  barrow: THREE.BufferGeometry;
 }
 
 let lib: PropLib | null = null;
@@ -461,11 +769,16 @@ export function propLib(): PropLib {
   // A quarter turn about the upright carries -z to -x, so the turns come out in the order -z, -x, +z, +x.
   const byWall = (t: PropGeo[]): PropGeo[] => [t[0], t[3], t[2], t[1]];
   const st = turns(stairs);
-  const fu = turns(furnace);
+  // A quarter turn carries the corner at +x, +z to +x, -z; then to -x, -z; then to -x, +z. The quarter
+  // whose corner that is: 0, 2, 3, 1.
+  const quarter = (foot: boolean, head: boolean): PropGeo[] => {
+    const t = turns(() => pillarBig(foot, head));
+    return [t[0], t[3], t[1], t[2]];
+  };
+  const q = [[quarter(false, false), quarter(false, true)], [quarter(true, false), quarter(true, true)]];
   lib = {
     ladder: byWall(turns(ladder)),
     ladderFree: flatten(free),
-    scaffold: flatten(scaffold()),
     torchWall: byWall(turns(() => torchWall(true))),
     torchFloor: flatten(torchFloor(true)),
     torchWallOut: byWall(turns(() => torchWall(false))),
@@ -481,14 +794,29 @@ export function propLib(): PropLib {
       [flatten(pillar(false, false)), flatten(pillar(false, true))],
       [flatten(pillar(true, false)), flatten(pillar(true, true))],
     ],
+    pillarBig: [0, 1, 2, 3].map((k) => [[q[0][0][k], q[0][1][k]], [q[1][0][k], q[1][1][k]]]),
     // Turned a quarter, +x goes to -z; then -x; then +z.
     stairs: [st[0], st[2], st[3], st[1]],
-    // Turned a quarter, +z goes to +x; then -z; then -x.
-    furnace: [fu[0], fu[1], fu[2], fu[3]],
     tree: [0, 1, 2].map((n) => grown(pine(n), 0.55)).concat([0, 1, 2].map((n) => grown(broad(n, false), 0.5)), [0, 1, 2].map((n) => grown(broad(n, true), 0.5))),
     bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => grown(lowGrowth(k), k < 2 ? 0.25 : k === 7 ? 0 : 0.9)),
     gate: [gateLeaf(-1), gateLeaf(1)],
     piles: piles(),
+    bench: bench(),
+    forge: [forge(false), forge(true)],
+    yard: yardFence(),
+    table: stallTable(),
+    barrow: barrow(),
   };
   return lib;
+}
+
+/** A model for drawing many of, as plain numbers: worked out once and kept. */
+const flat = new Map<THREE.BufferGeometry, PropGeo>();
+export function flatOf(g: THREE.BufferGeometry): PropGeo {
+  let f = flat.get(g);
+  if (!f) {
+    f = flatten(g);
+    flat.set(g, f);
+  }
+  return f;
 }

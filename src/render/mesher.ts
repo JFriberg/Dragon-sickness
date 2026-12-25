@@ -9,6 +9,7 @@
 // The work is done on a copy of the chunk with one cell of its neighbours all round it (34 cubed), so
 // that nothing outside this file is touched while it runs: it could as well run on another thread.
 import { BLOCK, COAL, CRYSTAL, CUBE, GATEWORK, GOLD, GRASS, IRON, MAGMA, OPAQUE, PATH, RUBBLE, RUNE, SNOW, SOIL, STONE } from '../sim/blocks';
+import { DRESSED } from '../art/stone';
 import { CS, GROUND, MAGMA_TOP } from '../sim/config';
 import { hash2, hash3 } from '../sim/rng';
 
@@ -17,6 +18,9 @@ const P2 = PAD * PAD;
 export const PAD3 = PAD * PAD * PAD;
 
 /** What the shader is told a face is made of. */
+/** What the brickwork drawn on a block leaves of its colour, taken over a whole face: its joints are darker. */
+const MASONRY_MEAN = 0.97;
+
 export const KIND = { rock: 0, soil: 1, grass: 2, coal: 3, iron: 4, gold: 5, crystal: 6, magma: 7, masonry: 8, rubble: 9, gate: 10, snow: 11, path: 12, cap: 13, rune: 14, crag: 15 } as const;
 
 // For each side: the step to the cell beyond it, and the two ways its face runs (u, then v; u x v points out).
@@ -172,10 +176,13 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
       cr = 255; cg = 0x86 * v; cb = 0x2c;
       ck = KIND.magma;
       return;
-    case BLOCK:
-      cr = 0xb6 * v; cg = 0xb0 * v; cb = 0xa2 * v;
+    case BLOCK: {
+      // The colour of dressed stone, made up for what the joints between its courses take from it.
+      const k = (0.96 + 0.08 * hash3(wx, wy, wz, 3)) / MASONRY_MEAN;
+      cr = Math.min(255, (DRESSED >> 16) * k); cg = Math.min(255, ((DRESSED >> 8) & 255) * k); cb = Math.min(255, (DRESSED & 255) * k);
       ck = KIND.masonry;
       return;
+    }
     case GATEWORK:
     case RUNE:
       cr = 0x8e * v; cg = 0x8a * v; cb = 0x84 * v;

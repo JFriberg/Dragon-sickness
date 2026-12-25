@@ -6,8 +6,8 @@
 // over a natural hollow for ten thousand years stays up; rock over a hollow somebody made has to be held.
 
 export const AIR = 0;
+/** A ladder, made fast to the wall beside it. A dwarf climbs it, and stands on the top of it. */
 export const LADDER = 1;
-export const SCAFFOLD = 2;
 export const TORCH = 3;
 export const LANTERN = 4;
 /** A natural hollow nobody has found yet. Dark, and treated as rock by everything that looks at it. */
@@ -16,15 +16,20 @@ export const CAVERN = 5;
 export const FIRE = 6;
 export const TORCH_OUT = 7;
 export const LANTERN_OUT = 8;
-/** Not used any more: the leaves of the gate are drawn as things that move (see render/actors.ts). */
-export const DOOR_L = 9;
-export const DOOR_R = 10;
 /** The gateway while the gate is shut: dwarfs push through, daylight does not. */
 export const GATE_SHUT = 11;
 /** The foot of a tree: nobody walks through it. What kind of tree is told by where it stands. */
 export const TREE = 12;
 /** A bush, or a stand of flowers: walked through. */
 export const BUSH = 13;
+/**
+ * Room taken up by something the dwarfs have built that is bigger than a cell: a workbench, a furnace, a
+ * stockpile inside its fence. Nobody walks through it; light does. What stands there is drawn from what
+ * the game knows of it (see sim/game.ts, Struct), not from the cell.
+ */
+export const WORKS = 14;
+/** The same, with a fire burning in it. */
+export const WORKS_LIT = 15;
 /** Set on a void that was dug out. */
 export const DUG = 0x80;
 
@@ -41,7 +46,6 @@ export const BLOCK = 26;
 export const PILLAR = 27;
 /** Four of them: STAIRS + d climbs towards +x, -x, +z, -z. */
 export const STAIRS = 28;
-export const FURNACE = 32;
 /** The masonry of the main gate. Nobody digs it. */
 export const GATEWORK = 33;
 /** Trodden earth: the road and the camp. */
@@ -50,6 +54,12 @@ export const PATH = 34;
 export const SNOW = 35;
 /** A stone of the gate with a rune cut in it, which gives a little light. */
 export const RUNE = 36;
+/**
+ * A great pillar, two cells by two: four of them, PILLAR_BIG + q, where q says which quarter a cell is
+ * (1 for the one further along x, 2 for the one further along z, 3 for both).
+ */
+export const PILLAR_BIG = 40;
+export const isBigPillar = (id: number): boolean => (id & 0xfc) === PILLAR_BIG;
 
 /** What a void holds, without the dug bit; a solid as it is. */
 export const base = (id: number): number => id & 0x7f;
@@ -63,9 +73,15 @@ export const R_COAL = 1;
 export const R_ORE = 2;
 export const R_IRON = 3;
 export const R_GOLD = 4;
-export const R_COUNT = 5;
-export const RES_NAME = ['Stone', 'Coal', 'Iron ore', 'Iron', 'Gold'] as const;
-export const RES_KEY = ['stone', 'coal', 'ore', 'iron', 'gold'] as const;
+/** Bought of the traders: there are no trees under the mountain. */
+export const R_WOOD = 5;
+/** Things made at the workbench, kept in the stores until they are set up. */
+export const R_TORCH = 6;
+export const R_LANTERN = 7;
+export const R_LADDER = 8;
+export const R_COUNT = 9;
+export const RES_NAME = ['Stone', 'Coal', 'Iron ore', 'Iron', 'Gold', 'Wood', 'Torches', 'Lanterns', 'Ladders'] as const;
+export const RES_KEY = ['stone', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder'] as const;
 
 // ---- what each id is like ----------------------------------------------------------------------------
 // Tables over the whole byte, so that a lookup needs no masking.
@@ -100,21 +116,22 @@ for (let id = 0; id < 256; id++) {
   const b = id & 0x7f;
   if (b >= 16 && id < 128) {
     SOLID[id] = 1;
-    const model = b === PILLAR || (b >= STAIRS && b < STAIRS + 4) || b === FURNACE;
+    const model = b === PILLAR || (b >= STAIRS && b < STAIRS + 4) || (b >= PILLAR_BIG && b < PILLAR_BIG + 4);
     if (!model) {
       OPAQUE[id] = 1;
       CUBE[id] = 1;
     }
   } else if (b < 16) {
     if (b === CAVERN) OPAQUE[id] = 1;
-    else if (b !== FIRE && b !== TREE) PASS[id] = 1;
-    if (b === LADDER || b === SCAFFOLD) CLIMB[id] = 1;
+    else if (b !== FIRE && b !== TREE && b !== WORKS && b !== WORKS_LIT) PASS[id] = 1;
+    if (b === LADDER) CLIMB[id] = 1;
     // Whatever stands in it, a void that nobody dug is as the mountain left it.
     if (id < 128) NATURAL_VOID[id] = 1;
   }
 }
 for (let id = 0; id < 256; id++) DARK[id] = OPAQUE[id] || (id & 0x7f) === GATE_SHUT ? 1 : 0;
-for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, FURNACE, PATH, SNOW]) DIGGABLE[id] = 1;
+for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PATH, SNOW]) DIGGABLE[id] = 1;
+for (let q = 0; q < 4; q++) DIGGABLE[PILLAR_BIG + q] = 1;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAGMA]) NATURAL[id] = 1;
 
 // Light loses one step of strength for each cell, and half its brightness every six or so: a lantern
@@ -123,9 +140,9 @@ for (const dug of [0, DUG]) {
   EMIT_WARM[TORCH | dug] = 24;
   EMIT_WARM[LANTERN | dug] = 30;
   EMIT_WARM[FIRE | dug] = 26;
+  EMIT_WARM[WORKS_LIT | dug] = 20;
 }
 EMIT_WARM[MAGMA] = 30;
-EMIT_WARM[FURNACE] = 14;
 EMIT_COLD[CRYSTAL] = 22;
 EMIT_COLD[RUNE] = 16;
 
@@ -142,7 +159,7 @@ HARD[RUBBLE] = 0.8;
 HARD[BLOCK] = 1.2;
 HARD[PILLAR] = 1.2;
 for (let d = 0; d < 4; d++) HARD[STAIRS + d] = 1.0;
-HARD[FURNACE] = 2.0;
+for (let q = 0; q < 4; q++) HARD[PILLAR_BIG + q] = 2.0;
 
 YIELD[STONE] = R_STONE;
 YIELD[RUBBLE] = R_STONE;
@@ -152,12 +169,11 @@ YIELD[GOLD] = R_GOLD;
 YIELD[BLOCK] = R_STONE;
 YIELD[PILLAR] = R_STONE;
 for (let d = 0; d < 4; d++) YIELD[STAIRS + d] = R_STONE;
-YIELD[FURNACE] = R_STONE;
+for (let q = 0; q < 4; q++) YIELD[PILLAR_BIG + q] = R_STONE;
 
 export const BLOCK_NAME: Record<number, string> = {
   [AIR]: 'Open air',
   [LADDER]: 'Ladder',
-  [SCAFFOLD]: 'Scaffold',
   [TORCH]: 'Torch',
   [LANTERN]: 'Lantern',
   [CAVERN]: 'Rock',
@@ -179,11 +195,12 @@ export const BLOCK_NAME: Record<number, string> = {
   [STAIRS + 1]: 'Stairs',
   [STAIRS + 2]: 'Stairs',
   [STAIRS + 3]: 'Stairs',
-  [FURNACE]: 'Furnace',
+  [PILLAR_BIG]: 'Great pillar',
+  [PILLAR_BIG + 1]: 'Great pillar',
+  [PILLAR_BIG + 2]: 'Great pillar',
+  [PILLAR_BIG + 3]: 'Great pillar',
   [GATEWORK]: 'The gate',
   [RUNE]: 'Rune stone',
-  [DOOR_L]: 'The gate',
-  [DOOR_R]: 'The gate',
   [GATE_SHUT]: 'The gate',
   [TREE]: 'Tree',
   [BUSH]: 'Bush',

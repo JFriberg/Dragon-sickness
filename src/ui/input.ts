@@ -34,7 +34,8 @@ export class Input {
     };
     window.addEventListener('keydown', (e) => {
       if (typing(e)) return;
-      if (e.code === 'Tab' || e.code === 'Space' || e.code.startsWith('Arrow') || e.code === 'PageUp' || e.code === 'PageDown') e.preventDefault();
+      // Enter and the space bar would also press whatever button was last clicked: they are the game's.
+      if (e.code === 'Tab' || e.code === 'Space' || e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Backspace' || e.code.startsWith('Arrow') || e.code === 'PageUp' || e.code === 'PageDown') e.preventDefault();
       if (!e.repeat) {
         this.keys.add(e.code);
         this.onKey?.(e.code, e);

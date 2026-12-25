@@ -1,59 +1,155 @@
-// Telling the dwarfs what to do, by marking it out on the rock: press on a wall, a floor or a roof and
-// drag for the outline, let go, then turn the wheel (or press the up and down arrows) for how deep it is
-// to go, and click. The same from above and from inside.
+// Telling the dwarfs what to do, by marking it out on the rock.
+//
+// The tools are kept in a menu of two levels: a number opens a group of them, and a number within the
+// group takes one in hand. What a tool would begin on is shown flat, on the face under the cursor, and
+// the outline that is dragged is flat too; only once the outline is let go, and the wheel (or the up and
+// down arrows) says how deep it is to go, is it shown in the round. The same from above and from inside.
 import * as THREE from 'three';
-import type { ActorsView } from '../render/actors';
-import { BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, SCAFFOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, isVoid } from '../sim/blocks';
-import { GROUND, MARK_SIDE, WX, WY, WZ, cellKey, type PieceId } from '../sim/config';
-import { slopeLayers, type Box, type Game } from '../sim/game';
+import type { ActorsView, Slab } from '../render/actors';
+import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
+import { GROUND, MARK_SIDE, MARKET, STRUCTS, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
+import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
-export type ToolId = 'none' | 'dig' | 'slope' | 'block' | 'pillar' | 'furnace' | 'torch' | 'lantern' | 'stockpile' | 'remove' | 'cancel';
+export type ToolId =
+  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'bench' | 'furnace' | 'market' | 'yard'
+  | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel';
 
 export interface ToolDef {
   id: ToolId;
   name: string;
-  key: string;
   /** What to do with it, in a line. */
   hint: string;
-  /** What it costs, if it is something built. */
+  /** What it costs, if it is a piece that is built. */
   piece?: PieceId;
+  /** Or what it is, if it is one of the bigger works. */
+  struct?: StructKind;
   colour: [number, number, number];
-  /** How it is marked: a box into the rock, a box out from it, a way on the slant, one cell, or a patch of floor. */
-  how: 'in' | 'out' | 'both' | 'slope' | 'cell' | 'floor';
+  /**
+   * How it is marked: a box into the rock, a box out from it, either, a flight of steps, a cell before the
+   * face, a pillar up from a floor, one of the works on its floor, or along a wall.
+   */
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall';
 }
 
-const AMBER: [number, number, number] = [1.0, 0.62, 0.12];
-const CYAN: [number, number, number] = [0.3, 0.85, 1.0];
+export interface ToolGroup {
+  name: string;
+  hint: string;
+  tools: ToolDef[];
+}
 
-export const TOOLS: ToolDef[] = [
-  { id: 'dig', name: 'Dig', key: '1', hint: 'Drag across rock and let go. Scroll, or press the up and down arrows, for depth; then click.', colour: AMBER, how: 'in' },
-  { id: 'slope', name: 'Dig up/down', key: '2', hint: 'Drag across a wall as for Dig and let go. Scroll up for a flight of steps climbing in, down for one going down.', colour: [0.78, 0.74, 1.0], how: 'slope' },
-  { id: 'block', name: 'Stone block', key: '3', hint: 'Drag across a wall or floor and let go. Scroll, or press the arrows, for how far out it is built.', piece: 'block', colour: CYAN, how: 'out' },
-  { id: 'pillar', name: 'Pillar', key: '4', hint: 'Click a floor: a pillar is planned up to the roof.', piece: 'pillar', colour: CYAN, how: 'cell' },
-  { id: 'furnace', name: 'Furnace', key: '5', hint: 'Click a floor. It smelts ore and coal into iron by itself.', piece: 'furnace', colour: CYAN, how: 'cell' },
-  { id: 'torch', name: 'Torch', key: '6', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: [1.0, 0.8, 0.4], how: 'cell' },
-  { id: 'lantern', name: 'Lantern', key: '7', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: [1.0, 0.8, 0.4], how: 'cell' },
-  { id: 'stockpile', name: 'Stockpile', key: '8', hint: 'Drag across a floor. What is dug is carried here.', colour: [0.95, 0.75, 0.2], how: 'floor' },
-  { id: 'remove', name: 'Remove', key: '9', hint: 'Drag across what was built or placed, to have it taken away.', colour: [1.0, 0.3, 0.2], how: 'in' },
-  { id: 'cancel', name: 'Cancel', key: '0', hint: 'Drag across anything marked or planned, to take the order back.', colour: [0.85, 0.85, 0.9], how: 'both' },
+const AMBER: [number, number, number] = [1.0, 0.66, 0.2];
+const LILAC: [number, number, number] = [0.78, 0.74, 1.0];
+const CYAN: [number, number, number] = [0.36, 0.86, 1.0];
+const WARM: [number, number, number] = [1.0, 0.8, 0.4];
+const GREEN: [number, number, number] = [0.42, 0.95, 0.5];
+const RED: [number, number, number] = [1.0, 0.32, 0.22];
+const PALE: [number, number, number] = [0.85, 0.85, 0.9];
+
+const DEPTH = 'Scroll, or press the up and down arrows, for how far; then click.';
+
+/** The menu: a number opens a group, a number within it takes a tool in hand. */
+export const GROUPS: ToolGroup[] = [
+  {
+    name: 'Dig',
+    hint: 'Cut into the rock: on the level, or a flight of steps up or down.',
+    tools: [
+      { id: 'dig', name: 'Flat', hint: `Drag across rock and let go. ${DEPTH}`, colour: AMBER, how: 'in' },
+      { id: 'up', name: 'Up stairs', hint: 'Drag across a wall (or a floor) and let go. Scroll up for more steps climbing; then click.', colour: LILAC, how: 'steps' },
+      { id: 'down', name: 'Down stairs', hint: 'Drag across a wall or a floor and let go. Scroll down for more steps going down; then click.', colour: LILAC, how: 'steps' },
+    ],
+  },
+  {
+    name: 'Build',
+    hint: 'Dressed stone: blocks, and pillars to hold the roof.',
+    tools: [
+      { id: 'block', name: 'Stone block', hint: `Drag across a wall or a floor and let go. ${DEPTH}`, piece: 'block', colour: CYAN, how: 'out' },
+      { id: 'pillar', name: 'Pillar', hint: 'Click a floor: a pillar is planned up to the roof.', piece: 'pillar', colour: CYAN, how: 'pillar' },
+      { id: 'bigpillar', name: 'Great pillar', hint: 'Click a floor: a pillar two cells by two is planned up to the roof. It holds the roof twice as far out.', piece: 'bigpillar', colour: CYAN, how: 'pillar' },
+    ],
+  },
+  {
+    name: 'Construct',
+    hint: 'The bigger works: a bench, a furnace, the market, a stockpile.',
+    tools: [
+      { id: 'bench', name: 'Workbench', hint: 'Click a floor, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
+      { id: 'furnace', name: 'Furnace', hint: 'Click a floor, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, every half minute.', struct: 'furnace', colour: GREEN, how: 'works' },
+      { id: 'market', name: 'Market', hint: 'Click level ground out of doors, turn it with the wheel, and click again. Traders come to it once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
+      { id: 'yard', name: 'Stockpile', hint: 'Click a floor, turn it with the wheel, and click again. What is dug is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
+    ],
+  },
+  {
+    name: 'Place',
+    hint: 'What is made at the workbench: lights, and ladders.',
+    tools: [
+      { id: 'torch', name: 'Torch', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: WARM, how: 'cell' },
+      { id: 'lantern', name: 'Lantern', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: WARM, how: 'cell' },
+      { id: 'ladder', name: 'Ladder', hint: 'Click a wall, or drag up it: each ladder takes a dwarf one cell higher.', piece: 'ladder', colour: WARM, how: 'wall' },
+    ],
+  },
+  {
+    name: 'Clear',
+    hint: 'Take down what was built, or take an order back.',
+    tools: [
+      { id: 'remove', name: 'Take down', hint: 'Drag across what was built or placed, to have it taken away.', colour: RED, how: 'in' },
+      { id: 'cancel', name: 'Cancel orders', hint: 'Drag across anything marked or planned, to take the order back.', colour: PALE, how: 'both' },
+    ],
+  },
 ];
 
-const toolOf = (id: ToolId): ToolDef | null => TOOLS.find((t) => t.id === id) ?? null;
+const toolOf = (id: ToolId): ToolDef | null => {
+  for (const g of GROUPS) for (const t of g.tools) if (t.id === id) return t;
+  return null;
+};
+const groupOf = (id: ToolId): number => GROUPS.findIndex((g) => g.tools.some((t) => t.id === id));
 
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
+/** What a click with nothing in hand would be on. */
+export interface Thing {
+  trader: Trader | null;
+  struct: Struct | null;
+}
+
+/** How thick what is drawn flat on a face is, and how far it stands off the face. */
+const THIN = 0.012, OFF = 0.004;
+/** The four ways a front can face, in the order they come round: +x, +z, -x, -z; and where each is in that order. */
+const ROUND = [0, 2, 1, 3], ROUND_AT = [0, 2, 1, 3];
+
+/** A flat shape on the outer side of a layer of cells: the side `n` points out of. */
+function onFace(nx: number, ny: number, nz: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): Slab {
+  const s: Slab = { x: x0, y: y0, z: z0, sx: x1 - x0 + 1, sy: y1 - y0 + 1, sz: z1 - z0 + 1 };
+  if (nx !== 0) {
+    s.x = nx > 0 ? x1 + 1 + OFF : x0 - OFF - THIN;
+    s.sx = THIN;
+  } else if (ny !== 0) {
+    s.y = ny > 0 ? y1 + 1 + OFF : y0 - OFF - THIN;
+    s.sy = THIN;
+  } else {
+    s.z = nz > 0 ? z1 + 1 + OFF : z0 - OFF - THIN;
+    s.sz = THIN;
+  }
+  return s;
+}
+
+const slabOf = (b: Box): Slab => ({ x: b.x0, y: b.y0, z: b.z0, sx: b.x1 - b.x0 + 1, sy: b.y1 - b.y0 + 1, sz: b.z1 - b.z0 + 1 });
+
 export class Marker {
   tool: ToolId = 'none';
-  /** 0 nothing in hand, 1 dragging the outline, 2 choosing the depth. */
+  /** The group of tools that is open; -1 for none. */
+  group = -1;
+  /** 0 nothing begun, 1 dragging the outline, 2 choosing the depth (or, of one of the works, which way it faces). */
   phase = 0;
   /** What is under the cursor. */
   hover: Hit | null = null;
-  /** A line about what is being marked, for the screen. */
+  /** With nothing in hand: what a click would be on, if it would be on anything. */
+  thing: Thing | null = null;
+  /** A line about what is being marked, for the screen; and one about what to do next with it. */
   label = '';
-  /** Called when something has been marked: how many cells, and with what. */
-  onApply: ((n: number, tool: ToolId) => void) | null = null;
+  tip = '';
+  /** Called when something has been marked: how many cells, with what, and why not if it could not be. */
+  onApply: ((n: number, tool: ToolId, why: string) => void) | null = null;
   /** The level the world is cut open at, if it is. */
   cut: number | null = null;
 
@@ -68,6 +164,19 @@ export class Marker {
   /** The way a flight of steps runs when it is marked on a floor: away from the eye. */
   private runDir = 0;
   private frontOnly = false;
+  /** One of the works: quarter turns it has been given, and the way its front faced when it was set down. */
+  private turn = 0;
+  private baseDir = 0;
+  /** And the corner of the floor it took up then. */
+  private setX = 0;
+  private setZ = 0;
+  /** The way out from the wall that was pointed at, when what is in hand stands on a floor; or nothing. */
+  private wallX = 0;
+  private wallZ = 0;
+  /** Where the right button went down, and when: a click of it takes a step back, a drag of it does not. */
+  private rx = 0;
+  private ry = 0;
+  private rt = -1;
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
   private boxes: Box[] = [];
@@ -89,15 +198,39 @@ export class Marker {
     return this.phase === 2;
   }
 
+  get def(): ToolDef | null {
+    return toolOf(this.tool);
+  }
+
+  /** Take a tool in hand - or, if it is in hand already, put it down. Its group is opened with it. */
   setTool(id: ToolId): void {
     this.cancel();
     this.tool = this.tool === id ? 'none' : id;
+    this.turn = 0;
+    if (this.tool !== 'none') this.group = groupOf(id);
   }
 
+  openGroup(i: number): void {
+    this.cancel();
+    this.tool = 'none';
+    this.group = i >= 0 && i < GROUPS.length ? i : -1;
+  }
+
+  /** Give up what is being marked. */
   cancel(): void {
     this.phase = 0;
     this.anchor = null;
     this.label = '';
+    this.tip = '';
+  }
+
+  /** One step back: out of what is being marked, else put the tool down, else shut the group. False if there was nothing to go back from. */
+  back(): boolean {
+    if (this.phase > 0) this.cancel();
+    else if (this.tool !== 'none') this.tool = 'none';
+    else if (this.group >= 0) this.group = -1;
+    else return false;
+    return true;
   }
 
   private ray(): void {
@@ -111,32 +244,161 @@ export class Marker {
   private pick(): Hit | null {
     this.ray();
     const o = this.origin, d = this.dir;
-    return this.game.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 500, this.tool === 'remove' || this.tool === 'cancel', this.cut ?? Infinity);
+    const w = this.game.world;
+    const hit = w.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 500, this.tool === 'remove' || this.tool === 'cancel', this.cut ?? Infinity);
+    // What stands on a floor is set down at the foot of a wall that is pointed at.
+    const how = toolOf(this.tool)?.how;
+    this.wallX = this.wallZ = 0;
+    if (hit && hit.ny === 0 && (how === 'works' || how === 'pillar')) {
+      const x = hit.x + hit.nx, z = hit.z + hit.nz;
+      let y = hit.y;
+      while (y > hit.y - 8 && y > 2 && !SOLID[w.get(x, y - 1, z)]) y--;
+      if (SOLID[w.get(x, y - 1, z)]) {
+        this.wallX = hit.nx;
+        this.wallZ = hit.nz;
+        return { x, y: y - 1, z, nx: 0, ny: 1, nz: 0, t: hit.t, id: w.get(x, y - 1, z) };
+      }
+    }
+    return hit;
+  }
+
+  /**
+   * Where one of the works would stand, set down at the cell pointed at. At the foot of a wall that was
+   * pointed at it is moved out from the wall until it stands clear: its back is against the wall then.
+   */
+  private setDown(kind: StructKind, hit: Hit, dir: number): { site: StructSite; x: number; z: number } {
+    const g = this.game;
+    const site = g.checkStruct(kind, hit.x, hit.y + 1, hit.z, dir);
+    if (site.why && (this.wallX !== 0 || this.wallZ !== 0)) {
+      const def = STRUCTS[kind];
+      for (let k = 1; k < Math.max(def.w, def.d); k++) {
+        const x = hit.x + this.wallX * k, z = hit.z + this.wallZ * k;
+        const out = g.checkStruct(kind, x, hit.y + 1, z, dir);
+        if (!out.why) return { site: out, x, z };
+      }
+    }
+    return { site, x: hit.x, z: hit.z };
+  }
+
+  /** How near the ray passes an upright line, and how far along the ray that is. */
+  private pass(x: number, y0: number, y1: number, z: number): [number, number] {
+    const o = this.origin, d = this.dir;
+    const hh = d.x * d.x + d.z * d.z;
+    const t = hh > 1e-6 ? Math.max(0, ((x - o.x) * d.x + (z - o.z) * d.z) / hh) : 0;
+    const py = o.y + d.y * t;
+    return [Math.hypot(o.x + d.x * t - x, py - clamp(py, y0, y1), o.z + d.z * t - z), t];
+  }
+
+  /** With nothing in hand: the trader or the work that is under the cursor. */
+  private find(hit: Hit | null): Thing | null {
+    const g = this.game;
+    const far = hit ? hit.t + 0.6 : 500;
+    let best: Trader | null = null, bestT = far;
+    for (const t of g.traders) {
+      // The trader itself, and its table when it has one set up.
+      let [d, at] = this.pass(t.rx, t.ry + 0.2, t.ry + 2.5, t.rz);
+      let near = d < 0.6;
+      if (!near && t.state === 1 && g.market) {
+        const st = g.stall(g.market, t.spot);
+        [d, at] = this.pass(st.tx + 0.5, g.market.y + 0.2, g.market.y + 1.3, st.tz + 0.5);
+        near = d < 0.8;
+      }
+      if (near && at < bestT) {
+        best = t;
+        bestT = at;
+      }
+    }
+    if (best) return { trader: best, struct: null };
+    if (!hit) return null;
+    const s = g.structAt.get(cellKey(hit.x, hit.y, hit.z));
+    return s && s.built ? { trader: null, struct: s } : null;
+  }
+
+  /** The way the front of something set down here would face: towards the eye, and turned from there as it has been turned. */
+  private frontDir(): number {
+    const d = this.dir;
+    const eye = Math.abs(d.x) >= Math.abs(d.z) ? (d.x > 0 ? 1 : 0) : d.z > 0 ? 3 : 2;
+    return ROUND[(ROUND_AT[eye] + this.turn) & 3];
+  }
+
+  /** The four cells a great pillar would stand on: those round the corner of the cell nearest to where the floor was struck. */
+  private quad(hit: Hit): { x: number; z: number } {
+    const o = this.origin, d = this.dir;
+    const px = o.x + d.x * hit.t, pz = o.z + d.z * hit.t;
+    return { x: px - hit.x >= 0.5 ? hit.x : hit.x - 1, z: pz - hit.z >= 0.5 ? hit.z : hit.z - 1 };
+  }
+
+  /** Is there a level floor, two cells by two and clear, for a great pillar to stand on? `y` is the level it would stand at. */
+  private quadOk(qx: number, y: number, qz: number): boolean {
+    const g = this.game, w = g.world;
+    for (let k = 0; k < 4; k++) {
+      const x = qx + (k & 1), z = qz + (k >> 1);
+      const here = w.get(x, y, z);
+      const clear = (isVoid(here) && (here & 0x7f) === 0) || w.dig.has(x, y, z);
+      if (!clear || !SOLID[w.get(x, y - 1, z)] || g.structAt.has(cellKey(x, y, z))) return false;
+    }
+    return true;
+  }
+
+  /** How high a pillar on this floor would be: up to the roof, wherever that is; three high under the open sky. */
+  private roofOver(x: number, y: number, z: number): number {
+    const g = this.game.world;
+    let top = y;
+    while (top - y < 12 && top < WY - 2 && !SOLID[g.get(x, top + 1, z)] && (g.get(x, top + 1, z) & 0x7f) !== CAVERN) top++;
+    return top - y >= 12 ? y + 2 : top;
   }
 
   press(button: number): void {
-    if (this.tool === 'none') return;
     if (button === 2) {
-      if (this.phase > 0) this.cancel();
+      // Under the mountain the right button takes a step back at once. Out of doors it also turns the
+      // camera, so there it is taken for a step back only if it comes up again where it went down.
+      if (this.input.locked) this.back();
+      else {
+        this.rx = this.input.x;
+        this.ry = this.input.y;
+        this.rt = performance.now();
+      }
       return;
     }
-    if (button !== 0) return;
+    if (button !== 0 || this.tool === 'none') return;
     if (this.phase === 2) {
       this.apply();
       return;
     }
     const hit = this.pick();
-    if (!hit) return;
-    if (!this.begins(hit)) return;
+    if (!hit || !this.begins(hit)) return;
+    const def = toolOf(this.tool)!;
     this.anchor = hit;
     this.cx = hit.x;
     this.cy = hit.y;
     this.cz = hit.z;
     this.depth = 1;
     this.wheel = 0;
-    if (this.tool === 'slope') {
+    if (def.how === 'works') {
+      // Set down where it is pointed at, if there is room; then it is turned, and set for good.
+      const dir = this.frontDir();
+      const { site, x, z } = this.setDown(def.struct!, hit, dir);
+      if (site.why) {
+        this.onApply?.(0, this.tool, site.why);
+        this.anchor = null;
+        return;
+      }
+      this.anchor = { ...hit, x, z };
+      this.cx = x;
+      this.cz = z;
+      this.baseDir = dir;
+      this.setX = site.x;
+      this.setZ = site.z;
+      this.phase = 2;
+      return;
+    }
+    if (this.tool === 'bigpillar') {
+      const q = this.quad(hit);
+      this.cx = q.x;
+      this.cz = q.z;
+    }
+    if (def.how === 'steps') {
       // On a floor the flight runs away from the eye.
-      this.ray();
       this.runDir = Math.abs(this.dir.x) >= Math.abs(this.dir.z) ? (this.dir.x >= 0 ? 0 : 1) : this.dir.z >= 0 ? 2 : 3;
     }
     this.phase = 1;
@@ -145,29 +407,38 @@ export class Marker {
   /** May the tool in hand begin on this face? */
   private begins(hit: Hit): boolean {
     const def = toolOf(this.tool)!;
-    if ((def.how === 'floor' || this.tool === 'pillar' || this.tool === 'furnace') && hit.ny !== 1) return false;
-    // A way on the slant is begun on a wall, or on a floor to go down through it.
-    if (def.how === 'slope' && hit.ny === -1) return false;
+    const b = hit.id & 0x7f;
+    const works = isVoid(hit.id) && (b === WORKS || b === WORKS_LIT);
+    if (works && this.tool !== 'remove' && this.tool !== 'cancel') return false;
+    if ((def.how === 'works' || def.how === 'pillar') && hit.ny !== 1) return false;
+    // A flight of steps is begun on a wall, or on a floor.
+    if (def.how === 'steps' && hit.ny === -1) return false;
+    if (def.how === 'wall' && hit.ny !== 0) return false;
     return true;
   }
 
   release(button: number): void {
+    if (button === 2) {
+      if (this.rt >= 0 && performance.now() - this.rt < 400 && Math.hypot(this.input.x - this.rx, this.input.y - this.ry) < 5) this.back();
+      this.rt = -1;
+      return;
+    }
     if (button !== 0 || this.phase !== 1 || !this.anchor) return;
     const def = toolOf(this.tool)!;
-    if (def.how === 'cell' || def.how === 'floor') {
+    if (def.how === 'cell' || def.how === 'pillar' || def.how === 'wall') {
       this.apply();
       return;
     }
     // Taking away what stands in front of a face (a torch, a ladder, a stockpile) comes before the face itself.
     this.frontOnly = false;
-    if (this.tool === 'remove') {
+    if (this.tool === 'remove' || this.tool === 'cancel') {
       const a = this.anchor;
       if (isVoid(a.id)) this.frontOnly = true;
-      else {
+      else if (this.tool === 'remove') {
         const g = this.game;
         this.eachFront((x, y, z) => {
           const b = g.world.get(x, y, z) & 0x7f;
-          if (g.piles.has(cellKey(x, y, z)) || b === TORCH || b === TORCH_OUT || b === LANTERN || b === LANTERN_OUT || b === LADDER || b === SCAFFOLD) this.frontOnly = true;
+          if (g.structAt.has(cellKey(x, y, z)) || b === TORCH || b === TORCH_OUT || b === LANTERN || b === LANTERN_OUT || b === LADDER) this.frontOnly = true;
         });
       }
       if (this.frontOnly) {
@@ -177,9 +448,13 @@ export class Marker {
     }
     this.phase = 2;
     this.wheel = 0;
-    // Looked down on through a cut, what is marked is a room: three high, to begin with.
-    this.depth = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && this.anchor.ny === 1 && this.anchor.y === this.cut - 1 ? 3 : 1;
-    if (this.tool === 'slope') this.depth = 0;
+    this.depth = this.startDepth();
+  }
+
+  /** How deep a box begins: one cell - or, looked down on through a cut, a room three high. */
+  private startDepth(): number {
+    const a = this.anchor!;
+    return (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 3 : 1;
   }
 
   private eachFront(fn: (x: number, y: number, z: number) => void): void {
@@ -210,7 +485,7 @@ export class Marker {
   }
 
   /**
-   * A way on the slant, as it is marked: where its first layer begins, how wide and high it is, the level
+   * A flight of steps, as it is marked: where its first layer begins, how wide and high it is, the level
    * walked in on, and the way it runs. On a wall it runs into the wall; on a floor, away from the eye,
    * from the near edge of what was marked.
    */
@@ -232,6 +507,22 @@ export class Marker {
     return { ax, az, width, y0: floor ? a.y + 1 : y0, h: floor ? 2 : Math.max(2, y1 - y0 + 1), dir };
   }
 
+  /** Where one of the works stands as things are, and the way its front faces. */
+  private site(): { site: StructSite; dir: number; x: number; z: number } {
+    const a = this.anchor!;
+    const def = toolOf(this.tool)!;
+    const dir = ROUND[(ROUND_AT[this.baseDir] + (((this.depth % 4) + 4) % 4)) & 3];
+    const sd = STRUCTS[def.struct!];
+    let x = a.x, z = a.z;
+    if (sd.w === sd.d) {
+      // What is as wide as it is deep stays where it was set down: only its front goes round it.
+      const mid = (sd.w - 1) >> 1;
+      x = dir === 0 ? this.setX + sd.d - 1 : dir === 1 ? this.setX : this.setX + mid;
+      z = dir === 2 ? this.setZ + sd.d - 1 : dir === 3 ? this.setZ : this.setZ + mid;
+    }
+    return { site: this.game.checkStruct(def.struct!, x, a.y + 1, z, dir), dir, x, z };
+  }
+
   /** The boxes that are marked as things stand, and a line saying how big they are. */
   private work(): void {
     const a = this.anchor!;
@@ -249,93 +540,118 @@ export class Marker {
     const order = (b: Box): Box => ({ x0: Math.min(b.x0, b.x1), x1: Math.max(b.x0, b.x1), y0: Math.min(b.y0, b.y1), y1: Math.max(b.y0, b.y1), z0: Math.min(b.z0, b.z1), z1: Math.max(b.z0, b.z1) });
     const base: Box = { x0, y0, z0, x1, y1, z1 };
     const sides = a.ny !== 0 ? `${x1 - x0 + 1} × ${z1 - z0 + 1}` : `${a.nx !== 0 ? z1 - z0 + 1 : x1 - x0 + 1} × ${y1 - y0 + 1}`;
-    if (this.tool === 'slope') {
+    const cells = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+    this.tip = this.phase === 2 ? 'Scroll, or press ↑ ↓, for how far · click to mark · right-click takes it back' : '';
+    if (def.how === 'steps') {
       const sl = this.slope();
-      // Through a floor the way can only go down.
-      const n = this.phase === 2 ? (a.ny !== 0 ? Math.min(0, d) : d) : 0;
-      for (const L of slopeLayers(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, n)) {
-        out.push(L.step ? { ...L.open, y0: L.step.y0 } : L.open);
-      }
+      const n = this.phase === 2 ? (this.tool === 'up' ? d : -d) : 0;
+      for (const L of slopeLayers(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, n)) out.push(L.step ? { ...L.open, y0: L.step.y0 } : L.open);
       const size = `${sl.width} wide × ${sl.h} high`;
-      if (this.phase !== 2) this.label = `Dig up/down · ${size}`;
-      else if (n === 0) this.label = `Dig up/down · ${size} · scroll ${a.ny !== 0 ? 'down for steps going down' : 'up for steps climbing, down for steps going down'}`;
-      else this.label = `Dig ${n > 0 ? 'up' : 'down'} · ${Math.abs(n)} step${Math.abs(n) === 1 ? '' : 's'} · ${size}`;
+      if (this.phase !== 2) this.label = `${def.name} · ${size}`;
+      else {
+        this.label = `${def.name} · ${d} step${d === 1 ? '' : 's'} · ${size}`;
+        this.tip = `Scroll ${this.tool === 'up' ? 'up' : 'down'} (or press ${this.tool === 'up' ? '↑' : '↓'}) for more steps · click to mark · right-click takes it back`;
+      }
     } else if (this.tool === 'pillar') {
-      // Up to the roof, wherever that is; three high under the open sky.
-      const g = this.game.world;
       let n = 0;
       this.eachFront((x, y, z) => {
-        let top = y;
-        while (top - y < 12 && top < WY - 2 && !SOLID[g.get(x, top + 1, z)] && (g.get(x, top + 1, z) & 0x7f) !== CAVERN) top++;
-        if (top - y >= 12) top = y + 2;
+        const top = this.roofOver(x, y, z);
         out.push({ x0: x, y0: y, z0: z, x1: x, y1: top, z1: z });
         n += top - y + 1;
       });
       this.label = `Pillar · ${n} high`;
-    } else if (def.how === 'cell' || def.how === 'floor' || this.frontOnly) {
+    } else if (this.tool === 'bigpillar') {
+      // Four quarters, all to the height of the lowest roof over them.
+      const qx = this.cx, qz = this.cz, y = a.y + 1;
+      let top = Infinity;
+      for (let k = 0; k < 4; k++) top = Math.min(top, this.roofOver(qx + (k & 1), y, qz + (k >> 1)));
+      out.push({ x0: qx, y0: y, z0: qz, x1: qx + 1, y1: top, z1: qz + 1 });
+      this.label = `Great pillar · ${top - y + 1} high`;
+    } else if (def.how === 'wall' && !this.frontOnly) {
+      // Ladders: in front of the wall, and from what was marked down to the floor - or to a ladder that
+      // is there already. One that hangs in the air takes nobody anywhere.
+      const b = order(shift(base, 1, 1));
+      const g = this.game, w = g.world;
+      const hangs = (x: number, y: number, z: number): boolean => {
+        const id = w.get(x, y, z);
+        return isVoid(id) && (id & 0x7f) === AIR && !g.builds.has(cellKey(x, y, z)) && !g.structAt.has(cellKey(x, y, z));
+      };
+      let n = 0;
+      for (let x = b.x0; x <= b.x1; x++) {
+        for (let z = b.z0; z <= b.z1; z++) {
+          let y = b.y0;
+          while (y > b.y0 - 12 && y > 2 && hangs(x, y - 1, z)) y--;
+          out.push({ x0: x, y0: y, z0: z, x1: x, y1: b.y1, z1: z });
+          n += b.y1 - y + 1;
+        }
+      }
+      this.label = n > 1 ? `${def.name} × ${n}` : def.name;
+    } else if (def.how === 'cell' || def.how === 'wall' || this.frontOnly) {
       // What stands in a cell is marked where it stands; anything else, in front of the face pressed on.
       out.push(this.frontOnly && isVoid(a.id) ? base : shift(base, 1, 1));
-      this.label = def.how === 'floor' ? `${def.name} ${sides}` : def.name;
+      this.label = def.name;
     } else if (def.how === 'in') {
       out.push(order(shift(base, 0, -(d - 1))));
-      this.label = `${def.name} ${sides} × ${d} deep · ${(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) * d} cells`;
+      this.label = this.phase === 2 ? `${def.name === 'Flat' ? 'Dig' : def.name} ${sides} × ${d} deep · ${cells * d} cells` : `${def.name === 'Flat' ? 'Dig' : def.name} ${sides}`;
     } else if (def.how === 'out') {
       out.push(order(shift(base, 1, d)));
-      this.label = `${def.name} ${sides} × ${d} · ${(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) * d} blocks`;
+      this.label = this.phase === 2 ? `${def.name} ${sides} × ${d} · ${cells * d} blocks` : `${def.name} ${sides}`;
     } else {
       // Both ways: what is in front of the face and the face itself, and as far in - or out - as is pulled.
       out.push(order(d >= 0 ? shift(base, 1, -(d - 1)) : shift(base, 0, -d + 1)));
-      this.label = `${def.name} ${sides} × ${Math.abs(d) + 1}`;
+      this.label = this.phase === 2 ? `${def.name} ${sides} × ${Math.abs(d) + 1}` : `${def.name} ${sides}`;
     }
     this.boxes = out;
   }
 
   private apply(): void {
     if (!this.anchor) return;
-    this.work();
     const g = this.game;
-    let n = 0;
-    switch (this.tool) {
-      case 'dig':
-        for (const b of this.boxes) n += g.markDig(b);
-        break;
-      case 'remove':
-        for (const b of this.boxes) n += g.markRemove(b);
-        break;
-      case 'cancel':
-        for (const b of this.boxes) n += g.cancel(b);
-        break;
-      case 'stockpile':
-        for (const b of this.boxes) n += g.addStockpile(b);
-        break;
-      case 'slope': {
-        const sl = this.slope();
-        const steps = this.phase === 2 ? (this.anchor.ny !== 0 ? Math.min(0, this.depth) : this.depth) : 0;
-        n = g.planSlope(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, steps);
-        break;
+    const def = toolOf(this.tool)!;
+    let n = 0, why = '';
+    if (def.how === 'works') {
+      const { dir, x, z } = this.site();
+      why = g.planStruct(def.struct!, x, this.anchor.y + 1, z, dir);
+      n = why ? 0 : 1;
+    } else if (this.tool === 'bigpillar' && !this.quadOk(this.cx, this.anchor.y + 1, this.cz)) {
+      why = 'A great pillar wants a clear, level floor two cells by two';
+    } else {
+      this.work();
+      switch (this.tool) {
+        case 'dig':
+          for (const b of this.boxes) n += g.markDig(b);
+          break;
+        case 'remove':
+          for (const b of this.boxes) n += g.markRemove(b);
+          break;
+        case 'cancel':
+          for (const b of this.boxes) n += g.cancel(b);
+          break;
+        case 'up':
+        case 'down': {
+          const sl = this.slope();
+          n = g.planSlope(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, this.tool === 'up' ? this.depth : -this.depth);
+          break;
+        }
+        case 'block':
+        case 'pillar':
+        case 'bigpillar':
+        case 'torch':
+        case 'lantern':
+        case 'ladder':
+          for (const b of this.boxes) n += g.planBuild(this.tool, b);
+          break;
+        default:
+          break;
       }
-      case 'block':
-      case 'pillar':
-      case 'furnace':
-      case 'torch':
-      case 'lantern':
-        for (const b of this.boxes) n += g.planBuild(this.tool, b);
-        break;
-      default:
-        break;
     }
-    this.onApply?.(n, this.tool);
+    this.onApply?.(n, this.tool, why);
     this.cancel();
   }
 
   /** A key the tools answer to. True if it was taken. */
   key(code: string): boolean {
-    if (code === 'Escape') {
-      if (this.phase > 0) this.cancel();
-      else if (this.tool !== 'none') this.tool = 'none';
-      else return false;
-      return true;
-    }
+    if (code === 'Escape') return this.back();
     if (this.phase === 2 && (code === 'ArrowUp' || code === 'ArrowDown')) {
       // Up is further: deeper into the rock, further out from it, or a step higher.
       this.wheel += (code === 'ArrowUp' ? 1 : -1) * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
@@ -345,74 +661,173 @@ export class Marker {
       this.apply();
       return true;
     }
-    for (const t of TOOLS) {
-      if (code === 'Digit' + t.key || code === 'Numpad' + t.key) {
-        this.setTool(t.id);
-        return true;
+    if (code === 'KeyR' && this.def?.how === 'works' && this.phase === 0) {
+      this.turn = (this.turn + (this.input.key('ShiftLeft', 'ShiftRight') ? 3 : 1)) & 3;
+      return true;
+    }
+    if (code === 'Digit0' || code === 'Numpad0' || code === 'Backquote' || code === 'Backspace') {
+      // Back to the groups, from wherever.
+      if (this.phase === 0 && this.tool === 'none' && this.group < 0) return false;
+      this.openGroup(-1);
+      return true;
+    }
+    const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
+    if (!m) return false;
+    const k = Number(m[1]) - 1;
+    if (this.group < 0) {
+      if (k >= GROUPS.length) return false;
+      this.openGroup(k);
+      return true;
+    }
+    const tools = GROUPS[this.group].tools;
+    if (k < tools.length && this.tool !== tools[k].id) this.setTool(tools[k].id);
+    return true;
+  }
+
+  /** The foot of one of the works, flat on its floor, and its front; or the whole of it in the round. */
+  private worksShapes(site: StructSite, dir: number, kind: StructKind, round: boolean, tint: [number, number, number]): Slab[] {
+    const out: Slab[] = [];
+    const h = round ? site.h : THIN, y = round ? site.y : site.y + OFF;
+    const bad = site.bad;
+    // Where only some of its floor is in the way, the whole is shown pale and those cells red: so that it
+    // can be seen which way to move it.
+    const part = bad.length > 0 && bad.length < site.sx * site.sz * 2;
+    if (part) out.push({ x: site.x, y, z: site.z, sx: site.sx, sy: h, sz: site.sz, tint: [AMBER[0], AMBER[1], AMBER[2], round ? 0.08 : 0.14] });
+    else out.push({ x: site.x, y, z: site.z, sx: site.sx, sy: h, sz: site.sz, tint: [tint[0], tint[1], tint[2], round ? 0.13 : 0.24] });
+    if (part) {
+      // Runs of them along x, a slab each.
+      let i = 0;
+      while (i < bad.length && out.length < 300) {
+        const x0 = bad[i], z0 = bad[i + 1];
+        let n = 1;
+        while (i + n * 2 < bad.length && bad[i + n * 2 + 1] === z0 && bad[i + n * 2] === x0 + n) n++;
+        out.push({ x: x0, y: site.y + OFF * 3, z: z0, sx: n, sy: THIN, sz: 1, tint: [RED[0], RED[1], RED[2], 0.5] });
+        i += n * 2;
       }
     }
-    return false;
+    // The front: the whole of that side - or, of what is walled or fenced, the way in.
+    const wide = dir >= 2 ? site.sx : site.sz;
+    const gap = kind === 'market' ? MARKET.gap : kind === 'yard' ? 1.24 : wide;
+    const from = (wide - gap) / 2;
+    const edge = 0.16;
+    const fy = site.y + OFF * 2, fh = round ? Math.min(site.h, 2) : THIN;
+    const strong: [number, number, number, number] = [Math.min(1, tint[0] + 0.3), Math.min(1, tint[1] + 0.3), Math.min(1, tint[2] + 0.3), 0.55];
+    if (dir === 0) out.push({ x: site.x + site.sx - edge, y: fy, z: site.z + from, sx: edge, sy: fh, sz: gap, tint: strong });
+    else if (dir === 1) out.push({ x: site.x, y: fy, z: site.z + from, sx: edge, sy: fh, sz: gap, tint: strong });
+    else if (dir === 2) out.push({ x: site.x + from, y: fy, z: site.z + site.sz - edge, sx: gap, sy: fh, sz: edge, tint: strong });
+    else out.push({ x: site.x + from, y: fy, z: site.z, sx: gap, sy: fh, sz: edge, tint: strong });
+    return out;
   }
 
   /** Once a frame: follow the cursor, and show what is marked. */
   update(): void {
     const def = toolOf(this.tool);
+    const seeing = this.input.over || this.input.locked;
     if (!def) {
       this.actors.setPreview([], 0, 0, 0);
-      this.hover = this.input.over || this.input.locked ? this.pick() : null;
+      this.hover = seeing ? this.pick() : null;
+      this.thing = seeing ? this.find(this.hover) : null;
+      this.label = '';
+      this.tip = '';
       return;
     }
+    this.thing = null;
     const [r, g, b] = def.colour;
     if (this.phase === 0) {
-      const hit = this.input.over || this.input.locked ? this.pick() : null;
+      const hit = seeing ? this.pick() : null;
       this.hover = hit;
       this.label = '';
+      this.tip = '';
       if (!hit) {
         this.actors.setPreview([], 0, 0, 0);
         return;
       }
-      // What a press here would begin with.
-      const front = def.how === 'out' || def.how === 'cell' || def.how === 'floor';
-      const ok = this.begins(hit);
-      const x = hit.x + (front ? hit.nx : 0), y = hit.y + (front ? hit.ny : 0), z = hit.z + (front ? hit.nz : 0);
-      this.actors.setPreview([{ x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }], ok ? r : 0.5, ok ? g : 0.5, ok ? b : 0.5, ok ? 0.22 : 0.1);
+      // What a press here would begin with: shown flat, on the face.
+      if (!this.begins(hit)) {
+        this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], 0.5, 0.5, 0.5, 0.12);
+        return;
+      }
+      if (def.how === 'works') {
+        const dir = this.frontDir();
+        const { site } = this.setDown(def.struct!, hit, dir);
+        const sd = STRUCTS[def.struct!];
+        this.label = site.why ? `${def.name} · ${site.why}` : `${def.name} · ${sd.w} wide × ${sd.d} deep × ${sd.h} high`;
+        this.tip = site.why ? '' : 'Click to set it down · then the wheel turns it';
+        this.actors.setPreview(this.worksShapes(site, dir, def.struct!, false, site.why ? RED : GREEN), r, g, b, 0.24);
+        return;
+      }
+      if (this.tool === 'bigpillar') {
+        const q = this.quad(hit);
+        const ok = this.quadOk(q.x, hit.y + 1, q.z);
+        if (!ok) this.label = 'Great pillar · it wants a clear, level floor two cells by two';
+        this.actors.setPreview([onFace(0, 1, 0, q.x, hit.y, q.z, q.x + 1, hit.y, q.z + 1)], ok ? r : RED[0], ok ? g : RED[1], ok ? b : RED[2], 0.26);
+        return;
+      }
+      this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], r, g, b, 0.26);
       return;
     }
+    const a = this.anchor;
+    if (!a) return;
     if (this.phase === 1) {
       if (!this.input.down[0]) {
         // The button came up somewhere it was not seen to.
         this.release(0);
         if ((this.phase as number) === 0) return;
-      } else {
+      } else if (this.tool !== 'bigpillar') {
         this.dragTo();
       }
     }
-    if (this.phase === 2 && this.anchor) {
-      const a = this.anchor;
-      // How deep is set by the wheel and by the arrows, never by where the mouse is: a click of the wheel
-      // away from the hand is one cell further.
-      this.wheel -= this.input.notch * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
-      const turns = this.wheel < 0 ? Math.ceil(this.wheel - 0.001) : Math.floor(this.wheel + 0.001);
-      // A room looked down on through a cut begins three high.
-      const start = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 3 : 1;
-      let d: number;
-      if (def.how === 'slope') d = clamp(turns, -MARK_SIDE, a.ny !== 0 ? 0 : MARK_SIDE);
-      else if (def.how === 'both') d = clamp(start + turns, -MARK_SIDE, MARK_SIDE);
-      else d = clamp(start + turns, 1, MARK_SIDE);
-      // What was turned past the end is forgotten, so that turning back answers at once.
-      const lo = def.how === 'slope' || def.how === 'both' ? -MARK_SIDE : 1, hi = def.how === 'slope' && a.ny !== 0 ? 0 : MARK_SIDE;
-      const base = def.how === 'slope' ? 0 : start;
-      if (base + turns < lo) this.wheel = lo - base;
-      if (base + turns > hi) this.wheel = hi - base;
-      this.depth = d;
+    if (this.phase === 1) {
+      // The outline, flat on the face it is dragged across.
+      this.work();
+      const x0 = Math.min(a.x, this.cx), x1 = Math.max(a.x, this.cx);
+      const y0 = Math.min(a.y, this.cy), y1 = Math.max(a.y, this.cy);
+      const z0 = Math.min(a.z, this.cz), z1 = Math.max(a.z, this.cz);
+      const flat = this.tool === 'bigpillar' ? onFace(0, 1, 0, this.cx, a.y, this.cz, this.cx + 1, a.y, this.cz + 1) : onFace(a.nx, a.ny, a.nz, x0, y0, z0, x1, y1, z1);
+      this.actors.setPreview([flat], r, g, b, 0.3);
+      return;
     }
-    if (!this.anchor) return;
+    // How far is set by the wheel and by the arrows, never by where the mouse is: a click of the wheel
+    // away from the hand is one further.
+    this.wheel -= this.input.notch * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
+    const turns = this.wheel < 0 ? Math.ceil(this.wheel - 0.001) : Math.floor(this.wheel + 0.001);
+    if (def.how === 'works') {
+      // One of the works: the wheel turns it about the place it was set down.
+      this.depth = turns;
+      const { site, dir } = this.site();
+      const sd = STRUCTS[def.struct!];
+      this.label = site.why ? `${def.name} · ${site.why}` : `${def.name} · ${sd.w} wide × ${sd.d} deep × ${sd.h} high`;
+      this.tip = 'Scroll, or press ↑ ↓, to turn it · click to build it there · right-click takes it back';
+      this.actors.setPreview(this.worksShapes(site, dir, def.struct!, true, site.why ? RED : GREEN), r, g, b, 0.2);
+      return;
+    }
+    const start = this.startDepth();
+    // Steps down are counted by turning the wheel down.
+    const sign = this.tool === 'down' ? -1 : 1;
+    const lo = def.how === 'both' ? -MARK_SIDE : 1, hi = MARK_SIDE;
+    const want = start + turns * sign;
+    this.depth = clamp(want, lo, hi);
+    // What was turned past the end is forgotten, so that turning back answers at once.
+    if (want < lo) this.wheel = (lo - start) * sign;
+    if (want > hi) this.wheel = (hi - start) * sign;
     this.work();
-    this.actors.setPreview(this.boxes, r, g, b, this.phase === 2 ? 0.34 : 0.26);
+    // In the round now, and faintly: it is to be looked through at the rock.
+    this.actors.setPreview(this.boxes.map(slabOf), r, g, b, 0.17);
   }
 
   /** What lies under the cursor, in words. */
   describe(): string {
+    const th = this.thing;
+    if (th?.trader) return th.trader.state === 1 ? 'A trader from the valley · click to trade' : 'A trader from the valley, on the road';
+    if (th?.struct) {
+      const s = th.struct;
+      if (s.kind === 'furnace') {
+        const state = s.lit ? 'burning' : s.on ? 'lit, and waiting for ore and coal' : 'banked';
+        return `Furnace · ${state} · ${s.ore} ore, ${s.coal} coal, ${s.iron} ${s.iron === 1 ? 'bar' : 'bars'} · click to ${s.on ? 'bank it' : 'light it'}`;
+      }
+      if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
+      return 'Stockpile';
+    }
     const h = this.hover;
     if (!h) return '';
     const id = h.id;

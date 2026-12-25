@@ -4,14 +4,17 @@
 // been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
 // who is where with what.
 import { R_COUNT } from './sim/blocks';
-import { CHUNKS, CS, CX, CZ, keyX, keyY, keyZ, type PieceId } from './sim/config';
+import { CHUNKS, CS, CX, CZ, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
 import { Game } from './sim/game';
 
 const DB = 'dragon-sickness';
 const STORE = 'games';
 const SLOT = 'main';
-/** Raised whenever a game written down before can no longer be read: the mountain of version 2 is another mountain. */
-const VERSION = 2;
+/**
+ * Raised whenever a game written down before can no longer be read. Version 2 was another mountain; in
+ * version 3 stockpiles, benches and furnaces are works of several cells, and the stores hold more kinds.
+ */
+const VERSION = 3;
 
 export interface CameraState {
   mode: 'orbit' | 'king';
@@ -42,10 +45,12 @@ interface Saved {
   piles: number[][];
   builds: [number, PieceId, number][];
   carve: number[][];
-  furnaces: number[][];
+  /** The works: stockpiles, benches, furnaces and the market, planned or standing. */
+  structs: { kind: StructKind; x: number; y: number; z: number; dir: number; built: boolean; remove: boolean; ore: number; coal: number; iron: number; t: number; on: boolean; open: boolean }[];
+  /** What has been asked for at the workbench, by kind. */
+  orders: number[];
   lights: number[][];
   removals: number[];
-  scaffolds: number[];
 }
 
 /** Runs of the same byte, as (count, value) pairs; a count of 255 says the run goes on. */
@@ -96,10 +101,10 @@ function snapshot(game: Game, camera: CameraState): Saved {
     piles: [...game.piles].map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
     builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
     carve: [...game.carve],
-    furnaces: [...game.furnaces].map(([k, f]) => [k, f.ore, f.coal, f.iron, f.t]),
+    structs: [...game.structs.values()].map((t) => ({ kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.ore, coal: t.coal, iron: t.iron, t: t.t, on: t.on, open: t.open })),
+    orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
     removals: [...game.removals],
-    scaffolds: game.scaffoldKeys(),
   };
 }
 
@@ -140,13 +145,14 @@ function restore(s: Saved): Game {
     for (let k = 0; k < R_COUNT; k++) pack[k] = d.pack[k] ?? 0;
     game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
   }
+  // The works first: what lies in a stockpile is put back into it after.
+  for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on).open = t.open;
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
   for (const [k, piece, id] of s.builds) game.restorePlan(k, piece, id);
   for (const [k, id] of s.carve) game.carve.set(k, id);
-  for (const [k, ore, coal, iron, t] of s.furnaces) game.restoreFurnace(k, { ore, coal, iron, t });
+  for (let k = 0; k < R_COUNT; k++) game.orders[k] = s.orders[k] ?? 0;
   for (const [k, kind, fuel, burn, lit] of s.lights) game.restoreLight(k, { kind, fuel, burn, lit: lit === 1 });
   for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
-  for (const k of s.scaffolds) game.restoreScaffold(k);
   game.resetClaims();
   game.events.length = 0;
   return game;
@@ -200,7 +206,7 @@ export async function loadGame(): Promise<{ game: Game; camera: CameraState; whe
   }
 }
 
-/** Is there a game written down that can no longer be read, because it is of an older mountain? */
+/** Is there a game written down that can no longer be read, because it is of an older version? */
 export async function staleSave(): Promise<boolean> {
   try {
     const s = (await run('readonly', (st) => st.get(SLOT))) as Saved | undefined;

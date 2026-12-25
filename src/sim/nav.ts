@@ -1,9 +1,10 @@
 // How a dwarf gets from one place to another.
 //
-// A dwarf is two cells tall and stands in a cell: on rock, on a ladder, or - if it has to - on scaffolding
-// it puts up itself as it goes. So everything that has been dug can be reached, and so can anything
-// marked high on the wall of a great hall; it only takes longer.
-import { AIR, BUSH, CLIMB, LADDER, PASS, SCAFFOLD, SOLID, STAIRS, STAIR_DX, STAIR_DZ } from './blocks';
+// A dwarf is two cells tall and stands in a cell: on rock, or on a ladder made fast to the wall beside it.
+// It walks, steps up or down one cell at a time - jumping up onto a block needs no more room than the block
+// has over it - and climbs ladders. Where there is no way it can put up ladders of its own, if it carries
+// any: so a search can be asked for ways that need ladders as well as ways that do not.
+import { AIR, BUSH, CLIMB, PASS, SOLID, STAIRS, STAIR_DX, STAIR_DZ } from './blocks';
 import { COST, WX, WY, WZ } from './config';
 import type { World } from './world';
 
@@ -53,10 +54,10 @@ export class Nav {
     return PASS[w.get(x, y, z)] === 1 && PASS[w.get(x, y + 1, z)] === 1;
   }
 
-  /** There is something to stand on. */
+  /** There is something to stand on: rock, or the top of a ladder. */
   floor(x: number, y: number, z: number): boolean {
     const b = this.w.get(x, y - 1, z);
-    return SOLID[b] === 1 || (b & 0x7f) === SCAFFOLD;
+    return SOLID[b] === 1 || CLIMB[b] === 1;
   }
 
   /** A dwarf can stay here without putting anything up. */
@@ -64,60 +65,55 @@ export class Nav {
     return this.fits(x, y, z) && (this.floor(x, y, z) || CLIMB[this.w.get(x, y, z)] === 1);
   }
 
-  /** A ladder or a scaffold could be put up here. */
-  private bare(x: number, y: number, z: number): boolean {
-    const b = this.w.get(x, y, z) & 0x7f;
-    return b === AIR || b === BUSH;
+  /** A ladder could be made fast here: the cell is empty, and there is a wall beside it. */
+  canRig(x: number, y: number, z: number): boolean {
+    const w = this.w;
+    const b = w.get(x, y, z);
+    if (!PASS[b] || ((b & 0x7f) !== AIR && (b & 0x7f) !== BUSH)) return false;
+    return SOLID[w.get(x + 1, y, z)] === 1 || SOLID[w.get(x - 1, y, z)] === 1 || SOLID[w.get(x, y, z + 1)] === 1 || SOLID[w.get(x, y, z - 1)] === 1;
   }
 
   /**
-   * Every step on from a place, into nx/ny/nz with its cost in nc. With `rig`, steps that need a ladder
-   * or scaffold put up are given too.
+   * Every step on from a place, into nx/ny/nz with its cost in nc. With `rig`, steps that need a new
+   * ladder put up are given too.
    */
   steps(x: number, y: number, z: number, rig: boolean): number {
     const w = this.w;
     let n = 0;
     const here = w.get(x, y, z);
-    const onFloor = this.floor(x, y, z);
-    const onClimb = CLIMB[here] === 1;
-    const headroom = PASS[w.get(x, y + 2, z)] === 1;
-    // A flight of stairs is walked under a roof that slopes as it does: going up it, and down it, the
-    // head needs no more room than the flight was cut with.
     const below = w.get(x, y - 1, z);
+    const onFloor = SOLID[below] === 1 || CLIMB[below] === 1;
+    const onClimb = CLIMB[here] === 1;
+    // A flight of stairs is walked under a roof that slopes as it does: going down it, the head needs no
+    // more room than the flight was cut with.
     const flight = (below & 0x7c) === STAIRS && below < 128 ? below - STAIRS : -1;
     let open = 0;
     for (let d = 0; d < 4; d++) {
       const mx = x + DX[d], mz = z + DZ[d];
       if (mx < 0 || mz < 0 || mx >= WX || mz >= WZ) continue;
       const feet = w.get(mx, y, mz), head = w.get(mx, y + 1, mz);
-      if (PASS[feet] && PASS[head]) {
+      if (PASS[feet]) {
         const under = w.get(mx, y - 1, mz);
-        if (SOLID[under] || (under & 0x7f) === SCAFFOLD || CLIMB[feet]) {
+        if (PASS[head] && (SOLID[under] || CLIMB[under] || CLIMB[feet])) {
           open |= 1 << d;
           this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = 1;
-        } else if (PASS[under]) {
-          // Nothing underfoot there. A step down, if the drop is one; else out onto scaffolding.
+        } else if (PASS[under] && onFloor) {
+          // Nothing underfoot there. A step down, if the drop is one - into a place that need be no higher
+          // than the dwarf is, just as it can jump up out of one; else out onto a ladder made fast below.
           const under2 = w.get(mx, y - 2, mz);
-          if (SOLID[under2] || (under2 & 0x7f) === SCAFFOLD || CLIMB[under]) {
+          if (SOLID[under2] || CLIMB[under2] || CLIMB[under]) {
+            const stairs = ((under2 & 0x7c) === STAIRS && under2 < 128) || (flight >= 0 && STAIR_DX[flight] === -DX[d] && STAIR_DZ[flight] === -DZ[d]);
             this.nx[n] = mx; this.ny[n] = y - 1; this.nz[n] = mz;
-            this.nc[n++] = (under2 & 0x7c) === STAIRS ? COST.stairs : COST.down;
-          } else if (rig && onFloor && (feet & 0x7f) === AIR) {
+            this.nc[n++] = stairs ? COST.stairs : COST.down;
+          } else if (rig && PASS[head] && this.canRig(mx, y - 1, mz)) {
             this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = COST.newRung;
           }
         }
-      } else if (PASS[feet] && flight >= 0 && STAIR_DX[flight] === -DX[d] && STAIR_DZ[flight] === -DZ[d]) {
-        // Down a flight, under its roof: the next step lies a cell lower, and the roof with it.
-        const under = w.get(mx, y - 1, mz);
-        if (PASS[under] && SOLID[w.get(mx, y - 2, mz)]) {
-          this.nx[n] = mx; this.ny[n] = y - 1; this.nz[n] = mz; this.nc[n++] = COST.stairs;
-        }
-      } else if (SOLID[feet] && PASS[head] && PASS[w.get(mx, y + 2, mz)] && (onFloor || onClimb || (rig && (here & 0x7f) === AIR))) {
-        // A step up onto it: with room overhead to rise into, or up a flight of stairs.
+      } else if (SOLID[feet] && PASS[head] && PASS[w.get(mx, y + 2, mz)] && (onFloor || onClimb)) {
+        // A step up onto it - a jump, where it is a block and not a stair.
         const stair = (feet & 0x7c) === STAIRS && feet < 128;
-        if (headroom || (stair && STAIR_DX[feet - STAIRS] === DX[d] && STAIR_DZ[feet - STAIRS] === DZ[d])) {
-          this.nx[n] = mx; this.ny[n] = y + 1; this.nz[n] = mz;
-          this.nc[n++] = stair ? COST.stairs : COST.up;
-        }
+        this.nx[n] = mx; this.ny[n] = y + 1; this.nz[n] = mz;
+        this.nc[n++] = stair ? COST.stairs : COST.up;
       }
     }
     // Across a corner, on the level, when both ways round are open.
@@ -126,51 +122,60 @@ export class Nav {
         const e = (d + 1) & 3;
         if (!(open & (1 << d)) || !(open & (1 << e))) continue;
         const mx = x + DX[d] + DX[e], mz = z + DZ[d] + DZ[e];
-        if (PASS[w.get(mx, y, mz)] && PASS[w.get(mx, y + 1, mz)] && SOLID[w.get(mx, y - 1, mz)]) {
+        const under = w.get(mx, y - 1, mz);
+        if (PASS[w.get(mx, y, mz)] && PASS[w.get(mx, y + 1, mz)] && (SOLID[under] || CLIMB[under])) {
           this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = COST.diag;
         }
       }
     }
-    // Straight up.
-    if (headroom && y + 2 < WY) {
-      const up = w.get(x, y + 1, z);
-      const canHere = onClimb || (rig && (here & 0x7f) === AIR);
-      if (canHere && (CLIMB[up] || (rig && (up & 0x7f) === AIR))) {
-        this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z;
-        this.nc[n++] = onClimb && CLIMB[up] ? COST.rung : COST.newRung;
+    // Straight up: by a ladder in this cell, onto the top of it - or up onto the foot of one that hangs
+    // just overhead, which is the way back from having dropped off it.
+    if (y + 2 < WY && PASS[w.get(x, y + 2, z)]) {
+      if (onClimb || CLIMB[w.get(x, y + 1, z)]) {
+        this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.rung;
+      } else if (rig && this.canRig(x, y, z)) {
+        this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.newRung;
       }
     }
-    // Straight down.
-    if (!onFloor && y > 1) {
-      const dn = w.get(x, y - 1, z);
-      if (PASS[dn] && (onClimb || (rig && (here & 0x7f) === AIR))) {
+    // Straight down: onto the ladder it stands on, or off the foot of the one it hangs on.
+    if (y > 1) {
+      if (CLIMB[below]) {
+        this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.rung;
+      } else if (onClimb && PASS[below]) {
         const under = w.get(x, y - 2, z);
-        const lands = SOLID[under] === 1 || (under & 0x7f) === SCAFFOLD;
-        if (CLIMB[dn] || lands || (rig && (dn & 0x7f) === AIR)) {
-          this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z;
-          this.nc[n++] = CLIMB[dn] || lands ? COST.rung : COST.newRung;
+        if (SOLID[under] || CLIMB[under]) {
+          this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.rung;
+        } else if (rig && this.canRig(x, y - 1, z)) {
+          this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.newRung;
         }
       }
     }
     return n;
   }
 
-  /** Is the step from one place to the next still there to be taken? */
+  /** Is the step from one place to the next still there to be taken - with a new ladder, if need be? */
   canStep(x: number, y: number, z: number, tx: number, ty: number, tz: number): boolean {
     const n = this.steps(x, y, z, true);
     for (let i = 0; i < n; i++) if (this.nx[i] === tx && this.ny[i] === ty && this.nz[i] === tz) return true;
     return false;
   }
 
-  /** What to put up in a bare cell for a dwarf to climb: a ladder where there is a wall to lean it on, else scaffolding. */
-  rigFor(x: number, y: number, z: number): number {
+  /**
+   * The cell a new ladder has to be made fast in before the step from one place to the next can be taken,
+   * as a cell key - or -1 if the step can be taken as things are.
+   */
+  rungFor(x: number, y: number, z: number, tx: number, ty: number, tz: number): number {
     const w = this.w;
-    for (let d = 0; d < 4; d++) if (SOLID[w.get(x + DX[d], y, z + DZ[d])]) return LADDER;
-    return SCAFFOLD;
-  }
-
-  bareAt(x: number, y: number, z: number): boolean {
-    return this.bare(x, y, z);
+    if (tx === x && tz === z) {
+      if (ty > y) return CLIMB[w.get(x, y, z)] || CLIMB[w.get(x, y + 1, z)] ? -1 : x + (z << 8) + y * 65536;
+      const dn = w.get(tx, ty, tz);
+      if (CLIMB[dn]) return -1;
+      const under = w.get(tx, ty - 1, tz);
+      return SOLID[under] || CLIMB[under] ? -1 : tx + (tz << 8) + ty * 65536;
+    }
+    const under = w.get(tx, ty - 1, tz);
+    if (SOLID[under] || CLIMB[under] || CLIMB[w.get(tx, ty, tz)]) return -1;
+    return tx + (tz << 8) + (ty - 1) * 65536;
   }
 
   // ---- searching ---------------------------------------------------------------------------------------
@@ -294,12 +299,15 @@ export class Nav {
     return null;
   }
 
-  /** A way to a place from which (tx, ty, tz) is within a dwarf's reach - or to the place itself, with `reach` 0. */
-  pathTo(sx: number, sy: number, sz: number, tx: number, ty: number, tz: number, reach: boolean, maxNodes = 30000): Found | null {
+  /**
+   * A way to a place from which (tx, ty, tz) is within a dwarf's reach - or to the place itself, without
+   * `reach`. With `rig`, a way that needs new ladders will do if there is no other.
+   */
+  pathTo(sx: number, sy: number, sz: number, tx: number, ty: number, tz: number, reach: boolean, maxNodes = 30000, rig = false): Found | null {
     const goal: GoalFn = reach
-      ? (x, y, z) => (Math.abs(x - tx) <= 1 && Math.abs(z - tz) <= 1 && ty - y >= -1 && ty - y <= 3 && !(x === tx && z === tz && (ty === y || ty === y + 1)) ? 1 : 0)
+      ? (x, y, z) => (Math.abs(x - tx) <= 1 && Math.abs(z - tz) <= 1 && ty - y >= -1 && ty - y <= 2 && !(x === tx && z === tz && (ty === y || ty === y + 1)) ? 1 : 0)
       : (x, y, z) => (x === tx && y === ty && z === tz ? 1 : 0);
-    return this.find(sx, sy, sz, goal, false, maxNodes, tx, ty, tz) ?? this.find(sx, sy, sz, goal, true, maxNodes, tx, ty, tz);
+    return this.find(sx, sy, sz, goal, false, maxNodes, tx, ty, tz) ?? (rig ? this.find(sx, sy, sz, goal, true, maxNodes, tx, ty, tz) : null);
   }
 
   /** The nearest place to (x, y, z) where a dwarf can stand, looking a little way round and up and down. */

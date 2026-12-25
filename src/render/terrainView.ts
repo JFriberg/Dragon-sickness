@@ -2,8 +2,8 @@
 // nearest the camera first, so that a great cave-in far below never makes the picture stutter.
 import * as THREE from 'three';
 import {
-  AIR, BUSH, FIRE, FURNACE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SCAFFOLD, SOLID, STAIRS, STONE, TORCH,
-  TORCH_OUT, TREE, CUBE,
+  AIR, BUSH, FIRE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SOLID, STAIRS, STONE, TORCH,
+  TORCH_OUT, TREE, CUBE, isBigPillar,
 } from '../sim/blocks';
 import { CS, CX, CY, CZ, WX, WY, WZ } from '../sim/config';
 import { K_SKY } from '../sim/gen';
@@ -59,7 +59,6 @@ function growModels(verts: number): void {
 }
 
 const SIDE_X = [0, 1, 0, -1], SIDE_Z = [-1, 0, 1, 0];
-const MOUTH_X = [0, 1, 0, -1], MOUTH_Z = [1, 0, -1, 0];
 
 export class TerrainView {
   readonly group = new THREE.Group();
@@ -148,8 +147,6 @@ export class TerrainView {
         const s = wall();
         return s < 0 ? lib.ladderFree : lib.ladder[s];
       }
-      case SCAFFOLD:
-        return lib.scaffold;
       case TORCH:
       case TORCH_OUT: {
         const s = wall();
@@ -177,13 +174,10 @@ export class TerrainView {
       }
       case PILLAR:
         return lib.pillar[pb[i - P2] === PILLAR ? 0 : 1][pb[i + P2] === PILLAR ? 0 : 1];
-      case FURNACE: {
-        for (let s = 0; s < 4; s++) if (PASS[pb[i + MOUTH_X[s] + MOUTH_Z[s] * PAD]] && SOLID[pb[i + MOUTH_X[s] + MOUTH_Z[s] * PAD - P2]]) return lib.furnace[s];
-        for (let s = 0; s < 4; s++) if (PASS[pb[i + MOUTH_X[s] + MOUTH_Z[s] * PAD]]) return lib.furnace[s];
-        return lib.furnace[0];
-      }
       default:
         if (b >= STAIRS && b < STAIRS + 4) return lib.stairs[b - STAIRS];
+        // A quarter of a great pillar: its foot where no quarter of the same lies under it, its head where none lies over it.
+        if (isBigPillar(b)) return lib.pillarBig[b & 3][(pb[i - P2] & 0x7f) === b ? 0 : 1][(pb[i + P2] & 0x7f) === b ? 0 : 1];
         return null;
     }
   }

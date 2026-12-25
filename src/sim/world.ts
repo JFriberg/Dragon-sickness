@@ -3,7 +3,7 @@
 // It is kept in chunks, and only the chunks something has touched exist. A chunk that nobody has dug
 // towards is known only as "all rock" or "all sky" and takes no memory, no light and no mesh; with a
 // thousand levels of rock under the gate, that is nearly all of them.
-import { AIR, CAVERN, DARK, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE } from './blocks';
+import { AIR, CAVERN, DARK, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE, WORKS, WORKS_LIT } from './blocks';
 import { CHUNKS, CS, CS3, CS_BITS, CS_MASK, CX, CY, CZ, WX, WY, WZ } from './config';
 import { Gen, K_ROCK, K_SKY } from './gen';
 
@@ -328,6 +328,24 @@ export class World {
     }
   }
 
+  /**
+   * Put something in a cell for a moment, telling nobody, and say what was there: for asking "what if this
+   * were gone?". Whoever calls it puts back what it is handed before anything else happens.
+   */
+  swap(x: number, y: number, z: number, id: number): number {
+    const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
+    const ch = this.chunks[ci] ?? this.materialize(ci);
+    const i = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
+    const was = ch.blocks[i];
+    ch.blocks[i] = id;
+    return was;
+  }
+
+  /** The picture of the chunk a cell is in is out of date, though nothing in it has changed. */
+  redraw(x: number, y: number, z: number): void {
+    if (this.inWorld(x, y, z)) this.touch(((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS));
+  }
+
   /** Put something in a cell. Light is put right, and everyone watching is told. */
   set(x: number, y: number, z: number, id: number): void {
     if (!this.inWorld(x, y, z)) return;
@@ -560,7 +578,7 @@ export class World {
       if (y >= ceil) continue;
       const id = this.get(x, y, z);
       const b = id & 0x7f;
-      if (b >= 16 || b === CAVERN || (props && b !== AIR)) return { x, y, z, nx, ny, nz, t, id };
+      if (b >= 16 || b === CAVERN || b === WORKS || b === WORKS_LIT || (props && b !== AIR)) return { x, y, z, nx, ny, nz, t, id };
     }
     return null;
   }

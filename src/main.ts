@@ -9,7 +9,8 @@ import { Stage, type Quality } from './render/stage';
 import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
-import { GATE_X, GATE_Z, GROUND, TICK, WY } from './sim/config';
+import { RES_NAME } from './sim/blocks';
+import { GATE_X, GATE_Z, GROUND, STRUCTS, TICK, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -122,8 +123,9 @@ const link: HudLink = {
 const hud = new Hud(ui, link);
 
 function wire(): void {
-  marker.onApply = (n, tool) => {
+  marker.onApply = (n, tool, why) => {
     if (n > 0) sound.click();
+    else if (why) hud.toast(why + '.', 'bad', 4);
     else if (tool !== 'none') hud.toast(tool === 'cancel' ? 'Nothing there to take back.' : 'Nothing there that this can be done to.', '', 3);
   };
 }
@@ -141,8 +143,7 @@ function remakeView(): void {
 /** Where the camera out of doors begins: before the gate, by the fire, looking up at the face. */
 function startView(): void {
   orbit.jump(GATE_X + 0.5, GROUND, GATE_Z + 9.5, 17);
-  orbit.yaw = 0.34;
-  orbit.pitch = 0.2;
+  orbit.face(0.34, 0.2);
   orbit.settle(game.world, null);
 }
 
@@ -163,6 +164,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   for (const ch of g.world.chunks) if (ch) g.world.dirty.add(ch.index);
   blend = null;
   input.lock(false);
+  hud.closePanel();
   link.mode = 'orbit';
   link.seenInside = false;
   setCut(null);
@@ -173,8 +175,7 @@ function setGame(g: Game, cam: CameraState | null): void {
     stage.dayPhase = cam.day;
     const o = cam.orbit;
     orbit.jump(o[0], o[1], o[2], o[5]);
-    orbit.yaw = o[3];
-    orbit.pitch = o[4];
+    orbit.face(o[3], o[4]);
     king.pitch = cam.pitch;
     if (cam.mode === 'king' && g.unlocked) link.mode = 'king';
     else setCut(cam.cut);
@@ -254,6 +255,7 @@ function enterKing(atDoor: boolean): void {
   if (!game.unlocked || link.mode === 'king' || blend) return;
   const w = game.world, k = game.king;
   marker.cancel();
+  hud.closePanel();
   const door = atDoor || (link.cut === null && kingByDoor());
   const go = (): void => {
     if (door) {
@@ -289,6 +291,7 @@ function leaveKing(byDoor: boolean): void {
   king.leave(k);
   input.lock(false);
   marker.cancel();
+  hud.closePanel();
   link.mode = 'orbit';
   if (byDoor || kingByDoor()) {
     // On out of the gate the way he was looking, and up: the land before the mountain opens out.
@@ -296,8 +299,7 @@ function leaveKing(byDoor: boolean): void {
     yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
     yaw = Math.PI + Math.max(-0.75, Math.min(0.75, yaw));
     const fx = -Math.sin(yaw);
-    orbit.yaw = yaw;
-    orbit.pitch = 0.3;
+    orbit.face(yaw, 0.3);
     orbit.jump(Math.max(DOOR_X - 5, Math.min(DOOR_X + 5, DOOR_X + fx * 8)), GROUND, GATE_Z + 8.6, 8);
     setCut(null);
     snapRest = 1.6;
@@ -305,7 +307,7 @@ function leaveKing(byDoor: boolean): void {
   } else if (underRock(w, k.x, k.y, k.z)) {
     // Up out of the mountain, which is cut open just over his head to look down into.
     orbit.jump(k.x, k.y, k.z, 20);
-    orbit.pitch = Math.max(orbit.pitch, 0.95);
+    orbit.face(orbit.yaw, Math.max(orbit.pitch, 0.95));
     setCut(Math.floor(k.y) + 3);
     startBlend(0.6);
   } else {
@@ -327,25 +329,64 @@ function toggleGate(): void {
 }
 
 // ---- keys and the mouse ------------------------------------------------------------------------------
+/** A panel is opened: the mouse is let go, so that it can be used in it. */
+function freeMouse(): void {
+  input.lock(false);
+}
+
+/**
+ * A click with nothing in hand, on something that answers to it: a furnace is banked or lit, a workbench
+ * shows what is to be made, a trader trades. True if it was on such a thing.
+ */
+function useThing(): boolean {
+  const th = marker.thing;
+  if (!th) return false;
+  if (th.trader) {
+    if (th.trader.state === 1) {
+      hud.openTrade();
+      freeMouse();
+    } else hud.toast(th.trader.state === 0 ? 'That trader is still on the way to a table.' : 'That trader has packed up and is going home.', '', 3);
+    sound.click();
+    return true;
+  }
+  const s = th.struct;
+  if (!s) return false;
+  if (s.kind === 'furnace') game.toggleFurnace(s);
+  else if (s.kind === 'bench') {
+    hud.openBench();
+    freeMouse();
+    sound.click();
+  } else return false;
+  return true;
+}
+
 input.onPress = (b) => {
   sound.start();
   if (hud.titleOpen) return;
   // As the king, the first press takes hold of the mouse: it is his head that it turns.
   if (link.mode === 'king' && !input.locked && !noLock && !input.lockFailed && b === 0 && marker.phase === 0) {
+    hud.closePanel();
     input.lock(true);
     return;
   }
+  if (b === 0 && marker.tool === 'none' && useThing()) return;
   marker.press(b);
 };
 input.onRelease = (b) => {
   if (!hud.titleOpen) marker.release(b);
 };
-input.onKey = (code, e) => {
+input.onKey = (raw, e) => {
   if (hud.titleOpen) return;
   sound.start();
+  const code = raw === 'NumpadEnter' ? 'Enter' : raw;
+  if (code === 'Escape' && hud.closePanel()) return;
   if (marker.key(code)) return;
   const step = e.shiftKey ? 10 : 1;
   switch (code) {
+    case 'Enter':
+      // Whoever knocks is let in.
+      if (game.knocking) game.answer(true);
+      break;
     case 'Tab':
       toggleCamera();
       break;
@@ -434,6 +475,45 @@ function hear(e: GameEvent): void {
     case 'smelt':
       sound.hiss(0.35);
       break;
+    case 'works': {
+      sound.place(Math.max(0.4, nearness(e.x, e.y, e.z)));
+      const said: Record<string, string> = {
+        yard: 'A stockpile is fenced and ready.',
+        bench: 'The workbench is built. Click it, with nothing in hand, to order torches, lanterns and ladders.',
+        furnace: 'The furnace is built. It burns by itself when it has ore and coal; click it to bank it.',
+      };
+      if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
+      break;
+    }
+    case 'razed':
+      hud.toast(`The ${STRUCTS[e.kind].name.toLowerCase()} has been taken down.`, '', 4);
+      break;
+    case 'furnace':
+      sound.hiss(Math.max(0.3, nearness(e.x, e.y, e.z)));
+      hud.toast(e.on ? 'The furnace is lit: it burns when it has ore and coal.' : 'The furnace is banked: it burns nothing until it is lit again.', '', 4);
+      break;
+    case 'craft':
+      sound.place(0.25);
+      break;
+    case 'market':
+      if (e.open) {
+        sound.chime();
+        hud.toast('The market wall stands. Traders will come up the road: click one, with nothing in hand, to trade.', 'good', 10);
+      } else hud.toast('The market is no more.', '', 4);
+      break;
+    case 'trader':
+      // The first to come is news; after that they come and go.
+      if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come up the road with a barrow.', '', 5);
+      break;
+    case 'trade':
+      sound.chime();
+      hud.toast(`${e.n} ${RES_NAME[e.give].toLowerCase()} for ${e.m} ${RES_NAME[e.get].toLowerCase()}.`, 'good', 3);
+      break;
+    case 'hint':
+      if (e.what === 'bench') hud.toast('Torches, lanterns and ladders are made at a workbench, and there is none: Construct (3), then Workbench (1).', 'bad', 10);
+      else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Traders at a market sell wood for gold.', 'bad', 10);
+      else hud.toast('The traders find no way to the market: its way in must be open to the road.', 'bad', 10);
+      break;
     case 'out':
       if (game.time - lastOutSaid > 40) {
         lastOutSaid = game.time;
@@ -464,6 +544,8 @@ function frame(now: number): void {
   const titled = hud.titleOpen;
   const w = game.world;
 
+  // The dwarfs greet their king when he is among them: when the one who plays is.
+  game.kingIn = !titled && link.mode === 'king';
   if (!titled) {
     acc += dt * link.speed;
     let n = 0;
@@ -500,7 +582,11 @@ function frame(now: number): void {
     cam.near = 0.4;
   } else if (link.mode === 'orbit') {
     if (!blend) {
-      orbit.update(dt, input, w, link.cut, !marker.busy, !marker.choosingDepth);
+      const h = marker.hover;
+      // Zooming in goes towards what the cursor is on, as long as it is ground and not the mountain's face.
+      zoomTo.x = h ? h.x + 0.5 : 0;
+      zoomTo.z = h ? h.z + 0.5 : 0;
+      orbit.update(dt, input, w, link.cut, !marker.busy, !marker.choosingDepth, h && input.over && (link.cut !== null || h.y < GROUND + 9) ? zoomTo : null);
       // Brought up close to the gate, as if to look in: it goes in, and is the king.
       if (link.cut === null && game.unlocked && snapRest <= 0 && !marker.busy) {
         const t = orbit.target;
@@ -559,6 +645,7 @@ function frame(now: number): void {
     else U.uSee.value.set(orbit.target.x, orbit.target.y + 1, orbit.target.z, 2.2 + orbit.dist * 0.09);
   } else U.uSee.value.w = 0;
   if (!titled) marker.update();
+  speak(titled, alpha);
   // The king's own lantern goes with him; seen from outside he is lit like any other dwarf.
   const own = link.mode === 'king' && !blend;
   stage.frame(now / 1000, dt, sky, link.cut, link.lamp && own ? cam.position : null);
@@ -583,6 +670,28 @@ function frame(now: number): void {
   }
 }
 
+/** What the dwarfs are saying to their king, put over their heads. */
+const zoomTo = { x: 0, z: 0 };
+const vSay = new THREE.Vector3();
+function speak(titled: boolean, alpha: number): void {
+  const list: { id: number; text: string; x: number; y: number }[] = [];
+  if (!titled) {
+    const cam = stage.camera;
+    const wd = canvas.clientWidth, ht = canvas.clientHeight;
+    for (const d of game.dwarfs) {
+      if (d.sayT <= 0 || !d.say) continue;
+      vSay.set(d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.42 + d.lifted, d.oz + (d.rz - d.oz) * alpha);
+      if (vSay.distanceToSquared(cam.position) > 30 * 30) continue;
+      vSay.project(cam);
+      if (vSay.z > 1 || vSay.z < -1) continue;
+      const x = (vSay.x * 0.5 + 0.5) * wd, y = (-vSay.y * 0.5 + 0.5) * ht;
+      if (x < 40 || x > wd - 40 || y < 50 || y > ht - 20) continue;
+      list.push({ id: d.id, text: d.say, x, y });
+    }
+  }
+  hud.sayings(list);
+}
+
 window.addEventListener('resize', () => stage.resize());
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && !hud.titleOpen) void save(false);
@@ -599,8 +708,7 @@ if (params.has('day')) stage.dayPhase = Number(params.get('day'));
 function begin(): void {
   const name = params.get('demo');
   if (name) demo(game, name, Number(params.get('run') ?? 0));
-  if (params.has('yaw')) orbit.yaw = Number(params.get('yaw'));
-  if (params.has('pitch')) orbit.pitch = Number(params.get('pitch'));
+  if (params.has('yaw') || params.has('pitch')) orbit.face(Number(params.get('yaw') ?? orbit.yaw), Number(params.get('pitch') ?? orbit.pitch));
   if (params.has('dist') || params.has('x') || params.has('z')) {
     const x = Number(params.get('x') ?? GATE_X + 0.5), z = Number(params.get('z') ?? GATE_Z + 9.5);
     orbit.jump(x, GROUND, z, Number(params.get('dist') ?? 17));
@@ -653,6 +761,9 @@ requestAnimationFrame(frame);
   },
   get view() {
     return view;
+  },
+  get actors() {
+    return actors;
   },
   stage,
   orbit,

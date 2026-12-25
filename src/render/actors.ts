@@ -1,12 +1,14 @@
-// Everything that moves or is only meant: the dwarfs, rock on its way down, what lies in the stockpiles,
-// what has been planned and not yet built, and the box being marked out.
+// Everything that moves or is only meant, and everything bigger than a cell: the dwarfs, the traders and
+// their barrows, rock on its way down, the works the dwarfs have built and what lies in the stockpiles,
+// what has been planned and not yet built, and the shape being marked out.
 import * as THREE from 'three';
 import { JOINT, dwarfLook, dwarfParts } from '../art/dwarf';
 import { box } from '../art/kit';
-import { flatten, propLib, type PropGeo } from '../art/props';
-import { COAL, GOLD, IRON, OPAQUE, PILLAR, SOLID, STAIRS } from '../sim/blocks';
+import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
+import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
+import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_LADDER, R_LANTERN, R_TORCH, SOLID, STAIRS, isBigPillar } from '../sim/blocks';
 import { CAMP_X, CAMP_Z, GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
-import { A_BUILD, A_CLIMB, A_DIG, A_RIG, A_WALK, type BuildPlan, type Box, type Dwarf, type Game } from '../sim/game';
+import { A_BUILD, A_CLIMB, A_DIG, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
 
@@ -121,6 +123,27 @@ class Boxes {
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
+/** A shape to show while marking: a box given by its lowest corner and its size, in cells and parts of cells. */
+export interface Slab {
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  /** Its own colour and strength, if it is not to take those of the rest. */
+  tint?: [number, number, number, number];
+}
+
+/** How far something that faces +z is turned to face the way a work's front does: 0..3 for +x, -x, +z, -z. */
+const FRONT_TURN = [Math.PI / 2, -Math.PI / 2, 0, Math.PI];
+const FRONT_X = [1, -1, 0, 0], FRONT_Z = [0, 0, 1, -1];
+/** How full a place in a stockpile looks, 0..3: made things are counted singly, the rest by the heap. */
+function fullness(kind: number, n: number): number {
+  if (kind === R_TORCH || kind === R_LANTERN || kind === R_LADDER) return n <= 2 ? 0 : n <= 5 ? 1 : n <= 11 ? 2 : 3;
+  return Math.min(3, Math.max(0, Math.ceil((n / PILE) * 4) - 1));
+}
+
 export class ActorsView {
   readonly group = new THREE.Group();
   private readonly body: Batch;
@@ -137,6 +160,23 @@ export class ActorsView {
   private readonly lantern: Batch;
   private readonly hood: Batch;
   private readonly figures: Batch[];
+  // The folk of the valley, their barrows and their tables.
+  private readonly vBody: Batch;
+  private readonly vTrim: Batch;
+  private readonly vHead: Batch;
+  private readonly vTops: Batch[];
+  private readonly vArm: Batch;
+  private readonly vHand: Batch;
+  private readonly vLeg: Batch;
+  private readonly barrows: Batch;
+  private readonly tables: Batch;
+  private readonly folk: Batch[];
+  // What the dwarfs have built that is bigger than a cell.
+  private readonly benches: Batch;
+  private readonly forges: Batch[];
+  private readonly yards: Batch;
+  private seenStruct = -1;
+  private structAge = 0;
   /** The king is not drawn: the camera is in his head. */
   hideKing = false;
   /** Which way each figure was last drawn facing, so that it turns and does not flip. */
@@ -179,10 +219,24 @@ export class ActorsView {
     this.lantern = new Batch(p.lantern, 36, mat, g);
     this.hood = new Batch(p.hood, 4, mat, g);
     this.figures = [this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.leg, this.pick, this.hammer, this.pack, this.lantern, this.hood];
+    const v = villagerParts();
+    this.vBody = new Batch(v.body, 8, mat, g);
+    this.vTrim = new Batch(v.trim, 8, mat, g);
+    this.vHead = new Batch(v.head, 8, mat, g);
+    this.vTops = v.tops.map((t) => new Batch(t, 8, mat, g));
+    this.vArm = new Batch(v.arm, 16, mat, g);
+    this.vHand = new Batch(v.hand, 16, mat, g);
+    this.vLeg = new Batch(v.leg, 16, mat, g);
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
     this.rocks = new Batch(rock, 170, mat, g);
     const lib = propLib();
+    this.barrows = new Batch(lib.barrow, 8, mat, g);
+    this.tables = new Batch(lib.table, 8, mat, g);
+    this.folk = [this.vBody, this.vTrim, this.vHead, ...this.vTops, this.vArm, this.vHand, this.vLeg, this.barrows, this.tables];
+    this.benches = new Batch(lib.bench, 4, mat, g);
+    this.forges = lib.forge.map((f) => new Batch(f, 4, mat, g));
+    this.yards = new Batch(lib.yard, 4, mat, g);
     for (let k = 0; k < lib.piles.length; k++) this.piles.push(lib.piles[k].map((geo) => new Batch(geo, 16, mat, g)));
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
     this.preview = new Boxes(512, flatMaterial([1, 1, 1, 1], { instanced: true, grid: true, depthTest: false }), g, 20);
@@ -290,7 +344,7 @@ export class ActorsView {
    */
   private drawFigure(
     id: number, look: number, px: number, py: number, pz: number, face: number, act: number, swing: number,
-    ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number,
+    ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number, lifted = 0,
   ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = dwarfLook(look);
@@ -338,6 +392,13 @@ export class ActorsView {
         legA = 0.12;
         lampA = c > 0.62 ? 0.2 * (1 - hit) : 0;
         tool = 1;
+      } else if (act === A_LIFT) {
+        // Another stands on its shoulders: feet apart, both hands up to the other's ankles, head down under the weight.
+        armL = -2.7 + breath * 0.02;
+        armR = -2.7 - breath * 0.02;
+        legA = 0.16;
+        headPitch = 0.3;
+        roll = Math.sin(time * 2.1 + id) * 0.012;
       } else if (act === A_BUILD || act === A_RIG) {
         const c = (swing * 2.4) % 1;
         armR = -1.25 + Math.sin(c * Math.PI * 2) * 0.5;
@@ -374,7 +435,8 @@ export class ActorsView {
       mB.makeRotationFromEuler(eT.set(lean, yaw, roll, 'YXZ'));
     }
     mB.scale(vS.set(L.broad, L.tall, L.broad));
-    mB.setPosition(px, py + breath * 0.004, pz);
+    // One who is lifted stands on the shoulders of the one who lifts.
+    mB.setPosition(px, py + breath * 0.004 + lifted * 0.98, pz);
     const cloth = L.cloth, hair = L.hair;
     const chest = 1 + breath * 0.012;
     this.part(this.body, 0, 0, 0, 0, cloth, chest);
@@ -401,7 +463,66 @@ export class ActorsView {
   private drawDwarf(d: Dwarf, alpha: number, time: number, dt: number): void {
     const px = d.ox + (d.rx - d.ox) * alpha, pz = d.oz + (d.rz - d.oz) * alpha, py = d.oy + (d.ry - d.oy) * alpha;
     const holds = d.task && d.task.kind === 'dig' ? 1 : 0;
-    this.drawFigure(d.id, d.look, px, py, pz, d.face, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt);
+    this.drawFigure(d.id, d.look, px, py, pz, d.face, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted);
+  }
+
+  /** One piece of a villager: as `part`, with the light and the frame that are set. */
+  private vpart(b: Batch, jx: number, jy: number, jz: number, rx: number, colour: THREE.Color = WHITE, ry = 0): void {
+    this.part(b, jx, jy, jz, rx, colour, 1, ry);
+  }
+
+  /** One of the valley folk: on the road behind a barrow, or standing at a table with the barrow set down beside it. */
+  private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
+    const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha, py = t.oy + (t.ry - t.oy) * alpha;
+    this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
+    const L = villagerLook(t.look);
+    const walking = t.state !== 1;
+    const yaw = this.turned(t.id, t.face, dt);
+    const ph = time * 6.2 + t.id * 1.3;
+    const breath = Math.sin(time * 1.4 + t.id * 2.1);
+    let legA = 0, armL = 0.05, armR = 0.05, lean = 0, headYaw = 0, headPitch = 0;
+    if (walking) {
+      legA = Math.sin(ph) * 0.5;
+      // Both hands on the shafts.
+      armL = armR = -0.62;
+      lean = 0.1;
+      headPitch = -0.04;
+    } else {
+      // Behind the table: it looks about for custom, and now and then lays a hand on its wares.
+      const w = time * 0.3 + t.id * 1.7;
+      headYaw = Math.sin(w) * 0.5 + Math.sin(w * 2.3) * 0.2;
+      headPitch = 0.06 + Math.sin(w * 1.1) * 0.05;
+      armR = -0.5 + Math.sin(w * 0.9) * 0.25;
+      armL = 0.08 + breath * 0.02;
+    }
+    mB.makeRotationFromEuler(eT.set(lean, yaw, 0, 'YXZ'));
+    mB.scale(vS.set(1, L.tall, 1));
+    mB.setPosition(px, py + (walking ? Math.abs(Math.cos(ph)) * 0.035 : 0), pz);
+    const J = JOINT_V;
+    this.vpart(this.vBody, 0, 0, 0, 0, L.cloth);
+    this.vpart(this.vTrim, 0, 0, 0, 0);
+    this.vpart(this.vHead, 0, J.neckY, 0, headPitch, WHITE, headYaw);
+    this.vpart(this.vTops[L.top], 0, J.neckY, 0, headPitch, L.top === 0 ? L.hair : L.top === 2 ? L.cloth : WHITE, headYaw);
+    this.vpart(this.vArm, -J.shoulderX, J.shoulderY, 0, armL, L.cloth);
+    this.vpart(this.vArm, J.shoulderX, J.shoulderY, 0, armR, L.cloth);
+    this.vpart(this.vHand, -J.shoulderX, J.shoulderY, 0, armL);
+    this.vpart(this.vHand, J.shoulderX, J.shoulderY, 0, armR);
+    this.vpart(this.vLeg, -J.hipX, J.hipY, 0, legA);
+    this.vpart(this.vLeg, J.hipX, J.hipY, 0, -legA);
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    if (walking) {
+      // The barrow goes before, and rocks a little on its one wheel.
+      mO.makeRotationFromEuler(eT.set(-0.06, yaw, Math.sin(ph) * 0.03, 'YXZ')).setPosition(px + sy * 1.2, py + 0.02, pz + cy * 1.2);
+      this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+    } else if (game.market) {
+      // The table before it, and the barrow set down at its elbow.
+      const st = game.stall(game.market, t.spot);
+      mO.makeRotationY(st.face + Math.PI).setPosition(st.tx + 0.5, game.market.y, st.tz + 0.5);
+      this.tables.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      const fs = Math.sin(st.face), fc = Math.cos(st.face);
+      mO.makeRotationY(st.face + 0.5).setPosition(st.x + 0.5 + fc * 1.25 - fs * 0.5, game.market.y, st.z + 0.5 - fs * 1.25 - fc * 0.5);
+      this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+    }
   }
 
   /** The king: a dwarf like the others, who goes where the one who plays walks him. */
@@ -429,8 +550,16 @@ export class ActorsView {
       }
       case 'stairs':
         return lib.stairs[plan.id - STAIRS];
-      case 'furnace':
-        return lib.furnace[0];
+      case 'bigpillar': {
+        const same = (yy: number): boolean => w.get(x, yy, z) === plan.id || game.builds.get(cellKey(x, yy, z))?.id === plan.id;
+        return lib.pillarBig[plan.id & 3][same(y - 1) ? 0 : 1][same(y + 1) ? 0 : 1];
+      }
+      case 'ladder': {
+        // The sides as the library has them: -z, +x, +z, -x.
+        const order = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+        for (let k = 0; k < 4; k++) if (SOLID[w.get(x + order[k][0], y, z + order[k][1])]) return lib.ladder[k];
+        return lib.ladderFree;
+      }
       case 'torch': {
         const s = wall();
         return s < 0 ? lib.torchFloor : lib.torchWall[s];
@@ -449,27 +578,37 @@ export class ActorsView {
       this.ghost.geometry.dispose();
       this.ghost = null;
     }
-    const list: { g: PropGeo; x: number; y: number; z: number }[] = [];
+    // Each with where its own middle goes, and how many quarter turns it is turned.
+    const list: { g: PropGeo; x: number; y: number; z: number; a: number }[] = [];
     let total = 0;
     for (const [key, plan] of game.builds) {
       if (list.length >= 1500) break;
       const x = keyX(key), y = keyY(key), z = keyZ(key);
       const g = this.ghostOf(game, plan, x, y, z);
-      list.push({ g, x, y, z });
+      list.push({ g, x: x + 0.5, y, z: z + 0.5, a: 0 });
+      total += g.n;
+    }
+    const lib = propLib();
+    for (const s of game.structs.values()) {
+      if (s.built || s.kind === 'market') continue;
+      const g = flatOf(s.kind === 'bench' ? lib.bench : s.kind === 'furnace' ? lib.forge[0] : lib.yard);
+      list.push({ g, x: s.x + s.sx / 2, y: s.y, z: s.z + s.sz / 2, a: FRONT_TURN[s.dir] });
       total += g.n;
     }
     if (total > 0) {
       const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3), surf = new Float32Array(total * 3);
       let n = 0;
-      for (const { g, x, y, z } of list) {
+      for (const { g, x, y, z, a } of list) {
+        const ca = Math.cos(a), sa = Math.sin(a);
         for (let v = 0; v < g.n; v++, n++) {
-          pos[n * 3] = g.pos[v * 3] + x + 0.5;
+          const px = g.pos[v * 3], pz = g.pos[v * 3 + 2], nx = g.nor[v * 3], nz = g.nor[v * 3 + 2];
+          pos[n * 3] = px * ca + pz * sa + x;
           pos[n * 3 + 1] = g.pos[v * 3 + 1] + y;
-          pos[n * 3 + 2] = g.pos[v * 3 + 2] + z + 0.5;
-          for (let k = 0; k < 3; k++) {
-            nor[n * 3 + k] = g.nor[v * 3 + k];
-            col[n * 3 + k] = g.col[v * 3 + k] * g.col[v * 3 + k];
-          }
+          pos[n * 3 + 2] = -px * sa + pz * ca + z;
+          nor[n * 3] = nx * ca + nz * sa;
+          nor[n * 3 + 1] = g.nor[v * 3 + 1];
+          nor[n * 3 + 2] = -nx * sa + nz * ca;
+          for (let k = 0; k < 3; k++) col[n * 3 + k] = g.col[v * 3 + k] * g.col[v * 3 + k];
           surf[n * 3 + 1] = g.metal[v];
           // Flames are left out of a plan: nothing burns there yet.
           surf[n * 3 + 2] = Math.min(1, g.glow[v]);
@@ -485,6 +624,34 @@ export class ActorsView {
       this.ghost.renderOrder = 8;
       this.group.add(this.ghost);
     }
+  }
+
+  /** The works that stand: each where it is, turned the way its front faces, in the light that falls before it. */
+  private rebuildStructs(game: Game): void {
+    const all = [this.benches, ...this.forges, this.yards];
+    const count = [0, 0, 0, 0];
+    const slot = (s: Struct): number => (s.kind === 'bench' ? 0 : s.kind === 'furnace' ? (s.lit ? 2 : 1) : s.kind === 'yard' ? 3 : -1);
+    for (const s of game.structs.values()) if (s.built && slot(s) >= 0) count[slot(s)]++;
+    all.forEach((b, i) => {
+      b.reserve(count[i]);
+      b.begin();
+    });
+    for (const s of game.structs.values()) {
+      const k = slot(s);
+      if (!s.built || k < 0) continue;
+      const cx = s.x + s.sx / 2, cz = s.z + s.sz / 2;
+      if (s.kind === 'yard') this.lightAt(Math.floor(cx), s.y, Math.floor(cz));
+      else {
+        // The light that falls on its face: read a step out in front of it.
+        const deep = (FRONT_X[s.dir] !== 0 ? s.sx : s.sz) / 2 + 0.5;
+        this.lightAt(Math.floor(cx + FRONT_X[s.dir] * deep), s.y, Math.floor(cz + FRONT_Z[s.dir] * deep));
+        // A furnace that burns is never dark to look at.
+        if (k === 2) this.lit[1] = Math.max(this.lit[1], 0.75);
+      }
+      mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(cx, s.y, cz);
+      all[k].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+    }
+    for (const b of all) b.end();
   }
 
   /** With the mountain cut open, what is marked for digging just under the cut is drawn on the cut itself. */
@@ -507,21 +674,18 @@ export class ActorsView {
     m.end();
   }
 
+  /** What is to be taken away and is not a cube of rock: a faint red over it. */
   private rebuildMarks(game: Game): void {
     const m = this.marks;
     m.begin();
-    for (const [key, p] of game.piles) {
-      const x = keyX(key), y = keyY(key), z = keyZ(key);
-      if (p.closing) m.add(x + 0.06, y + 0.012, z + 0.06, 0.88, 0.02, 0.88, 0.5, 0.5, 0.5, 0.3);
-      else m.add(x + 0.06, y + 0.012, z + 0.06, 0.88, 0.02, 0.88, 0.95, 0.66, 0.2, 0.3);
-    }
-    for (const key of game.removals) m.add(keyX(key) + 0.04, keyY(key) + 0.04, keyZ(key) + 0.04, 0.92, 0.92, 0.92, 1, 0.25, 0.15, 0.3);
+    for (const key of game.removals) m.add(keyX(key) + 0.04, keyY(key) + 0.04, keyZ(key) + 0.04, 0.92, 0.92, 0.92, 1, 0.3, 0.2, 0.16);
+    for (const s of game.structs.values()) if (s.remove && s.kind !== 'market') m.add(s.x + 0.03, s.y + 0.02, s.z + 0.03, s.sx - 0.06, s.h - 0.1, s.sz - 0.06, 1, 0.3, 0.2, 0.14);
     m.end();
   }
 
   private rebuildPiles(game: Game): void {
     const count: number[][] = this.piles.map((row) => row.map(() => 0));
-    for (const p of game.piles.values()) if (p.n > 0) count[p.kind][Math.min(3, Math.ceil((p.n / PILE) * 4) - 1)]++;
+    for (const p of game.piles.values()) if (p.n > 0 && p.kind >= 0 && p.kind < count.length) count[p.kind][fullness(p.kind, p.n)]++;
     for (let k = 0; k < this.piles.length; k++) {
       for (let s = 0; s < 4; s++) {
         this.piles[k][s].reserve(count[k][s]);
@@ -529,22 +693,31 @@ export class ActorsView {
       }
     }
     for (const [key, p] of game.piles) {
-      if (p.n <= 0) continue;
+      if (p.n <= 0 || p.kind < 0 || p.kind >= this.piles.length) continue;
       const x = keyX(key), y = keyY(key), z = keyZ(key);
       this.lightAt(x, y, z);
-      mO.makeTranslation(x + 0.5, y, z + 0.5);
-      this.piles[p.kind][Math.min(3, Math.ceil((p.n / PILE) * 4) - 1)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      // Within its fence the heaps are drawn a little closer together than the cells they lie on, so that
+      // none of them lies in the wall.
+      const yard = game.structAt.get(key);
+      let px = x + 0.5, pz = z + 0.5;
+      if (yard) {
+        const cx = yard.x + yard.sx / 2, cz = yard.z + yard.sz / 2;
+        px = cx + (px - cx) * 0.86;
+        pz = cz + (pz - cz) * 0.86;
+      }
+      mO.makeScale(0.92, 0.92, 0.92).setPosition(px, y, pz);
+      this.piles[p.kind][fullness(p.kind, p.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
     for (const row of this.piles) for (const b of row) b.end();
   }
 
-  /** The boxes being marked out, in the colour of the tool; none to show nothing. */
-  setPreview(boxes: readonly Box[], r: number, g: number, b: number, a = 0.3): void {
+  /** The shapes being marked out, in the colour of the tool; none to show nothing. */
+  setPreview(shapes: readonly Slab[], r: number, g: number, b: number, a = 0.3): void {
     const p = this.preview;
     p.begin();
-    for (const bx of boxes) {
-      const x0 = Math.min(bx.x0, bx.x1), y0 = Math.min(bx.y0, bx.y1), z0 = Math.min(bx.z0, bx.z1);
-      p.add(x0, y0, z0, Math.abs(bx.x1 - bx.x0) + 1, Math.abs(bx.y1 - bx.y0) + 1, Math.abs(bx.z1 - bx.z0) + 1, r, g, b, a);
+    for (const s of shapes) {
+      if (s.tint) p.add(s.x, s.y, s.z, s.sx, s.sy, s.sz, s.tint[0], s.tint[1], s.tint[2], s.tint[3]);
+      else p.add(s.x, s.y, s.z, s.sx, s.sy, s.sz, r, g, b, a);
     }
     p.end();
   }
@@ -563,6 +736,9 @@ export class ActorsView {
     if (!this.hideKing) this.drawKing(game, time, dt);
     else this.facing.set(-1, game.king.face + Math.PI);
     for (const b of all) b.end();
+    for (const b of this.folk) b.begin();
+    for (const t of game.traders) this.drawTrader(game, t, alpha, time, dt);
+    for (const b of this.folk) b.end();
     this.drawGate(game, dt);
 
     const r = this.rocks;
@@ -575,14 +751,22 @@ export class ActorsView {
     }
     r.end();
 
-    if (game.planVersion !== this.seenPlan) {
+    // Works are drawn again when one is built, lit or taken down - and every so often, since the light on
+    // them changes as torches are set up and burn out.
+    this.structAge += dt;
+    const structs = game.structVersion !== this.seenStruct;
+    if (game.planVersion !== this.seenPlan || structs) {
       this.seenPlan = game.planVersion;
       this.rebuildPlans(game);
       this.rebuildMarks(game);
     }
+    if (structs || this.structAge > 2.5) {
+      this.seenStruct = game.structVersion;
+      this.structAge = 0;
+      this.rebuildStructs(game);
+    }
     this.pileAge += dt;
     if (game.storeVersion !== this.seenStore || this.pileAge > 2.5) {
-      if (game.storeVersion !== this.seenStore) this.rebuildMarks(game);
       this.seenStore = game.storeVersion;
       this.pileAge = 0;
       this.rebuildPiles(game);

@@ -2,18 +2,18 @@
 //
 // The rule is one a player can learn by eye: rock holds as far as four cells out, on its own level, from
 // rock that stands on something. A hall wider than eight has to have something in the middle of it; a
-// built pillar carries the roof six cells out. Rock that has always hung over a natural hollow is left
-// alone - a cavern does not fall in on the day it is found.
+// built pillar carries the roof six cells out, and a great pillar - two cells by two - eight. Rock that
+// has always hung over a natural hollow is left alone - a cavern does not fall in on the day it is found.
 //
 // Nothing is checked until something is taken away, and then only the two levels and the few cells round
 // it that could be affected. What comes loose falls as plain blocks under gravity - no rigid bodies - and
 // lies where it lands as rubble.
-import { AIR, COAL, CRYSTAL, DUG, GOLD, IRON, NATURAL, NATURAL_VOID, PILLAR, RUBBLE, SOLID, isDug, isVoid } from './blocks';
+import { AIR, COAL, CRYSTAL, DUG, GOLD, IRON, NATURAL, NATURAL_VOID, PILLAR, PILLAR_BIG, RUBBLE, SOLID, WORKS, WORKS_LIT, isBigPillar, isDug, isVoid } from './blocks';
 import { SUPPORT, WX, WY, WZ, cellKey, keyX, keyY, keyZ } from './config';
 import type { World } from './world';
 
 /** How far round a change is looked at: twice the furthest anything can be held from. */
-const REACH = SUPPORT.span + SUPPORT.pillar;
+const REACH = SUPPORT.span + Math.max(SUPPORT.pillar, SUPPORT.bigPillar);
 const R = REACH * 2;
 const W = R * 2 + 1;
 
@@ -81,7 +81,7 @@ export class Support {
           continue;
         }
         const below = w.get(x, L - 1, z);
-        if (SOLID[below]) reach[o] = below === PILLAR ? REACH : SUPPORT.span;
+        if (SOLID[below]) reach[o] = below === PILLAR ? SUPPORT.span + SUPPORT.pillar : isBigPillar(below) && this.wholePillar(x, L - 1, z, below) ? SUPPORT.span + SUPPORT.bigPillar : SUPPORT.span;
         else if (NATURAL[id] && NATURAL_VOID[below]) reach[o] = SUPPORT.span;
         else {
           reach[o] = -1;
@@ -115,6 +115,19 @@ export class Support {
     }
   }
 
+  /** Are all four quarters of a great pillar there, on this level? */
+  private wholePillar(x: number, y: number, z: number, id: number): boolean {
+    const q = id - PILLAR_BIG;
+    const x0 = x - (q & 1), z0 = z - (q >> 1);
+    const w = this.world;
+    return w.get(x0, y, z0) === PILLAR_BIG && w.get(x0 + 1, y, z0) === PILLAR_BIG + 1 && w.get(x0, y, z0 + 1) === PILLAR_BIG + 2 && w.get(x0 + 1, y, z0 + 1) === PILLAR_BIG + 3;
+  }
+
+  /** Every cell of a level, near a place, that nothing holds as things stand. */
+  unheld(x: number, y: number, z: number, out: (x: number, z: number) => void): void {
+    this.judge(x, y, z, out);
+  }
+
   /** Would this cell stay up, as things stand? */
   holds(x: number, y: number, z: number): boolean {
     let ok = true;
@@ -127,7 +140,11 @@ export class Support {
   private land(x: number, y: number, z: number, id: number): void {
     const w = this.world;
     // Up to the first cell that is not full.
-    while (y < WY - 1 && SOLID[w.get(x, y, z)]) y++;
+    for (;;) {
+      const at = w.get(x, y, z), what = at & 0x7f;
+      if (y >= WY - 1 || !(SOLID[at] || (isVoid(at) && (what === WORKS || what === WORKS_LIT)))) break;
+      y++;
+    }
     const was = w.get(x, y, z);
     const put = id === COAL || id === IRON || id === GOLD || id === CRYSTAL ? id : RUBBLE;
     w.set(x, y, z, put);
@@ -187,7 +204,9 @@ export class Support {
       let landed = -1;
       // Cell by cell, so that a fast block cannot pass through a floor.
       for (let cy = Math.ceil(b.y) - 1; cy >= Math.floor(ny); cy--) {
-        if (cy < 0 || !isVoid(w.get(b.x, cy, b.z)) || SOLID[w.get(b.x, cy, b.z)]) {
+        const at = w.get(b.x, cy, b.z), what = at & 0x7f;
+        // It comes to rest on rock, and on whatever the dwarfs have built that fills a cell.
+        if (cy < 0 || !isVoid(at) || SOLID[at] || what === WORKS || what === WORKS_LIT) {
           landed = cy + 1;
           break;
         }
