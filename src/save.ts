@@ -10,13 +10,15 @@ import { Game } from './sim/game';
 const DB = 'dragon-sickness';
 const STORE = 'games';
 const SLOT = 'main';
-const VERSION = 1;
+/** Raised whenever a game written down before can no longer be read: the mountain of version 2 is another mountain. */
+const VERSION = 2;
 
 export interface CameraState {
-  mode: 'orbit' | 'fly';
+  mode: 'orbit' | 'king';
   cut: number | null;
   orbit: number[];
-  fly: number[];
+  /** Which way the king looks up or down. Where he stands is kept with the game. */
+  pitch: number;
   day: number;
   seenInside: boolean;
 }
@@ -31,6 +33,8 @@ interface Saved {
   deepest: number;
   dug: number;
   reach?: number;
+  gateShut: boolean;
+  king: { name: string; look: number; x: number; y: number; z: number; face: number };
   camera: CameraState;
   chunks: { i: number; d: Uint8Array }[];
   marks: { i: number; d: Uint8Array }[];
@@ -83,6 +87,8 @@ function snapshot(game: Game, camera: CameraState): Saved {
     deepest: game.deepest,
     dug: game.dug,
     reach: game.reach,
+    gateShut: game.gateShut,
+    king: { name: game.king.name, look: game.king.look, x: game.king.x, y: game.king.y, z: game.king.z, face: game.king.face },
     camera,
     chunks,
     marks,
@@ -125,6 +131,9 @@ function restore(s: Saved): Game {
   game.deepest = s.deepest;
   game.dug = s.dug;
   game.reach = s.reach ?? (s.unlocked ? 10 : 0);
+  game.gateShut = s.gateShut;
+  game.gateSwing = s.gateShut ? 0 : 1;
+  Object.assign(game.king, s.king);
   for (const d of s.dwarfs) {
     const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
     const pack = new Array(R_COUNT).fill(0);
@@ -188,6 +197,16 @@ export async function loadGame(): Promise<{ game: Game; camera: CameraState; whe
     return { game: restore(s), camera: s.camera, when: s.when };
   } catch {
     return null;
+  }
+}
+
+/** Is there a game written down that can no longer be read, because it is of an older mountain? */
+export async function staleSave(): Promise<boolean> {
+  try {
+    const s = (await run('readonly', (st) => st.get(SLOT))) as Saved | undefined;
+    return !!s && s.v !== VERSION;
+  } catch {
+    return false;
   }
 }
 

@@ -1,8 +1,8 @@
 // The game itself: the mountain, the dwarfs, what they have been told to do, and what they have laid by.
 // Nothing in here knows about the screen; it can be run headless (scripts/simtest.ts).
 import {
-  AIR, BLOCK, CAVERN, CLIMB, DIGGABLE, DOOR_L, DOOR_R, DUG, FIRE, FURNACE, GATEWORK, HARD, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS,
-  PILLAR, RUBBLE, RUNE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_ORE, R_STONE, SCAFFOLD, SOLID, STAIRS, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, YIELD,
+  AIR, BLOCK, BUSH, CAVERN, CLIMB, DIGGABLE, DUG, FIRE, FURNACE, GATEWORK, GATE_SHUT, HARD, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS,
+  PILLAR, RUBBLE, RUNE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_ORE, R_STONE, SCAFFOLD, SOLID, STAIRS, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, TREE, YIELD,
   base, isDug, isVoid,
 } from './blocks';
 import {
@@ -123,6 +123,7 @@ export type GameEvent =
   | { type: 'join'; name: string }
   | { type: 'left'; name: string }
   | { type: 'unlock' }
+  | { type: 'gate'; shut: boolean }
   | { type: 'smelt' }
   | { type: 'out'; x: number; y: number; z: number }
   | { type: 'full' }
@@ -131,7 +132,7 @@ export type GameEvent =
 const NAMES = [
   'Borrik', 'Dagna', 'Hroth', 'Kelda', 'Ulfa', 'Torvald', 'Brynja', 'Eikin', 'Grettir', 'Halla', 'Ingmar', 'Jorunn', 'Ketil', 'Lofn', 'Mundi',
   'Nanna', 'Orm', 'Ragna', 'Skadi', 'Tova', 'Ulrik', 'Vigdis', 'Yngvar', 'Asta', 'Bodil', 'Dyri', 'Embla', 'Gudrun', 'Hakon', 'Idunn', 'Sindri',
-  'Thrain', 'Runa', 'Svala', 'Geir', 'Alfhild', 'Brand', 'Eydis', 'Frodi', 'Gisla',
+  'Thrand', 'Runa', 'Svala', 'Geir', 'Alfhild', 'Brand', 'Eydis', 'Frodi', 'Gisla',
 ];
 
 /** The cells a dwarf can reach with a pick from where it stands, the handiest first: dx, dy, dz. */
@@ -153,6 +154,26 @@ const NB = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
 const near = (key: number, d: { x: number; y: number; z: number }): number => Math.abs(keyX(key) - d.x) + Math.abs(keyZ(key) - d.z) + Math.abs(keyY(key) - d.y) * 1.5;
 const isLight = (b: number): boolean => b === TORCH || b === LANTERN || b === TORCH_OUT || b === LANTERN_OUT;
 const isRig = (b: number): boolean => b === LADDER || b === SCAFFOLD;
+/** Nothing stands in it that would be in the way of what is built or laid there: open air, or low growth. */
+const isBare = (id: number): boolean => (id & 0x7f) === AIR || (id & 0x7f) === BUSH;
+
+/** The player's own dwarf: the king. Where his feet are, and which way he faces. */
+export interface King {
+  name: string;
+  look: number;
+  x: number;
+  y: number;
+  z: number;
+  /** The way he faces, as a turn about the upright: nought looks towards -z, into the mountain. */
+  face: number;
+  /** How far he has walked, for his stride; and how fast he is going, 0..1. */
+  stride: number;
+  pace: number;
+}
+
+/** Where the king stands when he is at the door: just inside it, in the middle of the way. */
+export const DOOR_X = GATE_X + 0.5;
+export const DOOR_Z = GATE_Z - 0.45;
 /** Can a dwarf take this away when told to? */
 const removable = (id: number): boolean => DIGGABLE[id] === 1 || (isVoid(id) && (isLight(id & 0x7f) || isRig(id & 0x7f)));
 
@@ -163,6 +184,43 @@ export interface Box {
   x1: number;
   y1: number;
   z1: number;
+}
+
+/** One layer of a way dug on the slant: the cells opened, and under them the cells cut into a step (none under a landing). */
+export interface SlopeLayer {
+  open: Box;
+  step: Box | null;
+  /** The block the step is: stairs, turned the way they climb. */
+  stairs: number;
+}
+
+/**
+ * The layers of a way dug on the slant, from the wall inwards. Its first layer begins at (ax, az) and is
+ * `width` cells wide to the right of the way it runs (`dir`: 0..3 for +x, -x, +z, -z); `y0` is the level
+ * the one who walks in stands on, and `h` how high the way is. `n` steps climb (above nought) or go down
+ * (below it), each a cell further in and a cell higher or lower; after the last comes a landing.
+ */
+export function slopeLayers(ax: number, az: number, width: number, y0: number, h: number, dir: number, n: number): SlopeLayer[] {
+  const dx = STAIR_DX[dir], dz = STAIR_DZ[dir];
+  // To the right of the way it runs.
+  const px = -dz, pz = dx;
+  const up = n > 0;
+  const steps = Math.abs(n);
+  const out: SlopeLayer[] = [];
+  const span = (i: number, ya: number, yb: number): Box => {
+    const x = ax + dx * i, z = az + dz * i;
+    const xe = x + px * (width - 1), ze = z + pz * (width - 1);
+    return { x0: Math.min(x, xe), y0: ya, z0: Math.min(z, ze), x1: Math.max(x, xe), y1: yb, z1: Math.max(z, ze) };
+  };
+  for (let i = 0; i < steps; i++) {
+    // Going up, the step is cut from the foot of the layer; going down, from the floor under it.
+    const sy = up ? y0 + i : y0 - 1 - i;
+    // The way it climbs: towards the far end going up, back towards the start going down.
+    out.push({ open: span(i, sy + 1, sy + h), step: span(i, sy, sy), stairs: STAIRS + (up ? dir : dir ^ 1) });
+  }
+  const ly = up ? y0 + steps : y0 - steps;
+  out.push({ open: span(steps, ly, ly + h - 1), step: null, stairs: 0 });
+  return out;
 }
 
 export class Game {
@@ -203,6 +261,11 @@ export class Game {
   events: GameEvent[] = [];
   /** The camera may go inside. */
   unlocked = false;
+  /** The gate is shut: the dwarfs push through it, daylight and the king do not. */
+  gateShut = false;
+  /** How far the leaves stand open, 0..1: they swing to for the one who shuts them, and open for a dwarf who comes up to them. */
+  gateSwing = 1;
+  king: King = { name: '', look: 0, x: DOOR_X, y: GROUND, z: DOOR_Z, face: Math.PI, stride: 0, pace: 0 };
   /** Coal kept back from the furnaces, so that smelting never puts the lights out. */
   keptCoal = 0;
   /** The lowest level dug to, in levels below the gate. */
@@ -274,8 +337,6 @@ export class Game {
     }
     for (let x = gx - 2; x <= gx + 2; x++) w.set(x, y0 + 4, gz, GATEWORK);
     for (let x = gx - 1; x <= gx + 1; x++) w.set(x, y0 + 5, gz, x === gx ? RUNE : GATEWORK);
-    w.set(gx - 2, y0, gz + 1, DOOR_L);
-    w.set(gx + 2, y0, gz + 1, DOOR_R);
     // The camp.
     w.set(CAMP_X, y0, CAMP_Z, FIRE);
     for (let z = CAMP_Z - 1; z <= CAMP_Z + 1; z++) for (let x = CAMP_X + 3; x <= CAMP_X + 5; x++) this.addPile(x, y0, z);
@@ -295,7 +356,27 @@ export class Game {
       d.face = Math.atan2(-dx, -dz);
       this.dwarfs.push(d);
     }
+    // The king: one of them, who has not come out to the fire.
+    const used = new Set(this.dwarfs.map((d) => d.name));
+    const free = NAMES.filter((n) => !used.has(n));
+    this.king.name = free[this.rng.int(free.length)];
+    this.king.look = this.rng.int(1 << 30);
     this.events.length = 0;
+  }
+
+  /** Shut the gate, or open it. */
+  setGate(shut: boolean): void {
+    if (shut === this.gateShut) return;
+    this.gateShut = shut;
+    const id = (shut ? GATE_SHUT : AIR) | DUG;
+    for (let x = GATE_X - 1; x <= GATE_X + 1; x++) {
+      for (let y = GROUND; y < GROUND + 4; y++) {
+        const here = this.world.get(x, y, GATE_Z - 1);
+        // Only the open way is barred: whatever has been built in it stays as it is.
+        if (isVoid(here) && ((here & 0x7f) === AIR || (here & 0x7f) === GATE_SHUT)) this.world.set(x, y, GATE_Z - 1, id);
+      }
+    }
+    this.events.push({ type: 'gate', shut });
   }
 
   private makeDwarf(x: number, y: number, z: number): Dwarf {
@@ -328,7 +409,12 @@ export class Game {
     const wasSolid = SOLID[was] === 1, nowSolid = SOLID[now] === 1;
     if (wasSolid !== nowSolid) this.support.disturb(x, y, z);
     if (!nowSolid) {
-      if (wasSolid) this.dropPile(cellKey(x, y + 1, z));
+      if (wasSolid) {
+        this.dropPile(cellKey(x, y + 1, z));
+        // What grew on it goes with it.
+        const up = this.world.get(x, y + 1, z) & 0x7f;
+        if (up === TREE || up === BUSH) this.world.set(x, y + 1, z, AIR);
+      }
       if ((now & 0x7f) === AIR) {
         this.world.dig.set(x, y, z, false);
         this.removals.delete(key);
@@ -422,7 +508,8 @@ export class Game {
   private addPile(x: number, y: number, z: number): boolean {
     const key = cellKey(x, y, z);
     const id = this.world.get(x, y, z);
-    if (this.piles.has(key) || !PASS[id] || (id & 0x7f) !== AIR || !SOLID[this.world.get(x, y - 1, z)]) return false;
+    if (this.piles.has(key) || !PASS[id] || !isBare(id) || !SOLID[this.world.get(x, y - 1, z)]) return false;
+    if ((id & 0x7f) === BUSH) this.world.set(x, y, z, AIR);
     this.piles.set(key, { kind: -1, n: 0, closing: false });
     this.stores.set(x, y, z, true);
     this.storeVersion++;
@@ -543,59 +630,57 @@ export class Game {
   }
 
   /**
-   * A stairway: from the floor cell at (x, y, z) - y being the level a dwarf stands at - `steps` steps in
-   * the direction `dir`, going down, or up if `up`. `width` cells wide, to the right of the way it runs.
-   * Rock is cut into steps where there is rock, and steps are built where there is none.
+   * A way dug on the slant: a flight of steps that climbs into the rock, or goes down into it, one cell
+   * up or down for each cell in. See `slopeLayers` for what is given. Rock is cut into steps where there
+   * is rock, and steps are built where there is none. `n` is how many steps: above nought they climb,
+   * below it they go down, and at nought the first layer alone is dug, on the level.
    */
-  planStairway(x: number, y: number, z: number, dir: number, steps: number, up: boolean, width = 1): number {
-    const dx = STAIR_DX[dir], dz = STAIR_DZ[dir];
-    // To the right of the way it runs.
-    const px = -dz, pz = dx;
-    let n = 0;
-    for (let w = 0; w < width; w++) {
-      for (let i = 1; i <= steps; i++) {
-        const sx = x + dx * i + px * w, sz = z + dz * i + pz * w;
-        const sy = up ? y + i - 1 : y - i;
-        if (sx < 1 || sz < 1 || sx >= WX - 1 || sz >= WZ - 1 || sy < 2 || sy >= WY - 6) continue;
-        // The way it climbs: towards the far end going up, back towards the start going down.
-        const stairId = STAIRS + (up ? dir : dir ^ 1);
-        const key = cellKey(sx, sy, sz);
-        const here = this.world.get(sx, sy, sz);
-        if (SOLID[here] || (here & 0x7f) === CAVERN) {
-          if (DIGGABLE[here] || (here & 0x7f) === CAVERN) {
-            this.world.dig.set(sx, sy, sz, true);
-            this.carve.set(key, stairId);
-            n++;
+  planSlope(ax: number, az: number, width: number, y0: number, h: number, dir: number, n: number): number {
+    let count = 0;
+    for (const L of slopeLayers(ax, az, width, y0, h, dir, n)) {
+      if (L.step) {
+        const b = L.step;
+        this.eachCell(b, (sx, sy, sz) => {
+          if (sx < 1 || sz < 1 || sx >= WX - 1 || sz >= WZ - 1 || sy < 2 || sy >= WY - 6) return;
+          const key = cellKey(sx, sy, sz);
+          const here = this.world.get(sx, sy, sz);
+          if (SOLID[here] || (here & 0x7f) === CAVERN) {
+            if (DIGGABLE[here] || (here & 0x7f) === CAVERN) {
+              this.world.dig.set(sx, sy, sz, true);
+              this.carve.set(key, L.stairs);
+              count++;
+            }
+          } else if (((here & 0x7f) === AIR || (here & 0x7f) === BUSH) && !this.piles.has(key)) {
+            this.builds.set(key, { piece: 'stairs', id: L.stairs });
+            this.sites.set(sx, sy, sz, true);
+            count++;
+            // A step in the open has to stand on something: masonry under it, down to the ground.
+            for (let k = 1; k <= 16; k++) {
+              const under = this.world.get(sx, sy - k, sz);
+              if ((under & 0x7f) !== AIR || !PASS[under] || sy - k < 2) break;
+              const uk = cellKey(sx, sy - k, sz);
+              if (this.piles.has(uk)) break;
+              this.builds.set(uk, { piece: 'block', id: BLOCK });
+              this.sites.set(sx, sy - k, sz, true);
+              count++;
+            }
           }
-        } else if ((here & 0x7f) === AIR && !this.piles.has(key)) {
-          this.builds.set(key, { piece: 'stairs', id: stairId });
-          this.sites.set(sx, sy, sz, true);
-          n++;
-          // A step in the open has to stand on something: masonry under it, down to the ground.
-          for (let b = 1; b <= 16; b++) {
-            const under = this.world.get(sx, sy - b, sz);
-            if ((under & 0x7f) !== AIR || !PASS[under] || sy - b < 2) break;
-            const uk = cellKey(sx, sy - b, sz);
-            if (this.piles.has(uk)) break;
-            this.builds.set(uk, { piece: 'block', id: BLOCK });
-            this.sites.set(sx, sy - b, sz, true);
-            n++;
-          }
-        }
-        // Room to walk over it.
-        for (let h = 1; h <= 3; h++) {
-          const id = this.world.get(sx, sy + h, sz);
-          if ((NATURAL[id] && DIGGABLE[id]) || id === RUBBLE || (id & 0x7f) === CAVERN) {
-            if (this.world.dig.set(sx, sy + h, sz, true)) n++;
-          }
-        }
+        });
       }
+      // Room to walk in.
+      this.eachCell(L.open, (x, y, z) => {
+        if (x < 1 || z < 1 || x >= WX - 1 || z >= WZ - 1 || y < 2 || y >= WY - 4) return;
+        const id = this.world.get(x, y, z);
+        if ((NATURAL[id] && DIGGABLE[id]) || id === RUBBLE || (id & 0x7f) === CAVERN) {
+          if (this.world.dig.set(x, y, z, true)) count++;
+        }
+      });
     }
-    if (n) {
+    if (count) {
       this.planVersion++;
       this.workVersion++;
     }
-    return n;
+    return count;
   }
 
   /** Make every floor cell in a box a place to lay things by. */
@@ -611,7 +696,7 @@ export class Game {
   canPlace(plan: BuildPlan, x: number, y: number, z: number): boolean {
     const w = this.world;
     const here = w.get(x, y, z);
-    if (!PASS[here] || (here & 0x7f) !== AIR) return false;
+    if (!PASS[here] || !isBare(here)) return false;
     if (SOLID[w.get(x, y - 1, z)]) return true;
     if (plan.piece === 'pillar' || plan.piece === 'furnace' || plan.piece === 'stairs') return false;
     for (let i = 0; i < 18; i += 3) if (SOLID[w.get(x + NB[i], y + NB[i + 1], z + NB[i + 2])]) return true;
@@ -1551,6 +1636,17 @@ export class Game {
       }
     }
     this.support.tick(this.time, dt);
+    // The gate swings: open when it is not shut, and for any dwarf of the hold who comes up to it.
+    let want = this.gateShut ? 0 : 1;
+    if (!want) {
+      for (const d of this.dwarfs) {
+        if (Math.abs(d.rx - DOOR_X) < 2.2 && d.rz > GATE_Z - 3.4 && d.rz < GATE_Z + 2.6 && Math.abs(d.ry - GROUND) < 2.5) {
+          want = 1;
+          break;
+        }
+      }
+    }
+    if (this.gateSwing !== want) this.gateSwing = want > this.gateSwing ? Math.min(1, this.gateSwing + dt * 1.5) : Math.max(0, this.gateSwing - dt * 1.1);
     this.second += dt;
     if (this.second >= 1) {
       this.second -= 1;

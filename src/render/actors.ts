@@ -1,13 +1,13 @@
 // Everything that moves or is only meant: the dwarfs, rock on its way down, what lies in the stockpiles,
 // what has been planned and not yet built, and the box being marked out.
 import * as THREE from 'three';
-import { CLOTH, HAIR, JOINT, dwarfParts } from '../art/dwarf';
+import { JOINT, dwarfLook, dwarfParts } from '../art/dwarf';
 import { box } from '../art/kit';
 import { flatten, propLib, type PropGeo } from '../art/props';
 import { COAL, GOLD, IRON, OPAQUE, PILLAR, SOLID, STAIRS } from '../sim/blocks';
-import { PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
-import { A_BUILD, A_CLIMB, A_DIG, A_RIG, A_STUN, A_WALK, type BuildPlan, type Box, type Dwarf, type Game } from '../sim/game';
-import type { World } from '../sim/world';
+import { CAMP_X, CAMP_Z, GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
+import { A_BUILD, A_CLIMB, A_DIG, A_RIG, A_WALK, type BuildPlan, type Box, type Dwarf, type Game } from '../sim/game';
+import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
 
 const WHITE = new THREE.Color(1, 1, 1);
@@ -15,6 +15,7 @@ const mB = new THREE.Matrix4();
 const mT = new THREE.Matrix4();
 const mO = new THREE.Matrix4();
 const vS = new THREE.Vector3();
+const eT = new THREE.Euler();
 const SIDES = [
   [0, -1],
   [1, 0],
@@ -123,14 +124,26 @@ const smooth = (t: number): number => t * t * (3 - 2 * t);
 export class ActorsView {
   readonly group = new THREE.Group();
   private readonly body: Batch;
+  private readonly gear: Batch;
   private readonly head: Batch;
-  private readonly beard: Batch;
+  private readonly hats: Batch[];
+  private readonly beards: Batch[];
   private readonly arm: Batch;
+  private readonly hand: Batch;
   private readonly leg: Batch;
   private readonly pick: Batch;
   private readonly hammer: Batch;
   private readonly pack: Batch;
+  private readonly lantern: Batch;
   private readonly hood: Batch;
+  private readonly figures: Batch[];
+  /** The king is not drawn: the camera is in his head. */
+  hideKing = false;
+  /** Which way each figure was last drawn facing, so that it turns and does not flip. */
+  private readonly facing = new Map<number, number>();
+  private readonly leaves: { mesh: THREE.Mesh; geo: PropGeo; lit: THREE.BufferAttribute; hx: number; side: number }[] = [];
+  private leafSwing = -1;
+  private leafAge = 0;
   private readonly rocks: Batch;
   private readonly piles: Batch[][] = [];
   private readonly marks: Boxes;
@@ -152,15 +165,20 @@ export class ActorsView {
     const mat = modelMaterial({ instanced: true });
     const p = dwarfParts();
     const g = this.group;
-    this.body = new Batch(p.body, 34, mat, g);
-    this.head = new Batch(p.head, 34, mat, g);
-    this.beard = new Batch(p.beard, 34, mat, g);
-    this.arm = new Batch(p.arm, 68, mat, g);
-    this.leg = new Batch(p.leg, 68, mat, g);
-    this.pick = new Batch(p.pick, 34, mat, g);
-    this.hammer = new Batch(p.hammer, 34, mat, g);
-    this.pack = new Batch(p.pack, 34, mat, g);
+    this.body = new Batch(p.body, 36, mat, g);
+    this.gear = new Batch(p.gear, 36, mat, g);
+    this.head = new Batch(p.head, 36, mat, g);
+    this.hats = p.hats.map((h) => new Batch(h, 36, mat, g));
+    this.beards = p.beards.map((b) => new Batch(b, 36, mat, g));
+    this.arm = new Batch(p.arm, 72, mat, g);
+    this.hand = new Batch(p.hand, 72, mat, g);
+    this.leg = new Batch(p.leg, 72, mat, g);
+    this.pick = new Batch(p.pick, 36, mat, g);
+    this.hammer = new Batch(p.hammer, 36, mat, g);
+    this.pack = new Batch(p.pack, 36, mat, g);
+    this.lantern = new Batch(p.lantern, 36, mat, g);
     this.hood = new Batch(p.hood, 4, mat, g);
+    this.figures = [this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.leg, this.pick, this.hammer, this.pack, this.lantern, this.hood];
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
     this.rocks = new Batch(rock, 170, mat, g);
@@ -172,84 +190,226 @@ export class ActorsView {
     const cube = box(0.98, 0.98, 0.98, { c: 0xb2ac9e, vary: 0.08 });
     cube.translate(0, 0.5, 0);
     this.blockGeo = flatten(cube);
+
+    // The two leaves of the gate, each hung on its own jamb. Their light is worked out corner by corner,
+    // since one side of them is out of doors and the other under the mountain.
+    const leafMat = modelMaterial({ baked: true });
+    for (let i = 0; i < 2; i++) {
+      const side = i === 0 ? -1 : 1;
+      const geo = flatten(lib.gate[i]);
+      const bg = new THREE.BufferGeometry();
+      const nor = new Float32Array(geo.n * 4), col = new Float32Array(geo.n * 4);
+      for (let v = 0; v < geo.n; v++) {
+        nor.set([geo.nor[v * 3], geo.nor[v * 3 + 1], geo.nor[v * 3 + 2], geo.metal[v]], v * 4);
+        col.set([geo.col[v * 3], geo.col[v * 3 + 1], geo.col[v * 3 + 2], Math.min(1, geo.glow[v] / 4)], v * 4);
+      }
+      const lit = new THREE.BufferAttribute(new Float32Array(geo.n * 4), 4);
+      lit.setUsage(THREE.DynamicDrawUsage);
+      bg.setAttribute('position', new THREE.BufferAttribute(geo.pos, 3));
+      bg.setAttribute('normal', new THREE.BufferAttribute(nor, 4));
+      bg.setAttribute('color', new THREE.BufferAttribute(col, 4));
+      bg.setAttribute('aLit', lit);
+      const mesh = new THREE.Mesh(bg, leafMat);
+      mesh.frustumCulled = false;
+      mesh.matrixAutoUpdate = false;
+      g.add(mesh);
+      this.leaves.push({ mesh, geo, lit, hx: side < 0 ? GATE_X - 1 : GATE_X + 2, side });
+    }
+  }
+
+  /** Hang the leaves of the gate as far open as they stand, and light them. */
+  private drawGate(game: Game, dt: number): void {
+    const swing = game.gateSwing;
+    this.leafAge += dt;
+    if (swing === this.leafSwing && this.leafAge < 0.5) return;
+    this.leafSwing = swing;
+    this.leafAge = 0;
+    const w = this.world;
+    // Eased, so that they start and stop gently; open, they stand out from the face like wings.
+    const e = swing * swing * (3 - 2 * swing);
+    for (const L of this.leaves) {
+      const a = L.side * e * 1.95;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const hz = GATE_Z + 0.08;
+      L.mesh.matrix.makeRotationY(a).setPosition(L.hx, GROUND, hz);
+      L.mesh.matrixWorldNeedsUpdate = true;
+      const g = L.geo, arr = L.lit.array as Float32Array;
+      for (let v = 0; v < g.n; v++) {
+        const x = g.pos[v * 3], y = g.pos[v * 3 + 1], z = g.pos[v * 3 + 2];
+        const nx = g.nor[v * 3], ny = g.nor[v * 3 + 1], nz = g.nor[v * 3 + 2];
+        // Where this corner is, and a good step out from it the way it faces: the light is read there.
+        const wx = L.hx + x * ca + z * sa + (nx * ca + nz * sa) * 1.2;
+        const wy = GROUND + y + ny * 0.6;
+        const wz = hz - x * sa + z * ca + (-nx * sa + nz * ca) * 1.2;
+        const l = w.lightAt(Math.floor(wx), Math.max(GROUND, Math.floor(wy)), Math.floor(wz));
+        arr[v * 4] = skyOf(l) / SKY_MAX;
+        arr[v * 4 + 1] = Math.min(1, warmOf(l) / LAMP_MAX);
+        arr[v * 4 + 2] = Math.min(1, coldOf(l) / LAMP_MAX);
+        arr[v * 4 + 3] = 1;
+      }
+      L.lit.needsUpdate = true;
+    }
   }
 
   /** The light at a place, as three strengths of 0..1: the brighter of the feet and the head. */
   private lightAt(x: number, y: number, z: number): void {
     const a = this.world.lightAt(x, y, z), b = this.world.lightAt(x, y + 1, z);
-    this.lit[0] = Math.max(a & 15, b & 15) / 15;
-    this.lit[1] = Math.max((a >> 4) & 15, (b >> 4) & 15) / 15;
-    this.lit[2] = Math.max((a >> 8) & 15, (b >> 8) & 15) / 15;
+    this.lit[0] = Math.max(skyOf(a), skyOf(b)) / SKY_MAX;
+    this.lit[1] = Math.min(1, Math.max(warmOf(a), warmOf(b)) / LAMP_MAX);
+    this.lit[2] = Math.min(1, Math.max(coldOf(a), coldOf(b)) / LAMP_MAX);
   }
 
-  private part(b: Batch, jx: number, jy: number, jz: number, rx: number, colour: THREE.Color = WHITE, s = 1): void {
-    mT.makeRotationX(rx);
+  /** One piece of a figure: turned about its joint, and set on the figure where the joint is. */
+  private part(b: Batch, jx: number, jy: number, jz: number, rx: number, colour: THREE.Color = WHITE, s = 1, ry = 0, rz = 0): void {
+    if (ry !== 0 || rz !== 0) mT.makeRotationFromEuler(eT.set(rx, ry, rz, 'YXZ'));
+    else mT.makeRotationX(rx);
     if (s !== 1) mT.scale(vS.set(s, s, s));
     mT.setPosition(jx, jy, jz);
     mO.multiplyMatrices(mB, mT);
     b.add(mO, this.lit[0], this.lit[1], this.lit[2], colour);
   }
 
-  private drawDwarf(d: Dwarf, alpha: number, time: number): void {
-    const px = d.ox + (d.rx - d.ox) * alpha, pz = d.oz + (d.rz - d.oz) * alpha;
-    let py = d.oy + (d.ry - d.oy) * alpha;
+  /** The way a figure faces, turned towards where it means to face a little at a time. */
+  private turned(id: number, want: number, dt: number): number {
+    const had = this.facing.get(id);
+    if (had === undefined) {
+      this.facing.set(id, want);
+      return want;
+    }
+    let d = want - had;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    const step = Math.min(1, dt * 11);
+    const now = had + d * step;
+    this.facing.set(id, now);
+    return now;
+  }
+
+  /**
+   * A dwarf, as it stands at this moment. `ph` is where it is in its stride, `pace` how much of a stride
+   * it is taking (0 standing, 1 walking), `tool` what it has in hand (0 nothing, 1 the pick, 2 the hammer).
+   */
+  private drawFigure(
+    id: number, look: number, px: number, py: number, pz: number, face: number, act: number, swing: number,
+    ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number,
+  ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
-    const ph = time * 9.5 + d.id * 1.7;
-    let legA = 0, armL = 0.06, armR = 0.06, lean = 0;
+    const L = dwarfLook(look);
+    let legA = 0, armL = 0.06, armR = 0.06, lean = 0, roll = 0;
+    let headYaw = 0, headPitch = 0, beardA = 0, lampA = 0;
     let tool = 0;
-    const stun = d.stun > 0;
+    const yaw = this.turned(id, face, dt);
+    // Breath: it is never quite still.
+    const breath = Math.sin(time * 1.7 + id * 2.3);
     if (stun) {
-      mB.makeRotationY(d.face);
+      mB.makeRotationY(yaw);
       mT.makeRotationX(-Math.PI / 2);
       mB.multiply(mT);
       py += 0.2;
     } else {
-      if (d.act === A_WALK) {
-        const s = Math.sin(ph);
-        legA = s * 0.72;
-        armL = s * 0.5;
-        armR = -s * 0.5;
-        py += Math.abs(Math.cos(ph)) * 0.035;
-      } else if (d.act === A_CLIMB) {
+      if (act === A_WALK) {
+        const s = Math.sin(ph) * pace;
+        legA = s * 0.74;
+        armL = 0.06 + s * 0.52;
+        armR = 0.06 - s * 0.52;
+        py += Math.abs(Math.cos(ph)) * 0.04 * pace;
+        // Into its stride: leaning a little, more under a load; rolling from foot to foot.
+        lean = (0.07 + 0.07 * Math.min(1, load / 6)) * pace;
+        roll = Math.cos(ph) * 0.045 * pace;
+        headPitch = -0.05 * pace + Math.sin(ph * 2) * 0.02 * pace;
+        headYaw = Math.sin(time * 0.5 + id) * 0.18;
+        beardA = Math.cos(ph * 2) * 0.06 * pace;
+        lampA = Math.sin(ph) * 0.34 * pace;
+      } else if (act === A_CLIMB) {
         const s = Math.sin(ph * 0.8);
         legA = s * 0.5;
         armL = -2.55 + s * 0.4;
         armR = -2.55 - s * 0.4;
-      } else if (d.act === A_DIG) {
-        const c = (d.swing * 1.55) % 1;
-        armR = c < 0.62 ? -0.8 - 1.75 * smooth(c / 0.62) : -2.55 + 1.85 * smooth((c - 0.62) / 0.38);
+        headPitch = -0.3;
+        lampA = s * 0.15;
+      } else if (act === A_DIG) {
+        const c = (swing * 1.55) % 1;
+        const hit = c > 0.62 ? smooth((c - 0.62) / 0.38) : 0;
+        armR = c < 0.62 ? -0.8 - 1.75 * smooth(c / 0.62) : -2.55 + 1.85 * hit;
         armL = -0.55 + (c > 0.62 ? 0.25 : 0);
-        lean = c > 0.62 ? 0.16 * smooth((c - 0.62) / 0.38) : 0.16 * (1 - smooth(c / 0.62));
+        lean = c > 0.62 ? 0.18 * hit : 0.18 * (1 - smooth(c / 0.62));
+        // The whole of it goes into the blow: the head follows the pick, the beard jumps when it lands.
+        headPitch = c > 0.62 ? 0.2 * hit : -0.22 * smooth(c / 0.62);
+        beardA = c > 0.9 ? -0.16 * (1 - (c - 0.9) / 0.1) : 0;
+        legA = 0.12;
+        lampA = c > 0.62 ? 0.2 * (1 - hit) : 0;
         tool = 1;
-      } else if (d.act === A_BUILD || d.act === A_RIG) {
-        const c = (d.swing * 2.4) % 1;
+      } else if (act === A_BUILD || act === A_RIG) {
+        const c = (swing * 2.4) % 1;
         armR = -1.25 + Math.sin(c * Math.PI * 2) * 0.5;
         armL = -0.95;
         lean = 0.08;
+        headPitch = 0.12 + Math.sin(c * Math.PI * 2) * 0.05;
         tool = 2;
-      } else if (d.task && d.task.kind === 'dig') {
-        tool = 1;
-        armR = -0.35;
+      } else {
+        // Standing: it looks about it, shifts its weight, and by the fire holds out its hands.
+        const w = time * 0.33 + id * 1.9;
+        headYaw = Math.sin(w) * 0.5 + Math.sin(w * 2.7 + id) * 0.22;
+        headPitch = Math.sin(w * 1.3 + 1) * 0.07;
+        roll = Math.sin(time * 0.55 + id * 0.7) * 0.03;
+        armL = 0.08 + breath * 0.025;
+        armR = 0.08 - breath * 0.025;
+        lampA = Math.sin(time * 1.1 + id) * 0.04;
+        if (holds === 1) {
+          tool = 1;
+          armR = -0.35 + breath * 0.03;
+        }
+        const fx = CAMP_X + 0.5 - px, fz = CAMP_Z + 0.5 - pz;
+        const fd = Math.hypot(fx, fz);
+        if (fd < 3.6 && fd > 0.6 && Math.abs(py - GROUND) < 1.5 && tool === 0) {
+          let to = Math.atan2(fx, fz) - yaw;
+          to = Math.atan2(Math.sin(to), Math.cos(to));
+          if (Math.abs(to) < 1.0) {
+            armL = -1.05 + breath * 0.05;
+            armR = -1.02 - breath * 0.05;
+            headPitch = 0.14;
+            headYaw = to * 0.6;
+          } else headYaw = Math.max(-1.1, Math.min(1.1, to));
+        }
       }
-      mB.makeRotationY(d.face);
-      if (lean) {
-        mT.makeRotationX(lean);
-        mB.multiply(mT);
-      }
+      mB.makeRotationFromEuler(eT.set(lean, yaw, roll, 'YXZ'));
     }
-    mB.setPosition(px, py, pz);
-    const cloth = CLOTH[d.look % CLOTH.length], hair = HAIR[(d.look >> 8) % HAIR.length];
-    this.part(this.body, 0, 0, 0, 0, cloth);
-    this.part(this.head, 0, 0, 0, 0);
-    this.part(this.beard, 0, 0, 0, 0, hair);
-    this.part(this.arm, -JOINT.shoulderX, JOINT.shoulderY, 0, armL, cloth);
-    this.part(this.arm, JOINT.shoulderX, JOINT.shoulderY, 0, armR, cloth);
+    mB.scale(vS.set(L.broad, L.tall, L.broad));
+    mB.setPosition(px, py + breath * 0.004, pz);
+    const cloth = L.cloth, hair = L.hair;
+    const chest = 1 + breath * 0.012;
+    this.part(this.body, 0, 0, 0, 0, cloth, chest);
+    this.part(this.gear, 0, 0, 0, 0);
+    const NY = JOINT.neckY * chest;
+    this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+    if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
+    this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
+    const SY = JOINT.shoulderY * chest;
+    this.part(this.arm, -JOINT.shoulderX, SY, 0, armL, cloth);
+    this.part(this.arm, JOINT.shoulderX, SY, 0, armR, cloth);
+    this.part(this.hand, -JOINT.shoulderX, SY, 0, armL);
+    this.part(this.hand, JOINT.shoulderX, SY, 0, armR);
     this.part(this.leg, -JOINT.hipX, JOINT.hipY, 0, legA);
     this.part(this.leg, JOINT.hipX, JOINT.hipY, 0, -legA);
-    if (tool === 1 && !stun) this.part(this.pick, JOINT.shoulderX, JOINT.shoulderY, 0, armR);
-    else if (tool === 2 && !stun) this.part(this.hammer, JOINT.shoulderX, JOINT.shoulderY, 0, armR);
-    if (d.load > 0) this.part(this.pack, 0, 0, 0, 0, WHITE, 0.82 + 0.18 * Math.min(1, d.load / 8));
-    if (d.visitor) this.part(this.hood, 0, 0, 0, 0);
+    if (tool === 1 && !stun) this.part(this.pick, JOINT.shoulderX, SY, 0, armR);
+    else if (tool === 2 && !stun) this.part(this.hammer, JOINT.shoulderX, SY, 0, armR);
+    if (load > 0) this.part(this.pack, 0, 0, 0, 0, WHITE, 0.82 + 0.18 * Math.min(1, load / 8));
+    // The lantern at its belt swings as it goes.
+    this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
+    if (visitor) this.part(this.hood, 0, 0, 0, 0);
+  }
+
+  private drawDwarf(d: Dwarf, alpha: number, time: number, dt: number): void {
+    const px = d.ox + (d.rx - d.ox) * alpha, pz = d.oz + (d.rz - d.oz) * alpha, py = d.oy + (d.ry - d.oy) * alpha;
+    const holds = d.task && d.task.kind === 'dig' ? 1 : 0;
+    this.drawFigure(d.id, d.look, px, py, pz, d.face, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt);
+  }
+
+  /** The king: a dwarf like the others, who goes where the one who plays walks him. */
+  private drawKing(game: Game, time: number, dt: number): void {
+    const k = game.king;
+    const walking = k.pace > 0.08;
+    // His look is where his eyes point; a figure faces the other way about from that.
+    this.drawFigure(-1, k.look, k.x, k.y, k.z, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, false, time, dt);
   }
 
   /** Which model a planned piece will be, going by what stands round it. */
@@ -396,11 +556,14 @@ export class ActorsView {
       this.capT = 0.25;
       this.rebuildCapMarks(game);
     }
-    const all = [this.body, this.head, this.beard, this.arm, this.leg, this.pick, this.hammer, this.pack, this.hood];
+    const all = this.figures;
     for (const b of all) b.begin();
-    for (const d of game.dwarfs) this.drawDwarf(d, alpha, time);
-    if (game.visitor) this.drawDwarf(game.visitor, alpha, time);
+    for (const d of game.dwarfs) this.drawDwarf(d, alpha, time, dt);
+    if (game.visitor) this.drawDwarf(game.visitor, alpha, time, dt);
+    if (!this.hideKing) this.drawKing(game, time, dt);
+    else this.facing.set(-1, game.king.face + Math.PI);
     for (const b of all) b.end();
+    this.drawGate(game, dt);
 
     const r = this.rocks;
     r.begin();

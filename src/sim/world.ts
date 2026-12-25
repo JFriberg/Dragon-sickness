@@ -3,14 +3,25 @@
 // It is kept in chunks, and only the chunks something has touched exist. A chunk that nobody has dug
 // towards is known only as "all rock" or "all sky" and takes no memory, no light and no mesh; with a
 // thousand levels of rock under the gate, that is nearly all of them.
-import { AIR, CAVERN, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE } from './blocks';
+import { AIR, CAVERN, DARK, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE } from './blocks';
 import { CHUNKS, CS, CS3, CS_BITS, CS_MASK, CX, CY, CZ, WX, WY, WZ } from './config';
 import { Gen, K_ROCK, K_SKY } from './gen';
 
-/** Light is three strengths of 0..15 in one cell: daylight, warm light (fire, lamps, lava) and cold light (crystal). */
+/**
+ * Light is three strengths packed in the sixteen bits of a cell: daylight (0..31), warm light from fire,
+ * lamps and lava (0..63) and cold light from crystal (0..31). Each loses one for every cell it travels.
+ */
 export const L_SKY = 0;
-export const L_WARM = 4;
-export const L_COLD = 8;
+export const L_WARM = 5;
+export const L_COLD = 11;
+/** Full daylight. */
+export const SKY_MAX = 31;
+/** The strength of a lantern: the brightest any lamp is. */
+export const LAMP_MAX = 30;
+const maskOf = (shift: number): number => (shift === L_WARM ? 63 : 31);
+export const skyOf = (l: number): number => l & 31;
+export const warmOf = (l: number): number => (l >> 5) & 63;
+export const coldOf = (l: number): number => (l >> 11) & 31;
 
 /** A set of cells, kept as a bit a cell in whichever chunks have any: cheap to ask of, and cheap to ask "is there one near here?". */
 export class MarkSet {
@@ -228,7 +239,7 @@ export class World {
     for (let lz = 0; lz < CS; lz++) {
       for (let lx = 0; lx < CS; lx++) {
         const top = h[(z0 + lz) * WX + x0 + lx];
-        for (let ly = Math.max(0, top - y0); ly < CS; ly++) l[(ly << 10) | (lz << 5) | lx] = 15;
+        for (let ly = Math.max(0, top - y0); ly < CS; ly++) l[(ly << 10) | (lz << 5) | lx] = SKY_MAX;
       }
     }
     for (let i = 0; i < CS3; i++) {
@@ -275,12 +286,12 @@ export class World {
 
   /** All three lights of a cell, packed. */
   lightAt(x: number, y: number, z: number): number {
-    if (y >= WY) return 15;
+    if (y >= WY) return SKY_MAX;
     if (y < 0 || x < 0 || z < 0 || x >= WX || z >= WZ) return 0;
     const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
     const ch = this.chunks[ci];
     if (ch) return ch.light[((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK)];
-    return this.kind[ci] === K_SKY ? 15 : 0;
+    return this.kind[ci] === K_SKY ? SKY_MAX : 0;
   }
 
   /** Mark the picture of the chunk a cell is in as out of date, and of every chunk whose picture reads that cell. */
@@ -338,7 +349,7 @@ export class World {
       if (ly === 0 && y > 0) this.materialize(ci - CX * CZ);
       if (ly === CS_MASK && y < WY - 1) this.materialize(ci + CX * CZ);
     }
-    if (OPAQUE[was] !== OPAQUE[id] || EMIT_WARM[was] !== EMIT_WARM[id] || EMIT_COLD[was] !== EMIT_COLD[id]) this.relight(x, y, z, id);
+    if (DARK[was] !== DARK[id] || EMIT_WARM[was] !== EMIT_WARM[id] || EMIT_COLD[was] !== EMIT_COLD[id]) this.relight(x, y, z, id);
     for (const fn of this.watchers) fn(x, y, z, was, id);
   }
 
@@ -350,7 +361,7 @@ export class World {
     const ch = this.chunks[((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS)];
     if (!ch) return;
     const i = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
-    ch.light[i] = (ch.light[i] & ~(15 << shift)) | (v << shift);
+    ch.light[i] = (ch.light[i] & ~(maskOf(shift) << shift)) | (v << shift);
     this.stale(x, y, z);
   }
 
@@ -376,17 +387,18 @@ export class World {
 
   private flood(shift: number): void {
     const sky = shift === L_SKY;
+    const mask = maskOf(shift);
     for (let head = 0; head < this.lqN; head++) {
       const p = this.lq[0][head];
       const x = p & 255, z = (p >> 8) & 255, y = p >> 16;
-      const v = (this.lightAt(x, y, z) >> shift) & 15;
+      const v = (this.lightAt(x, y, z) >> shift) & mask;
       if (v <= 1) continue;
       for (let d = 0; d < 6; d++) {
         const nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
         if (ny < 0 || ny >= WY || nx < 0 || nz < 0 || nx >= WX || nz >= WZ) continue;
-        if (OPAQUE[this.get(nx, ny, nz)]) continue;
-        const nv = sky && d === 3 && v === 15 ? 15 : v - 1;
-        if (nv > ((this.lightAt(nx, ny, nz) >> shift) & 15)) {
+        if (DARK[this.get(nx, ny, nz)]) continue;
+        const nv = sky && d === 3 && v === SKY_MAX ? SKY_MAX : v - 1;
+        if (nv > ((this.lightAt(nx, ny, nz) >> shift) & mask)) {
           this.setLight(nx, ny, nz, shift, nv);
           this.pushLight(nx, ny, nz);
         }
@@ -397,7 +409,8 @@ export class World {
 
   /** Take back the light a cell had, and everything that was lit through it. What is left lit floods back in. */
   private unlight(x: number, y: number, z: number, shift: number): void {
-    const v0 = (this.lightAt(x, y, z) >> shift) & 15;
+    const mask = maskOf(shift);
+    const v0 = (this.lightAt(x, y, z) >> shift) & mask;
     if (v0 === 0) return;
     const sky = shift === L_SKY;
     const emit = shift === L_WARM ? EMIT_WARM : shift === L_COLD ? EMIT_COLD : null;
@@ -410,9 +423,9 @@ export class World {
       for (let d = 0; d < 6; d++) {
         const nx = px + DX[d], ny = py + DY[d], nz = pz + DZ[d];
         if (ny < 0 || ny >= WY || nx < 0 || nz < 0 || nx >= WX || nz >= WZ) continue;
-        const nv = (this.lightAt(nx, ny, nz) >> shift) & 15;
+        const nv = (this.lightAt(nx, ny, nz) >> shift) & mask;
         if (nv === 0) continue;
-        if (nv < v || (sky && d === 3 && v === 15 && nv === 15)) {
+        if (nv < v || (sky && d === 3 && v === SKY_MAX && nv === SKY_MAX)) {
           if (!this.chunkAt(nx, ny, nz)) continue;
           // A cell that glows by itself keeps its glow, and lights the dark round it again.
           const own = emit ? emit[this.get(nx, ny, nz)] : 0;
@@ -428,7 +441,7 @@ export class World {
   }
 
   private relight(x: number, y: number, z: number, id: number): void {
-    const open = !OPAQUE[id];
+    const open = !DARK[id];
     for (const shift of SHIFTS) {
       this.unlight(x, y, z, shift);
       const own = shift === L_WARM ? EMIT_WARM[id] : shift === L_COLD ? EMIT_COLD[id] : 0;
@@ -439,7 +452,7 @@ export class World {
       if (open) {
         for (let d = 0; d < 6; d++) {
           const nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d];
-          if ((this.lightAt(nx, ny, nz) >> shift) & 15) this.pushLight(nx, ny, nz);
+          if ((this.lightAt(nx, ny, nz) >> shift) & maskOf(shift)) this.pushLight(nx, ny, nz);
         }
       }
       if (this.lqN > 0) this.flood(shift);
@@ -466,12 +479,12 @@ export class World {
           continue;
         }
         const i = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
-        if (OPAQUE[ch.blocks[i]]) return;
+        if (DARK[ch.blocks[i]]) return;
         each(x, y, z, ch, i);
         y--;
       }
     };
-    for (let z = 0; z < WZ; z++) for (let x = 0; x < WX; x++) fall(x, z, (_x, _y, _z, ch, i) => (ch.light[i] |= 15));
+    for (let z = 0; z < WZ; z++) for (let x = 0; x < WX; x++) fall(x, z, (_x, _y, _z, ch, i) => (ch.light[i] |= SKY_MAX));
     // ...and sideways from there, from every cell of it that has something darker beside it.
     for (let z = 0; z < WZ; z++) {
       for (let x = 0; x < WX; x++) {
@@ -479,7 +492,7 @@ export class World {
           for (let d = 0; d < 6; d++) {
             if (d === 2) continue;
             const nx = cx + DX[d], ny = cy + DY[d], nz = cz + DZ[d];
-            if ((this.lightAt(nx, ny, nz) & 15) < 14 && !OPAQUE[this.get(nx, ny, nz)]) {
+            if (skyOf(this.lightAt(nx, ny, nz)) < SKY_MAX - 1 && !DARK[this.get(nx, ny, nz)]) {
               this.pushLight(cx, cy, cz);
               return;
             }

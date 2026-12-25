@@ -10,18 +10,21 @@ import { TOOLS, type Marker, type ToolId } from './marker';
 export interface HudLink {
   game: Game;
   marker: Marker;
-  mode: 'orbit' | 'fly';
+  mode: 'orbit' | 'king';
   cut: number | null;
   speed: number;
   quality: Quality;
   sound: boolean;
   lamp: boolean;
   locked: boolean;
+  /** The mouse may be taken hold of, to turn the king's head with. */
+  canLock: boolean;
   /** The camera has been inside at least once. */
   seenInside: boolean;
   fps: number;
   setSpeed(n: number): void;
   toggleCamera(): void;
+  toggleGate(): void;
   setCut(level: number | null): void;
   setQuality(q: Quality): void;
   setSound(on: boolean): void;
@@ -54,10 +57,10 @@ class Text {
 }
 
 const KEYS_HELP = `
-<b>From above</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn · wheel zoom · <kbd>X</kbd> cut the mountain open · <kbd>PgUp</kbd><kbd>PgDn</kbd> cut level<br>
-<b>Inside</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> fly · <kbd>Space</kbd> up · <kbd>Ctrl</kbd> down · <kbd>Shift</kbd> fast · right-drag or <kbd>F</kbd> to look · <kbd>L</kbd> lamp<br>
-<b>Marking</b> — <kbd>1</kbd>…<kbd>0</kbd> pick a tool · drag, let go, pull for depth, click · <kbd>Esc</kbd> take it back<br>
-<kbd>Tab</kbd> change view · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
+<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and look up · wheel zoom · bring the camera up close to the gate to go in<br>
+<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out of the gate to leave · <kbd>L</kbd> lantern<br>
+<b>Marking</b> — <kbd>1</kbd>…<kbd>0</kbd> pick a tool · drag, let go, then <b>scroll</b> or <kbd>↑</kbd><kbd>↓</kbd> for depth, and click · right-click or <kbd>Esc</kbd> takes it back<br>
+<kbd>G</kbd> shut or open the gate · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
 
 export class Hud {
   private readonly res: Text[] = [];
@@ -65,6 +68,9 @@ export class Hud {
   private readonly depth: Text;
   private readonly camBtn: HTMLButtonElement;
   private readonly camText: Text;
+  private readonly gateBtn: HTMLButtonElement;
+  private readonly gateText: Text;
+  private readonly look: HTMLElement;
   private readonly cutBox: HTMLElement;
   private readonly cutText: Text;
   private readonly speedBtns: HTMLButtonElement[] = [];
@@ -175,7 +181,14 @@ export class Hud {
       this.menu.classList.toggle('hide');
       this.folk.classList.add('hide');
     };
-    view.append(this.camBtn, this.cutBox, menuBtn);
+    this.gateBtn = el('button');
+    this.gateText = new Text(this.gateBtn, true);
+    this.gateBtn.title = 'Shut the gate, or open it (G). The dwarfs push through it either way; daylight and the king do not.';
+    this.gateBtn.onclick = () => {
+      link.press();
+      link.toggleGate();
+    };
+    view.append(this.camBtn, this.gateBtn, this.cutBox, menuBtn);
     right.append(view);
     root.append(top, right);
 
@@ -240,7 +253,9 @@ export class Hud {
 
     this.cross = el('div', 'hide');
     this.cross.id = 'cross';
-    root.append(this.cross);
+    this.look = el('div', 'p hide', 'Click the view to look round with the mouse');
+    this.look.id = 'look';
+    root.append(this.cross, this.look);
 
     // Settings and help.
     this.menu = el('div', 'p hide');
@@ -264,7 +279,7 @@ export class Hud {
     this.soundBtn = el('button');
     this.soundBtn.onclick = () => link.setSound(!link.sound);
     this.lampBtn = el('button');
-    this.lampBtn.title = 'A faint light that goes with the camera inside the mountain (L)';
+    this.lampBtn.title = 'The lantern you carry under the mountain (L)';
     this.lampBtn.onclick = () => link.setLamp(!link.lamp);
     srow.append(this.soundBtn, this.lampBtn);
     this.menu.append(srow);
@@ -308,15 +323,16 @@ export class Hud {
     window.setTimeout(() => t.remove(), seconds * 1000 + 700);
   }
 
-  /** The first screen. `when` is when a game was last saved, if one was. */
-  showTitle(when: number | null, onBegin: (resume: boolean) => void): void {
+  /** The first screen. `when` is when a game was last saved, if one was; `stale`: there is one from an older version, that cannot be read. */
+  showTitle(when: number | null, stale: boolean, onBegin: (resume: boolean) => void): void {
     this.title?.remove();
     const t = (this.title = el('div'));
     t.id = 'title';
     const card = el('div', 'card');
     card.append(el('h1', '', 'Dragon-sickness'), el('div', 'sub', 'dig deep · build under the mountain'));
     card.append(el('p', '', 'Five dwarfs, a fire, and a gate with nothing behind it but rock.'));
-    card.append(el('p', '', 'Mark out a tunnel and they will cut it. Leave pillars, or the roof comes down. Ten cells in, you can go inside and look.'));
+    card.append(el('p', '', 'Mark out a tunnel and they will cut it. Leave pillars, or the roof comes down. Ten cells in, you go under the mountain yourself: as their king, on your own feet.'));
+    if (stale && when === null) card.append(el('p', 'small', 'The game saved here is from an earlier version and cannot be read: the mountain itself has changed. This begins a new one.'));
     const row = el('div', 'row');
     if (when !== null) {
       const cont = el('button', 'on', 'Go on');
@@ -351,9 +367,10 @@ export class Hud {
   /** What to do next, for someone who has not played before. Empty once they know. */
   private nextStep(g: Game): string {
     const l = this.link;
-    if (g.dug === 0 && g.world.dig.total === 0) return 'Pick <em>Dig</em> <kbd>1</kbd>, then drag across the rock inside the gate. Let go, pull the mouse for depth, and click.';
+    if (g.dug === 0 && g.world.dig.total === 0) return 'Pick <em>Dig</em> <kbd>1</kbd>, then drag across the rock inside the gate. Let go, <em>scroll</em> (or press <kbd>↑</kbd>) for depth, and click.';
     if (!g.unlocked) return `The dwarfs are cutting. <em>${Math.min(10, g.reach)} of 10</em> cells in — then you can go inside.`;
-    if (!l.seenInside) return 'The way in is open. Press <kbd>Tab</kbd> to go inside and look round.';
+    if (!l.seenInside) return 'The way in is open. Bring the camera up close to the gate, or press <kbd>Tab</kbd>: you go in as the king.';
+    if (l.mode === 'king' && g.time < 400 && g.builds.size === 0 && g.lights.size === 0) return 'You are the king. Mark work as before; <em>walk out of the gate</em> to look from outside again.';
     if (g.lights.size === 0 && g.builds.size === 0) return 'It is dark in there. A <em>Torch</em> <kbd>6</kbd> costs 1 iron and 1 coal.';
     if (g.piles.size <= 9) return 'Mark a <em>Stockpile</em> <kbd>8</kbd> on a floor inside, so that less is carried out to the fire.';
     if (g.furnaces.size === 0 && g.total[R_ORE] > 0) return 'There is ore in the stores. A <em>Furnace</em> <kbd>5</kbd> makes iron of ore and coal.';
@@ -364,11 +381,12 @@ export class Hud {
   update(dt: number): void {
     const l = this.link, g = l.game, m = l.marker;
     // What follows the cursor is written every frame; the rest a few times a second.
-    const big = m.label, small = m.tool === 'none' || m.phase === 0 ? m.describe() : m.phase === 2 ? 'Move the mouse or turn the wheel for depth · click to mark · Esc to take it back' : '';
+    const big = m.label, small = m.tool === 'none' || m.phase === 0 ? m.describe() : m.phase === 2 ? 'Scroll, or press ↑ ↓, for depth · click to mark · right-click to take it back' : '';
     this.labelBig.set(big);
     this.labelSmall.set(small);
     this.label.classList.toggle('hide', !big && !small);
-    this.cross.classList.toggle('hide', !(l.locked || (l.mode === 'fly' && m.tool !== 'none' && l.locked)));
+    this.cross.classList.toggle('hide', !l.locked);
+    this.look.classList.toggle('hide', !(l.mode === 'king' && !l.locked && l.canLock && !this.titleOpen));
     if (m.tool !== this.lastTool) {
       this.lastTool = m.tool;
       for (const [id, b] of this.toolBtns) b.classList.toggle('on', id === m.tool);
@@ -384,8 +402,9 @@ export class Hud {
     this.depth.set(`<span>deepest</span><b>${g.deepest}</b>`);
     for (const b of this.speedBtns) b.classList.toggle('on', Number(b.dataset.n) === l.speed);
     this.camBtn.disabled = !g.unlocked;
-    this.camText.set(!g.unlocked ? `🔒 Inside view · ${Math.min(10, g.reach)}/10` : l.mode === 'orbit' ? 'Go inside <kbd>Tab</kbd>' : 'Overview <kbd>Tab</kbd>');
-    this.camBtn.title = g.unlocked ? 'Change between looking from above and flying inside (Tab)' : 'Opens when the dwarfs have dug ten cells into the mountain';
+    this.camText.set(!g.unlocked ? `🔒 Go inside · ${Math.min(10, g.reach)}/10` : l.mode === 'orbit' ? 'Be the king <kbd>Tab</kbd>' : 'Camera <kbd>Tab</kbd>');
+    this.camBtn.title = g.unlocked ? 'Change between the camera and the king, wherever he stands (Tab)' : 'Opens when the dwarfs have dug ten cells into the mountain';
+    this.gateText.set(g.gateShut ? 'Open the gate <kbd>G</kbd>' : 'Shut the gate <kbd>G</kbd>');
     this.cutBox.style.display = l.mode === 'orbit' ? 'inline-flex' : 'none';
     const cut = l.cut;
     this.cutText.set(cut === null ? 'Cut open <kbd>X</kbd>' : `Cut at ${cut - 1 - GROUND >= 0 ? '+' : '−'}${Math.abs(cut - 1 - GROUND)}`);
@@ -399,7 +418,7 @@ export class Hud {
     if (g.knocking && g.visitor) this.knockText.set(`<b>${g.visitor.name}</b> has come up the road and asks to join you.`);
     for (const [q, b] of this.qBtns) b.classList.toggle('on', q === l.quality);
     this.soundBtn.textContent = l.sound ? 'Sound: on' : 'Sound: off';
-    this.lampBtn.textContent = l.lamp ? 'Camera lamp: on' : 'Camera lamp: off';
+    this.lampBtn.textContent = l.lamp ? 'Your lantern: lit' : 'Your lantern: out';
     if (!this.menu.classList.contains('hide')) this.fps.set(`${Math.round(l.fps)} frames a second`);
     if (!this.folk.classList.contains('hide')) {
       this.folkList.set(g.dwarfs.map((d) => `<div><b>${d.name}</b><span>${g.describe(d)}${d.load > 0 ? ' · carrying ' + d.load : ''}</span></div>`).join(''));

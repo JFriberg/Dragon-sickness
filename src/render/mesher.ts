@@ -17,7 +17,7 @@ const P2 = PAD * PAD;
 export const PAD3 = PAD * PAD * PAD;
 
 /** What the shader is told a face is made of. */
-export const KIND = { rock: 0, soil: 1, grass: 2, coal: 3, iron: 4, gold: 5, crystal: 6, magma: 7, masonry: 8, rubble: 9, gate: 10, snow: 11, path: 12, cap: 13, rune: 14 } as const;
+export const KIND = { rock: 0, soil: 1, grass: 2, coal: 3, iron: 4, gold: 5, crystal: 6, magma: 7, masonry: 8, rubble: 9, gate: 10, snow: 11, path: 12, cap: 13, rune: 14, crag: 15 } as const;
 
 // For each side: the step to the cell beyond it, and the two ways its face runs (u, then v; u x v points out).
 const NX = [1, -1, 0, 0, 0, 0], NY = [0, 0, 1, -1, 0, 0], NZ = [0, 0, 0, 0, 1, -1];
@@ -59,11 +59,14 @@ function grow(need: number): void {
 
 // ---- colour ----------------------------------------------------------------------------------------
 
-// The rock changes as it goes down: pale and weathered on the heights, grey under the gate, then blue
-// slate, violet basalt, and at the bottom black rock with the heat of the lava in it.
+// The rock changes as it goes down: cold grey under the snow of the peak, warm and brown on the
+// mountain's shoulders, grey under the gate, then blue slate, violet basalt, and at the bottom black
+// rock with the heat of the lava in it.
 const STRATA: readonly (readonly [number, number, number, number])[] = [
-  [-80, 0x80, 0x82, 0x88],
-  [-30, 0x6e, 0x6e, 0x72],
+  [-232, 0x5c, 0x60, 0x6a],
+  [-160, 0x64, 0x62, 0x64],
+  [-90, 0x70, 0x64, 0x58],
+  [-30, 0x76, 0x6a, 0x5a],
   [0, 0x68, 0x65, 0x60],
   [70, 0x62, 0x60, 0x5e],
   [220, 0x5c, 0x62, 0x6e],
@@ -86,8 +89,13 @@ function rock(wx: number, wy: number, wz: number): void {
   while (i < STRATA.length - 2 && d > STRATA[i + 1][0]) i++;
   const a = STRATA[i], b = STRATA[i + 1];
   const t = Math.max(0, Math.min(1, (d - a[0]) / (b[0] - a[0])));
-  // A bed a level thick, each its own tone, and every cube a little its own.
-  const bed = 0.9 + 0.2 * hash2((wy + wob) | 0, 0, 31);
+  // Under the ground a bed is a level thick, each its own tone, as cut stone shows it. Out in the weather
+  // the beds are several levels thick and lie a little aslant, and the rain has run down them in streaks.
+  let bed: number;
+  if (d < 0) {
+    const tilt = (wx * 0.06 + wz * 0.03 + wob * 1.5) | 0;
+    bed = (0.86 + 0.24 * hash2(((wy + tilt) / 4) | 0, 0, 31)) * (0.93 + 0.14 * hash2(wx >> 1, wz >> 1, 41));
+  } else bed = 0.9 + 0.2 * hash2((wy + wob) | 0, 0, 31);
   const k = bed * (0.94 + 0.12 * hash3(wx, wy, wz, 3));
   cr = (a[1] + (b[1] - a[1]) * t) * k;
   cg = (a[2] + (b[2] - a[2]) * t) * k;
@@ -103,18 +111,22 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
     case SOIL: {
       const top = id !== SOIL && side === 2;
       if (top && id === GRASS) {
-        const g = 0.9 + 0.2 * hash2(wx >> 2, wz >> 2, 13);
-        cr = 0x58 * v * g; cg = 0x7c * v * g; cb = 0x40 * v;
+        // Meadow: lush, with lighter and yellower patches where the sun has had it, and darker ones in the damp.
+        const g = 0.88 + 0.24 * hash2(wx >> 2, wz >> 2, 13);
+        const dry = hash2(wx >> 4, wz >> 4, 17);
+        cr = (0x40 + 0x16 * dry) * v * g; cg = (0x76 + 0x06 * dry) * v * g; cb = 0x34 * v;
         ck = KIND.grass;
       } else if (top) {
-        cr = 0x86 * v; cg = 0x70 * v; cb = 0x54 * v;
+        cr = 0x7c * v; cg = 0x66 * v; cb = 0x4c * v;
         ck = KIND.path;
+      } else if (id === GRASS && side !== 3) {
+        // The side of a bank of turf: grass hangs over it, and it is green to its foot.
+        cr = 0x50 * v; cg = 0x62 * v; cb = 0x34 * v;
+        ck = KIND.soil;
+        tr = 0x4c * v; tg = 0x80 * v; tb = 0x36 * v;
       } else {
         cr = 0x6c * v; cg = 0x52 * v; cb = 0x3a * v;
         ck = KIND.soil;
-        if (id === GRASS && side !== 3) {
-          tr = 0x52 * v; tg = 0x74 * v; tb = 0x3c * v;
-        }
       }
       return;
     }
@@ -122,10 +134,15 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
       rock(wx, wy, wz);
       ck = KIND.rock;
       if (side === 2) {
-        cr = 0xe6 * v; cg = 0xea * v; cb = 0xf0 * v;
+        cr = 0xea * v; cg = 0xee * v; cb = 0xf4 * v;
         ck = KIND.snow;
       } else if (side !== 3) {
-        tr = 0xdc; tg = 0xe2; tb = 0xea;
+        // Snow lies on the side of it too, in the blue of its own shade; here and there the rock looks through.
+        if (hash3(wx, wy, wz, 7) < 0.86) {
+          cr = 0xc6 * v; cg = 0xd2 * v; cb = 0xe6 * v;
+          ck = KIND.snow;
+        }
+        tr = 0xe2; tg = 0xe8; tb = 0xf0;
       }
       return;
     case COAL:
@@ -175,6 +192,10 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
 
 // ---- faces -----------------------------------------------------------------------------------------
 
+/** What one step of daylight, and of lamplight, comes to in a byte. */
+export const SKY_BYTE = 255 / 31;
+export const LAMP_BYTE = 255 / 30;
+
 const op = new Uint8Array(9);
 const lt = new Uint16Array(9);
 const vSky = [0, 0, 0, 0], vWarm = [0, 0, 0, 0], vCold = [0, 0, 0, 0], vAo = [0, 0, 0, 0];
@@ -212,14 +233,14 @@ export function meshChunk(pb: Uint8Array, pl: Uint16Array, x0: number, y0: numbe
             const q1 = 4 + a, q2 = 4 + b * 3, q3 = 4 + a + b * 3;
             const s1 = op[q1], s2 = op[q2];
             let l = lt[4];
-            let sky = l & 15, warm = (l >> 4) & 15, cold = (l >> 8) & 15, cnt = 1;
+            let sky = l & 31, warm = (l >> 5) & 63, cold = l >> 11, cnt = 1;
             if (!s1) {
               l = lt[q1];
-              sky += l & 15; warm += (l >> 4) & 15; cold += (l >> 8) & 15; cnt++;
+              sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
             }
             if (!s2) {
               l = lt[q2];
-              sky += l & 15; warm += (l >> 4) & 15; cold += (l >> 8) & 15; cnt++;
+              sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
             }
             let ao: number;
             if (s1 && s2) ao = 0;
@@ -228,16 +249,18 @@ export function meshChunk(pb: Uint8Array, pl: Uint16Array, x0: number, y0: numbe
               ao = 3 - s1 - s2 - s3;
               if (!s3) {
                 l = lt[q3];
-                sky += l & 15; warm += (l >> 4) & 15; cold += (l >> 8) & 15; cnt++;
+                sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
               }
             }
-            const m = 17 / cnt;
-            vSky[k] = sky * m;
-            vWarm[k] = warm * m;
-            vCold[k] = cold * m;
+            // Full daylight is 31; a lantern, the brightest of the lamps, is 30.
+            vSky[k] = (sky * SKY_BYTE) / cnt;
+            vWarm[k] = Math.min(255, (warm * LAMP_BYTE) / cnt);
+            vCold[k] = Math.min(255, (cold * LAMP_BYTE) / cnt);
             vAo[k] = ao;
           }
           colour(id, x0 + x, y0 + y, z0 + z, d);
+          // Rock that stands in the open daylight is weathered: it is drawn without the joints of cut stone.
+          if (ck === KIND.rock && (lt[4] & 31) >= 28) ck = KIND.crag;
           // Split the face along the diagonal that keeps a dark corner to itself.
           const b0 = vAo[0] * 60 + vSky[0] + vWarm[0] + vCold[0], b1 = vAo[1] * 60 + vSky[1] + vWarm[1] + vCold[1];
           const b2 = vAo[2] * 60 + vSky[2] + vWarm[2] + vCold[2], b3 = vAo[3] * 60 + vSky[3] + vWarm[3] + vCold[3];

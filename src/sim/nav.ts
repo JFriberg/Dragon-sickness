@@ -3,7 +3,7 @@
 // A dwarf is two cells tall and stands in a cell: on rock, on a ladder, or - if it has to - on scaffolding
 // it puts up itself as it goes. So everything that has been dug can be reached, and so can anything
 // marked high on the wall of a great hall; it only takes longer.
-import { AIR, CLIMB, LADDER, PASS, SCAFFOLD, SOLID, STAIRS } from './blocks';
+import { AIR, BUSH, CLIMB, LADDER, PASS, SCAFFOLD, SOLID, STAIRS, STAIR_DX, STAIR_DZ } from './blocks';
 import { COST, WX, WY, WZ } from './config';
 import type { World } from './world';
 
@@ -66,7 +66,8 @@ export class Nav {
 
   /** A ladder or a scaffold could be put up here. */
   private bare(x: number, y: number, z: number): boolean {
-    return (this.w.get(x, y, z) & 0x7f) === AIR;
+    const b = this.w.get(x, y, z) & 0x7f;
+    return b === AIR || b === BUSH;
   }
 
   /**
@@ -80,6 +81,10 @@ export class Nav {
     const onFloor = this.floor(x, y, z);
     const onClimb = CLIMB[here] === 1;
     const headroom = PASS[w.get(x, y + 2, z)] === 1;
+    // A flight of stairs is walked under a roof that slopes as it does: going up it, and down it, the
+    // head needs no more room than the flight was cut with.
+    const below = w.get(x, y - 1, z);
+    const flight = (below & 0x7c) === STAIRS && below < 128 ? below - STAIRS : -1;
     let open = 0;
     for (let d = 0; d < 4; d++) {
       const mx = x + DX[d], mz = z + DZ[d];
@@ -100,10 +105,19 @@ export class Nav {
             this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = COST.newRung;
           }
         }
-      } else if (SOLID[feet] && headroom && PASS[head] && PASS[w.get(mx, y + 2, mz)] && (onFloor || onClimb || (rig && (here & 0x7f) === AIR))) {
-        // A step up onto it.
-        this.nx[n] = mx; this.ny[n] = y + 1; this.nz[n] = mz;
-        this.nc[n++] = (feet & 0x7c) === STAIRS ? COST.stairs : COST.up;
+      } else if (PASS[feet] && flight >= 0 && STAIR_DX[flight] === -DX[d] && STAIR_DZ[flight] === -DZ[d]) {
+        // Down a flight, under its roof: the next step lies a cell lower, and the roof with it.
+        const under = w.get(mx, y - 1, mz);
+        if (PASS[under] && SOLID[w.get(mx, y - 2, mz)]) {
+          this.nx[n] = mx; this.ny[n] = y - 1; this.nz[n] = mz; this.nc[n++] = COST.stairs;
+        }
+      } else if (SOLID[feet] && PASS[head] && PASS[w.get(mx, y + 2, mz)] && (onFloor || onClimb || (rig && (here & 0x7f) === AIR))) {
+        // A step up onto it: with room overhead to rise into, or up a flight of stairs.
+        const stair = (feet & 0x7c) === STAIRS && feet < 128;
+        if (headroom || (stair && STAIR_DX[feet - STAIRS] === DX[d] && STAIR_DZ[feet - STAIRS] === DZ[d])) {
+          this.nx[n] = mx; this.ny[n] = y + 1; this.nz[n] = mz;
+          this.nc[n++] = stair ? COST.stairs : COST.up;
+        }
       }
     }
     // Across a corner, on the level, when both ways round are open.

@@ -9,12 +9,20 @@ export class Input {
   dx = 0;
   dy = 0;
   wheel = 0;
+  /** The wheel again, counted in clicks of it: one for each click of a mouse wheel, a share of one for each nudge of a touchpad. */
+  notch = 0;
   /** Buttons held: 0 left, 1 middle, 2 right. */
   readonly down = [false, false, false];
   /** The cursor is over the view and not over a panel. */
   over = false;
   /** The cursor is captured, and the mouse turns the camera. */
   locked = false;
+  /** This browser would not let the cursor be captured: the mouse stays free. */
+  /** How often in a row the browser has refused to hold the mouse. A refusal can be a passing thing (asked again too soon after Esc), so it is asked a few times before it is given up. */
+  private refusals = 0;
+  get lockFailed(): boolean {
+    return this.refusals >= 3;
+  }
   onPress: ((button: number) => void) | null = null;
   onRelease: ((button: number) => void) | null = null;
   onKey: ((code: string, e: KeyboardEvent) => void) | null = null;
@@ -30,7 +38,7 @@ export class Input {
       if (!e.repeat) {
         this.keys.add(e.code);
         this.onKey?.(e.code, e);
-      } else if (e.code === 'PageUp' || e.code === 'PageDown' || e.code === 'BracketLeft' || e.code === 'BracketRight') {
+      } else if (e.code === 'PageUp' || e.code === 'PageDown' || e.code === 'BracketLeft' || e.code === 'BracketRight' || e.code === 'ArrowUp' || e.code === 'ArrowDown') {
         this.onKey?.(e.code, e);
       }
     });
@@ -43,8 +51,11 @@ export class Input {
     window.addEventListener('pointermove', (e) => {
       const r = el.getBoundingClientRect();
       if (this.locked) {
-        this.dx += e.movementX;
-        this.dy += e.movementY;
+        // Some browsers now and then report one wild leap of the held mouse: it is not a turn of the hand.
+        if (Math.abs(e.movementX) < 400 && Math.abs(e.movementY) < 400) {
+          this.dx += e.movementX;
+          this.dy += e.movementY;
+        }
         this.x = r.width / 2;
         this.y = r.height / 2;
       } else {
@@ -85,12 +96,19 @@ export class Input {
       'wheel',
       (e) => {
         this.wheel += Math.sign(e.deltaY) * Math.min(3, Math.max(1, Math.abs(e.deltaY) / 100));
+        // In pixels a click of a wheel is a hundred or so; in lines, three; a touchpad sends many small ones.
+        const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
+        this.notch += Math.abs(px) >= 50 ? Math.sign(px) : px / 100;
         e.preventDefault();
       },
       { passive: false },
     );
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === el;
+      if (this.locked) this.refusals = 0;
+    });
+    document.addEventListener('pointerlockerror', () => {
+      this.refusals++;
     });
   }
 
@@ -100,8 +118,13 @@ export class Input {
   }
 
   lock(on: boolean): void {
-    if (on && !this.locked) void (this.el.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => undefined);
-    else if (!on && this.locked) document.exitPointerLock();
+    if (on && !this.locked) {
+      try {
+        void (this.el.requestPointerLock() as unknown as Promise<void> | undefined)?.catch?.(() => undefined);
+      } catch {
+        this.refusals = 3;
+      }
+    } else if (!on && this.locked) document.exitPointerLock();
   }
 
   /** Forget the movement that has been read. */
@@ -109,5 +132,6 @@ export class Input {
     this.dx = 0;
     this.dy = 0;
     this.wheel = 0;
+    this.notch = 0;
   }
 }

@@ -3,6 +3,9 @@
 // with a hundred torches in it costs what an empty one does.
 import * as THREE from 'three';
 
+/** The block of cells round the camera in which the light the dwarfs carry is kept (see Lamps). */
+export const LAMP_VOL = { x: 80, y: 48, z: 80 };
+
 /** Values every material shares: the hour, the weather of the place the camera is in, the cut. */
 export const U = {
   uTime: { value: 0 },
@@ -22,6 +25,11 @@ export const U = {
   uWispCol: { value: new THREE.Color(0.4, 0.5, 0.58) },
   /** Nothing above this height is drawn. */
   uCut: { value: 1e9 },
+  /** The light the dwarfs carry: a picture of it in three dimensions, and where its corner lies. */
+  uLampVol: { value: null as THREE.Data3DTexture | null },
+  uLampOrg: { value: new THREE.Vector3() },
+  /** How much of the day there is, 0..1: a lantern is little to see by in the sun. */
+  uDay: { value: 1 },
 };
 
 const COMMON = /* glsl */ `
@@ -29,8 +37,11 @@ precision highp float;
 precision highp int;
 uniform float uTime;
 uniform vec3 uSun, uSkyAmb, uSunDir, uWarm, uCold, uAmbient, uFogCol, uWispCol;
-uniform float uFogDen, uCut;
+uniform float uFogDen, uCut, uDay;
 uniform vec4 uWisp;
+uniform lowp sampler3D uLampVol;
+uniform vec3 uLampOrg;
+const vec3 LAMP_SIZE = vec3(${LAMP_VOL.x}.0, ${LAMP_VOL.y}.0, ${LAMP_VOL.z}.0);
 `;
 
 /** How bright each of the three lights is at a corner, from its strength of 0..1. */
@@ -38,17 +49,26 @@ const LIGHT_FN = /* glsl */ `
 vec3 curve(vec3 l) {
   return (pow(vec3(0.8), 15.0 * (1.0 - l)) - 0.0352) / 0.9648;
 }
+// The light of the lanterns the dwarfs carry, at a place: 0..1, where 1 is a lantern's own cell.
+float carried(vec3 p) {
+  vec3 q = (p - uLampOrg) / LAMP_SIZE;
+  vec3 e = min(q, 1.0 - q) * LAMP_SIZE / 6.0;
+  float fade = clamp(min(e.x, min(e.y, e.z)), 0.0, 1.0);
+  return textureLod(uLampVol, q, 0.0).r * (255.0 / 240.0) * fade;
+}
 vec3 lightAt(vec3 lit, vec3 n, vec3 world) {
   vec3 c = curve(lit);
   float sun = max(dot(n, uSunDir), 0.0);
   vec3 l = c.x * (uSun * (0.34 + 0.66 * sun) + uSkyAmb * (0.62 + 0.38 * n.y));
-  l += c.y * uWarm * (1.0 + 0.035 * sin(uTime * 11.0 + world.x * 0.7 + world.z * 0.9) + 0.025 * sin(uTime * 17.3 + world.y));
+  // Lamplight: what is fixed to the rock, or what is carried past, whichever is the brighter.
+  float lamp = curve(vec3(carried(world + n * 0.5))).x * (1.0 - 0.9 * c.x * uDay);
+  l += max(c.y, lamp) * uWarm * (1.0 + 0.035 * sin(uTime * 11.0 + world.x * 0.7 + world.z * 0.9) + 0.025 * sin(uTime * 17.3 + world.y));
   l += c.z * uCold;
+  // The lantern in the hand of the one who looks: it falls off with distance, and lights what faces it.
   vec3 tw = uWisp.xyz - world;
   float d = length(tw);
   float f = max(0.0, 1.0 - d / max(uWisp.w, 0.001));
-  // Never bright, even on a wall an arm's length away: it is there to find the way by, not to light a hall.
-  l += uWispCol * min(f * f, 0.5) * (0.45 + 0.55 * max(dot(n, tw / max(d, 0.001)), 0.0)) * step(0.001, uWisp.w);
+  l += uWispCol * min(f * f, 0.62) * (0.42 + 0.58 * max(dot(n, tw / max(d, 0.001)), 0.0)) * step(0.001, uWisp.w);
   return l + uAmbient;
 }
 `;
@@ -67,6 +87,8 @@ float hash13(vec3 p3) {
 }
 vec3 finish(vec3 col) {
   col = max(col, 0.0);
+  // A little more colour than the light alone gives: the place is meant to be warm, not grey.
+  col = max(mix(vec3(dot(col, vec3(0.3, 0.55, 0.15))), col, 1.08), 0.0);
   col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
   col = pow(clamp(col, 0.0, 1.0), vec3(0.4545));
   return col + (hash12(gl_FragCoord.xy) - 0.5) / 255.0;
@@ -176,9 +198,21 @@ void main() {
 
   if (vKind == 0) {
     alb *= grit * (0.93 + 0.14 * m) * mix(0.8, 1.0, seam);
+  } else if (vKind == 15) {
+    // Rock in the weather: mottled in big patches and small, cracked, and grown with lichen where it is level.
+    float big = hash13(floor(inner * 0.5) + 9.1);
+    // A crack here and there, each running its own way; none where the rock is whole.
+    vec3 blockP = floor(inner * 0.2);
+    float br = hash13(blockP + 4.4);
+    vec2 cu = abs(vN.y) > 0.5 ? inner.xz : vec2(inner.x + inner.z, inner.y);
+    float line = abs(fract(cu.x * (0.5 * br - 0.25) + cu.y * 0.21 + br * 7.0) - 0.5);
+    float crack = mix(1.0, smoothstep(0.0, 0.035, line), step(0.62, br) * near);
+    alb *= mix(1.0, grit, 0.7) * (0.9 + 0.12 * m) * (0.9 + 0.2 * big) * mix(0.74, 1.0, crack);
+    float lichen = step(0.72, hash13(floor(inner * 0.25) + 2.3)) * (0.35 + 0.65 * max(vN.y, 0.0));
+    alb = mix(alb, vec3(0.19, 0.21, 0.1) * (0.8 + 0.4 * h), lichen * 0.34);
   } else if (vKind == 1 || vKind == 12) {
-    alb *= (0.8 + 0.4 * h) * mix(0.86, 1.0, seam);
-    if (m > 0.86) alb = mix(alb, vec3(0.32, 0.3, 0.27), 0.6);
+    alb *= (0.84 + 0.32 * h) * mix(0.9, 1.0, seam);
+    if (m > 0.93) alb = mix(alb, vec3(0.3, 0.28, 0.25), 0.4);
   } else if (vKind == 2) {
     alb *= (0.8 + 0.4 * h) * (0.94 + 0.12 * m) * mix(0.93, 1.0, seam);
   } else if (vKind == 3) {
@@ -290,11 +324,12 @@ void main() {
 #ifdef BAKED
   vec3 nrm = normal.xyz;
   vec3 c = color.rgb * color.rgb;
-  float metal = normal.w, glow = color.a * 4.0;
+  // What grows carries, where its metal would be, how far it sways in the wind.
+  float metal = max(normal.w, 0.0), glow = color.a * 4.0, sway = max(-normal.w, 0.0);
 #else
   vec3 nrm = normal;
   vec3 c = color;
-  float metal = surf.y, glow = surf.z;
+  float metal = surf.y, glow = surf.z, sway = 0.0;
 #endif
   mat4 mm = modelMatrix;
 #ifdef INSTANCED
@@ -307,6 +342,9 @@ void main() {
   w.x += flame * sin(uTime * 9.0 + w.y * 9.0 + ph) * 0.035;
   w.z += flame * cos(uTime * 7.3 + w.y * 8.0 + ph) * 0.035;
   w.y += flame * sin(uTime * 12.0 + ph) * 0.02;
+  float gust = sin(uTime * 0.9 + w.x * 0.11 + w.z * 0.07) * 0.6 + sin(uTime * 2.3 + w.x * 0.9 + w.z * 1.3) * 0.4;
+  w.x += sway * gust * 0.16;
+  w.z += sway * (0.5 * gust + 0.5 * sin(uTime * 1.7 + w.x * 0.6)) * 0.1;
   vec3 n = normalize(mat3(mm) * nrm);
   vec4 mv = viewMatrix * w;
   gl_Position = projectionMatrix * mv;
@@ -414,26 +452,35 @@ float vn(float x, float s) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(hash12(vec2(i, s)), hash12(vec2(i + 1.0, s)), f);
 }
+float vn2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
 void main() {
   vec3 d = normalize(vDir);
   float up = max(d.y, 0.0);
-  vec3 col = mix(uHorizon, uZenith, pow(up, 0.55));
+  vec3 col = mix(uHorizon, uZenith, pow(up, 0.5));
   float s = max(dot(d, uSkySun), 0.0);
-  col += uSunCol * (pow(s, 900.0) * 6.0 + pow(s, 12.0) * 0.22) * (1.0 - uNight);
+  col += uSunCol * (pow(s, 900.0) * 6.0 + pow(s, 10.0) * 0.26 + pow(s, 3.0) * 0.05) * (1.0 - uNight);
   // The moon, opposite the sun, and the stars.
   float mo = max(dot(d, -uSkySun), 0.0);
   col += vec3(0.75, 0.82, 1.0) * (smoothstep(0.9993, 0.9996, mo) * 1.4 + pow(mo, 40.0) * 0.06) * uNight;
   vec3 g = floor(d * 190.0);
   float st = hash13(g);
   col += vec3(0.8, 0.88, 1.0) * step(0.9972, st) * (0.5 + 0.5 * sin(uTime * 2.0 + st * 900.0)) * uNight * smoothstep(0.02, 0.3, d.y);
-  // A range of mountains along the sky's edge, nearer and taller to the north.
+  // Thin cloud, high up, drawn out by the wind.
+  vec2 cp = d.xz / (d.y + 0.22) * vec2(0.55, 1.5) + vec2(uTime * 0.0035, 0.0);
+  float cl = vn2(cp) * 0.55 + vn2(cp * 2.3 + 7.1) * 0.3 + vn2(cp * 5.1 + 3.3) * 0.15;
+  cl = smoothstep(0.52, 0.86, cl) * smoothstep(0.03, 0.3, d.y);
+  col = mix(col, mix(uHorizon, vec3(1.0), 0.6) * (0.35 + 0.65 * (1.0 - uNight)) + uSunCol * 0.2 * pow(s, 4.0) * (1.0 - uNight), cl * 0.55);
+  // Low hills along the sky's edge, all the way round, pale with distance: there is one mountain here.
   float az = atan(d.x, -d.z);
-  float north = 0.5 + 0.5 * cos(az);
-  float r1 = (0.035 + 0.11 * north) * (0.55 + 0.9 * vn(az * 5.0 + 3.0, 1.0) + 0.35 * vn(az * 17.0, 2.0));
-  float r2 = (0.02 + 0.06 * north) * (0.5 + 1.0 * vn(az * 9.0 + 11.0, 3.0) + 0.3 * vn(az * 31.0, 4.0));
-  col = mix(col, mix(uRidge, uHorizon, 0.55), smoothstep(r1 + 0.004, r1, d.y));
-  col = mix(col, mix(uRidge, uHorizon, 0.25), smoothstep(r2 + 0.004, r2, d.y));
-  col = mix(col, uFogCol, smoothstep(0.012, -0.03, d.y));
+  float r1 = 0.016 + 0.05 * (0.5 * vn(az * 5.0 + 3.0, 1.0) + 0.5 * vn(az * 13.0, 2.0));
+  float r2 = 0.008 + 0.034 * (0.6 * vn(az * 9.0 + 11.0, 3.0) + 0.4 * vn(az * 27.0, 4.0));
+  col = mix(col, mix(uRidge, uHorizon, 0.72), smoothstep(r1 + 0.004, r1, d.y));
+  col = mix(col, mix(uRidge, uHorizon, 0.45), smoothstep(r2 + 0.004, r2, d.y));
+  col = mix(col, uFogCol, smoothstep(0.014, -0.03, d.y));
   outColor = vec4(finish(col), 1.0);
 }
 `;
@@ -447,6 +494,77 @@ export function skyMaterial(): THREE.RawShaderMaterial {
     side: THREE.BackSide,
     depthWrite: false,
     depthTest: true,
+  });
+}
+
+// ---- cloud and mist -----------------------------------------------------------------------------------
+
+const CLOUD_VERT = /* glsl */ `
+${COMMON}
+in vec3 position;
+/** Where the puff is, and how wide. */
+in vec4 iPuff;
+/** Its own number, how tall it is for its width, how thick, and where it is in its drift. */
+in vec4 iLook;
+uniform mat4 viewMatrix, projectionMatrix;
+out vec2 vUv;
+out float vSeed;
+out float vThick;
+out float vDist;
+void main() {
+  vec3 c = iPuff.xyz;
+  c.x += sin(uTime * 0.013 + iLook.w) * 7.0;
+  c.z += cos(uTime * 0.009 + iLook.w * 1.7) * 5.0;
+  vec4 mv = viewMatrix * vec4(c, 1.0);
+  mv.xy += position.xy * iPuff.w * vec2(1.0, iLook.y);
+  gl_Position = projectionMatrix * mv;
+  vUv = position.xy;
+  vSeed = iLook.x;
+  vThick = iLook.z;
+  vDist = length(mv.xyz);
+}
+`;
+
+const CLOUD_FRAG = /* glsl */ `
+${COMMON}
+in vec2 vUv;
+in float vSeed;
+in float vThick;
+in float vDist;
+out vec4 outColor;
+${FINISH_FN}
+float vn2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void main() {
+  vec2 p = vUv * 1.7 + vSeed * 19.0 + vec2(uTime * 0.006, 0.0);
+  float n = vn2(p) * 0.6 + vn2(p * 2.4 + 5.0) * 0.4;
+  // Round, with a ragged edge, and flatter underneath than on top.
+  float r = length(vUv * vec2(1.0, vUv.y < 0.0 ? 1.35 : 1.0));
+  float a = smoothstep(1.0, 0.3, r + (n - 0.5) * 0.75) * vThick;
+  // Nothing of it right against the eye.
+  a *= smoothstep(5.0, 28.0, vDist);
+  if (a < 0.004) discard;
+  // Lit from above, shadowed underneath; it takes the colour of the hour.
+  float top = clamp(vUv.y * 0.6 + 0.5 + (n - 0.5) * 0.5, 0.0, 1.0);
+  vec3 col = vec3(0.95, 0.96, 0.98) * (uSun * (0.34 + 0.72 * top) + uSkyAmb * (0.75 + 0.3 * top));
+  col = mix(uFogCol, col, exp(-vDist * uFogDen * 0.55));
+  outColor = vec4(finish(col), a);
+}
+`;
+
+export function cloudMaterial(): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: U,
+    vertexShader: CLOUD_VERT,
+    fragmentShader: CLOUD_FRAG,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
   });
 }
 
@@ -497,7 +615,7 @@ void main() {
   float a = t.a * mix(1.0, 0.55 + 0.45 * band, uStripe);
   // The lines between cells, so that what is marked can be counted.
   vec3 f = abs(fract(vWorld + 0.5) - 0.5);
-  float wd = 0.035 + 0.0022 * distance(vWorld, cameraPosition);
+  float wd = 0.011 + 0.0028 * distance(vWorld, cameraPosition);
   float lines = step(1.5, step(f.x, wd) + step(f.y, wd) + step(f.z, wd));
   a = mix(a, min(1.0, a * 2.0 + 0.3), lines * uGrid);
   outColor = vec4(pow(t.rgb, vec3(0.4545)) * (1.0 + 0.5 * lines * uGrid), a);

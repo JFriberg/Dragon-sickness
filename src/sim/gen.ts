@@ -3,9 +3,9 @@
 // Nothing here is stored. The shape is a height for each column, worked out once; what lies under it is
 // worked out a chunk at a time, when something first needs to know (see World.materialize). Rock that
 // nobody has dug towards costs nothing.
-import { AIR, CAVERN, COAL, CRYSTAL, GOLD, GRASS, IRON, MAGMA, PATH, SNOW, SOIL, STONE } from './blocks';
+import { AIR, BUSH, CAVERN, COAL, CRYSTAL, GOLD, GRASS, IRON, MAGMA, PATH, SNOW, SOIL, STONE, TREE } from './blocks';
 import { CAMP_X, CAMP_Z, CS, CX, CZ, GATE_X, GATE_Z, GROUND, MAGMA_TOP, WX, WY, WZ } from './config';
-import { clamp, fbm2, fbm3, hash3, smoothstep } from './rng';
+import { clamp, fbm2, fbm3, hash2, hash3, smoothstep } from './rng';
 
 /** What a chunk that has not been worked out is known to be. */
 export const K_ROCK = 0;
@@ -16,6 +16,38 @@ export const K_SURFACE = 2;
 const LAT = 4;
 const LN = CS / LAT + 1;
 
+/** The peak: where it stands, and how far it rises over the plain. */
+export const PEAK_X = 128;
+export const PEAK_Z = 70;
+export const PEAK_TOP = 226;
+/** How far the foot of the mountain lies from the peak: to the sides, behind, and towards the gate. */
+const RX = 104;
+const RZ_BACK = 58;
+const RZ_FRONT = 135;
+/** The slope is hollow: steep at the top, easing out at the foot. */
+const POW = 1.6;
+/** The face the gate stands in: this far to either side of it, and this high, it is a sheer wall. */
+export const FACE_HALF = 31;
+export const FACE_HIGH = 50;
+
+/** What lies on top of a column. */
+export const C_ROCK = 0;
+export const C_GRASS = 1;
+export const C_SNOW = 2;
+export const C_PATH = 3;
+
+/** How far the mountain's foot reaches in a direction (0 looks from the peak at the gate), as a share of the plain measure. */
+function reachAt(th: number, arms: readonly (readonly [number, number, number])[]): number {
+  let r = 1;
+  for (const [a, w, k] of arms) {
+    let d = th - a;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    r += k * Math.exp(-(d * d) / (w * w));
+  }
+  return r;
+}
+
 export class Gen {
   /** The first open cell of each column: the ground's top lies just under it. */
   readonly height = new Uint16Array(WX * WZ);
@@ -23,6 +55,14 @@ export class Gen {
   readonly mount = new Uint8Array(WX * WZ);
   /** 1 on the road and round the camp. */
   readonly road = new Uint8Array(WX * WZ);
+  /** What lies on top of each column: rock, turf, snow or trodden earth. */
+  readonly cover = new Uint8Array(WX * WZ);
+  /** How far the top of each column stands over its lowest neighbour: the height of its bare side. */
+  readonly drop = new Uint8Array(WX * WZ);
+  /** What grows on each column: 0 nothing, 1..15 a tree (kind and size), 16.. a bush, flowers or a stone. */
+  readonly flora = new Uint8Array(WX * WZ);
+  /** The lowest ground within five cells of each column: rock above that, less five, is near the open air. */
+  private readonly shell = new Uint16Array(WX * WZ);
   /** For each column of chunks: the lowest level at which ground shows at a side, and the highest ground. */
   private readonly colLo = new Uint16Array(CX * CZ);
   private readonly colHi = new Uint16Array(CX * CZ);
@@ -39,43 +79,148 @@ export class Gen {
     this.shape();
   }
 
+  /** Where the road runs at a distance from the gate. */
+  roadX(z: number): number {
+    return GATE_X + Math.round(Math.sin(z / 17) * 3 * smoothstep(CAMP_Z + 6, CAMP_Z + 30, z));
+  }
+
+  /** How high the mountain stands at a place, over the plain, before the court is cut out of its foot. */
+  private rise(x: number, z: number, arms: readonly (readonly [number, number, number])[]): number {
+    const s = this.seed;
+    const dx = x - PEAK_X, dz = z - PEAK_Z;
+    const raw = Math.hypot(dx / RX, dz / (dz < 0 ? RZ_BACK : RZ_FRONT));
+    const th = Math.atan2(dx, dz);
+    // The foot wanders in and out; the peak stays where it is.
+    const warp = (fbm2(x / 46, z / 46, s + 11, 3) - 0.5) * 0.2 * smoothstep(0.1, 0.5, raw);
+    const t = raw / reachAt(th, arms) + warp;
+    if (t >= 1) return 0;
+    let n = PEAK_TOP * Math.pow(1 - t, POW);
+    // Benches: the rock lies in beds, each a shelf and then a scarp. Smoothest near the top, which is a spire.
+    const bedH = 10 + 4 * fbm2(x / 70, z / 70, s + 57, 2);
+    const ph = fbm2(x / 55, z / 55, s + 53, 2) * bedH * 2;
+    const f = (n + ph) / bedH;
+    const fl = Math.floor(f);
+    const bench = (fl + smoothstep(0.5, 1, f - fl)) * bedH - ph;
+    const k = 0.8 * smoothstep(0.04, 0.2, t) * (1 - 0.7 * smoothstep(150, 205, n));
+    n += (bench - n) * k;
+    // Crags: the noise is folded, so that it runs in sharp ridges.
+    const crag = 1 - Math.abs(fbm2(x / 30, z / 30, s + 23, 4) * 2 - 1);
+    n += (crag - 0.55) * 9 * smoothstep(0.03, 0.2, t) * smoothstep(0, 0.12, 1 - t);
+    n += (fbm2(x / 7, z / 7, s + 31, 2) - 0.5) * 3.5 * smoothstep(0, 0.1, 1 - t) * smoothstep(0.02, 0.1, t);
+    return Math.max(0, n);
+  }
+
   private shape(): void {
     const s = this.seed;
+    const height = this.height, mount = this.mount, road = this.road, cover = this.cover;
+    // Ridges that run down from the peak: two to either side of the court before the gate, and others where they fall.
+    const arms: [number, number, number][] = [
+      [0.55, 0.26, 0.17],
+      [-0.55, 0.26, 0.17],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const side = i % 2 ? 1 : -1;
+      arms.push([side * (1.25 + 0.55 * (i >> 1) + 0.3 * hash2(i, 3, s + 5)), 0.2 + 0.12 * hash2(i, 5, s + 5), 0.08 + 0.09 * hash2(i, 7, s + 5)]);
+    }
+    for (let z = 0; z < WZ; z++) {
+      const px = this.roadX(z);
+      for (let x = 0; x < WX; x++) {
+        const c = z * WX + x;
+        const gx = x - GATE_X;
+        const edge = Math.min(x, z, WX - 1 - x, WZ - 1 - z);
+        let n = this.rise(x, z, arms);
+        if (z >= GATE_Z) {
+          // The court before the gate is cut out of the mountain's foot, and widens as it goes south.
+          const half = FACE_HALF + (z - GATE_Z) * 1.25;
+          const out = Math.abs(gx) - half;
+          if (out <= 0) n = 0;
+          else n *= smoothstep(0, 2.5 + Math.min(12, (z - GATE_Z) * 0.22), out);
+        } else if (Math.abs(gx) <= FACE_HALF && z >= GATE_Z - 7) {
+          // The face itself: sheer, and nowhere lower than its height.
+          n = Math.max(n, FACE_HIGH + (GATE_Z - 1 - z) * 1.3 + Math.floor(fbm2(x / 9, z / 5, s + 13, 2) * 4));
+        }
+        // And the land stops being mountain well before the edge of the world.
+        if (edge < 12) n = Math.min(n, Math.max(0, (edge - 5) * 3));
+        let h: number;
+        if (n >= 1) {
+          mount[c] = 1;
+          h = Math.min(WY - 8, GROUND + Math.round(n));
+        } else {
+          // The plain: level before the gate and along the road, rolling further off.
+          const dc = Math.hypot(x - CAMP_X, z - CAMP_Z);
+          const hill = fbm2(x / 34, z / 34, s + 41, 3);
+          let p = Math.max(0, hill - 0.4) * 24 * smoothstep(168, 206, z);
+          p += Math.max(0, fbm2(x / 15, z / 15, s + 43, 2) - 0.55) * 5 * smoothstep(160, 180, z);
+          p *= smoothstep(3, 10, Math.abs(x - px)) * smoothstep(2, 14, edge) * smoothstep(20, 34, dc);
+          h = GROUND + Math.round(p);
+          if ((z >= GATE_Z && Math.abs(x - px) <= 1) || dc < 4.6) road[c] = 1;
+        }
+        height[c] = h;
+      }
+    }
+    // Buttresses of rock that stand against the foot of the face, well clear of the gate: it is a wall, but
+    // not a planed one. Each leans back as it rises.
+    for (let x = GATE_X - FACE_HALF; x <= GATE_X + FACE_HALF; x++) {
+      const gx = Math.abs(x - GATE_X);
+      if (gx < 15) continue;
+      const v = fbm2(x / 4.5, 0.5, s + 19, 2);
+      if (v < 0.56) continue;
+      const tall = Math.round((0.25 + 0.75 * hash2(Math.floor(x / 4), 1, s + 21)) * FACE_HIGH * 0.5 * smoothstep(0.56, 0.68, v));
+      for (let k = 0; k < 3; k++) {
+        const t = Math.round(tall * [1, 0.55, 0.22][k]);
+        if (t < 1) break;
+        const c = (GATE_Z + k) * WX + x;
+        height[c] = Math.max(height[c], GROUND + t);
+        mount[c] = 1;
+      }
+    }
+    // How bare each column's side is, and how near the open air the rock under it lies.
+    const drop = this.drop;
     for (let z = 0; z < WZ; z++) {
       for (let x = 0; x < WX; x++) {
         const c = z * WX + x;
-        const dx = (x - 128) / 108, dz = (z - 80) / 66;
-        let v = 1 - Math.sqrt(dx * dx + dz * dz) + (fbm2(x / 38, z / 38, s + 11, 3) - 0.5) * 0.3;
-        // The face the gate stands in is straight and sheer.
-        const w = smoothstep(30, 14, Math.abs(x - GATE_X)) * smoothstep(96, 118, z);
-        v += ((GATE_Z - z) / 66 - v) * w;
-        // And the land stops being mountain well before the edge of the world.
-        const edge = Math.min(x, z, WX - 1 - x, WZ - 1 - z);
-        if (edge < 10) v = Math.min(v, (edge - 10) / 40);
-        let h: number;
-        if (v > 0) {
-          this.mount[c] = 1;
-          const cliff = Math.round(8 + (fbm2(x / 9, z / 9, s + 17, 2) * 4 - 1) * (1 - w) + w);
-          // Crags: the noise is folded, so that it runs in sharp ridges.
-          const crag = 1 - Math.abs(fbm2(x / 44, z / 44, s + 23, 4) * 2 - 1);
-          let rise = 60 * Math.pow(smoothstep(0, 0.75, v), 1.05) * (0.38 + 0.62 * crag * crag);
-          rise += (fbm2(x / 8, z / 8, s + 31, 2) - 0.5) * 6 * smoothstep(0.03, 0.22, v);
-          h = Math.min(WY - 6, GROUND + Math.max(6, cliff) + Math.max(0, Math.round(rise)));
-        } else {
-          let p = clamp(Math.floor(fbm2(x / 26, z / 26, s + 41, 3) * 4.4 - 1.1), 0, 2);
-          const dc = Math.hypot(x - CAMP_X, z - CAMP_Z);
-          if (dc < 24) p = 0;
-          else if (dc < 32) p = Math.min(p, Math.floor((dc - 24) / 4));
-          // The land runs out level at the edge of the world, to meet what is drawn beyond it.
-          p = Math.min(p, Math.max(0, (edge - 2) >> 2));
-          h = GROUND + p;
-          // The road from the south, and the trodden ground round the fire.
-          const px = GATE_X + Math.round(Math.sin(z / 17) * 3 * smoothstep(CAMP_Z + 6, CAMP_Z + 30, z));
-          if ((z >= GATE_Z && Math.abs(x - px) <= 1) || dc < 4.6) this.road[c] = 1;
-        }
-        this.height[c] = h;
+        const h = height[c];
+        let lo = h;
+        if (x > 0) lo = Math.min(lo, height[c - 1]);
+        if (x < WX - 1) lo = Math.min(lo, height[c + 1]);
+        if (z > 0) lo = Math.min(lo, height[c - WX]);
+        if (z < WZ - 1) lo = Math.min(lo, height[c + WX]);
+        drop[c] = Math.min(255, h - lo);
       }
     }
+    const tmp = new Uint16Array(WX * WZ);
+    const R = 5;
+    for (let z = 0; z < WZ; z++) {
+      for (let x = 0; x < WX; x++) {
+        let lo = 65535;
+        for (let k = Math.max(0, x - R); k <= Math.min(WX - 1, x + R); k++) lo = Math.min(lo, height[z * WX + k]);
+        tmp[z * WX + x] = lo;
+      }
+    }
+    for (let z = 0; z < WZ; z++) {
+      for (let x = 0; x < WX; x++) {
+        let lo = 65535;
+        for (let k = Math.max(0, z - R); k <= Math.min(WZ - 1, z + R); k++) lo = Math.min(lo, tmp[k * WX + x]);
+        this.shell[z * WX + x] = lo;
+      }
+    }
+    // What lies on top: snow on the heights, turf on the plain and on the lower shelves, bare rock on what is steep.
+    for (let z = 0; z < WZ; z++) {
+      for (let x = 0; x < WX; x++) {
+        const c = z * WX + x;
+        const up = height[c] - GROUND;
+        if (!mount[c]) {
+          cover[c] = road[c] ? C_PATH : C_GRASS;
+          continue;
+        }
+        // The snow comes lower in some places than in others, and lies in drifts below its line.
+        const over = up - (118 + (fbm2(x / 30, z / 30, s + 61, 2) - 0.5) * 52);
+        if (over > 0 && drop[c] <= 3 + over * 0.22) cover[c] = C_SNOW;
+        else if (drop[c] <= 2 && up < 92 + fbm2(x / 40, z / 40, s + 63, 2) * 40 && fbm2(x / 16, z / 16, s + 67, 2) + (1 - up / 120) * 0.42 > 0.44) cover[c] = C_GRASS;
+        else cover[c] = C_ROCK;
+      }
+    }
+    this.plant();
     // Which chunks hold ground that shows.
     for (let cz = 0; cz < CZ; cz++) {
       for (let cx = 0; cx < CX; cx++) {
@@ -89,13 +234,66 @@ export class Gen {
             if (z > 0) side = Math.min(side, this.height[(z - 1) * WX + x]);
             if (z < WZ - 1) side = Math.min(side, this.height[(z + 1) * WX + x]);
             if (side < lo) lo = side;
-            if (h - 1 > hi) hi = h - 1;
+            // What grows on the ground stands in the cell above it.
+            if (h > hi) hi = h;
           }
         }
         this.colLo[cz * CX + cx] = lo;
         this.colHi[cz * CX + cx] = hi;
       }
     }
+  }
+
+  /** Trees, bushes and flowers: on the plain and on the green shelves low on the mountain, clear of the road and the camp. */
+  private plant(): void {
+    const s = this.seed;
+    const height = this.height, mount = this.mount, cover = this.cover, flora = this.flora;
+    const free = (x: number, z: number): boolean => {
+      if (x < 2 || z < 2 || x >= WX - 2 || z >= WZ - 2) return false;
+      const c = z * WX + x;
+      if (cover[c] !== C_GRASS) return false;
+      if (Math.hypot(x - CAMP_X, z - CAMP_Z) < 9) return false;
+      // The way up to the gate, and the ground before it, are kept clear.
+      if (z >= GATE_Z && Math.abs(x - this.roadX(z)) <= 3) return false;
+      if (z < GATE_Z + 16 && Math.abs(x - GATE_X) <= 7) return false;
+      // And so is the way the camera first looks along, from beyond the fire to the gate.
+      if (z < GATE_Z + 32 && Math.abs(x - (GATE_X + 2 + (z - GATE_Z) * 0.16)) <= 4) return false;
+      return true;
+    };
+    for (let z = 0; z < WZ; z++) {
+      for (let x = 0; x < WX; x++) {
+        if (!free(x, z)) continue;
+        const c = z * WX + x;
+        const up = height[c] - GROUND;
+        // At most one tree to every three cells by three, so that none stands in another.
+        const bx = Math.floor(x / 3), bz = Math.floor(z / 3);
+        const tx = bx * 3 + Math.floor(hash2(bx, bz, s + 71) * 3), tz = bz * 3 + Math.floor(hash2(bx, bz, s + 73) * 3);
+        const grove = smoothstep(0.46, 0.7, fbm2(x / 24, z / 24, s + 75, 3));
+        // Thick in the groves, thin between them; thinner on the mountain's shelves, and none high up.
+        let want = 0.03 + 0.8 * grove;
+        if (mount[c]) want = up > 70 ? 0 : 0.34 * (1 - up / 80);
+        // Round the court before the gate there are always some.
+        const court = Math.hypot((x - GATE_X) / 1.6, z - (GATE_Z + 14));
+        if (!mount[c] && court > 14 && court < 34) want = Math.max(want, 0.42);
+        if (x === tx && z === tz && hash2(bx, bz, s + 77) < want) {
+          // Pines towards the mountain and on it; broad trees out on the plain; here and there one turned gold.
+          const pine = mount[c] || hash2(x, z, s + 79) < smoothstep(215, 150, z) * 0.8 + 0.1;
+          const kind = pine ? 0 : hash2(x, z, s + 81) < 0.13 ? 2 : 1;
+          const size = Math.floor(hash2(x, z, s + 83) * 3);
+          flora[c] = 1 + kind * 3 + size;
+          continue;
+        }
+        const r = hash2(x, z, s + 85);
+        const thick = 0.012 + 0.05 * fbm2(x / 12, z / 12, s + 87, 2) + 0.06 * grove;
+        if (r < thick) flora[c] = 16 + Math.floor(hash2(x, z, s + 89) * 8);
+      }
+    }
+  }
+
+  /** Is this cell out of doors: at or above where the ground first lay? */
+  outdoors(x: number, y: number, z: number): boolean {
+    if (x < 0 || z < 0 || x >= WX || z >= WZ) return true;
+    return y >= this.height[z * WX + x];
   }
 
   heightAt(x: number, z: number): number {
@@ -163,7 +361,7 @@ export class Gen {
         out[ax] = a + (b - a) * fz;
       }
     };
-    const height = this.height, mount = this.mount, road = this.road;
+    const height = this.height, mount = this.mount, cover = this.cover, drop = this.drop, shell = this.shell, flora = this.flora;
     for (let ly = 0; ly < CS; ly++) {
       const y = y0 + ly;
       const ay = ly >> 2, fy = (ly & 3) * 0.25;
@@ -186,7 +384,9 @@ export class Gen {
           const col = z * WX + x;
           const h = height[col];
           if (y >= h) {
-            out[i] = AIR;
+            // What grows, stands in the first open cell.
+            const fl = y === h ? flora[col] : 0;
+            out[i] = fl === 0 ? AIR : fl < 16 ? TREE : BUSH;
             continue;
           }
           if (y < MAGMA_TOP) {
@@ -194,17 +394,26 @@ export class Gen {
             continue;
           }
           const under = h - 1 - y;
-          if (!mount[col]) {
-            if (under === 0) {
-              out[i] = road[col] ? PATH : GRASS;
+          const cv = cover[col];
+          if (cv === C_SNOW) {
+            // Snow lies down the bare side of a column too, or the heights would show grey from below.
+            if (under < Math.max(1, Math.min(6, drop[col]))) {
+              out[i] = SNOW;
               continue;
             }
-            if (under <= 3) {
+          } else if (cv !== C_ROCK) {
+            if (under === 0) {
+              out[i] = cv === C_PATH ? PATH : GRASS;
+              continue;
+            }
+            if (under <= (mount[col] ? 1 : 3)) {
               out[i] = SOIL;
               continue;
             }
-          } else if (under === 0 && h > GROUND + 54) {
-            out[i] = SNOW;
+          }
+          // Near the open air the mountain is plain rock: no seam shows on the outside of it, and no hollow opens there.
+          if (under <= 5 || y >= shell[col] - 5) {
+            out[i] = STONE;
             continue;
           }
           const ax = lx >> 2, fx = (lx & 3) * 0.25;
@@ -225,7 +434,7 @@ export class Gen {
           let id = STONE;
           if (goldT < 2 && rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx > goldT) id = GOLD;
           else if (ironT < 2 && rIron[ax] + (rIron[ax + 1] - rIron[ax]) * fx > ironT) id = IRON;
-          else if (under > 1 && rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx > coalT) id = COAL;
+          else if (rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx > coalT) id = COAL;
           out[i] = id;
         }
       }

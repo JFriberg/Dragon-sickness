@@ -1,14 +1,17 @@
 // Dragon-sickness: where everything is put together and set going.
+import * as THREE from 'three';
 import { propLib } from './art/props';
 import { Sound } from './audio';
 import { demo } from './demo';
 import { ActorsView } from './render/actors';
-import { FlyRig, OrbitRig } from './render/camera';
+import { KING_EYE, KingRig, OrbitRig, underRock } from './render/camera';
 import { Stage, type Quality } from './render/stage';
 import { TerrainView } from './render/terrainView';
-import { clearSave, loadGame, saveGame, savedAt, type CameraState } from './save';
+import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { GATE_X, GATE_Z, GROUND, TICK, WY } from './sim/config';
-import { Game, type GameEvent } from './sim/game';
+import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
+import { DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
+import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink } from './ui/hud';
 import { Input } from './ui/input';
 import { Marker } from './ui/marker';
@@ -51,7 +54,9 @@ const input = new Input(canvas);
 const sound = new Sound();
 sound.on = prefs.sound;
 const orbit = new OrbitRig();
-const fly = new FlyRig();
+const king = new KingRig();
+/** Tests and pictures are made without taking hold of the mouse. */
+const noLock = params.has('nolock');
 
 let game = new Game(Number(params.get('seed') ?? 7));
 let view = new TerrainView(game.world, propLib(), stage.def.detail);
@@ -59,7 +64,6 @@ let actors = new ActorsView(game.world);
 let marker = new Marker(game, actors, stage.camera, input, canvas);
 stage.scene.add(view.group, actors.group);
 
-let flyPlaced = false;
 let lastSpeed = 1;
 let fpsSlow = 0;
 let autoDropped = false;
@@ -74,6 +78,7 @@ const link: HudLink = {
   sound: prefs.sound,
   lamp: prefs.lamp,
   locked: false,
+  canLock: !noLock,
   seenInside: false,
   fps: 60,
   setSpeed(n) {
@@ -81,6 +86,7 @@ const link: HudLink = {
     link.speed = n;
   },
   toggleCamera,
+  toggleGate,
   setCut,
   setQuality(q) {
     prefs.quality = link.quality = q;
@@ -131,6 +137,14 @@ function remakeView(): void {
   for (const ch of game.world.chunks) if (ch) game.world.dirty.add(ch.index);
 }
 
+/** Where the camera out of doors begins: before the gate, by the fire, looking up at the face. */
+function startView(): void {
+  orbit.jump(GATE_X + 0.5, GROUND, GATE_Z + 9.5, 17);
+  orbit.yaw = 0.34;
+  orbit.pitch = 0.2;
+  orbit.settle(game.world, null);
+}
+
 /** Put a game on the table: a new one, or one that was read back. */
 function setGame(g: Game, cam: CameraState | null): void {
   stage.scene.remove(view.group, actors.group);
@@ -140,29 +154,27 @@ function setGame(g: Game, cam: CameraState | null): void {
   actors = new ActorsView(g.world);
   marker = new Marker(g, actors, stage.camera, input, canvas);
   stage.scene.add(view.group, actors.group);
+  stage.lamps.setWorld(g.world);
   link.game = g;
   link.marker = marker;
   wire();
   for (const ch of g.world.chunks) if (ch) g.world.dirty.add(ch.index);
-  flyPlaced = false;
+  blend = null;
+  input.lock(false);
   link.mode = 'orbit';
   link.seenInside = false;
   setCut(null);
-  orbit.jump(GATE_X, GROUND, GATE_Z + 6, 40);
-  orbit.yaw = 0.42;
-  orbit.pitch = 0.62;
+  startView();
+  king.take(g.king, g.world);
   if (cam) {
     link.seenInside = cam.seenInside;
     stage.dayPhase = cam.day;
-    const o = cam.orbit, f = cam.fly;
+    const o = cam.orbit;
     orbit.jump(o[0], o[1], o[2], o[5]);
     orbit.yaw = o[3];
     orbit.pitch = o[4];
-    fly.pos.set(f[0], f[1], f[2]);
-    fly.yaw = f[3];
-    fly.pitch = f[4];
-    flyPlaced = true;
-    if (cam.mode === 'fly' && g.unlocked) link.mode = 'fly';
+    king.pitch = cam.pitch;
+    if (cam.mode === 'king' && g.unlocked) link.mode = 'king';
     else setCut(cam.cut);
   }
 }
@@ -172,7 +184,7 @@ function cameraState(): CameraState {
     mode: link.mode,
     cut: link.cut,
     orbit: [orbit.target.x, orbit.target.y, orbit.target.z, orbit.yaw, orbit.pitch, orbit.dist],
-    fly: [fly.pos.x, fly.pos.y, fly.pos.z, fly.yaw, fly.pitch],
+    pitch: king.pitch,
     day: stage.dayPhase,
     seenInside: link.seenInside,
   };
@@ -197,36 +209,130 @@ function setCut(level: number | null): void {
   view.setCut(l);
 }
 
+// ---- from the one way of looking to the other -----------------------------------------------------------
+/** The camera on its way from where it was to where it is to be. */
+interface Blend {
+  t: number;
+  dur: number;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  then: (() => void) | null;
+}
+let blend: Blend | null = null;
+/** After stepping out of the gate the camera is not drawn straight back in. */
+let snapRest = 0;
+const toPos = new THREE.Vector3();
+const toQuat = new THREE.Quaternion();
+const vLook = new THREE.Vector3();
+
+function startBlend(dur: number, then: (() => void) | null = null): void {
+  const cam = stage.camera;
+  blend = { t: 0, dur, pos: cam.position.clone(), quat: cam.quaternion.clone(), then };
+}
+
+const shade = document.createElement('div');
+shade.id = 'shade';
+ui.append(shade);
+/** Through the dark, for a change of place that cannot be flown. */
+function throughDark(change: () => void): void {
+  shade.classList.add('on');
+  window.setTimeout(() => {
+    change();
+    shade.classList.remove('on');
+  }, 170);
+}
+
+function kingByDoor(): boolean {
+  const k = game.king;
+  return Math.hypot(k.x - DOOR_X, k.z - DOOR_Z) < 3.5 && Math.abs(k.y - GROUND) < 1.5;
+}
+
+/** Become the king. `atDoor`: the camera has come to the gate from outside, and he stands there to meet it. */
+function enterKing(atDoor: boolean): void {
+  if (!game.unlocked || link.mode === 'king' || blend) return;
+  const w = game.world, k = game.king;
+  marker.cancel();
+  const door = atDoor || (link.cut === null && kingByDoor());
+  const go = (): void => {
+    if (door) {
+      k.x = DOOR_X;
+      k.y = GROUND;
+      k.z = DOOR_Z;
+      k.face = 0;
+    }
+    king.take(k, w);
+    link.mode = 'king';
+    link.seenInside = true;
+  };
+  if (door) {
+    go();
+    startBlend(0.95);
+  } else if (link.cut !== null && k.y + KING_EYE < link.cut) {
+    // Down out of the cut: the roof is put back when the camera is under it.
+    go();
+    startBlend(0.6, () => setCut(null));
+  } else {
+    throughDark(() => {
+      go();
+      setCut(null);
+    });
+  }
+  if (!noLock) input.lock(true);
+}
+
+/** Leave the king where he stands. `byDoor`: he has walked to the gate, and the camera goes on out. */
+function leaveKing(byDoor: boolean): void {
+  if (link.mode !== 'king' || blend) return;
+  const w = game.world, k = game.king;
+  king.leave(k);
+  input.lock(false);
+  marker.cancel();
+  link.mode = 'orbit';
+  if (byDoor || kingByDoor()) {
+    // On out of the gate the way he was looking, and up: the land before the mountain opens out.
+    let yaw = king.yaw - Math.PI;
+    yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+    yaw = Math.PI + Math.max(-0.75, Math.min(0.75, yaw));
+    const fx = -Math.sin(yaw);
+    orbit.yaw = yaw;
+    orbit.pitch = 0.3;
+    orbit.jump(Math.max(DOOR_X - 5, Math.min(DOOR_X + 5, DOOR_X + fx * 8)), GROUND, GATE_Z + 8.6, 8);
+    setCut(null);
+    snapRest = 1.6;
+    startBlend(1.0);
+  } else if (underRock(w, k.x, k.y, k.z)) {
+    // Up out of the mountain, which is cut open just over his head to look down into.
+    orbit.jump(k.x, k.y, k.z, 20);
+    orbit.pitch = Math.max(orbit.pitch, 0.95);
+    setCut(Math.floor(k.y) + 3);
+    startBlend(0.6);
+  } else {
+    throughDark(() => {
+      startView();
+      setCut(null);
+    });
+  }
+}
+
 function toggleCamera(): void {
   if (!game.unlocked) return;
-  const w = game.world;
-  marker.cancel();
-  if (link.mode === 'orbit') {
-    link.mode = 'fly';
-    link.seenInside = true;
-    if (!flyPlaced) {
-      fly.place(w, GATE_X + 0.5, GROUND + 1.6, GATE_Z - 4.5);
-      fly.yaw = 0;
-      fly.pitch = 0;
-      flyPlaced = true;
-    }
-    setCut(null);
-  } else {
-    link.mode = 'orbit';
-    input.lock(false);
-    const p = fly.pos;
-    const x = Math.floor(p.x), y = Math.floor(p.y), z = Math.floor(p.z);
-    orbit.jump(p.x, p.y, p.z, 34);
-    // Under the mountain, it is cut open just over where the camera was.
-    const under = w.inWorld(x, y, z) && (w.lightAt(x, y, z) & 15) < 15 && y < w.gen.heightAt(x, z) - 1;
-    setCut(under ? y + 2 : null);
-  }
+  if (link.mode === 'orbit') enterKing(false);
+  else leaveKing(false);
+}
+
+function toggleGate(): void {
+  game.setGate(!game.gateShut);
 }
 
 // ---- keys and the mouse ------------------------------------------------------------------------------
 input.onPress = (b) => {
   sound.start();
   if (hud.titleOpen) return;
+  // As the king, the first press takes hold of the mouse: it is his head that it turns.
+  if (link.mode === 'king' && !input.locked && !noLock && !input.lockFailed && b === 0 && marker.phase === 0) {
+    input.lock(true);
+    return;
+  }
   marker.press(b);
 };
 input.onRelease = (b) => {
@@ -263,8 +369,8 @@ input.onKey = (code, e) => {
     case 'NumpadAdd':
       link.setSpeed(link.speed <= 1 ? 2 : 4);
       break;
-    case 'KeyF':
-      if (link.mode === 'fly') input.lock(!input.locked);
+    case 'KeyG':
+      toggleGate();
       break;
     case 'KeyL':
       link.setLamp(!link.lamp);
@@ -277,7 +383,7 @@ input.onKey = (code, e) => {
 // ---- what happens in the game, said and sounded --------------------------------------------------------
 let lastFallSaid = -100, lastOutSaid = -100;
 function nearness(x: number, y: number, z: number): number {
-  const c = link.mode === 'fly' ? fly.pos : orbit.target;
+  const c = link.mode === 'king' ? king.pos : orbit.target;
   const d = Math.hypot(x + 0.5 - c.x, y + 0.5 - c.y, z + 0.5 - c.z) + (link.mode === 'orbit' ? orbit.dist * 0.35 : 0);
   return Math.max(0, 1 - d / 46);
 }
@@ -317,7 +423,11 @@ function hear(e: GameEvent): void {
       break;
     case 'unlock':
       sound.chime();
-      hud.toast('Ten cells in: the way inside is open. Press Tab.', 'good', 9);
+      hud.toast('Ten cells in: you can go inside. Bring the camera up close to the gate, or press Tab.', 'good', 10);
+      break;
+    case 'gate':
+      sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
+      hud.toast(e.shut ? 'The gate is shut. The dwarfs still push through it.' : 'The gate stands open.', '', 4);
       break;
     case 'smelt':
       sound.hiss(0.35);
@@ -377,20 +487,75 @@ function frame(now: number): void {
 
   let sky = 1;
   const cam = stage.camera;
-  if (link.mode === 'orbit') {
-    if (titled) orbit.yaw += dt * 0.03;
-    else orbit.update(dt, input, w, link.cut, !marker.busy);
-    orbit.apply(cam, w, link.cut);
+  if (snapRest > 0) snapRest -= dt;
+  if (titled) {
+    // Before a game is begun: the mountain, from low down in front of it.
+    const a = now / 1000 * 0.02;
+    toPos.set(PEAK_X + Math.sin(a) * 34, GROUND + 7, 226 + Math.cos(a) * 10);
+    vLook.set(PEAK_X, GROUND + PEAK_TOP * 0.47, PEAK_Z + 40);
+    mLook.lookAt(toPos, vLook, UP);
+    toQuat.setFromRotationMatrix(mLook);
+    cam.near = 0.4;
+  } else if (link.mode === 'orbit') {
+    if (!blend) {
+      orbit.update(dt, input, w, link.cut, !marker.busy, !marker.choosingDepth);
+      // Brought up close to the gate, as if to look in: it goes in, and is the king.
+      if (link.cut === null && game.unlocked && snapRest <= 0 && !marker.busy) {
+        const t = orbit.target;
+        const near = Math.abs(t.x - DOOR_X) < 2.8 && t.z < GATE_Z + 3.4;
+        const facing = Math.cos(orbit.yaw) > 0.35 && cam.position.z > GATE_Z + 0.5;
+        if ((near && facing && orbit.dist < 6.2) || orbit.pushing > 0.28) enterKing(true);
+      }
+    }
+    orbit.pose(link.cut, toPos, toQuat);
+    cam.near = 0.4;
     if (link.cut !== null) sky = 0;
-  } else {
-    fly.update(dt, input, w, !marker.choosingDepth);
-    fly.apply(cam);
-    const x = Math.floor(fly.pos.x), y = Math.floor(fly.pos.y), z = Math.floor(fly.pos.z);
-    sky = w.inWorld(x, y, z) ? (w.lightAt(x, y, z) & 15) / 15 : 1;
   }
+  if (!titled && link.mode === 'king') {
+    if (!blend) {
+      king.update(dt, input, w, true, !marker.choosingDepth);
+      king.leave(game.king);
+      // He has walked to the door: there he stays, and the camera goes on out.
+      if (king.atDoor) leaveKing(true);
+    }
+    if (link.mode === 'king') {
+      king.pose(toPos, toQuat);
+      cam.near = 0.1;
+      const x = Math.floor(toPos.x), y = Math.floor(toPos.y), z = Math.floor(toPos.z);
+      sky = w.inWorld(x, y, z) ? skyOf(w.lightAt(x, y, z)) / SKY_MAX : 1;
+    } else {
+      orbit.pose(link.cut, toPos, toQuat);
+      cam.near = 0.2;
+    }
+  }
+  if (blend && !titled) {
+    blend.t += dt / blend.dur;
+    const k = Math.min(1, blend.t);
+    const e = k * k * (3 - 2 * k);
+    cam.position.lerpVectors(blend.pos, toPos, e);
+    cam.quaternion.slerpQuaternions(blend.quat, toQuat, e);
+    cam.near = 0.1;
+    if (blend.t >= 1) {
+      const then = blend.then;
+      blend = null;
+      then?.();
+    }
+  } else {
+    if (titled) blend = null;
+    cam.position.copy(toPos);
+    cam.quaternion.copy(toQuat);
+  }
+  cam.updateProjectionMatrix();
+  cam.updateMatrixWorld();
+  // The king is not drawn while the camera is in his head.
+  const k = game.king;
+  actors.hideKing = !titled && Math.hypot(cam.position.x - k.x, cam.position.y - (k.y + KING_EYE), cam.position.z - k.z) < 0.8;
   link.locked = input.locked;
   if (!titled) marker.update();
-  stage.frame(now / 1000, dt, sky, link.cut, link.lamp && link.mode === 'fly');
+  // The king's own lantern goes with him; seen from outside he is lit like any other dwarf.
+  const own = link.mode === 'king' && !blend;
+  stage.frame(now / 1000, dt, sky, link.cut, link.lamp && own ? cam.position : null);
+  stage.lamps.update(game, cam, link.mode === 'king' ? null : orbit.target, own, alpha, dt);
   const d = stage.def;
   view.far = link.cut !== null ? d.farOut : d.farIn + (d.farOut - d.farIn) * stage.open;
   view.update(cam.position.x, cam.position.y, cam.position.z, d.meshMs);
@@ -417,31 +582,48 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---- beginning -----------------------------------------------------------------------------------------
-orbit.jump(GATE_X, GROUND, GATE_Z + 6, 40);
+const mLook = new THREE.Matrix4();
+const UP = new THREE.Vector3(0, 1, 0);
+startView();
+stage.lamps.setWorld(game.world);
 if (params.has('day')) stage.dayPhase = Number(params.get('day'));
 
 function begin(): void {
   const name = params.get('demo');
   if (name) demo(game, name, Number(params.get('run') ?? 0));
-  if (params.get('view') === 'fly') {
-    game.unlocked = true;
-    toggleCamera();
-    if (params.has('fx')) fly.pos.set(Number(params.get('fx')), Number(params.get('fy')), Number(params.get('fz')));
-    if (params.has('fyaw')) fly.yaw = Number(params.get('fyaw'));
-    if (params.has('fpitch')) fly.pitch = Number(params.get('fpitch'));
-  }
   if (params.has('yaw')) orbit.yaw = Number(params.get('yaw'));
   if (params.has('pitch')) orbit.pitch = Number(params.get('pitch'));
-  if (params.has('dist')) orbit.jump(Number(params.get('x') ?? GATE_X), GROUND, Number(params.get('z') ?? GATE_Z + 6), Number(params.get('dist')));
+  if (params.has('dist') || params.has('x') || params.has('z')) {
+    const x = Number(params.get('x') ?? GATE_X + 0.5), z = Number(params.get('z') ?? GATE_Z + 9.5);
+    orbit.jump(x, GROUND, z, Number(params.get('dist') ?? 17));
+    orbit.settle(game.world, null);
+  }
   if (params.has('cut')) setCut(Number(params.get('cut')));
   if (params.has('speed')) link.setSpeed(Number(params.get('speed')));
+  if (params.get('view') === 'king') {
+    // Straight in, as the king; and put somewhere, if a place is given.
+    game.unlocked = true;
+    const k = game.king;
+    if (params.has('kx')) {
+      k.x = Number(params.get('kx'));
+      k.y = Number(params.get('ky'));
+      k.z = Number(params.get('kz'));
+    }
+    if (params.has('kyaw')) k.face = Number(params.get('kyaw'));
+    else k.face = 0;
+    king.take(k, game.world);
+    king.pitch = Number(params.get('kpitch') ?? 0);
+    link.mode = 'king';
+    link.seenInside = true;
+    setCut(null);
+  }
 }
 
 if (params.has('play') || params.has('demo')) {
   begin();
 } else {
-  void savedAt().then((when) => {
-    hud.showTitle(when, (resume) => {
+  void Promise.all([savedAt(), staleSave()]).then(([when, stale]) => {
+    hud.showTitle(when, stale, (resume) => {
       sound.start();
       if (!resume) return;
       void loadGame().then((s) => {
@@ -466,9 +648,13 @@ requestAnimationFrame(frame);
   },
   stage,
   orbit,
-  fly,
+  king,
   link,
   hud,
+  input,
   setCut,
   toggleCamera,
+  toggleGate,
+  enterKing,
+  leaveKing,
 };

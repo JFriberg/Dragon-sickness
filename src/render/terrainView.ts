@@ -2,18 +2,21 @@
 // nearest the camera first, so that a great cave-in far below never makes the picture stutter.
 import * as THREE from 'three';
 import {
-  AIR, DOOR_L, DOOR_R, FIRE, FURNACE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SCAFFOLD, SOLID, STAIRS, STONE, TORCH,
-  TORCH_OUT, CUBE,
+  AIR, BUSH, FIRE, FURNACE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SCAFFOLD, SOLID, STAIRS, STONE, TORCH,
+  TORCH_OUT, TREE, CUBE,
 } from '../sim/blocks';
 import { CS, CX, CY, CZ, WX, WY, WZ } from '../sim/config';
 import { K_SKY } from '../sim/gen';
-import type { Chunk, World } from '../sim/world';
+import { hash2 } from '../sim/rng';
+import { SKY_MAX, coldOf, skyOf, warmOf, type Chunk, type World } from '../sim/world';
 import type { PropGeo, PropLib } from '../art/props';
-import { KIND, PAD, PAD3, meshChunk } from './mesher';
+import { KIND, LAMP_BYTE, PAD, PAD3, SKY_BYTE, meshChunk } from './mesher';
 import { modelMaterial, terrainMaterial } from './shaders';
 
 const P2 = PAD * PAD;
 const SPHERE = new THREE.Sphere(new THREE.Vector3(CS / 2, CS / 2, CS / 2), CS * 0.92);
+/** Models may stand out of their chunk: a tree at its top does by its whole height. */
+const SPHERE_PROPS = new THREE.Sphere(new THREE.Vector3(CS / 2, CS / 2 + 3, CS / 2), CS * 1.06);
 
 // Six corners' worth of indices for each face: two triangles, the same for every chunk.
 const IDX16 = new Uint16Array(16384 * 6);
@@ -97,7 +100,7 @@ export class TerrainView {
         const o = py * P2 + pz * PAD;
         if (y < 0 || y >= WY || z < 0 || z >= WZ) {
           const id = y < 0 ? MAGMA : y >= WY ? AIR : STONE;
-          const l = y >= WY ? 15 : 0;
+          const l = y >= WY ? SKY_MAX : 0;
           for (let i = 0; i < PAD; i++) {
             pb[o + i] = id;
             pl[o + i] = l;
@@ -115,7 +118,7 @@ export class TerrainView {
           }
         } else {
           const sky = w.kind[ci] === K_SKY;
-          const id = sky ? AIR : STONE, l = sky ? 15 : 0;
+          const id = sky ? AIR : STONE, l = sky ? SKY_MAX : 0;
           for (let i = 0; i < CS; i++) {
             pb[o + 1 + i] = id;
             pl[o + 1 + i] = l;
@@ -131,8 +134,8 @@ export class TerrainView {
 
   // ---- models ----------------------------------------------------------------------------------------
 
-  /** Which model stands in a cell, going by what the cell holds and what is round it. */
-  private modelFor(id: number, i: number): PropGeo | null {
+  /** Which model stands in a cell, going by what the cell holds and what is round it. (wx, wz) is where the cell lies. */
+  private modelFor(id: number, i: number, wx: number, wz: number): PropGeo | null {
     const pb = this.pb, lib = this.lib;
     const b = id & 0x7f;
     const wall = (): number => {
@@ -164,10 +167,14 @@ export class TerrainView {
       }
       case FIRE:
         return lib.fire;
-      case DOOR_L:
-        return lib.doorL;
-      case DOOR_R:
-        return lib.doorR;
+      case TREE: {
+        const f = this.world.gen.flora[wz * WX + wx];
+        return f >= 1 && f < 16 ? lib.tree[Math.min(lib.tree.length - 1, f - 1)] : null;
+      }
+      case BUSH: {
+        const f = this.world.gen.flora[wz * WX + wx];
+        return f >= 16 ? lib.bush[(f - 16) % lib.bush.length] : null;
+      }
       case PILLAR:
         return lib.pillar[pb[i - P2] === PILLAR ? 0 : 1][pb[i + P2] === PILLAR ? 0 : 1];
       case FURNACE: {
@@ -181,7 +188,7 @@ export class TerrainView {
     }
   }
 
-  private meshModels(): THREE.BufferGeometry | null {
+  private meshModels(x0: number, z0: number): THREE.BufferGeometry | null {
     const pb = this.pb, pl = this.pl;
     let n = 0;
     for (let y = 0; y < CS; y++) {
@@ -190,19 +197,34 @@ export class TerrainView {
         for (let x = 0; x < CS; x++, i++) {
           const id = pb[i];
           if (id === AIR || CUBE[id] || (id & 0x7f) === 0 || (id & 0x7f) === 5) continue;
-          const g = this.modelFor(id, i);
+          const g = this.modelFor(id, i, x0 + x, z0 + z);
           if (!g) continue;
           growModels(n + g.n);
           const l = pl[i];
-          const sky = (l & 15) * 17, warm = ((l >> 4) & 15) * 17, cold = ((l >> 8) & 15) * 17;
-          const ox = x + 0.5, oz = z + 0.5;
+          const sky = skyOf(l) * SKY_BYTE, warm = Math.min(255, warmOf(l) * LAMP_BYTE), cold = Math.min(255, coldOf(l) * LAMP_BYTE);
+          let ox = x + 0.5, oz = z + 0.5;
+          // What grows stands a little off the middle of its cell, turned its own way, and no two the same size.
+          let c = 1, sn = 0, k = 1;
+          const b = id & 0x7f;
+          if (b === TREE || b === BUSH) {
+            const wx = x0 + x, wz = z0 + z;
+            const a = hash2(wx, wz, 91) * Math.PI * 2;
+            c = Math.cos(a);
+            sn = Math.sin(a);
+            k = 0.82 + 0.36 * hash2(wx, wz, 93);
+            const off = b === TREE ? 0.18 : 0.3;
+            ox += (hash2(wx, wz, 95) - 0.5) * 2 * off;
+            oz += (hash2(wx, wz, 97) - 0.5) * 2 * off;
+          }
           for (let v = 0; v < g.n; v++, n++) {
-            mPos[n * 3] = g.pos[v * 3] + ox;
-            mPos[n * 3 + 1] = g.pos[v * 3 + 1] + y;
-            mPos[n * 3 + 2] = g.pos[v * 3 + 2] + oz;
-            mNor[n * 4] = g.nor[v * 3] * 127;
+            const px = g.pos[v * 3], pz = g.pos[v * 3 + 2];
+            const nx = g.nor[v * 3], nz = g.nor[v * 3 + 2];
+            mPos[n * 3] = (px * c + pz * sn) * k + ox;
+            mPos[n * 3 + 1] = g.pos[v * 3 + 1] * k + y;
+            mPos[n * 3 + 2] = (pz * c - px * sn) * k + oz;
+            mNor[n * 4] = (nx * c + nz * sn) * 127;
             mNor[n * 4 + 1] = g.nor[v * 3 + 1] * 127;
-            mNor[n * 4 + 2] = g.nor[v * 3 + 2] * 127;
+            mNor[n * 4 + 2] = (nz * c - nx * sn) * 127;
             mNor[n * 4 + 3] = g.metal[v] * 127;
             mCol[n * 4] = g.col[v * 3] * 255;
             mCol[n * 4 + 1] = g.col[v * 3 + 1] * 255;
@@ -222,7 +244,7 @@ export class TerrainView {
     geo.setAttribute('normal', new THREE.BufferAttribute(mNor.slice(0, n * 4), 4, true));
     geo.setAttribute('color', new THREE.BufferAttribute(mCol.slice(0, n * 4), 4, true));
     geo.setAttribute('aLit', new THREE.BufferAttribute(mLit.slice(0, n * 4), 4, true));
-    geo.boundingSphere = SPHERE;
+    geo.boundingSphere = SPHERE_PROPS;
     return geo;
   }
 
@@ -266,7 +288,7 @@ export class TerrainView {
       this.group.remove(e.props);
       e.props = null;
     }
-    const pg = this.meshModels();
+    const pg = this.meshModels(x0, z0);
     if (pg) {
       const m = new THREE.Mesh(pg, this.propMat);
       m.position.set(x0, y0, z0);

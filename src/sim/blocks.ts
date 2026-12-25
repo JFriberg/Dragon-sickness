@@ -16,9 +16,15 @@ export const CAVERN = 5;
 export const FIRE = 6;
 export const TORCH_OUT = 7;
 export const LANTERN_OUT = 8;
-/** The two leaves of the main gate, standing open. */
+/** Not used any more: the leaves of the gate are drawn as things that move (see render/actors.ts). */
 export const DOOR_L = 9;
 export const DOOR_R = 10;
+/** The gateway while the gate is shut: dwarfs push through, daylight does not. */
+export const GATE_SHUT = 11;
+/** The foot of a tree: nobody walks through it. What kind of tree is told by where it stands. */
+export const TREE = 12;
+/** A bush, or a stand of flowers: walked through. */
+export const BUSH = 13;
 /** Set on a void that was dug out. */
 export const DUG = 0x80;
 
@@ -66,8 +72,10 @@ export const RES_KEY = ['stone', 'coal', 'ore', 'iron', 'gold'] as const;
 
 /** Fills its cell: something stands on it, nothing walks through it, and it can hold up what is over it. */
 export const SOLID = new Uint8Array(256);
-/** Lets no light through and hides the faces behind it. (An unfound cavern does both.) */
+/** Hides the faces behind it, and lets no light through. (An unfound cavern does both.) */
 export const OPAQUE = new Uint8Array(256);
+/** Lets no light through: whatever is opaque, and the gate when it is shut. */
+export const DARK = new Uint8Array(256);
 /** Drawn as a cube by the mesher. Everything else that shows is a model. */
 export const CUBE = new Uint8Array(256);
 /** A dwarf, and the free camera, can be in it. */
@@ -78,7 +86,7 @@ export const CLIMB = new Uint8Array(256);
 export const DIGGABLE = new Uint8Array(256);
 /** Rock as the mountain made it (what the cave-in rule lets hang over a natural hollow). */
 export const NATURAL = new Uint8Array(256);
-/** Light given off, 0..15: warm (fire, lamps, magma) and cold (crystal). */
+/** Light given off, a step weaker for each cell it travels: warm (fire, lamps, lava; up to 63) and cold (crystal; up to 31). */
 export const EMIT_WARM = new Uint8Array(256);
 export const EMIT_COLD = new Uint8Array(256);
 /** Seconds of work to dig one, at the surface. */
@@ -99,24 +107,27 @@ for (let id = 0; id < 256; id++) {
     }
   } else if (b < 16) {
     if (b === CAVERN) OPAQUE[id] = 1;
-    else if (b !== FIRE) PASS[id] = 1;
+    else if (b !== FIRE && b !== TREE) PASS[id] = 1;
     if (b === LADDER || b === SCAFFOLD) CLIMB[id] = 1;
     // Whatever stands in it, a void that nobody dug is as the mountain left it.
     if (id < 128) NATURAL_VOID[id] = 1;
   }
 }
+for (let id = 0; id < 256; id++) DARK[id] = OPAQUE[id] || (id & 0x7f) === GATE_SHUT ? 1 : 0;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, FURNACE, PATH, SNOW]) DIGGABLE[id] = 1;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAGMA]) NATURAL[id] = 1;
 
+// Light loses one step of strength for each cell, and half its brightness every six or so: a lantern
+// is seen by thirty cells off, a torch twenty-four.
 for (const dug of [0, DUG]) {
-  EMIT_WARM[TORCH | dug] = 12;
-  EMIT_WARM[LANTERN | dug] = 15;
-  EMIT_WARM[FIRE | dug] = 13;
+  EMIT_WARM[TORCH | dug] = 24;
+  EMIT_WARM[LANTERN | dug] = 30;
+  EMIT_WARM[FIRE | dug] = 26;
 }
-EMIT_WARM[MAGMA] = 15;
-EMIT_WARM[FURNACE] = 7;
-EMIT_COLD[CRYSTAL] = 11;
-EMIT_COLD[RUNE] = 8;
+EMIT_WARM[MAGMA] = 30;
+EMIT_WARM[FURNACE] = 14;
+EMIT_COLD[CRYSTAL] = 22;
+EMIT_COLD[RUNE] = 16;
 
 HARD[SOIL] = 0.7;
 HARD[GRASS] = 0.7;
@@ -173,6 +184,9 @@ export const BLOCK_NAME: Record<number, string> = {
   [RUNE]: 'Rune stone',
   [DOOR_L]: 'The gate',
   [DOOR_R]: 'The gate',
+  [GATE_SHUT]: 'The gate',
+  [TREE]: 'Tree',
+  [BUSH]: 'Bush',
   [PATH]: 'Trodden earth',
   [SNOW]: 'Snow',
 };

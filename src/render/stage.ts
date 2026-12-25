@@ -2,8 +2,11 @@
 // camera happens to be - open daylight, or the dark under the mountain.
 import * as THREE from 'three';
 import { GROUND, WX, WZ } from '../sim/config';
+import { PEAK_TOP, PEAK_X, PEAK_Z } from '../sim/gen';
+import { hash2 } from '../sim/rng';
+import { Lamps } from './lamps';
 import { KIND } from './mesher';
-import { SKY, U, skyMaterial, terrainMaterial } from './shaders';
+import { SKY, U, cloudMaterial, modelMaterial, skyMaterial, terrainMaterial } from './shaders';
 
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -19,12 +22,14 @@ export interface QualityDef {
   /** Milliseconds a frame spent remaking chunk pictures. */
   meshMs: number;
   dust: number;
+  /** How many puffs of cloud. */
+  clouds: number;
 }
 
 export const QUALITY: Record<Quality, QualityDef> = {
-  low: { maxRatio: 1, scale: 0.75, detail: false, farOut: 340, farIn: 130, fogIn: 0.021, meshMs: 3, dust: 0 },
-  medium: { maxRatio: 1.25, scale: 1, detail: true, farOut: 460, farIn: 220, fogIn: 0.0125, meshMs: 5, dust: 220 },
-  high: { maxRatio: 2, scale: 1, detail: true, farOut: 560, farIn: 320, fogIn: 0.0085, meshMs: 7, dust: 500 },
+  low: { maxRatio: 1, scale: 0.75, detail: false, farOut: 360, farIn: 130, fogIn: 0.021, meshMs: 3, dust: 0, clouds: 34 },
+  medium: { maxRatio: 1.25, scale: 1, detail: true, farOut: 460, farIn: 220, fogIn: 0.0125, meshMs: 5, dust: 220, clouds: 64 },
+  high: { maxRatio: 2, scale: 1, detail: true, farOut: 560, farIn: 320, fogIn: 0.0085, meshMs: 7, dust: 500, clouds: 96 },
 };
 
 /** A day and a night, in seconds; and how much of it is day. */
@@ -40,6 +45,9 @@ export class Stage {
   readonly camera = new THREE.PerspectiveCamera(55, 1, 0.12, 1400);
   readonly sky: THREE.Mesh;
   private readonly skirt = new THREE.Group();
+  private readonly clouds: THREE.InstancedMesh;
+  /** The light the dwarfs carry. */
+  readonly lamps = new Lamps();
   quality: Quality;
   def: QualityDef;
   /** How open to the sky the camera is, 0..1, eased. */
@@ -89,12 +97,125 @@ export class Stage {
     sheet(0, -far, WX, far);
     sheet(0, WZ, WX, far);
     this.scene.add(this.skirt);
+    this.farHills();
+    this.clouds = this.makeClouds();
+    this.scene.add(this.clouds);
     this.resize();
+  }
+
+  /** Green hills beyond the edge of the world, to either side and before the mountain: they give it its size. */
+  private farHills(): void {
+    const mat = modelMaterial();
+    const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+    const RINGS = 7, SEG = 22;
+    const hill = (cx: number, cz: number, rad: number, high: number, seed: number): void => {
+      const base = pos.length / 3;
+      const lean = (hash2(seed, 3, 5) - 0.5) * 0.5;
+      for (let r = 0; r <= RINGS; r++) {
+        const t = r / RINGS;
+        // A bump with a wide foot.
+        const y = high * Math.pow(Math.cos((t * Math.PI) / 2), 1.6);
+        for (let k = 0; k < SEG; k++) {
+          const a = (k / SEG) * Math.PI * 2;
+          const wob = 0.82 + 0.36 * hash2(seed * 7 + k, r, 9) * t;
+          const px = Math.cos(a) * rad * t * wob * (1 + lean), pz = Math.sin(a) * rad * t * wob;
+          pos.push(cx + px, GROUND - 0.5 + y, cz + pz);
+          const sl = (high / rad) * 1.6 * Math.sin((t * Math.PI) / 2);
+          const nl = Math.hypot(sl, 1);
+          nor.push((Math.cos(a) * sl) / nl, 1 / nl, (Math.sin(a) * sl) / nl);
+          // Meadow, with woods lying dark on it.
+          const wood = hash2(seed * 13 + ((k / 2) | 0), (r / 2) | 0, 11) < 0.42 ? 0.62 : 1;
+          const v = (0.86 + 0.24 * hash2(seed * 3 + k, r, 13)) * wood;
+          col.push(0.13 * v, 0.27 * v, 0.085 * v);
+        }
+      }
+      for (let r = 0; r < RINGS; r++) {
+        for (let k = 0; k < SEG; k++) {
+          const a = base + r * SEG + k, b = base + r * SEG + ((k + 1) % SEG), c = a + SEG, d = b + SEG;
+          idx.push(a, b, c, b, d, c);
+        }
+      }
+    };
+    // None stands as high as a fifth of the mountain, and none between the camp and the peak.
+    let n = 0;
+    for (let i = 0; i < 46; i++) {
+      const a = hash2(i, 1, 21) * Math.PI * 2;
+      const dist = 150 + 520 * hash2(i, 2, 21);
+      const cx = WX / 2 + Math.cos(a) * (WX / 2 + dist), cz = WZ / 2 + Math.sin(a) * (WZ / 2 + dist) * 0.9 + 60;
+      const rad = 70 + 150 * hash2(i, 3, 21);
+      if (cx > -rad && cx < WX + rad && cz > -rad && cz < WZ + rad) continue;
+      hill(cx, cz, rad, 12 + 30 * hash2(i, 4, 21), i + 1);
+      n++;
+    }
+    if (n === 0) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('surf', new THREE.Float32BufferAttribute(new Float32Array(pos.length), 3));
+    geo.setIndex(idx);
+    const m = new THREE.Mesh(geo, mat);
+    m.frustumCulled = false;
+    this.skirt.add(m);
+  }
+
+  /** Cloud lying round the mountain's shoulders, loose cloud further off, and mist in the low ground. */
+  private makeClouds(): THREE.InstancedMesh {
+    const MAX = 96;
+    const quad = new THREE.BufferGeometry();
+    quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+    quad.setIndex([0, 1, 2, 0, 2, 3]);
+    const puff = new Float32Array(MAX * 4), look = new Float32Array(MAX * 4);
+    for (let i = 0; i < MAX; i++) {
+      const h1 = hash2(i, 1, 33), h2 = hash2(i, 2, 33), h3 = hash2(i, 3, 33), h4 = hash2(i, 4, 33);
+      const a = h1 * Math.PI * 2;
+      let x: number, y: number, z: number, size: number, tall: number, thick: number;
+      const kind = i % 8;
+      if (kind < 5) {
+        // A ring of it round the mountain, a little under half way up: the peak stands out of it.
+        const up = 78 + 62 * h2;
+        const rad = 30 + (1 - up / PEAK_TOP) * 62 + 30 * h3;
+        x = PEAK_X + Math.cos(a) * rad * 1.15;
+        z = PEAK_Z + Math.sin(a) * rad * (Math.sin(a) > 0 ? 1.25 : 0.8);
+        y = GROUND + up;
+        size = 26 + 30 * h4;
+        tall = 0.36 + 0.2 * h3;
+        thick = 0.5 + 0.3 * h2;
+      } else if (kind < 7) {
+        // Loose cloud, further off and higher.
+        const rad = 150 + 260 * h3;
+        x = PEAK_X + Math.cos(a) * rad;
+        z = PEAK_Z + 40 + Math.sin(a) * rad;
+        y = GROUND + 120 + 120 * h2;
+        size = 50 + 60 * h4;
+        tall = 0.3 + 0.16 * h2;
+        thick = 0.45 + 0.3 * h4;
+      } else {
+        // Mist, low in the land before the mountain and along its foot.
+        const rad = 95 + 150 * h3;
+        x = PEAK_X + Math.cos(a) * rad * 1.2;
+        z = PEAK_Z + 60 + Math.abs(Math.sin(a)) * rad;
+        y = GROUND + 5 + 9 * h2;
+        size = 36 + 40 * h4;
+        tall = 0.16 + 0.08 * h2;
+        thick = 0.2 + 0.14 * h4;
+      }
+      puff.set([x, y, z, size], i * 4);
+      look.set([h1 * 10 + i, tall, thick, h2 * 6.283], i * 4);
+    }
+    quad.setAttribute('iPuff', new THREE.InstancedBufferAttribute(puff, 4));
+    quad.setAttribute('iLook', new THREE.InstancedBufferAttribute(look, 4));
+    const m = new THREE.InstancedMesh(quad, cloudMaterial(), MAX);
+    m.frustumCulled = false;
+    m.renderOrder = 30;
+    m.count = this.def.clouds;
+    return m;
   }
 
   setQuality(q: Quality): void {
     this.quality = q;
     this.def = QUALITY[q];
+    this.clouds.count = this.def.clouds;
     this.resize();
   }
 
@@ -109,9 +230,9 @@ export class Stage {
 
   /**
    * Set the hour and the weather. `sky` is how much daylight reaches the camera (0..1); `cut` the level
-   * the world is cut open at, or null; `lamp` whether a light goes with the camera.
+   * the world is cut open at, or null; `lamp` where the lantern of the one who looks is, if it is lit.
    */
-  frame(time: number, dt: number, sky: number, cut: number | null, lamp: boolean): void {
+  frame(time: number, dt: number, sky: number, cut: number | null, lamp: THREE.Vector3 | null): void {
     U.uTime.value = time;
     this.open += (sky - this.open) * Math.min(1, dt * 3);
     const open = this.open;
@@ -125,26 +246,28 @@ export class Stage {
     const dayK = THREE.MathUtils.smoothstep(el, -0.1, 0.22);
     const dusk = THREE.MathUtils.smoothstep(el, -0.25, 0.05) * (1 - THREE.MathUtils.smoothstep(el, 0.1, 0.5));
     this.daylight = dayK;
+    U.uDay.value = dayK;
     // By night the light is the moon's, from the other side of the sky.
     if (el > -0.02) U.uSunDir.value.copy(sun);
     else U.uSunDir.value.copy(sun).multiplyScalar(-1);
     if (U.uSunDir.value.y < 0.12) U.uSunDir.value.setY(0.12).normalize();
-    mix3(U.uSun.value, [0.085, 0.12, 0.21], [0.98, 0.9, 0.76], dayK);
-    U.uSun.value.lerp(cTmp.setRGB(1.25, 0.62, 0.3), dusk * 0.7);
-    mix3(U.uSkyAmb.value, [0.04, 0.055, 0.1], [0.24, 0.31, 0.46], dayK);
-    mix3(SKY.uZenith.value, [0.006, 0.01, 0.03], [0.085, 0.2, 0.47], dayK);
-    mix3(SKY.uHorizon.value, [0.03, 0.045, 0.085], [0.4, 0.53, 0.66], dayK);
-    SKY.uHorizon.value.lerp(cTmp.setRGB(0.95, 0.5, 0.3), dusk * 0.75);
-    SKY.uZenith.value.lerp(cTmp.setRGB(0.22, 0.2, 0.42), dusk * 0.5);
+    // A golden sun and a soft blue shade: the land is green and the air has a haze in it.
+    mix3(U.uSun.value, [0.085, 0.12, 0.21], [1.06, 0.93, 0.7], dayK);
+    U.uSun.value.lerp(cTmp.setRGB(1.3, 0.62, 0.3), dusk * 0.7);
+    mix3(U.uSkyAmb.value, [0.04, 0.055, 0.1], [0.27, 0.34, 0.45], dayK);
+    mix3(SKY.uZenith.value, [0.006, 0.01, 0.03], [0.1, 0.24, 0.5], dayK);
+    mix3(SKY.uHorizon.value, [0.03, 0.045, 0.085], [0.5, 0.62, 0.68], dayK);
+    SKY.uHorizon.value.lerp(cTmp.setRGB(0.98, 0.54, 0.32), dusk * 0.75);
+    SKY.uZenith.value.lerp(cTmp.setRGB(0.24, 0.2, 0.42), dusk * 0.5);
     SKY.uSunCol.value.setRGB(1.0, 0.86 - dusk * 0.3, 0.62 - dusk * 0.35);
     SKY.uNight.value = 1 - dayK;
-    mix3(SKY.uRidge.value, [0.012, 0.018, 0.035], [0.16, 0.22, 0.32], dayK);
+    mix3(SKY.uRidge.value, [0.012, 0.018, 0.035], [0.17, 0.27, 0.3], dayK);
 
     // Fog: the haze of distance in the open, the dark under the mountain.
     const d = this.def;
     cTmp.copy(SKY.uHorizon.value);
     U.uFogCol.value.setRGB(0.0025, 0.003, 0.005).lerp(cTmp, open);
-    U.uFogDen.value = cut !== null ? 0.0012 : d.fogIn + (0.0013 - d.fogIn) * open;
+    U.uFogDen.value = cut !== null ? 0.0012 : d.fogIn + (0.00135 - d.fogIn) * open;
     this.camera.far = 1400;
     // What there is to see by where no light reaches: next to nothing, unless the mountain is cut open to look in.
     if (cut !== null) U.uAmbient.value.setRGB(0.085, 0.092, 0.115);
@@ -152,10 +275,13 @@ export class Stage {
     U.uCut.value = cut === null ? 1e9 : cut;
     this.skirt.visible = cut === null || cut >= GROUND;
     this.sky.visible = cut === null;
+    this.clouds.visible = cut === null && open > 0.02;
     if (cut !== null) this.renderer.setClearColor(0x020203, 1);
-    // The light that goes with the camera, under the mountain.
+    // The lantern of the one who looks: warm, and it reaches a good way down a tunnel.
     const c = this.camera.position;
-    U.uWisp.value.set(c.x, c.y, c.z, lamp ? 15 * (1 - open * 0.85) : 0);
+    if (lamp) U.uWisp.value.set(lamp.x, lamp.y, lamp.z, 26 * (1 - open * dayK * 0.9));
+    else U.uWisp.value.set(c.x, c.y, c.z, 0);
+    U.uWispCol.value.setRGB(1.25, 0.74, 0.34);
     this.sky.position.copy(c);
     this.sky.scale.setScalar(900);
     this.sky.updateMatrixWorld();

@@ -32,7 +32,7 @@ export function demo(g: Game, name: string, seconds: number): void {
     g.planBuild('torch', { x0: GATE_X + 8, y0: GROUND + 1, z0: hz - 13, x1: GATE_X + 8, y1: GROUND + 1, z1: hz - 13 });
     g.planBuild('furnace', { x0: GATE_X + 7, y0: GROUND, z0: hz - 2, x1: GATE_X + 7, y1: GROUND, z1: hz - 2 });
     g.addStockpile({ x0: GATE_X - 7, y0: GROUND, z0: hz - 3, x1: GATE_X - 5, y1: GROUND, z1: hz - 1 });
-    g.planStairway(GATE_X, GROUND, hz - 16, 3, 10, false, 2);
+    g.planSlope(GATE_X, hz - 17, 2, GROUND, 3, 3, -10);
     g.markDig({ x0: GATE_X + 9, y0: GROUND, z0: hz - 10, x1: GATE_X + 16, y1: GROUND + 2, z1: hz - 8 });
   }
   run(g, seconds);

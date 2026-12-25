@@ -79,3 +79,8 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .hide { display: none !important; }
 @media (max-width: 1180px) { .res span { display: none; } }
 @media (max-width: 900px) { #tools { width: 150px; } #tools button small { display: none; } .stat span, .stat b { display: none; } }
+
+#shade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.16s linear; pointer-events: none; }
+#shade.on { opacity: 1; }
+#ui #look { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 6px 12px; font-family: var(--serif); font-size: 14px; color: #f4ead2; pointer-events: none; }
+#title p.small { font-size: 12px; color: var(--dim); }

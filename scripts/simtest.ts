@@ -1,7 +1,9 @@
 // Plays the game without a screen and checks that it does what it should: `npm run simtest`.
-import { AIR, BLOCK, DUG, FURNACE, PILLAR, RUBBLE, R_COAL, R_IRON, R_ORE, R_STONE, SOLID, STAIRS, TORCH, TORCH_OUT, base, isVoid } from '../src/sim/blocks';
-import { DWARF, GATE_X, GATE_Z, GROUND, LIGHT_CFG, TICK, cellKey } from '../src/sim/config';
+import { AIR, BLOCK, BUSH, COAL, DUG, FURNACE, GATE_SHUT, GOLD, IRON, PILLAR, RUBBLE, R_COAL, R_IRON, R_ORE, R_STONE, SOLID, STAIRS, TORCH, TORCH_OUT, TREE, base, isVoid } from '../src/sim/blocks';
+import { DWARF, GATE_X, GATE_Z, GROUND, LIGHT_CFG, TICK, WX, WZ, cellKey } from '../src/sim/config';
 import { Game } from '../src/sim/game';
+import { FACE_HALF, FACE_HIGH, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
+import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -32,6 +34,66 @@ check('the gateway is open', isVoid(w.get(GATE_X, GROUND, GATE_Z - 1)) && isVoid
 check('rock behind the gateway', SOLID[w.get(GATE_X, GROUND, GATE_Z - 3)] === 1);
 check('camera locked at the start', !g.unlocked);
 
+// ---- the mountain ----------------------------------------------------------------------------------------
+{
+  const gen = w.gen;
+  let lowest = 1e9, plants = 0, trees = 0;
+  for (let x = GATE_X - FACE_HALF + 1; x <= GATE_X + FACE_HALF - 1; x++) lowest = Math.min(lowest, gen.heightAt(x, GATE_Z - 1) - GROUND);
+  check('the face round the gate is sheer', lowest >= FACE_HIGH, `at least ${lowest} high for ${FACE_HALF - 1} cells either side`);
+  let flat = 0, cells = 0;
+  for (let x = GATE_X - FACE_HALF + 1; x <= GATE_X + FACE_HALF - 1; x++) {
+    if (Math.abs(x - GATE_X) > 12) continue;
+    cells++;
+    if (gen.heightAt(x, GATE_Z) === GROUND) flat++;
+  }
+  check('and the ground before it is level', flat === cells, `${flat} of ${cells}`);
+  check('one clear peak', gen.heightAt(PEAK_X, PEAK_Z) - GROUND >= PEAK_TOP - 4, `${gen.heightAt(PEAK_X, PEAK_Z) - GROUND} over the gate`);
+  for (let i = 0; i < WX * WZ; i++) {
+    if (gen.flora[i]) plants++;
+    if (gen.flora[i] && gen.flora[i] < 16) trees++;
+  }
+  check('trees and bushes grow', trees > 300 && plants > trees, `${trees} trees, ${plants - trees} low growth`);
+  // Nothing but plain rock shows on the outside of the mountain.
+  let seams = 0, looked = 0;
+  for (let z = 4; z < WZ - 4; z += 3) {
+    for (let x = 4; x < WX - 4; x += 3) {
+      const h = gen.heightAt(x, z);
+      for (let y = h - 1; y >= h - 4; y--) {
+        const id = w.get(x, y, z);
+        looked++;
+        if (id === COAL || id === IRON || id === GOLD) seams++;
+      }
+    }
+  }
+  for (let y = GROUND; y < GROUND + FACE_HIGH; y++) for (let x = GATE_X - FACE_HALF; x <= GATE_X + FACE_HALF; x++) for (let k = 1; k <= 3; k++) {
+    const id = w.get(x, y, GATE_Z - k);
+    looked++;
+    if (id === COAL || id === IRON || id === GOLD) seams++;
+  }
+  check('no coal or ore on the outside of the mountain', seams === 0, `${seams} in ${looked} cells looked at`);
+  let tx = -1, tz2 = -1;
+  for (let i = 0; i < WX * WZ && tx < 0; i++) if (gen.flora[i] && gen.flora[i] < 16) { tx = i % WX; tz2 = (i / WX) | 0; }
+  const ty = gen.heightAt(tx, tz2);
+  check('a tree stands on the ground and is not walked through', base(w.get(tx, ty, tz2)) === TREE && !g.nav.fits(tx, ty, tz2));
+  w.set(tx, ty - 1, tz2, AIR | DUG);
+  check('and goes when the ground under it is dug away', base(w.get(tx, ty, tz2)) === AIR);
+  void BUSH;
+}
+
+// ---- the gate --------------------------------------------------------------------------------------------
+check('the king stands at the door', Math.abs(g.king.x - (GATE_X + 0.5)) < 0.01 && g.king.z > GATE_Z - 1 && g.king.z < GATE_Z && g.king.name.length > 0, g.king.name);
+{
+  const inside = skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2));
+  g.setGate(true);
+  check('the gate shuts', base(w.get(GATE_X, GROUND, GATE_Z - 1)) === GATE_SHUT && base(w.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT);
+  check('and keeps the daylight out', inside > 20 && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2)) === 0, `${inside} before, ${skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2))} after`);
+  check('a dwarf can still push through it', !!g.nav.pathTo(g.dwarfs[0].x, g.dwarfs[0].y, g.dwarfs[0].z, GATE_X, GROUND, GATE_Z - 2, false));
+  run(g, 3);
+  check('its leaves swing to', g.gateSwing === 0, `${g.gateSwing}`);
+  g.setGate(false);
+  check('and it opens again', base(w.get(GATE_X, GROUND, GATE_Z - 1)) === AIR && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2)) === inside);
+}
+
 // ---- a tunnel ------------------------------------------------------------------------------------------
 const zBack = GATE_Z - 3;
 let n = g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: zBack, x1: GATE_X + 1, y1: GROUND + 2, z1: zBack - 13 });
@@ -39,7 +101,7 @@ check('marked the tunnel', n === 3 * 3 * 14, `${n} cells`);
 let worst = run(g, 240, () => w.dig.total === 0);
 check('the tunnel is dug', w.dig.total === 0, `${w.dig.total} left after ${g.time.toFixed(0)} s, worst tick ${worst.toFixed(1)} ms`);
 check('camera unlocked', g.unlocked);
-check('daylight does not reach the end', (w.lightAt(GATE_X, GROUND, zBack - 13) & 15) === 0);
+check('daylight fades along the tunnel', skyOf(w.lightAt(GATE_X, GROUND, zBack - 13)) <= SKY_MAX - 14 && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z)) === SKY_MAX, `sky ${skyOf(w.lightAt(GATE_X, GROUND, zBack - 13))} at the end`);
 run(g, 40);
 check('stone was carried to the stores', g.total[R_STONE] > 24, `stone ${g.total[R_STONE]}, coal ${g.total[R_COAL]}, ore ${g.total[R_ORE]}`);
 check('nothing fell in a three-wide tunnel', g.support.fallen === 0);
@@ -54,7 +116,8 @@ g.addStockpile({ x0: GATE_X - 1, y0: GROUND, z0: zBack - 12, x1: GATE_X + 1, y1:
 worst = run(g, 240, () => g.builds.size === 0);
 check('everything planned was built', g.builds.size === 0, `${g.builds.size} left, worst tick ${worst.toFixed(1)} ms`);
 check('a torch on the wall', base(w.get(GATE_X - 1, GROUND + 1, tz)) === TORCH);
-check('the torch gives light', ((w.lightAt(GATE_X, GROUND, tz) >> 4) & 15) >= 9, `warm ${(w.lightAt(GATE_X, GROUND, tz) >> 4) & 15}`);
+check('the torch gives light', warmOf(w.lightAt(GATE_X, GROUND, tz)) >= 20, `warm ${warmOf(w.lightAt(GATE_X, GROUND, tz))}`);
+check('and it reaches twice as far as it did', warmOf(w.lightAt(GATE_X - 1, GROUND + 1, tz + 5)) >= 16, `warm ${warmOf(w.lightAt(GATE_X - 1, GROUND + 1, tz + 5))} five cells off`);
 check('masonry', w.get(GATE_X + 1, GROUND, tz) === BLOCK && w.get(GATE_X + 1, GROUND + 1, tz) === BLOCK);
 check('a furnace', w.get(GATE_X + 1, GROUND, tz - 3) === FURNACE && g.furnaces.size === 1);
 check('iron was spent', g.total[R_IRON] === 6 - 3, `iron ${g.total[R_IRON]}`);
@@ -78,7 +141,7 @@ light.fuel = 0;
 for (const p of g.piles.values()) if (p.kind === R_COAL) { g.total[R_COAL] -= p.n; p.n = 0; p.kind = -1; }
 run(g, 5);
 check('a torch with no coal goes out', base(w.get(GATE_X - 1, GROUND + 1, tz)) === TORCH_OUT);
-check('and its light with it', ((w.lightAt(GATE_X - 1, GROUND + 1, tz) >> 4) & 15) < 9);
+check('and its light with it', warmOf(w.lightAt(GATE_X - 1, GROUND + 1, tz)) < 24, `warm ${warmOf(w.lightAt(GATE_X - 1, GROUND + 1, tz))}`);
 const bare = [...g.piles.entries()].find(([, p]) => p.n === 0);
 if (bare) {
   bare[1].kind = R_COAL;
@@ -88,15 +151,25 @@ if (bare) {
 run(g, 90, () => base(w.get(GATE_X - 1, GROUND + 1, tz)) === TORCH);
 check('it is lit again when coal is brought', base(w.get(GATE_X - 1, GROUND + 1, tz)) === TORCH, `fuel ${light.fuel}/${LIGHT_CFG.holds}`);
 
-// ---- a stairway down -----------------------------------------------------------------------------------
+// ---- a way dug on the slant: down, and up ---------------------------------------------------------------
 const sz = zBack - 13;
-n = g.planStairway(GATE_X, GROUND, sz, 3, 8, false);
-check('planned a stairway', n > 0, `${n} cells`);
+// Marked two high on the end wall of the tunnel, and eight steps down.
+n = g.planSlope(GATE_X, sz - 1, 1, GROUND, 2, 3, -8);
+check('planned a flight of steps down', n > 0, `${n} cells`);
 worst = run(g, 300, () => w.dig.total === 0 && g.builds.size === 0);
 let steps = 0;
 for (let i = 1; i <= 8; i++) if ((w.get(GATE_X, GROUND - i, sz - i) & 0x7c) === STAIRS) steps++;
 check('eight steps were cut', steps === 8, `${steps}, marks left ${w.dig.total}, worst tick ${worst.toFixed(1)} ms`);
-check('the foot of the stairs can be walked to', !!g.nav.pathTo(g.dwarfs[0].x, g.dwarfs[0].y, g.dwarfs[0].z, GATE_X, GROUND - 7, sz - 8, false));
+check('the roof slopes with the flight', SOLID[w.get(GATE_X, GROUND - 2, sz - 5)] === 1 && isVoid(w.get(GATE_X, GROUND - 3, sz - 5)), 'two high all the way');
+check('the foot of the stairs can be walked to', !!g.nav.pathTo(g.dwarfs[0].x, g.dwarfs[0].y, g.dwarfs[0].z, GATE_X, GROUND - 8, sz - 9, false));
+check('and walked back up from', !!g.nav.pathTo(GATE_X, GROUND - 8, sz - 9, GATE_X, GROUND, sz, false));
+// And six steps up, from the side wall of the tunnel.
+n = g.planSlope(GATE_X - 2, zBack - 3, 1, GROUND, 2, 1, 6);
+worst = run(g, 300, () => w.dig.total === 0 && g.builds.size === 0);
+steps = 0;
+for (let i = 0; i < 6; i++) if ((w.get(GATE_X - 2 - i, GROUND + i, zBack - 3) & 0x7c) === STAIRS) steps++;
+check('six steps were cut going up', steps === 6, `${steps}, marks left ${w.dig.total}`);
+check('the head of the stairs can be walked to', !!g.nav.pathTo(GATE_X, GROUND, zBack - 3, GATE_X - 8, GROUND + 6, zBack - 3, false));
 
 // ---- a hall too wide to stand -----------------------------------------------------------------------------
 const hy = GROUND - 8, hz = sz - 10;

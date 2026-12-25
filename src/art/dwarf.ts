@@ -1,19 +1,25 @@
 // A dwarf, in pieces: each piece is modelled about the joint it turns on, so that whoever draws it can
-// swing the arms and legs. It faces +z and stands with its feet at the origin.
+// swing the arms and legs and turn the head. It faces +z and stands with its feet at the origin.
 import * as THREE from 'three';
-import { ball, box, cone, cyl, ico, lathe, model, taper, type Geo } from './kit';
+import { ball, box, cone, cyl, ico, lathe, model, taper, torus, type Geo } from './kit';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 
 export interface DwarfParts {
-  /** Tunic and belt: takes the dwarf's own colour. */
+  /** Tunic and mantle: takes the dwarf's own colour. */
   body: Geo;
-  /** Head, nose, iron cap and the stone set in it. */
+  /** Belt, buckle, pouch and the strap of the pack: leather and brass, the same on all. */
+  gear: Geo;
+  /** Head, nose, ears and eyes, about the neck. */
   head: Geo;
-  /** Beard and brows: takes the colour of its hair. */
-  beard: Geo;
-  /** An arm, hanging from the shoulder at the origin: takes the dwarf's colour. */
+  /** What is worn on the head, about the neck: an iron cap with a stone in its brow, a hood (takes the dwarf's colour), a leather cap. */
+  hats: Geo[];
+  /** Beard, moustache and brows, about the neck: takes the colour of its hair. Long, forked, or broad. */
+  beards: Geo[];
+  /** A sleeve, hanging from the shoulder at the origin: takes the dwarf's colour. */
   arm: Geo;
+  /** The bracer and the hand at the end of it. */
+  hand: Geo;
   /** A leg, hanging from the hip at the origin. */
   leg: Geo;
   /** The pick, as held in a hand of the arm above. */
@@ -22,6 +28,8 @@ export interface DwarfParts {
   hammer: Geo;
   /** What it carries on its back. */
   pack: Geo;
+  /** The lantern at its belt, about the ring it hangs by. */
+  lantern: Geo;
   /** A hood, for one who has come up the road and not yet been let in. */
   hood: Geo;
 }
@@ -32,6 +40,11 @@ export const JOINT = {
   shoulderY: 0.9,
   hipX: 0.115,
   hipY: 0.42,
+  neckY: 0.95,
+  /** Where the lantern hangs: at the left hip, a little forward. */
+  lampX: -0.33,
+  lampY: 0.56,
+  lampZ: 0.07,
 };
 
 let parts: DwarfParts | null = null;
@@ -39,22 +52,64 @@ let parts: DwarfParts | null = null;
 export function dwarfParts(): DwarfParts {
   if (parts) return parts;
   const cloth = { c: 0xf2f2f2, vary: 0.06, rough: 0.9 };
-  const leather = { c: 0x3a2a1c, vary: 0.08 };
+  const clothDark = { c: 0xb4b4b4, vary: 0.07, rough: 0.9 };
+  const leather = { c: 0x4a3423, vary: 0.08 };
+  const leatherDark = { c: 0x2e2118, vary: 0.08 };
   const skin = { c: 0xc98f6b, vary: 0.03 };
   const iron = { c: 0x596069, metal: 0.85, rough: 0.4, vary: 0.04 };
+  const ironDark = { c: 0x3d424a, metal: 0.85, rough: 0.45 };
+  const brass = { c: 0xd8a640, metal: 0.9, rough: 0.35 };
   const hair = { c: 0xf0f0f0, vary: 0.1 };
+  const hairDark = { c: 0xa8a8a8, vary: 0.08 };
   const wood = { c: 0x7d5c3d, vary: 0.1 };
+  const noAO = { dist: 0.3, strength: 0.5, ground: null };
 
-  // The trunk: broad, a little wider at the shoulder than the hip, with a skirt to the tunic.
+  // The trunk: broad, wider at the shoulder than the hip, with a skirt to the tunic and a short mantle
+  // over the shoulders.
+  const mantle = cyl(0.25, 0.385, 0.19, 10, clothDark);
+  mantle.scale(1, 1, 0.74);
   const body = model(
     [
       at(taper(box(0.5, 0.48, 0.32, cloth, 0.05), 1.12, 1.06), 0, 0.68, 0),
-      at(taper(box(0.54, 0.16, 0.35, cloth, 0.03), 0.92, 0.92), 0, 0.42, 0),
-      at(box(0.55, 0.075, 0.36, leather, 0.015), 0, 0.515, 0),
-      at(box(0.09, 0.09, 0.03, { c: 0xd8a640, metal: 0.9, rough: 0.35 }), 0, 0.515, 0.185),
+      at(taper(box(0.55, 0.19, 0.36, cloth, 0.03), 0.9, 0.9), 0, 0.41, 0),
+      at(mantle, 0, 0.865, 0),
       at(cyl(0.11, 0.15, 0.08, 8, cloth), 0, 0.95, 0),
+      // A line of stitching down the front.
+      at(box(0.035, 0.3, 0.02, clothDark), 0, 0.68, 0.168),
     ],
     { dist: 0.5, strength: 0.75, ground: null },
+  );
+
+  const strap = box(0.07, 0.62, 0.03, leather, 0.01);
+  strap.rotateZ(0.62);
+  const gear = model(
+    [
+      at(box(0.56, 0.08, 0.37, leatherDark, 0.015), 0, 0.515, 0),
+      at(box(0.1, 0.1, 0.03, brass), 0, 0.515, 0.19),
+      at(box(0.13, 0.13, 0.09, leather, 0.025), 0.25, 0.45, 0.12),
+      at(box(0.03, 0.03, 0.02, brass), 0.25, 0.47, 0.17),
+      at(strap, 0, 0.74, 0.172),
+      // The ring the lantern hangs by.
+      at(torus(0.03, 0.009, 8, 4, ironDark), JOINT.lampX + 0.03, JOINT.lampY + 0.02, JOINT.lampZ),
+    ],
+    noAO,
+  );
+
+  // The head, about the neck.
+  const NK = JOINT.neckY;
+  const head = model(
+    [
+      at(ball(0.168, skin, 10, 8).scale(1, 0.95, 0.98), 0, 1.075 - NK, 0),
+      at(ball(0.058, { c: 0xbd8160 }, 7, 5).scale(1, 0.9, 1.1), 0, 1.045 - NK, 0.168),
+      at(ball(0.045, { c: 0xc0876a }, 5, 4).scale(0.5, 1, 0.8), -0.165, 1.07 - NK, 0.0),
+      at(ball(0.045, { c: 0xc0876a }, 5, 4).scale(0.5, 1, 0.8), 0.165, 1.07 - NK, 0.0),
+      // Eyes, deep under the brows: dark, with a point of light in each.
+      at(box(0.04, 0.026, 0.02, { c: 0x1a1512, vary: 0 }), -0.064, 1.092 - NK, 0.153),
+      at(box(0.04, 0.026, 0.02, { c: 0x1a1512, vary: 0 }), 0.064, 1.092 - NK, 0.153),
+      at(box(0.012, 0.012, 0.01, { c: 0xfff4d8, glow: 0.5, vary: 0 }), -0.058, 1.097 - NK, 0.164),
+      at(box(0.012, 0.012, 0.01, { c: 0xfff4d8, glow: 0.5, vary: 0 }), 0.07, 1.097 - NK, 0.164),
+    ],
+    { dist: 0.4, strength: 0.6, ground: null },
   );
 
   const cap: [number, number][] = [
@@ -64,48 +119,96 @@ export function dwarfParts(): DwarfParts {
     [0.09, 0.172],
     [0, 0.186],
   ];
-  const head = model(
+  const ironCap = model(
     [
-      at(ball(0.168, skin, 10, 8).scale(1, 0.95, 0.98), 0, 1.075, 0),
-      at(ball(0.05, { c: 0xbd8160 }, 6, 5), 0, 1.05, 0.165),
-      at(lathe(cap, 9, iron, 'none'), 0, 1.1, 0),
-      at(cyl(0.2, 0.2, 0.035, 9, { c: 0x3d424a, metal: 0.85, rough: 0.45 }), 0, 1.105, 0),
-      at(box(0.035, 0.2, 0.34, { c: 0x3d424a, metal: 0.85, rough: 0.45 }, 0.01), 0, 1.2, 0),
+      at(lathe(cap, 9, iron, 'none'), 0, 1.1 - NK, 0),
+      at(cyl(0.2, 0.2, 0.035, 9, ironDark), 0, 1.105 - NK, 0),
+      at(box(0.035, 0.2, 0.34, ironDark, 0.01), 0, 1.2 - NK, 0),
       // The stone in the brow of the cap: it is by this that they are seen in the dark.
-      at(ico(0.036, 0, { c: 0x7ff5ea, glow: 1.5, vary: 0 }), 0, 1.165, 0.178),
+      at(ico(0.036, 0, { c: 0x7ff5ea, glow: 1.3, vary: 0 }), 0, 1.165 - NK, 0.178),
+    ],
+    { dist: 0.4, strength: 0.6, ground: null },
+  );
+  // A hood of the dwarf's own cloth, with a point that hangs back.
+  const point = cone(0.1, 0.3, 7, cloth);
+  point.rotateX(-1.0);
+  const clothHood = model(
+    [
+      at(lathe([[0.2, 0], [0.205, 0.07], [0.175, 0.15], [0.1, 0.2], [0, 0.215]], 9, cloth, 'none'), 0, 1.085 - NK, -0.012),
+      at(point, 0, 1.24 - NK, -0.15),
+      at(cyl(0.215, 0.2, 0.05, 9, clothDark), 0, 1.09 - NK, -0.005),
+      at(cyl(0.2, 0.26, 0.1, 9, cloth), 0, 0.99 - NK, -0.03),
+    ],
+    { dist: 0.4, strength: 0.6, ground: null },
+  );
+  // A leather cap with a rim of fur and flaps over the ears.
+  const fur = { c: 0x9c8a70, vary: 0.14 };
+  const leatherCap = model(
+    [
+      at(lathe([[0.19, 0], [0.18, 0.08], [0.13, 0.15], [0, 0.18]], 9, leather, 'none'), 0, 1.11 - NK, 0),
+      at(cyl(0.205, 0.205, 0.07, 9, fur), 0, 1.115 - NK, 0),
+      at(box(0.05, 0.13, 0.13, leather, 0.02), -0.185, 1.04 - NK, -0.01),
+      at(box(0.05, 0.13, 0.13, leather, 0.02), 0.185, 1.04 - NK, -0.01),
+      at(ball(0.035, fur, 5, 4), 0, 1.3 - NK, 0),
     ],
     { dist: 0.4, strength: 0.6, ground: null },
   );
 
-  const beardCone = cone(0.165, 0.42, 7, hair);
-  beardCone.rotateX(Math.PI).scale(1, 1, 0.62);
-  const beard = model(
+  const brows = (): Geo[] => [at(box(0.1, 0.034, 0.045, hair), -0.07, 1.122 - NK, 0.15), at(box(0.1, 0.034, 0.045, hair), 0.07, 1.122 - NK, 0.15)];
+  const whisker = (side: number): Geo => {
+    const c = cone(0.05, 0.2, 5, hair);
+    c.rotateZ(side * 1.9);
+    return at(c, side * 0.1, 1.0 - NK, 0.16);
+  };
+  // Long, and bound with a band near its end.
+  const longCone = cone(0.168, 0.46, 7, hair);
+  longCone.rotateX(Math.PI).scale(1, 1, 0.62);
+  const beardLong = model(
     [
-      at(beardCone, 0, 0.83, 0.115),
-      at(box(0.24, 0.07, 0.07, hair, 0.02), 0, 1.0, 0.15),
-      at(box(0.3, 0.14, 0.1, hair, 0.03), 0, 0.99, 0.07),
-      at(box(0.09, 0.028, 0.04, hair), -0.07, 1.115, 0.15),
-      at(box(0.09, 0.028, 0.04, hair), 0.07, 1.115, 0.15),
+      at(longCone, 0, 0.81 - NK, 0.115),
+      at(box(0.3, 0.15, 0.1, hair, 0.03), 0, 0.985 - NK, 0.07),
+      at(cyl(0.062, 0.052, 0.045, 6, hairDark), 0, 0.66 - NK, 0.115),
+      whisker(-1),
+      whisker(1),
+      ...brows(),
     ],
-    { dist: 0.3, strength: 0.5, ground: null },
+    noAO,
+  );
+  // Forked: two braids, each with its band.
+  const braid = (side: number): Geo[] => {
+    const c = cone(0.095, 0.4, 6, hair);
+    c.rotateX(Math.PI).scale(1, 1, 0.7);
+    c.rotateZ(side * 0.2);
+    return [at(c, side * 0.095, 0.82 - NK, 0.12), at(cyl(0.045, 0.04, 0.04, 6, hairDark), side * 0.125, 0.7 - NK, 0.12)];
+  };
+  const beardForked = model([...braid(-1), ...braid(1), at(box(0.3, 0.15, 0.1, hair, 0.03), 0, 0.985 - NK, 0.07), whisker(-1), whisker(1), ...brows()], noAO);
+  // Broad and bushy, over the whole chest.
+  const bib = lathe([[0.02, 0], [0.17, 0.08], [0.2, 0.2], [0.17, 0.3], [0.1, 0.34]], 8, hair, 'bottom');
+  bib.scale(1, 1, 0.6);
+  const beardBroad = model(
+    [at(bib, 0, 0.7 - NK, 0.1), at(box(0.32, 0.16, 0.11, hair, 0.03), 0, 0.985 - NK, 0.07), at(ball(0.07, hair, 6, 5).scale(1.5, 0.7, 0.7), 0, 1.005 - NK, 0.17), ...brows()],
+    noAO,
   );
 
-  const arm = model(
+  const arm = model([at(ball(0.098, cloth, 7, 5), 0, -0.01, 0), at(cyl(0.082, 0.072, 0.25, 7, cloth), 0, -0.14, 0), at(cyl(0.08, 0.08, 0.035, 7, clothDark), 0, -0.262, 0)], noAO);
+  const hand = model(
     [
-      at(ball(0.095, cloth, 7, 5), 0, -0.01, 0),
-      at(cyl(0.08, 0.07, 0.24, 7, cloth), 0, -0.14, 0),
-      at(cyl(0.068, 0.074, 0.17, 7, leather), 0, -0.33, 0),
-      at(ball(0.07, leather, 6, 5), 0, -0.43, 0),
+      at(cyl(0.066, 0.074, 0.15, 7, leather), 0, -0.34, 0),
+      at(cyl(0.078, 0.078, 0.025, 7, leatherDark), 0, -0.28, 0),
+      at(ball(0.07, skin, 6, 5).scale(1, 0.9, 1.05), 0, -0.445, 0.005),
+      at(box(0.04, 0.05, 0.05, skin, 0.015), 0.0, -0.455, 0.06),
     ],
-    { dist: 0.3, strength: 0.5, ground: null },
+    noAO,
   );
 
   const leg = model(
     [
-      at(cyl(0.1, 0.085, 0.27, 7, { c: 0x4a3c2e, vary: 0.06 }), 0, -0.15, 0),
+      at(cyl(0.1, 0.088, 0.27, 7, { c: 0x4a3c2e, vary: 0.06 }), 0, -0.15, 0),
       at(box(0.185, 0.15, 0.27, { c: 0x2b2019, vary: 0.06 }, 0.03), 0, -0.345, 0.035),
+      at(cyl(0.108, 0.1, 0.05, 7, { c: 0x3a2b20, vary: 0.06 }), 0, -0.265, 0),
+      at(box(0.17, 0.05, 0.08, { c: 0x4d4f55, metal: 0.7, rough: 0.5 }, 0.015), 0, -0.395, 0.14),
     ],
-    { dist: 0.3, strength: 0.5, ground: null },
+    noAO,
   );
 
   // Held in the fist, the haft running forward and up.
@@ -126,7 +229,27 @@ export function dwarfParts(): DwarfParts {
   roll.rotateZ(Math.PI / 2);
   const pack = model(
     [at(box(0.36, 0.36, 0.2, { c: 0x5c4630, vary: 0.08 }, 0.04), 0, 0.72, -0.27), at(roll, 0, 0.95, -0.27), at(box(0.3, 0.1, 0.05, leather, 0.01), 0, 0.66, -0.375)],
-    { dist: 0.3, strength: 0.5, ground: null },
+    noAO,
+  );
+
+  // The lantern: an iron frame with horn panes, and a flame in it. It hangs from the origin.
+  const glass = { c: 0xffc45e, glow: 1.25, vary: 0 };
+  const post = (x: number, z: number): Geo => at(box(0.014, 0.13, 0.014, ironDark), x, -0.115, z);
+  const roof = cone(0.07, 0.05, 4, ironDark);
+  roof.rotateY(Math.PI / 4);
+  const lantern = model(
+    [
+      at(cyl(0.008, 0.008, 0.045, 4, ironDark), 0, -0.022, 0),
+      at(roof, 0, -0.058, 0),
+      at(box(0.105, 0.016, 0.105, ironDark), 0, -0.185, 0),
+      post(-0.043, -0.043),
+      post(0.043, -0.043),
+      post(-0.043, 0.043),
+      post(0.043, 0.043),
+      at(box(0.078, 0.1, 0.078, glass), 0, -0.127, 0),
+      at(cone(0.022, 0.06, 5, { c: 0xfff0b0, glow: 2.6, vary: 0 }), 0, -0.13, 0),
+    ],
+    false,
   );
 
   const hoodShape: [number, number][] = [
@@ -142,10 +265,31 @@ export function dwarfParts(): DwarfParts {
     ground: null,
   });
 
-  parts = { body, head, beard, arm, leg, pick, hammer, pack, hood };
+  parts = { body, gear, head, hats: [ironCap, clothHood, leatherCap], beards: [beardLong, beardForked, beardBroad], arm, hand, leg, pick, hammer, pack, lantern, hood };
   return parts;
 }
 
 /** Colours a dwarf may wear, and that its hair may be. */
 export const CLOTH = [0x7a2c26, 0x2f5a3a, 0x34507a, 0x8a6a24, 0x5c3566, 0x2a6468, 0x7a4424, 0x4c5560, 0x6a2a4a, 0x3c4a2a].map((h) => new THREE.Color(h));
 export const HAIR = [0x5a3a22, 0x2a2420, 0xb0601c, 0x9a9a98, 0xd8d0c0, 0x7a5230, 0x3c2c20, 0xc48a3c].map((h) => new THREE.Color(h));
+
+export interface DwarfLook {
+  cloth: THREE.Color;
+  hair: THREE.Color;
+  hat: number;
+  beard: number;
+  tall: number;
+  broad: number;
+}
+
+/** What makes one dwarf look unlike another, read out of the number it was given when it came. */
+export function dwarfLook(look: number): DwarfLook {
+  return {
+    cloth: CLOTH[look % CLOTH.length],
+    hair: HAIR[(look >> 8) % HAIR.length],
+    hat: (look >> 12) % 3,
+    beard: (look >> 15) % 3,
+    tall: 0.94 + (((look >> 18) & 7) / 7) * 0.13,
+    broad: 0.95 + (((look >> 21) & 7) / 7) * 0.13,
+  };
+}

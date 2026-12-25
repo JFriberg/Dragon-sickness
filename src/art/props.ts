@@ -1,7 +1,7 @@
 // What stands in a cell and is not a cube of rock: ladders, lights, pillars, stairs, the furnace, the gate's
 // doors. Each is modelled once, about the middle of the floor of its cell, and turned to face each way.
 import * as THREE from 'three';
-import { ball, box, cone, cyl, ico, model, type Geo } from './kit';
+import { ball, boulder, box, cone, cyl, dress, ico, jitter, model, topTint, torus, type Geo } from './kit';
 
 export const C = {
   wood: 0x7d5c3d,
@@ -214,20 +214,175 @@ function furnace(): Geo {
   return model(parts, false);
 }
 
-/** One leaf of the gate, four cells tall, standing open. `side` is -1 for the left leaf and 1 for the right. */
-function door(side: number): Geo {
+/**
+ * One leaf of the gate: a cell and a half wide and four tall, modelled shut, about its hinge. `side` is -1
+ * for the left leaf, which reaches from its hinge towards +x, and 1 for the right. Its outer face looks
+ * towards +z.
+ */
+export function gateLeaf(side: number): Geo {
   const parts: Geo[] = [];
-  const x = -side * 0.36;
-  for (let i = 0; i < 5; i++) parts.push(at(box(0.13, 3.9, 0.285, { c: i % 2 ? 0x4c3a28 : 0x574330, vary: 0.08 }), x, 1.95, -0.42 + i * 0.29));
-  for (const y of [0.5, 1.95, 3.4]) parts.push(at(box(0.17, 0.16, 1.5, iron), x, y, 0.16));
-  for (const y of [0.5, 1.95, 3.4]) for (let i = 0; i < 4; i++) parts.push(at(ball(0.035, { c: C.bar, metal: 0.9 }, 5, 4), x - side * 0.09, y, -0.36 + i * 0.36));
-  const ring = cyl(0.1, 0.1, 0.03, 10, { c: C.bar, metal: 0.9 }, true);
-  ring.rotateZ(Math.PI / 2);
-  parts.push(at(ring, x - side * 0.1, 1.5, 0.72));
-  // A rune on the inner face.
-  parts.push(at(box(0.02, 0.5, 0.06, { c: C.rune, glow: 1.2 }), x - side * 0.075, 2.5, 0.16));
-  parts.push(at(box(0.02, 0.06, 0.34, { c: C.rune, glow: 1.2 }), x - side * 0.075, 2.62, 0.16));
+  const dir = -side;
+  const mid = dir * 0.75;
+  // Oak planks, bound in iron.
+  for (let i = 0; i < 5; i++) parts.push(at(box(0.292, 3.92, 0.13, { c: i % 2 ? 0x54402c : 0x614a33, vary: 0.08 }), dir * (0.154 + i * 0.298), 1.97, 0));
+  for (const y of [0.42, 1.97, 3.5]) {
+    parts.push(at(box(1.5, 0.17, 0.18, iron), mid, y, 0));
+    for (let i = 0; i < 5; i++) for (const z of [-0.1, 0.1]) parts.push(at(ball(0.036, { c: C.bar, metal: 0.9 }, 5, 4), dir * (0.16 + i * 0.3), y, z));
+  }
+  // The frame of the leaf, and the hinges it hangs by.
+  parts.push(at(box(0.09, 3.96, 0.2, iron), dir * 0.045, 1.98, 0));
+  parts.push(at(box(0.07, 3.96, 0.19, iron), dir * 1.465, 1.98, 0));
+  for (const y of [0.42, 1.97, 3.5]) parts.push(at(cyl(0.075, 0.075, 0.34, 8, iron), 0, y, 0));
+  // A ring to pull it to by, inside and out.
+  for (const z of [-0.12, 0.12]) {
+    const ring = torus(0.11, 0.022, 10, 5, { c: C.bar, metal: 0.9 });
+    ring.rotateX(Math.PI / 2);
+    parts.push(at(ring, dir * 1.18, 1.45, z));
+  }
+  // Runes down the meeting edge, that show in the dark.
+  for (const z of [-0.07, 0.07]) {
+    parts.push(at(box(0.05, 0.62, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.3, 2.62, z));
+    parts.push(at(box(0.2, 0.05, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.24, 2.78, z));
+    parts.push(at(box(0.14, 0.05, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.26, 2.5, z));
+  }
   return model(parts, false);
+}
+
+// ---- what grows ------------------------------------------------------------------------------------
+
+const BARK = 0x5d4630;
+const BARK_PALE = 0x7a6248;
+
+/** A cone without a floor to it, its foot at the given height. */
+function tier(r: number, h: number, y: number, c: readonly [number, number], seed: number): Geo {
+  const g = dress(new THREE.ConeGeometry(r, h, 6, 1, false), { c, vary: 0.1 });
+  g.rotateY(seed * 1.7);
+  return jitter(at(g, 0, y + h / 2, 0), 0.05, seed);
+}
+
+/** A pine: tiers of boughs up a straight stem. */
+function pine(size: number): Geo {
+  const h = 4.4 + size * 1.5;
+  const parts: Geo[] = [];
+  parts.push(at(cyl(0.07, 0.17 + size * 0.03, h * 0.5, 5, { c: BARK, vary: 0.1 }), 0, h * 0.25, 0));
+  const tiers = 3 + size;
+  const base = 1.0 + size * 0.18;
+  for (let i = 0; i < tiers; i++) {
+    const t = i / tiers;
+    const r = base * (1 - t * 0.74);
+    const th = (h * 0.86) / tiers + 0.55;
+    parts.push(tier(r, th, h * 0.14 + t * h * 0.8, i % 2 ? [0x1f4a2c, 0x3d7240] : [0x1c4429, 0x376a3c], size * 7 + i + 1));
+  }
+  return model(parts, false);
+}
+
+/** A broad tree: a stem that forks, and a crown of rounded masses. `gold` is one whose leaves have turned. */
+function broad(size: number, gold: boolean): Geo {
+  const h = 3.3 + size * 0.95;
+  const parts: Geo[] = [];
+  const bark = { c: gold ? BARK_PALE : BARK, vary: 0.1 };
+  parts.push(at(cyl(0.11, 0.2 + size * 0.03, h * 0.5, 5, bark), 0, h * 0.25, 0));
+  const limb = cyl(0.05, 0.09, h * 0.3, 4, bark);
+  limb.rotateZ(0.6);
+  parts.push(at(limb, -0.3, h * 0.52, 0.05));
+  const limb2 = cyl(0.05, 0.09, h * 0.28, 4, bark);
+  limb2.rotateZ(-0.7).rotateY(0.9);
+  parts.push(at(limb2, 0.28, h * 0.5, -0.1));
+  const leaf: readonly (readonly [number, number])[] = gold
+    ? [[0x9a5a22, 0xc4852c], [0x8c4c20, 0xb87628], [0xa8662a, 0xcc9236]]
+    : [[0x2f6a30, 0x5c9a42], [0x2a6230, 0x4f8c3c], [0x377434, 0x69a648]];
+  const r0 = 0.95 + size * 0.2;
+  const lumps: [number, number, number, number][] = [
+    [0, h * 0.74, 0, r0],
+    [-0.62 - size * 0.1, h * 0.62, 0.2, r0 * 0.72],
+    [0.58 + size * 0.1, h * 0.64, -0.25, r0 * 0.76],
+    [0.1, h * 0.6, 0.62 + size * 0.08, r0 * 0.66],
+  ];
+  if (size > 0) lumps.push([-0.15, h * 0.92, -0.2, r0 * 0.6]);
+  lumps.forEach(([x, y, z, r], i) => {
+    const g = dress(new THREE.IcosahedronGeometry(r, 0), { c: leaf[i % 3], vary: 0.12 });
+    g.scale(1, 0.82, 1).rotateY(i * 1.3 + size);
+    parts.push(jitter(at(g, x, y, z), 0.09, i + size * 5 + (gold ? 40 : 0)));
+  });
+  return model(parts, false);
+}
+
+/** What grows low: bushes, tufts of grass, flowers, a fern, a mossed stone. */
+function lowGrowth(kind: number): Geo {
+  const parts: Geo[] = [];
+  const blade = (x: number, z: number, h: number, lean: number, c: readonly [number, number], w = 0.05): Geo => {
+    const g = dress(new THREE.ConeGeometry(w, h, 3, 1, true), { c });
+    g.translate(0, h / 2, 0).rotateZ(lean).rotateY(x * 9 + z * 5);
+    return at(g, x, 0, z);
+  };
+  const tuft = (n: number, spread: number, h: number, c: readonly [number, number]): void => {
+    for (let i = 0; i < n; i++) {
+      const a = i * 2.4, r = spread * (0.3 + 0.7 * ((i * 7) % 5) / 4);
+      parts.push(blade(Math.cos(a) * r, Math.sin(a) * r, h * (0.7 + 0.3 * ((i * 3) % 4) / 3), 0.15 + 0.1 * (i % 3), c));
+    }
+  };
+  const bloom = (x: number, z: number, h: number, c: number): void => {
+    parts.push(at(box(0.016, h, 0.016, { c: 0x4c7a36 }), x, h / 2, z));
+    parts.push(at(dress(new THREE.OctahedronGeometry(0.055, 0), { c, vary: 0.1 }), x, h + 0.03, z));
+  };
+  switch (kind) {
+    case 0:
+    case 1: {
+      // A bush; the second kind carries berries.
+      const r = 0.36 + kind * 0.07;
+      const g = dress(new THREE.IcosahedronGeometry(r, 0), { c: kind ? [0x2c5c2e, 0x4f8a3c] : [0x33642f, 0x5d963f], vary: 0.14 });
+      g.scale(1.15, 0.78, 1.05);
+      parts.push(jitter(at(g, 0, r * 0.62, 0), 0.06, kind + 3));
+      const g2 = dress(new THREE.IcosahedronGeometry(r * 0.62, 0), { c: [0x2f5f2e, 0x58903c], vary: 0.14 });
+      parts.push(jitter(at(g2, r * 0.75, r * 0.42, -r * 0.3), 0.05, kind + 9));
+      if (kind) for (let i = 0; i < 5; i++) parts.push(at(dress(new THREE.OctahedronGeometry(0.035, 0), { c: 0xc23a2c }), Math.cos(i * 1.9) * r * 0.8, r * (0.55 + 0.3 * (i % 2)), Math.sin(i * 1.9) * r * 0.8));
+      break;
+    }
+    case 2:
+      tuft(6, 0.26, 0.42, [0x3f7a34, 0x86b84e]);
+      break;
+    case 3:
+      tuft(5, 0.3, 0.3, [0x4a8036, 0x9cc45a]);
+      break;
+    case 4:
+      // White flowers.
+      tuft(3, 0.2, 0.24, [0x3f7a34, 0x7fb04a]);
+      for (let i = 0; i < 4; i++) bloom(Math.cos(i * 1.7) * 0.24, Math.sin(i * 1.7) * 0.24, 0.2 + 0.07 * (i % 3), 0xf4f0e2);
+      break;
+    case 5:
+      // Yellow and violet ones.
+      tuft(3, 0.2, 0.22, [0x3f7a34, 0x7fb04a]);
+      for (let i = 0; i < 5; i++) bloom(Math.cos(i * 1.4 + 1) * 0.26, Math.sin(i * 1.4 + 1) * 0.26, 0.18 + 0.08 * (i % 3), i % 2 ? 0xf2c436 : 0x9a6ad8);
+      break;
+    case 6: {
+      // A fern: fronds that arch out from the middle.
+      for (let i = 0; i < 6; i++) {
+        const g = dress(new THREE.ConeGeometry(0.1, 0.62, 3, 1, true), { c: [0x2f6a34, 0x64a04a] });
+        g.scale(1, 1, 0.3).translate(0, 0.31, 0).rotateZ(0.95).rotateY(i * 1.05);
+        parts.push(g);
+      }
+      break;
+    }
+    default: {
+      // A stone the moss has taken.
+      const g = boulder(0.6, 0.36, 0.5, 5, 23, { c: 0x8d8a80, vary: 0.1 });
+      parts.push(topTint(at(g, 0, 0.16, 0), 0x5f8f3c, 0.75, 2));
+      tuft(3, 0.36, 0.2, [0x3f7a34, 0x7fb04a]);
+    }
+  }
+  return model(parts, false);
+}
+
+/** A thing that grows, as plain numbers: how far each place sways in the wind is put where its metal would be. */
+function grown(g: Geo, sway: number): PropGeo {
+  const f = flatten(g);
+  let top = 0.001;
+  for (let i = 0; i < f.n; i++) top = Math.max(top, f.pos[i * 3 + 1]);
+  for (let i = 0; i < f.n; i++) {
+    const t = Math.max(0, f.pos[i * 3 + 1]) / top;
+    f.metal[i] = -Math.min(1, sway * t * t);
+  }
+  return f;
 }
 
 // ---- stores ------------------------------------------------------------------------------------------
@@ -287,8 +442,12 @@ export interface PropLib {
   stairs: PropGeo[];
   /** By the side its mouth is on: +z, +x, -z, -x. */
   furnace: PropGeo[];
-  doorL: PropGeo;
-  doorR: PropGeo;
+  /** Trees: three pines, three broad trees, three whose leaves have turned gold; each small, middling and tall. */
+  tree: PropGeo[];
+  /** What grows low: two bushes, two tufts, two stands of flowers, a fern, a mossed stone. */
+  bush: PropGeo[];
+  /** The gate's two leaves, left and right, each about its own hinge. */
+  gate: THREE.BufferGeometry[];
   /** [kind][stage] as geometry, for drawing many at once. */
   piles: THREE.BufferGeometry[][];
 }
@@ -326,8 +485,9 @@ export function propLib(): PropLib {
     stairs: [st[0], st[2], st[3], st[1]],
     // Turned a quarter, +z goes to +x; then -z; then -x.
     furnace: [fu[0], fu[1], fu[2], fu[3]],
-    doorL: flatten(door(-1)),
-    doorR: flatten(door(1)),
+    tree: [0, 1, 2].map((n) => grown(pine(n), 0.55)).concat([0, 1, 2].map((n) => grown(broad(n, false), 0.5)), [0, 1, 2].map((n) => grown(broad(n, true), 0.5))),
+    bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => grown(lowGrowth(k), k < 2 ? 0.25 : k === 7 ? 0 : 0.9)),
+    gate: [gateLeaf(-1), gateLeaf(1)],
     piles: piles(),
   };
   return lib;

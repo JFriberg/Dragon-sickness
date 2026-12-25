@@ -1,15 +1,15 @@
 // Telling the dwarfs what to do, by marking it out on the rock: press on a wall, a floor or a roof and
-// drag for the outline, let go, then move the mouse (or turn the wheel) for how deep it is to go, and
-// click. The same from above and from inside.
+// drag for the outline, let go, then turn the wheel (or press the up and down arrows) for how deep it is
+// to go, and click. The same from above and from inside.
 import * as THREE from 'three';
 import type { ActorsView } from '../render/actors';
 import { BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, SCAFFOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, isVoid } from '../sim/blocks';
 import { GROUND, MARK_SIDE, WX, WY, WZ, cellKey, type PieceId } from '../sim/config';
-import type { Box, Game } from '../sim/game';
+import { slopeLayers, type Box, type Game } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
-export type ToolId = 'none' | 'dig' | 'stairs' | 'block' | 'pillar' | 'furnace' | 'torch' | 'lantern' | 'stockpile' | 'remove' | 'cancel';
+export type ToolId = 'none' | 'dig' | 'slope' | 'block' | 'pillar' | 'furnace' | 'torch' | 'lantern' | 'stockpile' | 'remove' | 'cancel';
 
 export interface ToolDef {
   id: ToolId;
@@ -20,17 +20,17 @@ export interface ToolDef {
   /** What it costs, if it is something built. */
   piece?: PieceId;
   colour: [number, number, number];
-  /** How it is marked: a box into the rock, a box out from it, a run along the floor, one cell, or a patch of floor. */
-  how: 'in' | 'out' | 'both' | 'run' | 'cell' | 'floor';
+  /** How it is marked: a box into the rock, a box out from it, a way on the slant, one cell, or a patch of floor. */
+  how: 'in' | 'out' | 'both' | 'slope' | 'cell' | 'floor';
 }
 
 const AMBER: [number, number, number] = [1.0, 0.62, 0.12];
 const CYAN: [number, number, number] = [0.3, 0.85, 1.0];
 
 export const TOOLS: ToolDef[] = [
-  { id: 'dig', name: 'Dig', key: '1', hint: 'Drag across rock, let go, then pull for depth and click.', colour: AMBER, how: 'in' },
-  { id: 'stairs', name: 'Stairway', key: '2', hint: 'Drag along a floor the way it should run. R turns it up or down.', piece: 'stairs', colour: [0.75, 0.75, 1.0], how: 'run' },
-  { id: 'block', name: 'Stone block', key: '3', hint: 'Drag across a wall or floor, let go, then pull for how far out it is built.', piece: 'block', colour: CYAN, how: 'out' },
+  { id: 'dig', name: 'Dig', key: '1', hint: 'Drag across rock and let go. Scroll, or press the up and down arrows, for depth; then click.', colour: AMBER, how: 'in' },
+  { id: 'slope', name: 'Dig up/down', key: '2', hint: 'Drag across a wall as for Dig and let go. Scroll up for a flight of steps climbing in, down for one going down.', colour: [0.78, 0.74, 1.0], how: 'slope' },
+  { id: 'block', name: 'Stone block', key: '3', hint: 'Drag across a wall or floor and let go. Scroll, or press the arrows, for how far out it is built.', piece: 'block', colour: CYAN, how: 'out' },
   { id: 'pillar', name: 'Pillar', key: '4', hint: 'Click a floor: a pillar is planned up to the roof.', piece: 'pillar', colour: CYAN, how: 'cell' },
   { id: 'furnace', name: 'Furnace', key: '5', hint: 'Click a floor. It smelts ore and coal into iron by itself.', piece: 'furnace', colour: CYAN, how: 'cell' },
   { id: 'torch', name: 'Torch', key: '6', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: [1.0, 0.8, 0.4], how: 'cell' },
@@ -42,15 +42,10 @@ export const TOOLS: ToolDef[] = [
 
 const toolOf = (id: ToolId): ToolDef | null => TOOLS.find((t) => t.id === id) ?? null;
 
-const vA = new THREE.Vector3();
-const vB = new THREE.Vector3();
-const vS = new THREE.Vector3();
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
 export class Marker {
   tool: ToolId = 'none';
-  /** A stairway goes up, not down. */
-  stairUp = false;
   /** 0 nothing in hand, 1 dragging the outline, 2 choosing the depth. */
   phase = 0;
   /** What is under the cursor. */
@@ -68,9 +63,10 @@ export class Marker {
   private cy = 0;
   private cz = 0;
   private depth = 1;
+  /** Clicks of the wheel, and presses of the arrows, since the outline was let go: up counts one way, down the other. */
   private wheel = 0;
-  private mx = 0;
-  private my = 0;
+  /** The way a flight of steps runs when it is marked on a floor: away from the eye. */
+  private runDir = 0;
   private frontOnly = false;
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
@@ -84,7 +80,7 @@ export class Marker {
     private readonly canvas: HTMLElement,
   ) {}
 
-  /** A gesture is under way: the wheel belongs to it, and in its second half so does the mouse. */
+  /** A gesture is under way: the wheel belongs to it, and in its second half so do the up and down arrows. */
   get busy(): boolean {
     return this.phase > 0;
   }
@@ -131,15 +127,28 @@ export class Marker {
     }
     const hit = this.pick();
     if (!hit) return;
-    const def = toolOf(this.tool)!;
-    if ((def.how === 'floor' || def.how === 'run' || this.tool === 'pillar' || this.tool === 'furnace') && hit.ny !== 1) return;
+    if (!this.begins(hit)) return;
     this.anchor = hit;
     this.cx = hit.x;
     this.cy = hit.y;
     this.cz = hit.z;
     this.depth = 1;
     this.wheel = 0;
+    if (this.tool === 'slope') {
+      // On a floor the flight runs away from the eye.
+      this.ray();
+      this.runDir = Math.abs(this.dir.x) >= Math.abs(this.dir.z) ? (this.dir.x >= 0 ? 0 : 1) : this.dir.z >= 0 ? 2 : 3;
+    }
     this.phase = 1;
+  }
+
+  /** May the tool in hand begin on this face? */
+  private begins(hit: Hit): boolean {
+    const def = toolOf(this.tool)!;
+    if ((def.how === 'floor' || this.tool === 'pillar' || this.tool === 'furnace') && hit.ny !== 1) return false;
+    // A way on the slant is begun on a wall, or on a floor to go down through it.
+    if (def.how === 'slope' && hit.ny === -1) return false;
+    return true;
   }
 
   release(button: number): void {
@@ -167,11 +176,10 @@ export class Marker {
       }
     }
     this.phase = 2;
-    this.mx = 0;
-    this.my = 0;
     this.wheel = 0;
     // Looked down on through a cut, what is marked is a room: three high, to begin with.
     this.depth = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && this.anchor.ny === 1 && this.anchor.y === this.cut - 1 ? 3 : 1;
+    if (this.tool === 'slope') this.depth = 0;
   }
 
   private eachFront(fn: (x: number, y: number, z: number) => void): void {
@@ -202,53 +210,26 @@ export class Marker {
   }
 
   /**
-   * How many cells the mouse has been pulled along a level or plumb direction in the world.
-   *
-   * Up and down in the world are up and down the screen. A level direction seen from the side is followed
-   * as it lies on the screen; seen end on it has no length there, and then up the screen is away from the eye.
+   * A way on the slant, as it is marked: where its first layer begins, how wide and high it is, the level
+   * walked in on, and the way it runs. On a wall it runs into the wall; on a floor, away from the eye,
+   * from the near edge of what was marked.
    */
-  private pulled(wx: number, wy: number, wz: number): number {
+  private slope(): { ax: number; az: number; width: number; y0: number; h: number; dir: number } {
     const a = this.anchor!;
-    const r = this.canvas.getBoundingClientRect();
-    vA.set((a.x + this.cx) / 2 + 0.5, (a.y + this.cy) / 2 + 0.5, (a.z + this.cz) / 2 + 0.5);
-    // How big a cell is on the screen there, within reason.
-    const dist = Math.max(1, vA.distanceTo(this.cam.position));
-    const px = clamp(r.height / (2 * Math.tan((this.cam.fov * Math.PI) / 360) * dist), 7, 34);
-    if (wy !== 0) return (-this.my / px) * Math.sign(wy);
-    vB.copy(vA).sub(this.cam.position).normalize();
-    const facing = vB.x * wx + vB.z * wz;
-    if (Math.abs(facing) > 0.72) return (-this.my / Math.max(px, 12)) * Math.sign(facing);
-    vB.copy(vA).add(vS.set(wx, 0, wz));
-    vA.project(this.cam);
-    vB.project(this.cam);
-    let sx = ((vB.x - vA.x) * r.width) / 2, sy = (-(vB.y - vA.y) * r.height) / 2;
-    const len = Math.hypot(sx, sy);
-    if (len < 1e-3) return -this.my / px;
-    // Never finer than the least a hand can steer.
-    const want = Math.max(len, 7);
-    sx *= want / len;
-    sy *= want / len;
-    return (this.mx * sx + this.my * sy) / (want * want);
-  }
-
-  private stairRun(): { x: number; y: number; z: number; dir: number; len: number; width: number } {
-    const a = this.anchor!;
-    const dx = this.cx - a.x, dz = this.cz - a.z;
-    let dir: number;
-    if (dx === 0 && dz === 0) {
-      // No drag: away from the eye.
-      this.ray();
-      dir = Math.abs(this.dir.x) >= Math.abs(this.dir.z) ? (this.dir.x >= 0 ? 0 : 1) : this.dir.z >= 0 ? 2 : 3;
-    } else if (Math.abs(dx) >= Math.abs(dz)) dir = dx >= 0 ? 0 : 1;
-    else dir = dz >= 0 ? 2 : 3;
-    const along = dir < 2 ? Math.abs(dx) : Math.abs(dz);
-    const across = dir < 2 ? dz : dx;
-    // To the right of the way it runs is (-dz, dx).
-    const rx = -STAIR_DZ[dir], rz = STAIR_DX[dir];
-    const side = across * (dir < 2 ? rz : rx);
-    const width = clamp(Math.abs(across) + 1, 1, 4);
-    const shift = side < 0 ? -(width - 1) : 0;
-    return { x: a.x + rx * shift, y: a.y + 1, z: a.z + rz * shift, dir, len: Math.max(1, along), width };
+    const x0 = Math.min(a.x, this.cx), x1 = Math.max(a.x, this.cx);
+    const y0 = Math.min(a.y, this.cy), y1 = Math.max(a.y, this.cy);
+    const z0 = Math.min(a.z, this.cz), z1 = Math.max(a.z, this.cz);
+    const floor = a.ny !== 0;
+    const dir = floor ? this.runDir : a.nx !== 0 ? (a.nx > 0 ? 1 : 0) : a.nz > 0 ? 3 : 2;
+    const dx = STAIR_DX[dir], dz = STAIR_DZ[dir];
+    // To the right of the way it runs.
+    const px = -dz, pz = dx;
+    // The first layer is the wall itself; on a floor, the row of cells nearest the eye.
+    const nearX = dx > 0 ? x0 : dx < 0 ? x1 : 0, nearZ = dz > 0 ? z0 : dz < 0 ? z1 : 0;
+    const ax = dx !== 0 ? (floor ? nearX : a.x) : px > 0 ? x0 : x1;
+    const az = dz !== 0 ? (floor ? nearZ : a.z) : pz > 0 ? z0 : z1;
+    const width = dx !== 0 ? z1 - z0 + 1 : x1 - x0 + 1;
+    return { ax, az, width, y0: floor ? a.y + 1 : y0, h: floor ? 2 : Math.max(2, y1 - y0 + 1), dir };
   }
 
   /** The boxes that are marked as things stand, and a line saying how big they are. */
@@ -268,17 +249,17 @@ export class Marker {
     const order = (b: Box): Box => ({ x0: Math.min(b.x0, b.x1), x1: Math.max(b.x0, b.x1), y0: Math.min(b.y0, b.y1), y1: Math.max(b.y0, b.y1), z0: Math.min(b.z0, b.z1), z1: Math.max(b.z0, b.z1) });
     const base: Box = { x0, y0, z0, x1, y1, z1 };
     const sides = a.ny !== 0 ? `${x1 - x0 + 1} × ${z1 - z0 + 1}` : `${a.nx !== 0 ? z1 - z0 + 1 : x1 - x0 + 1} × ${y1 - y0 + 1}`;
-    if (this.tool === 'stairs') {
-      const s = this.stairRun();
-      const steps = clamp(this.phase === 2 ? this.depth : s.len, 1, MARK_SIDE);
-      const sx = STAIR_DX[s.dir], sz = STAIR_DZ[s.dir];
-      const rx = -sz, rz = sx;
-      for (let i = 1; i <= steps; i++) {
-        const y = this.stairUp ? s.y + i - 1 : s.y - i;
-        const ax = s.x + sx * i, az = s.z + sz * i;
-        out.push(order({ x0: ax, y0: y, z0: az, x1: ax + rx * (s.width - 1), y1: y + 3, z1: az + rz * (s.width - 1) }));
+    if (this.tool === 'slope') {
+      const sl = this.slope();
+      // Through a floor the way can only go down.
+      const n = this.phase === 2 ? (a.ny !== 0 ? Math.min(0, d) : d) : 0;
+      for (const L of slopeLayers(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, n)) {
+        out.push(L.step ? { ...L.open, y0: L.step.y0 } : L.open);
       }
-      this.label = `Stairway ${this.stairUp ? 'up' : 'down'} · ${steps} step${steps === 1 ? '' : 's'}${s.width > 1 ? ' · ' + s.width + ' wide' : ''} · R to turn it ${this.stairUp ? 'down' : 'up'}`;
+      const size = `${sl.width} wide × ${sl.h} high`;
+      if (this.phase !== 2) this.label = `Dig up/down · ${size}`;
+      else if (n === 0) this.label = `Dig up/down · ${size} · scroll ${a.ny !== 0 ? 'down for steps going down' : 'up for steps climbing, down for steps going down'}`;
+      else this.label = `Dig ${n > 0 ? 'up' : 'down'} · ${Math.abs(n)} step${Math.abs(n) === 1 ? '' : 's'} · ${size}`;
     } else if (this.tool === 'pillar') {
       // Up to the roof, wherever that is; three high under the open sky.
       const g = this.game.world;
@@ -327,9 +308,10 @@ export class Marker {
       case 'stockpile':
         for (const b of this.boxes) n += g.addStockpile(b);
         break;
-      case 'stairs': {
-        const s = this.stairRun();
-        n = g.planStairway(s.x, s.y, s.z, s.dir, clamp(this.phase === 2 ? this.depth : s.len, 1, MARK_SIDE), this.stairUp, s.width);
+      case 'slope': {
+        const sl = this.slope();
+        const steps = this.phase === 2 ? (this.anchor.ny !== 0 ? Math.min(0, this.depth) : this.depth) : 0;
+        n = g.planSlope(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, steps);
         break;
       }
       case 'block':
@@ -354,8 +336,9 @@ export class Marker {
       else return false;
       return true;
     }
-    if (code === 'KeyR' && this.tool === 'stairs') {
-      this.stairUp = !this.stairUp;
+    if (this.phase === 2 && (code === 'ArrowUp' || code === 'ArrowDown')) {
+      // Up is further: deeper into the rock, further out from it, or a step higher.
+      this.wheel += (code === 'ArrowUp' ? 1 : -1) * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
       return true;
     }
     if (code === 'Enter' && this.phase === 2) {
@@ -390,7 +373,7 @@ export class Marker {
       }
       // What a press here would begin with.
       const front = def.how === 'out' || def.how === 'cell' || def.how === 'floor';
-      const ok = !((def.how === 'floor' || def.how === 'run' || this.tool === 'pillar' || this.tool === 'furnace') && hit.ny !== 1);
+      const ok = this.begins(hit);
       const x = hit.x + (front ? hit.nx : 0), y = hit.y + (front ? hit.ny : 0), z = hit.z + (front ? hit.nz : 0);
       this.actors.setPreview([{ x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }], ok ? r : 0.5, ok ? g : 0.5, ok ? b : 0.5, ok ? 0.22 : 0.1);
       return;
@@ -406,20 +389,21 @@ export class Marker {
     }
     if (this.phase === 2 && this.anchor) {
       const a = this.anchor;
-      this.mx += this.input.dx;
-      this.my += this.input.dy;
-      this.wheel -= this.input.wheel * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
-      let pull: number;
-      if (this.tool === 'stairs') {
-        const s = this.stairRun();
-        pull = s.len + this.pulled(STAIR_DX[s.dir], 0, STAIR_DZ[s.dir]);
-      } else if (def.how === 'out') pull = 1 + this.pulled(a.nx, a.ny, a.nz);
-      else pull = 1 - this.pulled(a.nx, a.ny, a.nz);
+      // How deep is set by the wheel and by the arrows, never by where the mouse is: a click of the wheel
+      // away from the hand is one cell further.
+      this.wheel -= this.input.notch * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
+      const turns = this.wheel < 0 ? Math.ceil(this.wheel - 0.001) : Math.floor(this.wheel + 0.001);
       // A room looked down on through a cut begins three high.
-      const start = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 2 : 0;
-      let d = Math.round(pull + start + this.wheel);
-      if (def.how === 'both') d = clamp(d, -MARK_SIDE, MARK_SIDE);
-      else d = clamp(d, 1, MARK_SIDE);
+      const start = (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 3 : 1;
+      let d: number;
+      if (def.how === 'slope') d = clamp(turns, -MARK_SIDE, a.ny !== 0 ? 0 : MARK_SIDE);
+      else if (def.how === 'both') d = clamp(start + turns, -MARK_SIDE, MARK_SIDE);
+      else d = clamp(start + turns, 1, MARK_SIDE);
+      // What was turned past the end is forgotten, so that turning back answers at once.
+      const lo = def.how === 'slope' || def.how === 'both' ? -MARK_SIDE : 1, hi = def.how === 'slope' && a.ny !== 0 ? 0 : MARK_SIDE;
+      const base = def.how === 'slope' ? 0 : start;
+      if (base + turns < lo) this.wheel = lo - base;
+      if (base + turns > hi) this.wheel = hi - base;
       this.depth = d;
     }
     if (!this.anchor) return;

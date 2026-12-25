@@ -8,10 +8,10 @@ export const CS_BITS = 5;
 export const CS_MASK = CS - 1;
 export const CS3 = CS * CS * CS;
 
-/** The world, in cells: 256 by 256, and 1120 from the lava to the sky. */
+/** The world, in cells: 256 by 256, and 1280 from the lava to the sky - the top 240 of them mountain. */
 export const WX = 256;
 export const WZ = 256;
-export const WY = 1120;
+export const WY = 1280;
 export const CX = WX / CS;
 export const CZ = WZ / CS;
 export const CY = WY / CS;
