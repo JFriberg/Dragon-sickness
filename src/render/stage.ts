@@ -2,11 +2,11 @@
 // camera happens to be - open daylight, or the dark under the mountain.
 import * as THREE from 'three';
 import { GROUND, WX, WZ } from '../sim/config';
-import { PEAK_TOP, PEAK_X, PEAK_Z } from '../sim/gen';
+import { FALLS, PEAK_TOP, PEAK_X, PEAK_Z, type Gen } from '../sim/gen';
 import { hash2 } from '../sim/rng';
 import { Lamps } from './lamps';
 import { KIND } from './mesher';
-import { SKY, U, cloudMaterial, modelMaterial, skyMaterial, terrainMaterial } from './shaders';
+import { SKY, U, cloudMaterial, fallMaterial, modelMaterial, skyMaterial, terrainMaterial } from './shaders';
 
 export type Quality = 'low' | 'medium' | 'high';
 
@@ -46,6 +46,8 @@ export class Stage {
   readonly sky: THREE.Mesh;
   private readonly skirt = new THREE.Group();
   private readonly clouds: THREE.InstancedMesh;
+  private falls: THREE.Mesh | null = null;
+  private readonly fallMat = fallMaterial();
   /** The light the dwarfs carry. */
   readonly lamps = new Lamps();
   quality: Quality;
@@ -159,9 +161,79 @@ export class Stage {
     this.skirt.add(m);
   }
 
+  /**
+   * Water coming down the mountain to either side of the gate's face, the pools it falls into and the
+   * mist over them. Each cell's width of it lies on the rock it runs over, step by step, and drops where
+   * the rock does.
+   */
+  setLand(gen: Gen): void {
+    if (this.falls) {
+      this.scene.remove(this.falls);
+      this.falls.geometry.dispose();
+    }
+    const pos: number[] = [], flow: number[] = [], idx: number[] = [];
+    const puff = this.clouds.geometry.getAttribute('iPuff') as THREE.InstancedBufferAttribute;
+    const look = this.clouds.geometry.getAttribute('iLook') as THREE.InstancedBufferAttribute;
+    const LIFT = 0.05;
+    FALLS.forEach((f, fi) => {
+      let land = 0;
+      for (let i = 0; i < f.w; i++) {
+        const x = f.x + i;
+        const u0 = -1 + (2 * i) / f.w, u1 = -1 + (2 * (i + 1)) / f.w;
+        // Across the top of each column to its edge, and down its face to the next.
+        let z = f.z, h = gen.heightAt(x, z);
+        const pts: number[] = [z, h];
+        for (let k = 0; k < 80 && h > GROUND && z < WZ - 2; k++) {
+          pts.push(z + 1, h);
+          // Water does not climb: where the rock rises in its way it goes under, and comes out beyond.
+          const hn = Math.max(GROUND, Math.min(h, gen.heightAt(x, z + 1)));
+          if (hn < h) pts.push(z + 1, hn);
+          z++;
+          h = hn;
+        }
+        land += z;
+        let v = 0;
+        const base = pos.length / 3;
+        for (let j = 0; j < pts.length; j += 2) {
+          if (j > 0) v += Math.abs(pts[j] - pts[j - 2]) + Math.abs(pts[j + 1] - pts[j - 1]);
+          const well = Math.min(1, v / 3);
+          pos.push(x, pts[j + 1] + LIFT, pts[j] + LIFT, x + 1, pts[j + 1] + LIFT, pts[j] + LIFT);
+          flow.push(u0, v, 0, well, u1, v, 0, well);
+          if (j > 0) {
+            const a = base + j - 2;
+            idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+          }
+        }
+      }
+      land /= f.w;
+      // The pool: an oval of water lying on the ground, with the fall coming down near its far edge.
+      const cx = f.x + f.w / 2, cz = land + 2.0, rx = 5.4, rz = 3.7, y = GROUND + 0.07;
+      const b = pos.length / 3;
+      pos.push(cx - rx, y, cz - rz, cx + rx, y, cz - rz, cx + rx, y, cz + rz, cx - rx, y, cz + rz);
+      flow.push(-1, -1, 1, 1, 1, -1, 1, 1, 1, 1, 1, 1, -1, 1, 1, 1);
+      idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
+      // Mist standing over where it comes down.
+      for (let j = 0; j < 3; j++) {
+        const i = fi * 3 + j;
+        puff.setXYZW(i, cx + (j - 1) * 1.7, GROUND + 2.0 + 1.5 * j, land + 0.9 + 0.4 * j, 5.5 + 1.2 * j);
+        look.setXYZW(i, 3.1 + i * 1.7, 0.8, 0.46 - 0.07 * j, i * 2.1);
+      }
+    });
+    puff.needsUpdate = true;
+    look.needsUpdate = true;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('aFlow', new THREE.Float32BufferAttribute(flow, 4));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    this.falls = new THREE.Mesh(geo, this.fallMat);
+    this.falls.renderOrder = 20;
+    this.scene.add(this.falls);
+  }
+
   /** Cloud lying round the mountain's shoulders, loose cloud further off, and mist in the low ground. */
   private makeClouds(): THREE.InstancedMesh {
-    const MAX = 96;
+    const MAX = 96, MIST = FALLS.length * 3;
     const quad = new THREE.BufferGeometry();
     quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
     quad.setIndex([0, 1, 2, 0, 2, 3]);
@@ -170,8 +242,14 @@ export class Stage {
       const h1 = hash2(i, 1, 33), h2 = hash2(i, 2, 33), h3 = hash2(i, 3, 33), h4 = hash2(i, 4, 33);
       const a = h1 * Math.PI * 2;
       let x: number, y: number, z: number, size: number, tall: number, thick: number;
-      const kind = i % 8;
-      if (kind < 5) {
+      // The first few are the mist over the falls, and are put there when the land is known.
+      const kind = i < MIST ? -1 : (i - MIST) % 8;
+      if (kind < 0) {
+        x = z = 0;
+        y = -1000;
+        size = 1;
+        tall = thick = 0;
+      } else if (kind < 5) {
         // A ring of it round the mountain, a little under half way up: the peak stands out of it.
         const up = 78 + 62 * h2;
         const rad = 30 + (1 - up / PEAK_TOP) * 62 + 30 * h3;

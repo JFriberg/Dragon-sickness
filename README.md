@@ -95,8 +95,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 ## What is here, and what is to come
 
 Here: the mountain (256 by 256 cells, a little over a thousand levels below the gate and one
-peak 226 above it, with snow on it, a sheer face round the gate, and woods and hills before
-it), digging level and on the slant, carrying and stockpiles, building with blocks, pillars,
+peak 226 above it, with snow on it, a sheer face round the gate, water coming down to either
+side of it, and woods and hills before it), digging level and on the slant, carrying and stockpiles, building with blocks, pillars,
 furnaces, torches and lanterns, cave-ins, the king and the camera outside, the cut, a gate that
 shuts, arrivals at it, saving, and sound.
 

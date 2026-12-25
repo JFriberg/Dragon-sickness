@@ -29,6 +29,14 @@ const POW = 1.6;
 /** The face the gate stands in: this far to either side of it, and this high, it is a sheer wall. */
 export const FACE_HALF = 31;
 export const FACE_HIGH = 50;
+/**
+ * Water comes down the mountain to either side of the gate's face, clear of the face itself: each from
+ * its spring at (`x`..`x + w - 1`, `z`), straight south over whatever rock lies in its way.
+ */
+export const FALLS: readonly { x: number; z: number; w: number }[] = [
+  { x: 163, z: 138, w: 3 },
+  { x: 91, z: 139, w: 3 },
+];
 
 /** What lies on top of a column. */
 export const C_ROCK = 0;
@@ -258,6 +266,8 @@ export class Gen {
       if (z < GATE_Z + 16 && Math.abs(x - GATE_X) <= 7) return false;
       // And so is the way the camera first looks along, from beyond the fire to the gate.
       if (z < GATE_Z + 32 && Math.abs(x - (GATE_X + 2 + (z - GATE_Z) * 0.16)) <= 4) return false;
+      // Nothing grows in the pools the water falls into.
+      for (const f of FALLS) if (z <= GATE_Z + 13 && Math.abs(x - (f.x + f.w / 2)) <= 7) return false;
       return true;
     };
     for (let z = 0; z < WZ; z++) {

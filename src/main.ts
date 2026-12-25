@@ -155,6 +155,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   marker = new Marker(g, actors, stage.camera, input, canvas);
   stage.scene.add(view.group, actors.group);
   stage.lamps.setWorld(g.world);
+  stage.setLand(g.world.gen);
   link.game = g;
   link.marker = marker;
   wire();
@@ -586,6 +587,7 @@ const mLook = new THREE.Matrix4();
 const UP = new THREE.Vector3(0, 1, 0);
 startView();
 stage.lamps.setWorld(game.world);
+stage.setLand(game.world.gen);
 if (params.has('day')) stage.dayPhase = Number(params.get('day'));
 
 function begin(): void {

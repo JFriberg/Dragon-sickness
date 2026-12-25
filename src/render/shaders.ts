@@ -511,10 +511,14 @@ out vec2 vUv;
 out float vSeed;
 out float vThick;
 out float vDist;
+out float vSize;
 void main() {
+  vSize = iPuff.w;
   vec3 c = iPuff.xyz;
-  c.x += sin(uTime * 0.013 + iLook.w) * 7.0;
-  c.z += cos(uTime * 0.009 + iLook.w * 1.7) * 5.0;
+  // Cloud drifts; a small puff of mist keeps nearly to its place.
+  float drift = min(1.0, iPuff.w / 26.0);
+  c.x += sin(uTime * (0.013 + 0.05 * (1.0 - drift)) + iLook.w) * 7.0 * drift;
+  c.z += cos(uTime * (0.009 + 0.04 * (1.0 - drift)) + iLook.w * 1.7) * 5.0 * drift;
   vec4 mv = viewMatrix * vec4(c, 1.0);
   mv.xy += position.xy * iPuff.w * vec2(1.0, iLook.y);
   gl_Position = projectionMatrix * mv;
@@ -531,6 +535,7 @@ in vec2 vUv;
 in float vSeed;
 in float vThick;
 in float vDist;
+in float vSize;
 out vec4 outColor;
 ${FINISH_FN}
 float vn2(vec2 p) {
@@ -545,7 +550,7 @@ void main() {
   float r = length(vUv * vec2(1.0, vUv.y < 0.0 ? 1.35 : 1.0));
   float a = smoothstep(1.0, 0.3, r + (n - 0.5) * 0.75) * vThick;
   // Nothing of it right against the eye.
-  a *= smoothstep(5.0, 28.0, vDist);
+  a *= smoothstep(vSize * 0.2, vSize * 1.1, vDist);
   if (a < 0.004) discard;
   // Lit from above, shadowed underneath; it takes the colour of the hour.
   float top = clamp(vUv.y * 0.6 + 0.5 + (n - 0.5) * 0.5, 0.0, 1.0);
@@ -561,6 +566,87 @@ export function cloudMaterial(): THREE.RawShaderMaterial {
     uniforms: U,
     vertexShader: CLOUD_VERT,
     fragmentShader: CLOUD_FRAG,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    side: THREE.DoubleSide,
+  });
+}
+
+// ---- water coming down the mountain ----------------------------------------------------------------------
+
+const FALL_VERT = /* glsl */ `
+${COMMON}
+in vec3 position;
+/** Across the water (-1..1), along it (in cells), what it is (0 falling, 1 a pool), and how far it has welled up. */
+in vec4 aFlow;
+uniform mat4 viewMatrix, projectionMatrix;
+out vec4 vFlow;
+out vec3 vWorld;
+out float vDist;
+void main() {
+  vec4 mv = viewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  vFlow = aFlow;
+  vWorld = position;
+  vDist = length(mv.xyz);
+}
+`;
+
+const FALL_FRAG = /* glsl */ `
+${COMMON}
+in vec4 vFlow;
+in vec3 vWorld;
+in float vDist;
+out vec4 outColor;
+${FINISH_FN}
+float wn2(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1.0, 0.0)), f.x), mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+void main() {
+  if (vWorld.y > uCut + 0.002) discard;
+  float t = uTime;
+  vec3 col;
+  float a;
+  if (vFlow.z < 0.5) {
+    float u = vFlow.x, v = vFlow.y;
+    // Streaks that run with the water, far longer than they are wide; white where it breaks.
+    float s1 = wn2(vec2(u * 2.6 + 7.0, v * 0.2 - t * 1.7));
+    float s2 = wn2(vec2(u * 8.0, v * 0.6 - t * 3.0));
+    float foam = smoothstep(0.4, 0.82, s1 * 0.62 + s2 * 0.5);
+    float side = 1.0 - smoothstep(0.62, 1.0, abs(u) + (s2 - 0.5) * 0.3);
+    col = mix(vec3(0.16, 0.34, 0.46), vec3(0.9, 0.95, 1.0), foam);
+    a = side * (0.6 + 0.4 * foam) * vFlow.w;
+  } else {
+    vec2 p = vFlow.xy;
+    float r = length(p);
+    float n = wn2(p * 3.0 + vec2(0.0, t * 0.12));
+    // Rings going out from where the water comes down, and white water under it.
+    float d = length(p - vec2(0.0, -0.55));
+    float ring = smoothstep(0.72, 1.0, sin(d * 13.0 - t * 2.6) * 0.5 + 0.5) * smoothstep(1.1, 0.1, d);
+    float churn = smoothstep(0.42, 0.0, d + (n - 0.5) * 0.2);
+    // Deep and green-blue in the middle, clear and shallow at the rim.
+    vec3 water = mix(vec3(0.022, 0.1, 0.13), vec3(0.09, 0.24, 0.24), smoothstep(0.35, 0.95, r));
+    water += vec3(0.05, 0.08, 0.09) * smoothstep(0.55, 0.9, n);
+    col = mix(water, vec3(0.8, 0.9, 0.95), clamp(ring * 0.5 + churn, 0.0, 1.0));
+    a = smoothstep(1.0, 0.8, r + (n - 0.5) * 0.3) * mix(0.95, 0.7, smoothstep(0.6, 1.0, r));
+  }
+  if (a < 0.01) discard;
+  // It takes the light of the hour, and the haze of the distance.
+  col *= uSun * 0.72 + uSkyAmb * 0.9;
+  col = mix(uFogCol, col, exp(-vDist * uFogDen));
+  outColor = vec4(finish(col), a);
+}
+`;
+
+export function fallMaterial(): THREE.RawShaderMaterial {
+  return new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3,
+    uniforms: U,
+    vertexShader: FALL_VERT,
+    fragmentShader: FALL_FRAG,
     transparent: true,
     depthWrite: false,
     depthTest: true,
