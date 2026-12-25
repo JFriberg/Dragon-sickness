@@ -200,10 +200,11 @@ export class Lamps {
       // More of the mountain has been worked out: there may be caverns where there was taken to be rock.
       this.survey();
     }
-    // When it is dear, it is worked out less often: never less than ten times a second.
+    // Thirty times a second is as often as a walking dwarf's light needs it (each time is a texture sent to
+    // the graphics card); when it is dear, it is worked out less often, never less than ten times a second.
     this.wait -= dt;
     if (this.wait > 0) return;
-    this.wait = this.cost > 2.5 ? 0.1 : this.cost > 1.2 ? 0.05 : 0;
+    this.wait = this.cost > 2.5 ? 0.1 : this.cost > 1.2 ? 0.05 : 0.03;
     const t0 = performance.now();
     this.lv.fill(0);
     for (const d of game.dwarfs) this.seed(d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + HANG, d.oz + (d.rz - d.oz) * alpha, CARRIED);
