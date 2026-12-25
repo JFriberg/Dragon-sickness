@@ -30,6 +30,11 @@ export const U = {
   uLampOrg: { value: new THREE.Vector3() },
   /** How much of the day there is, 0..1: a lantern is little to see by in the sun. */
   uDay: { value: 1 },
+  /**
+   * What the camera out of doors looks at, and how wide a way to it is kept clear: what grows in that way,
+   * or right against the camera, is drawn seen through. Nought: nothing is.
+   */
+  uSee: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
 
 const COMMON = /* glsl */ `
@@ -38,6 +43,7 @@ precision highp int;
 uniform float uTime;
 uniform vec3 uSun, uSkyAmb, uSunDir, uWarm, uCold, uAmbient, uFogCol, uWispCol;
 uniform float uFogDen, uCut, uDay;
+uniform vec4 uSee;
 uniform vec4 uWisp;
 uniform lowp sampler3D uLampVol;
 uniform vec3 uLampOrg;
@@ -318,10 +324,15 @@ out vec3 vLight;
 out vec3 vEmis;
 out float vDist;
 out float vY;
+out vec3 vW;
+out float vSee;
 ${LIGHT_FN}
 void main() {
   vec3 p = position;
+  vSee = 0.0;
 #ifdef BAKED
+  // What grows says so in the fourth part of its light.
+  vSee = aLit.w > 0.3 && aLit.w < 0.7 ? 1.0 : 0.0;
   vec3 nrm = normal.xyz;
   vec3 c = color.rgb * color.rgb;
   // What grows carries, where its metal would be, how far it sways in the wind.
@@ -367,6 +378,7 @@ void main() {
   vEmis = c * glow * (flame > 0.5 ? 0.85 + 0.15 * sin(uTime * 13.0 + ph) : 1.0);
   vDist = length(mv.xyz);
   vY = w.y;
+  vW = w.xyz;
 }
 `;
 
@@ -377,11 +389,27 @@ in vec3 vLight;
 in vec3 vEmis;
 in float vDist;
 in float vY;
+in vec3 vW;
+in float vSee;
 uniform float uGhost;
+uniform vec3 cameraPosition;
 out vec4 outColor;
 ${FINISH_FN}
 void main() {
   if (vY > uCut + 0.002) discard;
+  if (vSee > 0.5 && uSee.w > 0.0) {
+    // A tree between the eye and what it looks at is seen through, more so the nearer the middle of the
+    // way it stands; and so is whatever grows right against the eye. Nothing at the far end of the way.
+    vec3 ab = uSee.xyz - cameraPosition;
+    float far = max(length(ab), 0.1);
+    float along = clamp(dot(vW - cameraPosition, ab) / (far * far), 0.0, 1.0);
+    // The way kept clear is a narrow cone from the eye: a window in the middle of the picture, no more. It
+    // closes just before what is looked at, so that a tree standing there is left alone.
+    float wide = min(uSee.w, 0.17 * along * far) * smoothstep(0.0, 3.0, (1.0 - along) * far);
+    float keep = smoothstep(wide * 0.72, wide + 0.001, length(vW - (cameraPosition + ab * along)));
+    keep = min(keep, smoothstep(1.8, 4.2, vDist));
+    if (keep < 0.999 && keep <= fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+  }
   vec3 col = vCol * vLight + vEmis;
   if (uGhost > 0.0) {
     // Something planned and not yet made: a pale shape that shows through the dark.

@@ -233,7 +233,8 @@ export class TerrainView {
             mLit[n * 4] = sky;
             mLit[n * 4 + 1] = warm;
             mLit[n * 4 + 2] = cold;
-            mLit[n * 4 + 3] = 255;
+            // What grows is marked as such: it is drawn seen through where it stands in the camera's way.
+            mLit[n * 4 + 3] = b === TREE || b === BUSH ? 128 : 255;
           }
         }
       }

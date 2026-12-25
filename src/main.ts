@@ -6,6 +6,7 @@ import { demo } from './demo';
 import { ActorsView } from './render/actors';
 import { KING_EYE, KingRig, OrbitRig, underRock } from './render/camera';
 import { Stage, type Quality } from './render/stage';
+import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { GATE_X, GATE_Z, GROUND, TICK, WY } from './sim/config';
@@ -552,6 +553,11 @@ function frame(now: number): void {
   const k = game.king;
   actors.hideKing = !titled && Math.hypot(cam.position.x - k.x, cam.position.y - (k.y + KING_EYE), cam.position.z - k.z) < 0.8;
   link.locked = input.locked;
+  // Out of doors, trees in the way of what is looked at are seen through: the further off, the wider the way.
+  if (link.mode === 'orbit' && link.cut === null) {
+    if (titled) U.uSee.value.set(cam.position.x, cam.position.y, cam.position.z - 1, 0.01);
+    else U.uSee.value.set(orbit.target.x, orbit.target.y + 1, orbit.target.z, 2.2 + orbit.dist * 0.09);
+  } else U.uSee.value.w = 0;
   if (!titled) marker.update();
   // The king's own lantern goes with him; seen from outside he is lit like any other dwarf.
   const own = link.mode === 'king' && !blend;

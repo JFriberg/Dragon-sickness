@@ -24,7 +24,8 @@ and when the page is left.
 ### Looking
 
 Out of doors you look through a camera that keeps low and near: the mountain is meant to stand
-over you. Under the mountain you are a dwarf, the king, and see with his eyes. For now he looks
+over you. Nothing that grows stops it: a tree in the way of what you look at is drawn seen
+through. Ground in the way lifts it, and only the mountain itself brings it nearer. Under the mountain you are a dwarf, the king, and see with his eyes. For now he looks
 like any of the others.
 
 | | Out of doors | Under the mountain |

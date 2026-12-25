@@ -11,15 +11,19 @@ import type { Input } from '../ui/input';
 
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
-/** How far the camera out of doors may stand off from what it looks at: a tenth of what it once could. */
-export const ORBIT_MAX = 19;
-/** With the mountain cut open to plan in, it may stand off a little further. */
-export const ORBIT_MAX_CUT = 30;
+/** How far the camera out of doors may stand off from what it looks at: a fifth of what it once could. */
+export const ORBIT_MAX = 38;
+/** With the mountain cut open to plan in, it may stand off further. */
+export const ORBIT_MAX_CUT = 60;
 export const ORBIT_MIN = 4;
-/** The ground the camera looks at is never higher over the gate than this: it does not go up the mountain. */
-const LOW_GROUND = 13;
+/** The camera looks at the plain and its hills, and at no more of the mountain than its foot, this high over the gate. */
+const FOOT = 8;
+/** What it looks at keeps this far from ground it may not go on, so that the camera is never inside a wall beside it. */
+const BERTH = 0.6;
 /** Below this the camera does not sink: it tilts up to look at the heights instead. */
 const PITCH_FLOOR = 0.13;
+/** Ground in the way lifts the camera over it, to no steeper a view than this; what it cannot be lifted over keeps it nearer. */
+const LIFT = 0.85;
 
 /** Looks at a point on the ground from near by, and circles it. */
 export class OrbitRig {
@@ -32,50 +36,61 @@ export class OrbitRig {
   pushing = 0;
   private readonly goal = new THREE.Vector3(128, GROUND, 150);
   private goalDist = 16;
-  /** How far off the camera can stand without being in a hillside, the mountain or a tree: eased, so that it does not jump. */
+  /** How far off the camera can stand without being in the mountain: eased, so that it does not jump. */
   private clear = 16;
+  /** How much steeper it looks down than it was asked to, to see over ground that is in the way: eased. */
+  private lift = 0;
+  private wantClear = 16;
+  private wantLift = 0;
 
   jump(x: number, y: number, z: number, dist = this.goalDist): void {
     this.goal.set(x, y, z);
     this.target.set(x, y, z);
-    this.dist = this.goalDist = this.clear = dist;
+    this.dist = this.goalDist = this.clear = this.wantClear = dist;
+    this.lift = this.wantLift = 0;
   }
 
-  /** How far the camera can stand off from what it looks at, the way it now looks, before something is in the way. */
-  private room(world: World): number {
-    const up = Math.max(this.pitch, PITCH_FLOOR);
-    const cp = Math.cos(up);
-    const dx = Math.sin(this.yaw) * cp, dy = Math.sin(up), dz = Math.cos(this.yaw) * cp;
-    const t = this.target, flora = world.gen.flora;
-    const step = 0.5;
-    let ok = 0;
-    for (let s = step; s <= this.dist + 0.001; s += step) {
-      const x = t.x + dx * s, y = t.y + 0.6 + dy * s, z = t.z + dz * s;
-      const cx = Math.floor(x), cz = Math.floor(z);
-      if (cx < 1 || cz < 1 || cx >= WX - 1 || cz >= WZ - 1) {
-        ok = s;
-        continue;
-      }
-      const h = world.gen.heightAt(cx, cz);
-      if (y < h + 0.3 || SOLID[world.get(cx, Math.floor(y), cz)]) break;
-      // Not in the crown of a tree either: one stands in this column, or in one beside it.
-      if (y < h + 8) {
-        let tree = false;
-        for (let k = 0; k < 9 && !tree; k++) {
-          const f = flora[(cz + ((k / 3) | 0) - 1) * WX + cx + (k % 3) - 1];
-          tree = f > 0 && f < 16;
-        }
-        if (tree) break;
-      }
-      ok = s;
+  /**
+   * Where the camera can stand, the way it now looks: how far off, and how much it must be lifted. Ground
+   * between it and what it looks at lifts it over, so that it rides over the hills and keeps its distance.
+   * Only what it cannot be lifted over - the mountain - brings it nearer. Trees do not stop it at all:
+   * those in the way are drawn so that they are seen through.
+   */
+  private place(world: World): void {
+    const base = Math.max(this.pitch, PITCH_FLOOR);
+    const tanMax = Math.tan(Math.max(base, LIFT));
+    const sx = Math.sin(this.yaw), sz = Math.cos(this.yaw);
+    const t = this.target, gen = world.gen;
+    const eye = t.y + 0.6;
+    let tan = Math.tan(base);
+    let okS = 0, okTan = tan;
+    for (let s = 1; s < 80; s++) {
+      const x = Math.floor(t.x + sx * s), z = Math.floor(t.z + sz * s);
+      const h = x < 0 || z < 0 || x >= WX || z >= WZ ? GROUND : gen.heightAt(x, z);
+      // The line of sight clears the ground by a little, and the camera's own end of it by more.
+      const need = (h + 0.3 + Math.min(1, s / this.dist) - eye) / s;
+      if (need > tan) tan = need;
+      if (tan > tanMax) break;
+      okS = s;
+      okTan = tan;
+      // Far enough: the steeper it looks, the less ground it stands off over.
+      if (s >= this.dist / Math.sqrt(1 + tan * tan)) break;
     }
-    return Math.max(1.2, ok);
+    const elev = Math.atan(okTan);
+    this.wantLift = elev - base;
+    this.wantClear = Math.min(this.dist, Math.max(1.2, okS / Math.cos(elev)));
   }
 
-  /** May the camera look at the ground here? Out of doors it keeps to the low ground. */
-  private lowGround(world: World, x: number, z: number): boolean {
+  /** May the camera look at the ground here? All of the plain and its hills, and the foot of the mountain. */
+  private open(world: World, x: number, z: number): boolean {
     if (x < 2 || z < 2 || x > WX - 2 || z > WZ - 2) return false;
-    return world.gen.heightAt(Math.floor(x), Math.floor(z)) <= GROUND + LOW_GROUND;
+    const cx = Math.floor(x), cz = Math.floor(z);
+    return !world.gen.mount[cz * WX + cx] || world.gen.heightAt(cx, cz) <= GROUND + FOOT;
+  }
+
+  /** The same, with room to spare on every side. */
+  private lowGround(world: World, x: number, z: number): boolean {
+    return this.open(world, x + BERTH, z) && this.open(world, x - BERTH, z) && this.open(world, x, z + BERTH) && this.open(world, x, z - BERTH);
   }
 
   /** `arrows`: the arrow keys move it (they do not while they are choosing a depth). */
@@ -111,13 +126,20 @@ export class OrbitRig {
       // One way at a time, so that it slides along the mountain's foot.
       const g = this.goal;
       let stopped = false;
-      if (mx !== 0) {
-        if (this.lowGround(world, g.x + mx, g.z)) g.x += mx;
-        else stopped = true;
+      // What it cannot go the whole of, it goes a part of: it comes right up to what stops it.
+      for (let part = 1; part > 0.2 && mx !== 0; part /= 2) {
+        if (this.lowGround(world, g.x + mx * part, g.z)) {
+          g.x += mx * part;
+          break;
+        }
+        stopped = true;
       }
-      if (mz !== 0) {
-        if (this.lowGround(world, g.x, g.z + mz)) g.z += mz;
-        else stopped = true;
+      for (let part = 1; part > 0.2 && mz !== 0; part /= 2) {
+        if (this.lowGround(world, g.x, g.z + mz * part)) {
+          g.z += mz * part;
+          break;
+        }
+        stopped = true;
       }
       // Stopped at the gateway while making for it: it is being asked to go in.
       const atGate = Math.abs(g.x - DOOR_X) < 1.7 && g.z < GATE_Z + 1.6 && mz < 0;
@@ -135,22 +157,28 @@ export class OrbitRig {
     this.target.z += (this.goal.z - this.target.z) * k;
     this.target.y += (this.goal.y - this.target.y) * Math.min(1, dt * 5);
     this.dist += (this.goalDist - this.dist) * k;
-    // In quickly when something comes between, out again gently.
-    const room = cut !== null ? this.dist : this.room(world);
-    this.clear += (room - this.clear) * Math.min(1, dt * (room < this.clear ? 16 : 2.5));
+    // Up and in quickly when something comes between, down and out again gently.
+    if (cut !== null) {
+      this.wantClear = this.dist;
+      this.wantLift = 0;
+    } else this.place(world);
+    this.clear += (this.wantClear - this.clear) * Math.min(1, dt * (this.wantClear < this.clear ? 12 : 3));
     if (this.clear > this.dist) this.clear = this.dist;
+    this.lift += (this.wantLift - this.lift) * Math.min(1, dt * (this.wantLift > this.lift ? 12 : 3));
   }
 
   /** Where the camera stands and which way it looks, into `pos` and `quat`. */
   pose(cut: number | null, pos: THREE.Vector3, quat: THREE.Quaternion): void {
-    const up = Math.max(this.pitch, cut !== null ? 0.3 : PITCH_FLOOR);
+    const lift = cut !== null ? 0 : this.lift;
+    const up = Math.min(1.5, Math.max(this.pitch, cut !== null ? 0.3 : PITCH_FLOOR) + lift);
     const cp = Math.cos(up);
     const dx = Math.sin(this.yaw) * cp, dy = Math.sin(up), dz = Math.cos(this.yaw) * cp;
     const t = this.target;
     const d = cut !== null ? this.dist : Math.min(this.dist, this.clear);
     pos.set(t.x + dx * d, t.y + (cut === null ? 0.6 : 0) + dy * d, t.z + dz * d);
-    // The way it looks: at what it circles, and from the lowest it may go, up.
-    const lp = this.pitch;
+    // The way it looks: at what it circles, and from the lowest it may go, up. Lifted, it looks that much
+    // further down, so that it still looks at the same place.
+    const lp = Math.min(1.5, this.pitch + lift);
     V.set(-Math.sin(this.yaw) * Math.cos(lp), -Math.sin(lp), -Math.cos(this.yaw) * Math.cos(lp));
     M.lookAt(ZERO, V, UP);
     quat.setFromRotationMatrix(M);
@@ -158,7 +186,12 @@ export class OrbitRig {
 
   /** Stand where there is room at once, without easing to it: after a jump. */
   settle(world: World, cut: number | null): void {
-    this.clear = cut !== null ? this.dist : this.room(world);
+    if (cut !== null) {
+      this.wantClear = this.dist;
+      this.wantLift = 0;
+    } else this.place(world);
+    this.clear = this.wantClear;
+    this.lift = this.wantLift;
   }
 
   apply(cam: THREE.PerspectiveCamera, cut: number | null): void {
