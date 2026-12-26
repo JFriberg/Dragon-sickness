@@ -213,10 +213,21 @@ export class ActorsView {
   private readonly vBody: Batch;
   private readonly vTrim: Batch;
   private readonly vHead: Batch;
-  private readonly vTops: Batch[];
+  private readonly vOvers: Batch[];
+  private readonly vHairs: Batch[];
+  private readonly vFaces: Batch[];
+  private readonly vHats: Batch[];
   private readonly vArm: Batch;
   private readonly vHand: Batch;
   private readonly vLeg: Batch;
+  private readonly vBoot: Batch;
+  // And of those who come by night.
+  private readonly rCloak: Batch;
+  private readonly rCowl: Batch;
+  private readonly rMask: Batch;
+  private readonly rCudgel: Batch;
+  private readonly rSack: Batch;
+  private readonly awnings: Batch;
   private readonly barrows: Batch;
   /** How much of a stride each of them is taking: its legs stop when it has to wait. */
   private readonly gait = new Map<number, number>();
@@ -284,17 +295,30 @@ export class ActorsView {
     this.vBody = new Batch(v.body, 8, mat, g);
     this.vTrim = new Batch(v.trim, 8, mat, g);
     this.vHead = new Batch(v.head, 8, mat, g);
-    this.vTops = v.tops.map((t) => new Batch(t, 8, mat, g));
+    this.vOvers = v.overs.map((t) => new Batch(t, 8, mat, g));
+    this.vHairs = v.hairs.map((t) => new Batch(t, 8, mat, g));
+    this.vFaces = v.faces.map((t) => new Batch(t, 8, mat, g));
+    this.vHats = v.hats.map((t) => new Batch(t, 8, mat, g));
     this.vArm = new Batch(v.arm, 16, mat, g);
     this.vHand = new Batch(v.hand, 16, mat, g);
     this.vLeg = new Batch(v.leg, 16, mat, g);
+    this.vBoot = new Batch(v.boot, 16, mat, g);
+    this.rCloak = new Batch(v.cloak, 4, mat, g);
+    this.rCowl = new Batch(v.cowl, 4, mat, g);
+    this.rMask = new Batch(v.mask, 4, mat, g);
+    this.rCudgel = new Batch(v.cudgel, 4, mat, g);
+    this.rSack = new Batch(v.sack, 4, mat, g);
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
     this.rocks = new Batch(rock, 170, mat, g);
     const lib = propLib();
     this.barrows = new Batch(lib.barrow, 8, mat, g);
     this.tables = new Batch(lib.table, 8, mat, g);
-    this.folk = [this.vBody, this.vTrim, this.vHead, ...this.vTops, this.vArm, this.vHand, this.vLeg, this.barrows, this.tables];
+    this.awnings = new Batch(lib.awning, 8, mat, g);
+    this.folk = [
+      this.vBody, this.vTrim, this.vHead, ...this.vOvers, ...this.vHairs, ...this.vFaces, ...this.vHats, this.vArm, this.vHand, this.vLeg, this.vBoot,
+      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.barrows, this.tables, this.awnings,
+    ];
     this.benches = new Batch(lib.bench, 4, mat, g);
     this.forges = lib.forge.map((f) => new Batch(f, 4, mat, g));
     const fg = lib.forgeGoods;
@@ -564,8 +588,8 @@ export class ActorsView {
   private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
     const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha, py = t.oy + (t.ry - t.oy) * alpha;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
-    const L = villagerLook(t.look);
     const raid = t.raid;
+    const L = villagerLook(t.look, raid);
     const walking = raid ? t.state !== 6 && t.state !== 8 : t.state !== 1;
     // Where the wheel of its barrow is: on the way ahead of it, round the corner and down the step first.
     const wx = t.owx + (t.wx - t.owx) * alpha, wy = t.owy + (t.wy - t.owy) * alpha, wz = t.owz + (t.wz - t.owz) * alpha;
@@ -618,19 +642,34 @@ export class ActorsView {
       armL = 0.08 + breath * 0.02;
     }
     mB.makeRotationFromEuler(eT.set(lean, yaw, 0, 'YXZ'));
-    mB.scale(vS.set(1, L.tall, 1));
+    mB.scale(vS.set(L.broad, L.tall, L.broad));
     mB.setPosition(px, py + (walking ? Math.abs(Math.cos(ph)) * 0.035 * pace : 0), pz);
     const J = JOINT_V;
     this.vpart(this.vBody, 0, 0, 0, 0, L.cloth);
     this.vpart(this.vTrim, 0, 0, 0, 0);
     this.vpart(this.vHead, 0, J.neckY, 0, headPitch, WHITE, headYaw);
-    this.vpart(this.vTops[L.top], 0, J.neckY, 0, headPitch, L.top === 0 ? L.hair : L.top === 2 ? L.cloth : WHITE, headYaw);
+    if (raid) {
+      // Hooded and masked, in a cloak, a cudgel in its fist - and, once the market is robbed, a full sack on its back.
+      this.vpart(this.vFaces[0], 0, J.neckY, 0, headPitch, L.hair, headYaw);
+      this.vpart(this.rMask, 0, J.neckY, 0, headPitch, WHITE, headYaw);
+      this.vpart(this.rCowl, 0, J.neckY, 0, headPitch, WHITE, headYaw);
+      this.vpart(this.rCloak, 0, 0, 0, 0);
+      this.vpart(this.rCudgel, J.shoulderX, J.shoulderY, 0, armR);
+      if (t.state === 9 && game.robbed) this.vpart(this.rSack, 0, 0, 0, 0);
+    } else {
+      this.vpart(this.vHairs[L.locks], 0, J.neckY, 0, headPitch, L.hair, headYaw);
+      this.vpart(this.vFaces[L.face], 0, J.neckY, 0, headPitch, L.hair, headYaw);
+      if (L.hat >= 0) this.vpart(this.vHats[L.hat], 0, J.neckY, 0, headPitch, WHITE, headYaw);
+      if (L.over >= 0) this.vpart(this.vOvers[L.over], 0, 0, 0, 0);
+    }
     this.vpart(this.vArm, -J.shoulderX, J.shoulderY, 0, armL, L.cloth);
     this.vpart(this.vArm, J.shoulderX, J.shoulderY, 0, armR, L.cloth);
     this.vpart(this.vHand, -J.shoulderX, J.shoulderY, 0, armL);
     this.vpart(this.vHand, J.shoulderX, J.shoulderY, 0, armR);
-    this.vpart(this.vLeg, -J.hipX, J.hipY, 0, legA);
-    this.vpart(this.vLeg, J.hipX, J.hipY, 0, -legA);
+    this.vpart(this.vLeg, -J.hipX, J.hipY, 0, legA, L.legs);
+    this.vpart(this.vLeg, J.hipX, J.hipY, 0, -legA, L.legs);
+    this.vpart(this.vBoot, -J.hipX, J.hipY, 0, legA);
+    this.vpart(this.vBoot, J.hipX, J.hipY, 0, -legA);
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     if (raid) return;
     if (walking) {
@@ -642,12 +681,14 @@ export class ActorsView {
       mO.makeRotationFromEuler(eT.set(tip, yaw, Math.sin(ph) * 0.03 * pace, 'YXZ')).setPosition(px + sy * fwd, py + up, pz + cy * fwd);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     } else if (game.market) {
-      // The table before it, and the barrow set down at its elbow.
+      // Its stall before it, two cells wide, under an awning of its own colour: half of it before the trader,
+      // and half before the barrow, which is set down at its elbow.
       const st = game.stall(game.market, t.spot);
-      mO.makeRotationY(st.face + Math.PI).setPosition(st.tx + 0.5, game.market.y, st.tz + 0.5);
-      this.tables.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       const fs = Math.sin(st.face), fc = Math.cos(st.face);
-      mO.makeRotationY(st.face + 0.5).setPosition(st.x + 0.5 + fc * 1.25 - fs * 0.5, game.market.y, st.z + 0.5 - fs * 1.25 - fc * 0.5);
+      mO.makeRotationY(st.face).setPosition(st.tx + 0.5 + fc * 0.5, game.market.y, st.tz + 0.5 - fs * 0.5);
+      this.tables.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      this.awnings.add(mO, this.lit[0], this.lit[1], this.lit[2], L.cloth);
+      mO.makeRotationY(st.face + 0.1).setPosition(st.x + 0.5 + fc - fs * 0.62, game.market.y, st.z + 0.5 - fs - fc * 0.62);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
   }

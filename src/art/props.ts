@@ -637,26 +637,87 @@ function yardFence(): Geo {
   return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
 }
 
-/** A trader's table: boards on trestles, a cloth, and what is for sale laid out on it. It is as high as a tall man's hip. */
+/**
+ * A trader's stall: a table two cells wide on trestles, as high as a tall man's hip, under the frame of an
+ * awning. Its front, where the custom stands, is towards +z. The trader stands behind its -x half, with the
+ * scales and the coin; what is for sale is laid out on the other, before the barrow it came in.
+ */
 function stallTable(): Geo {
   const parts: Geo[] = [];
   const pale = { c: C.woodPale, vary: 0.1 };
-  parts.push(at(box(1.3, 0.07, 0.78, pale), 0, 1.06, 0));
-  for (const x of [-0.5, 0.5]) {
-    for (const k of [-1, 1]) parts.push(at(box(0.07, 1.1, 0.07, woodD).rotateX(k * 0.24), x, 0.52, k * 0.13));
-    parts.push(at(box(0.06, 0.06, 0.5, woodD), x, 0.4, 0));
+  // The boards of the top, and a batten under them at either end.
+  for (let i = 0; i < 4; i++) parts.push(at(box(1.9, 0.06, 0.196, i % 2 ? pale : { c: 0x8f6c48, vary: 0.1 }), 0, 1.03, -0.3 + i * 0.2));
+  for (const x of [-0.84, 0.84]) parts.push(at(box(0.07, 0.05, 0.74, woodD), x, 0.975, 0));
+  // Three trestles.
+  for (const x of [-0.8, 0, 0.8]) {
+    for (const k of [-1, 1]) parts.push(at(box(0.07, 1.04, 0.07, woodD).rotateX(k * 0.25), x, 0.5, k * 0.15));
+    parts.push(at(box(0.055, 0.06, 0.46, woodD), x, 0.36, 0));
   }
-  // A cloth over one end, and on the table: a stack of cut boards, a chest of coin, a scale.
-  parts.push(at(box(0.6, 0.02, 0.84, { c: 0x7a2c26, vary: 0.06 }), -0.3, 1.105, 0));
-  parts.push(at(box(0.6, 0.3, 0.02, { c: 0x7a2c26, vary: 0.06 }), -0.3, 0.96, 0.42));
-  for (let i = 0; i < 5; i++) parts.push(at(box(0.56, 0.05, 0.14, { c: i % 2 ? 0x9a7650 : 0x8a6844, vary: 0.1 }), 0.3, 1.125 + Math.floor(i / 2) * 0.052, -0.14 + (i % 2) * 0.16));
-  parts.push(at(box(0.26, 0.16, 0.18, wood), -0.36, 1.2, -0.12));
-  parts.push(at(box(0.27, 0.03, 0.19, iron), -0.36, 1.285, -0.12));
-  for (let i = 0; i < 5; i++) parts.push(at(cyl(0.035, 0.035, 0.012, 7, { c: C.gold, metal: 0.9, rough: 0.3, glow: 0.14 }), -0.12 + (i % 3) * 0.05, 1.125 + (i % 2) * 0.012, 0.16 + Math.floor(i / 3) * 0.06));
-  parts.push(at(cyl(0.012, 0.012, 0.34, 5, iron), -0.34, 1.29, 0.2));
-  parts.push(at(box(0.3, 0.014, 0.014, iron), -0.34, 1.45, 0.2));
-  for (const k of [-1, 1]) parts.push(at(cyl(0.05, 0.03, 0.02, 7, { c: C.bar, metal: 0.8 }), -0.34 + k * 0.14, 1.33, 0.2));
+  parts.push(at(box(1.66, 0.05, 0.05, woodD), 0, 0.62, 0));
+  // The frame of the awning: four posts, the two behind the taller, and a rail from post to post.
+  const post = { c: 0x6a4c30, vary: 0.1 };
+  for (const x of [-0.94, 0.94]) {
+    parts.push(at(box(0.065, 2.86, 0.065, post), x, 1.43, -0.43));
+    parts.push(at(box(0.065, 2.5, 0.065, post), x, 1.25, 0.43));
+    parts.push(at(box(0.05, 0.05, 0.94, post).rotateX(0.395), x, 2.655, 0));
+  }
+  parts.push(at(box(1.96, 0.05, 0.05, post), 0, 2.83, -0.43));
+  parts.push(at(box(1.96, 0.05, 0.05, post), 0, 2.47, 0.43));
+  // A cloth over the trader's end of the table, hanging down the front, with a border to it.
+  const red = { c: 0x7a2c26, vary: 0.06 };
+  parts.push(at(box(0.9, 0.02, 0.83, red), -0.47, 1.07, 0));
+  parts.push(at(box(0.9, 0.36, 0.02, red), -0.47, 0.9, 0.424));
+  parts.push(at(box(0.9, 0.05, 0.024, { c: 0xc9a24a, vary: 0.06 }), -0.47, 0.775, 0.425));
+  // On it: a chest of coin, its lid back, and a pair of scales.
+  parts.push(at(box(0.3, 0.17, 0.2, wood, 0.015), -0.66, 1.165, -0.1));
+  parts.push(at(box(0.31, 0.03, 0.2, iron).rotateX(-1.1), -0.66, 1.3, -0.215));
+  for (let i = 0; i < 7; i++) {
+    parts.push(at(cyl(0.036, 0.036, 0.014, 7, { c: C.gold, metal: 0.9, rough: 0.3, glow: 0.14 }), -0.75 + (i % 4) * 0.06, 1.256 + (i % 2) * 0.012, -0.13 + Math.floor(i / 4) * 0.07));
+  }
+  parts.push(at(cyl(0.05, 0.065, 0.03, 7, iron), -0.3, 1.095, 0.08));
+  parts.push(at(cyl(0.013, 0.013, 0.42, 5, iron), -0.3, 1.3, 0.08));
+  parts.push(at(box(0.4, 0.016, 0.016, iron), -0.3, 1.5, 0.08));
+  for (const k of [-1, 1]) {
+    parts.push(at(box(0.008, 0.16, 0.008, iron), -0.3 + k * 0.19, 1.42, 0.08));
+    parts.push(at(cyl(0.075, 0.05, 0.025, 8, { c: C.bar, metal: 0.8, rough: 0.4 }), -0.3 + k * 0.19, 1.335, 0.08));
+  }
+  // What it sells is wood: a pile of logs, and sawn boards beside it.
+  const logAt: [number, number][] = [[-0.16, 0], [0, 0], [0.16, 0], [-0.08, 1], [0.08, 1], [0, 2]];
+  logAt.forEach(([z, row], i) => {
+    const log = cyl(0.078, 0.078, 0.62, 7, { c: i % 2 ? 0x7a5a3a : 0x6a4c30, vary: 0.1 }).rotateZ(X90);
+    parts.push(at(log, 0.58, 1.14 + row * 0.136, z - 0.02));
+    for (const e of [-1, 1]) parts.push(at(cyl(0.064, 0.064, 0.006, 7, { c: 0xa5855f, vary: 0.1 }).rotateZ(X90), 0.58 + e * 0.312, 1.14 + row * 0.136, z - 0.02));
+  });
+  for (let i = 0; i < 6; i++) parts.push(at(box(0.15, 0.045, 0.6, { c: i % 2 ? 0xa98658 : 0x97764c, vary: 0.1 }), 0.1 + (i % 2) * 0.012, 1.083 + i * 0.046, 0.0));
+  // Under it: a crate with more of the same, and a sack.
+  for (const k of [-1, 1]) {
+    parts.push(at(box(0.5, 0.36, 0.035, wood), 0.42, 0.19, k * 0.2));
+    parts.push(at(box(0.035, 0.36, 0.38, wood), 0.42 + k * 0.235, 0.19, 0));
+  }
+  parts.push(at(box(0.5, 0.03, 0.42, woodD), 0.42, 0.02, 0));
+  for (let i = 0; i < 3; i++) parts.push(at(cyl(0.07, 0.07, 0.44, 6, { c: 0x6a4c30, vary: 0.1 }).rotateZ(0.3 - i * 0.3), 0.32 + i * 0.1, 0.36, -0.06 + i * 0.06));
+  parts.push(at(ball(0.2, { c: 0x9a8a66, vary: 0.1 }, 7, 5).scale(1, 1.15, 0.9), -0.4, 0.22, -0.05));
+  parts.push(at(cyl(0.05, 0.09, 0.1, 6, { c: 0x9a8a66, vary: 0.1 }), -0.4, 0.47, -0.05));
+  // A board on two cords from the front rail, with a tree cut into it: wood is sold here.
+  parts.push(at(box(0.36, 0.26, 0.03, pale), 0.47, 2.22, 0.43));
+  for (const k of [-1, 1]) parts.push(at(box(0.012, 0.12, 0.012, { c: 0xc8b890 }), 0.47 + k * 0.14, 2.4, 0.43));
+  parts.push(at(cone(0.085, 0.15, 3, { c: 0x3e5a36, vary: 0.06 }).scale(1, 1, 0.12), 0.47, 2.25, 0.447));
+  parts.push(at(box(0.03, 0.07, 0.012, woodD), 0.47, 2.15, 0.447));
   return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+}
+
+/** The cloth of the awning over a stall: striped, with a scalloped edge to the front. It takes the colour of whoever keeps the stall. */
+function stallAwning(): Geo {
+  const parts: Geo[] = [];
+  const a = { c: 0xf4f4f4, vary: 0.04, rough: 0.95 }, b = { c: 0xa6a6a6, vary: 0.04, rough: 0.95 };
+  for (let i = 0; i < 6; i++) {
+    const x = -0.85 + i * 0.34;
+    parts.push(at(box(0.34, 0.022, 1.2, i % 2 ? b : a).rotateX(0.359), x, 2.672, 0.06));
+    // The edge of it hangs down at the front, each stripe to a point.
+    const flap = cone(0.2, 0.2, 4, i % 2 ? b : a).rotateY(Math.PI / 4).rotateX(Math.PI).scale(0.85, 1, 0.07);
+    parts.push(at(flap, x, 2.362, 0.622));
+  }
+  return model(parts, { dist: 0.3, strength: 0.45, ground: null });
 }
 
 /** A barrow, pushed towards +z: one wheel before, two shafts behind, and a load of cut wood under a rope. */
@@ -1030,6 +1091,7 @@ export interface PropLib {
   forgeGoods: { coal: THREE.BufferGeometry[]; ore: THREE.BufferGeometry[]; rock: THREE.BufferGeometry[]; bars: THREE.BufferGeometry[]; blocks: THREE.BufferGeometry[] };
   yard: THREE.BufferGeometry;
   table: THREE.BufferGeometry;
+  awning: THREE.BufferGeometry;
   barrow: THREE.BufferGeometry;
 }
 
@@ -1090,6 +1152,7 @@ export function propLib(): PropLib {
     forgeGoods: forgeGoods(),
     yard: yardFence(),
     table: stallTable(),
+    awning: stallAwning(),
     barrow: barrow(),
   };
   return lib;

@@ -170,6 +170,9 @@ export interface Trader extends Mover {
    */
   b1: number;
   b2: number;
+  /** At its stall: the other half of the table, and where the shafts of its barrow lie. */
+  b3: number;
+  b4: number;
   /** Where the wheel of its barrow is, for drawing: now and a tick ago. */
   wx: number;
   wy: number;
@@ -2132,11 +2135,16 @@ export class Game {
     if (this.visitor) put(this.visitor);
     for (const t of this.traders) put(t);
     // What goes before one of the tall folk, or stands beside it at its table, is in the way as it is itself.
+    // What a barrow is over comes before what is only on its trader's way: of two who meet head on, each
+    // keeps the cell its own barrow stands in, and the other goes round that as it does round the trader.
+    for (const t of this.traders) this.reserve(t, false);
     for (const t of this.traders) {
-      this.reserve(t);
+      this.reserveAhead(t);
       if (t.state === 1) {
         if (t.b1 >= 0) busy.add(t.b1);
         if (t.b2 >= 0) busy.add(t.b2);
+        if (t.b3 >= 0) busy.add(t.b3);
+        if (t.b4 >= 0) busy.add(t.b4);
       }
     }
     // The king stands where he stands: nobody stops there, and whoever comes by goes round him.
@@ -2159,22 +2167,27 @@ export class Game {
 
   /**
    * The cells one of the tall folk takes up besides its own. On the way, the two its barrow is over: the
-   * next two of its way. At its table, the table's, and the one its barrow is set down in.
+   * next two of its way. At its stall, the two the table stands in, the one its barrow is set down in
+   * beside it, and the one behind that, where the shafts lie.
    */
-  private reserve(t: Trader): void {
+  private reserve(t: Trader, ahead = true): void {
     const occ = this.occ;
     const body = cellKey(t.x, t.y, t.z);
-    if (t.b1 >= 0 && t.b1 !== body && occ.get(t.b1) === t) occ.delete(t.b1);
-    if (t.b2 >= 0 && t.b2 !== body && occ.get(t.b2) === t) occ.delete(t.b2);
-    let b1 = -1, b2 = -1;
+    for (const b of [t.b1, t.b2, t.b3, t.b4]) if (b >= 0 && b !== body && occ.get(b) === t) occ.delete(b);
+    let b1 = -1, b2 = -1, b3 = -1, b4 = -1;
     if (t.raid) {
       // Nothing goes before it, and nothing stands by it.
     } else if (t.state === 1) {
       const m = this.market;
       if (m) {
         const st = this.stall(m, t.spot);
+        // To the side the barrow stands on, and on from the trader to its table.
+        const px = Math.round(Math.cos(st.face)), pz = -Math.round(Math.sin(st.face));
+        const dx = st.tx - st.x, dz = st.tz - st.z;
         b1 = cellKey(st.tx, m.y, st.tz);
-        b2 = cellKey(st.x + Math.round(Math.cos(st.face)), m.y, st.z - Math.round(Math.sin(st.face)));
+        b2 = cellKey(st.x + px, m.y, st.z + pz);
+        b3 = cellKey(st.tx + px, m.y, st.tz + pz);
+        b4 = cellKey(st.x + px - dx, m.y, st.z + pz - dz);
       }
     } else {
       if (t.pi < t.path.length) b1 = t.path[t.pi];
@@ -2182,8 +2195,16 @@ export class Game {
     }
     t.b1 = b1;
     t.b2 = b2;
-    if (b1 >= 0 && !occ.has(b1)) occ.set(b1, t);
-    if (b2 >= 0 && !occ.has(b2)) occ.set(b2, t);
+    t.b3 = b3;
+    t.b4 = b4;
+    // On the way, the first of them is where the barrow is; the second is only where it is going.
+    for (const b of [b1, b3, b4]) if (b >= 0 && !occ.has(b)) occ.set(b, t);
+    if (ahead || t.state === 1) this.reserveAhead(t);
+  }
+
+  /** The second of the cells before one who wheels a barrow: where it is going next, if nobody has that already. */
+  private reserveAhead(t: Trader): void {
+    if (t.b2 >= 0 && !this.occ.has(t.b2)) this.occ.set(t.b2, t);
   }
 
   /** Every cell a mover takes up: its own and, for one of the tall folk, what goes before it or stands by it. */
@@ -2194,6 +2215,8 @@ export class Game {
       const t = o as Trader;
       if (t.b1 >= 0) out.push(t.b1);
       if (t.b2 >= 0) out.push(t.b2);
+      if (t.b3 >= 0) out.push(t.b3);
+      if (t.b4 >= 0) out.push(t.b4);
     }
     return out;
   }
@@ -2540,6 +2563,9 @@ export class Game {
    */
   private slipPast(m: Mover, o: Mover): boolean {
     if (m.md > 0 || m.pi >= m.path.length) return false;
+    // Two of the tall folk take up the way between them: neither begins on it while it is still coming back
+    // to the middle of its way from slipping past the last one, who is not far off yet.
+    if (m.tall && o.tall && (Math.abs(m.lx) + Math.abs(m.lz) > 0.03 || Math.abs(o.lx) + Math.abs(o.lz) > 0.03)) return false;
     const key = m.path[m.pi];
     const dx = keyX(key) - m.x, dz = keyZ(key) - m.z;
     if (dx === 0 && dz === 0) return false;
@@ -2557,6 +2583,22 @@ export class Game {
     const l = Math.hypot(dx, dz);
     let rx = -dz / l, rz = dx / l;
     const king = o === this.kingM;
+    // Each keeps to its own right - unless the way of one of them goes by the other on the other side: then
+    // each keeps to the side it goes by on, or they would lean into each other as they pass.
+    const by = (a: Mover, b: Mover): number => {
+      for (let i = a.pi; i < a.path.length && i < a.pi + 6; i++) {
+        const cx = keyX(a.path[i]) - b.x, cz = keyZ(a.path[i]) - b.z;
+        if (Math.abs(cx) > 1 || Math.abs(cz) > 1 || (cx === 0 && cz === 0)) continue;
+        const s = cx * rx + cz * rz;
+        if (Math.abs(s) > 0.1) return Math.sign(s);
+      }
+      return 0;
+    };
+    // (The one who slips past goes by on the side it leans to; the other, on the side that one leans away from.)
+    if (by(m, o) < 0 || (by(m, o) === 0 && by(o, m) > 0)) {
+      rx = -rx;
+      rz = -rz;
+    }
     if (king) {
       // Past the king on the side he is not on.
       const k = this.king;
@@ -4758,8 +4800,10 @@ export class Game {
       const f = nav.pathTo(m.x, m.y, m.z, road.at[0], road.at[1], road.at[2], false, 60000);
       if (f) {
         out = f.path;
-        for (let i = road.path.length - 2; i >= 0; i--) out.push(road.path[i]);
-        out.push(cellKey(road.from[0], road.from[1], road.from[2]));
+        const back: number[] = [];
+        for (let i = road.path.length - 2; i >= 0; i--) back.push(road.path[i]);
+        back.push(cellKey(road.from[0], road.from[1], road.from[2]));
+        for (const k of back) out.push(k);
       }
     }
     nav.head = 2;
@@ -4868,7 +4912,7 @@ export class Game {
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
-      look, spot, state: 1, raid: false, late: false, t: Math.max(0, stay), b1: -1, b2: -1, ramp: false,
+      look, spot, state: 1, raid: false, late: false, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
@@ -4911,11 +4955,16 @@ export class Game {
       }
       return;
     }
+    // Somebody is at the end of the road - one going home, as likely as not: it waits until they are out of the way.
+    if (this.endTaken(way.from, way.path)) {
+      this.nextTrader = this.time + 3;
+      return;
+    }
     this.stallTurn = (spot + 1) % MARKET.spots;
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
-      look: this.rng.int(1 << 30), spot, state: 0, raid: false, late: false, t: 0, b1: -1, b2: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot, state: 0, raid: false, late: false, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -4923,6 +4972,23 @@ export class Game {
     };
     this.traders.push(t);
     this.go(t, way.path);
+  }
+
+  /**
+   * Is the end of the road taken, for one who would set out from it? It is if anybody stands at it or on
+   * the first of the way from it - and if one of the tall folk who is leaving is nearly there: that one
+   * goes first, and is gone before the next appears where it was going.
+   */
+  private endTaken(from: readonly [number, number, number], path: readonly number[]): boolean {
+    const occ = this.occ;
+    if (occ.has(cellKey(from[0], from[1], from[2]))) return true;
+    for (let i = 0; i < 3 && i < path.length; i++) if (occ.has(path[i])) return true;
+    for (const t of this.traders) {
+      if (t.state !== 2 && t.state !== 9) continue;
+      const k = cellKey(t.x, t.y, t.z);
+      for (let i = 0; i < 12 && i < path.length; i++) if (path[i] === k) return true;
+    }
+    return false;
   }
 
   /** Pack up and go back down the road. */
@@ -4975,11 +5041,11 @@ export class Game {
     const side = this.raidSide;
     const at: [number, number, number] = [GATE_X + i - 1, GROUND, GATE_Z + 2];
     const way = this.wayIn(side, at[0], at[1], at[2], true);
-    if (!way) return false;
+    if (!way || this.endTaken(way.from, way.path)) return false;
     const from = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
-      look: this.rng.int(1 << 30), spot: i, state: 5, raid: true, late: false, t: 0, b1: -1, b2: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot: i, state: 5, raid: true, late: false, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
       x: from[0], y: from[1], z: from[2], fx: from[0], fy: from[1], fz: from[2], mt: 0, md: 0,
       rx: from[0] + 0.5, ry: from[1], rz: from[2] + 0.5, ox: from[0] + 0.5, oy: from[1], oz: from[2] + 0.5,
@@ -5185,10 +5251,12 @@ export class Game {
       return true;
     }
     // Somebody is there: it does not walk into them. Nor does its barrow, which goes two cells before it.
-    let o = this.barred(t, tx, ty, tz);
+    // (Nor into where another's barrow stands, whichever of the two has laid claim to that cell: of two who
+    // meet head on, each has the other's barrow before it, and goes round it.)
+    let o = this.barred(t, tx, ty, tz) ?? this.barrowAt(t, key);
     for (let a = 1; a <= 2 && !o && t.pi + a < t.path.length; a++) {
       const k = t.path[t.pi + a];
-      o = this.inWay(t, keyX(k), keyY(k), keyZ(k));
+      o = this.inWay(t, keyX(k), keyY(k), keyZ(k)) ?? (a === 1 ? this.barrowAt(t, k) : null);
     }
     if (o) {
       this.bump(t, o, key);
@@ -5198,6 +5266,15 @@ export class Game {
     this.beginStep(t, tx, ty, tz, false);
     this.reserve(t);
     return true;
+  }
+
+  /** Another of the tall folk whose barrow is over a cell just now, if there is one. */
+  private barrowAt(t: Trader, k: number): Mover | null {
+    for (const o of this.traders) {
+      if (o === t || o.raid || o.state === 1 || o.b1 !== k || this.passing(o, t)) continue;
+      return o;
+    }
+    return null;
   }
 
   // ---- the king among his dwarfs -------------------------------------------------------------------------

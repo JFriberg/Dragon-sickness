@@ -172,9 +172,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   where the wall, the way in and the tables go. Set down near enough, the market finds its own
   place in the hall. The dwarfs build a wall round it with a way in four cells wide, and lay a
   branch of the road up to the gate. Then people come along the road with barrows, one a
-  minute, and in by the gate: each sets up a table at one of six places, stays five minutes and
-  goes home. They are twice as tall as a dwarf, so the way from the gate to the market has to
-  be three cells high. They come by day only, and not to a shut gate; one who is inside when
+  minute, and in by the gate: each sets up a stall at one of six places - a table two cells
+  wide under a striped awning of its keeper's colour, with the barrow set down beside it -
+  stays five minutes and goes home. They are farmers of the valley, men and women, no two
+  dressed alike: straw hats, felt caps and kerchiefs, aprons, jerkins and satchels. They are
+  twice as tall as a dwarf, so the way from the gate to the market has to be three cells high. They come by day only, and not to a shut gate; one who is inside when
   the gate is shut stays at the table, however long, and goes when it is opened. They walk
   cornerwise as well as straight, take stairs with their barrows, go in by the market's way in
   and nowhere else, and walk round the king. Eight lanterns light the market, and cost nothing.
@@ -182,7 +184,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   1 gold for 20 wood.
 - **Night.** A day is twenty-five minutes: eighteen of light and seven of dark, shown by the
   clock in the lower left corner. Once there is a market, three **raiders** come up the road
-  three quarters of a minute after nightfall. If the gate stands open they go in, rob the
+  three quarters of a minute after nightfall: hooded and cloaked in the colours of the dark, a
+  red cloth over the face and a cudgel in the fist - nobody takes them for traders. One that
+  has robbed goes off with a full sack on its back. If the gate stands open they go in, rob the
   market - the traders flee - and no trader comes the day after. If it is shut they stand
   before it a while and go off empty-handed. Nobody can fight them yet: shutting the gate is
   the whole defence. The king shuts it himself (`G`, at the gate), or the dwarfs **keep** it
@@ -191,7 +195,10 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   way out.
 - **Room.** There is one dwarf to a cell, and one trader. Where two meet in a narrow place one
   waits, or goes round, or they squeeze past each other; none stands in another, and none in
-  the king, whom they walk round.
+  the king, whom they walk round. A barrow takes up room as its trader does, and so does a
+  stall: nobody walks through either, and two traders who meet go round each other's barrows.
+  One who sets out for the market waits at the end of the road until whoever is going home by
+  it has gone.
 - **What is in the rock** is not seen until it has been dug to: coal, iron ore and gold in
   seams, crystal that gives a cold light, great caverns in the deep, and fire under the bottom.
 - **The gate.** A newcomer waits two and a half minutes for an answer, and goes away again
@@ -211,13 +218,11 @@ and stone, torches and lanterns, the market hall and its traders, day and night,
 gate that is kept against them, cave-ins, the king and the camera outside, the cut, arrivals at
 the gate, saving, and sound.
 
-To come, asked for and not yet made - all of it is work on the shapes of things:
+To come, asked for and not yet made:
 
 - a gate that is built, in three sizes: two by two of wood, which no trader can pass; two
   wide and three high of wood; and the gate of today, with iron in it. Until then the gate
-  stands from the start;
-- better-looking people of the valley, a trading table two cells wide, and raiders who do not
-  look like traders.
+  stands from the start.
 
 To come later, none of it started:
 
