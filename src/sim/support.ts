@@ -8,7 +8,7 @@
 // Nothing is checked until something is taken away, and then only the two levels and the few cells round
 // it that could be affected. What comes loose falls as plain blocks under gravity - no rigid bodies - and
 // lies where it lands as rubble.
-import { AIR, COAL, CRYSTAL, DUG, GOLD, IRON, NATURAL, NATURAL_VOID, PILLAR, PILLAR_BIG, RUBBLE, SOLID, WORKS, WORKS_LIT, isBigPillar, isDug, isVoid } from './blocks';
+import { AIR, COAL, CRYSTAL, DUG, GOLD, IRON, NATURAL, NATURAL_VOID, PILLAR, PILLAR_BIG, RUBBLE, SOLID, WORKS, WORKS_LIT, isBigPillar, isDug, isVoid, plain } from './blocks';
 import { SUPPORT, WX, WY, WZ, cellKey, keyX, keyY, keyZ } from './config';
 import type { World } from './world';
 
@@ -81,7 +81,7 @@ export class Support {
           continue;
         }
         const below = w.get(x, L - 1, z);
-        if (SOLID[below]) reach[o] = below === PILLAR ? SUPPORT.span + SUPPORT.pillar : isBigPillar(below) && this.wholePillar(x, L - 1, z, below) ? SUPPORT.span + SUPPORT.bigPillar : SUPPORT.span;
+        if (SOLID[below]) reach[o] = plain(below) === PILLAR ? SUPPORT.span + SUPPORT.pillar : isBigPillar(below) && this.wholePillar(x, L - 1, z, below) ? SUPPORT.span + SUPPORT.bigPillar : SUPPORT.span;
         else if (NATURAL[id] && NATURAL_VOID[below]) reach[o] = SUPPORT.span;
         else {
           reach[o] = -1;
@@ -117,10 +117,11 @@ export class Support {
 
   /** Are all four quarters of a great pillar there, on this level? */
   private wholePillar(x: number, y: number, z: number, id: number): boolean {
-    const q = id - PILLAR_BIG;
+    const q = id & 3;
     const x0 = x - (q & 1), z0 = z - (q >> 1);
     const w = this.world;
-    return w.get(x0, y, z0) === PILLAR_BIG && w.get(x0 + 1, y, z0) === PILLAR_BIG + 1 && w.get(x0, y, z0 + 1) === PILLAR_BIG + 2 && w.get(x0 + 1, y, z0 + 1) === PILLAR_BIG + 3;
+    // (Of rock or of stone, or some of each: it is whole if its four quarters are there.)
+    return plain(w.get(x0, y, z0)) === PILLAR_BIG && plain(w.get(x0 + 1, y, z0)) === PILLAR_BIG + 1 && plain(w.get(x0, y, z0 + 1)) === PILLAR_BIG + 2 && plain(w.get(x0 + 1, y, z0 + 1)) === PILLAR_BIG + 3;
   }
 
   /** Every cell of a level, near a place, that nothing holds as things stand. */

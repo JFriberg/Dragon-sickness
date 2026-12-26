@@ -1,7 +1,7 @@
 // The picture as a whole: the renderer, the sky, the hour of the day, and the weather of wherever the
 // camera happens to be - open daylight, or the dark under the mountain.
 import * as THREE from 'three';
-import { GROUND, WX, WZ } from '../sim/config';
+import { DAY, GROUND, WX, WZ } from '../sim/config';
 import { FALLS, PEAK_TOP, PEAK_X, PEAK_Z, type Gen } from '../sim/gen';
 import { hash2 } from '../sim/rng';
 import { Lamps } from './lamps';
@@ -32,9 +32,8 @@ export const QUALITY: Record<Quality, QualityDef> = {
   high: { maxRatio: 2, scale: 1, detail: true, farOut: 560, farIn: 320, fogIn: 0.0085, meshMs: 7, dust: 500, clouds: 96 },
 };
 
-/** A day and a night, in seconds; and how much of it is day. */
-const DAY_LEN = 1500;
-const DAY_PART = 0.72;
+/** How much of a day and a night is day: the game keeps the hour, and says when night falls. */
+const DAY_PART = DAY.light;
 
 const cTmp = new THREE.Color();
 const mix3 = (out: THREE.Color, a: readonly number[], b: readonly number[], t: number): THREE.Color => out.setRGB(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t);
@@ -54,8 +53,8 @@ export class Stage {
   def: QualityDef;
   /** How open to the sky the camera is, 0..1, eased. */
   open = 1;
-  /** Hours into the day, 0..1 (0 is sunrise). */
-  dayPhase = 0.12;
+  /** Hours into the day, 0..1 (0 is sunrise): the game's own hour, given anew every frame. */
+  dayPhase = DAY.start;
   /** How much daylight there is, 0..1: for whoever wants to know if it is night. */
   daylight = 1;
 
@@ -363,11 +362,6 @@ export class Stage {
     this.sky.position.copy(c);
     this.sky.scale.setScalar(900);
     this.sky.updateMatrixWorld();
-  }
-
-  /** Move the hour on. */
-  advance(dt: number): void {
-    this.dayPhase = (this.dayPhase + dt / DAY_LEN) % 1;
   }
 
   render(): void {

@@ -8,8 +8,8 @@
 //
 // The work is done on a copy of the chunk with one cell of its neighbours all round it (34 cubed), so
 // that nothing outside this file is touched while it runs: it could as well run on another thread.
-import { BLOCK, COAL, CRYSTAL, CUBE, GATEWORK, GOLD, GRASS, IRON, MAGMA, OPAQUE, PATH, RUBBLE, RUNE, SNOW, SOIL, STONE } from '../sim/blocks';
-import { DRESSED } from '../art/stone';
+import { BLOCK, COAL, CRYSTAL, CUBE, FINE, GATEWORK, GOLD, GRASS, IRON, MAGMA, OPAQUE, PATH, RUBBLE, RUNE, SNOW, SOIL, STONE } from '../sim/blocks';
+import { DRESSED, FINE_STONE } from '../art/stone';
 import { CS, GROUND, MAGMA_TOP } from '../sim/config';
 import { hash2, hash3 } from '../sim/rng';
 
@@ -176,10 +176,12 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
       cr = 255; cg = 0x86 * v; cb = 0x2c;
       ck = KIND.magma;
       return;
-    case BLOCK: {
-      // The colour of dressed stone, made up for what the joints between its courses take from it.
+    case BLOCK:
+    case BLOCK | FINE: {
+      // The colour of dressed stone - rock, or the pale stone of the furnace - made up for what the joints between its courses take from it.
       const k = (0.96 + 0.08 * hash3(wx, wy, wz, 3)) / MASONRY_MEAN;
-      cr = Math.min(255, (DRESSED >> 16) * k); cg = Math.min(255, ((DRESSED >> 8) & 255) * k); cb = Math.min(255, (DRESSED & 255) * k);
+      const c = id === BLOCK ? DRESSED : FINE_STONE;
+      cr = Math.min(255, (c >> 16) * k); cg = Math.min(255, ((c >> 8) & 255) * k); cb = Math.min(255, (c & 255) * k);
       ck = KIND.masonry;
       return;
     }

@@ -4,7 +4,7 @@
 // It walks, steps up or down one cell at a time - jumping up onto a block needs no more room than the block
 // has over it - and climbs ladders. Where there is no way it can put up ladders of its own, if it carries
 // any: so a search can be asked for ways that need ladders as well as ways that do not.
-import { AIR, BUSH, CLIMB, PASS, SOLID, STAIRS, STAIR_DX, STAIR_DZ } from './blocks';
+import { AIR, BUSH, CLIMB, PASS, SOLID, STAIR_DX, STAIR_DZ, isStairs, stairDir } from './blocks';
 import { COST, WX, WY, WZ } from './config';
 import type { World } from './world';
 
@@ -48,6 +48,11 @@ export class Nav {
    * are found for the tall folk of the valley, who climb no ladders and push a barrow.
    */
   head = 2;
+  /**
+   * Places the tall folk do not stand in: the top of a wall that is there to be walked round. The game
+   * keeps it.
+   */
+  readonly noTall = new Set<number>();
   /** Places looked at in the last search, and in all of them. */
   lastNodes = 0;
   totalNodes = 0;
@@ -96,7 +101,7 @@ export class Nav {
     const onClimb = CLIMB[here] === 1;
     // A flight of stairs is walked under a roof that slopes as it does: going down it, the head needs no
     // more room than the flight was cut with.
-    const flight = (below & 0x7c) === STAIRS && below < 128 ? below - STAIRS : -1;
+    const flight = isStairs(below) ? stairDir(below) : -1;
     let open = 0;
     for (let d = 0; d < 4; d++) {
       const mx = x + DX[d], mz = z + DZ[d];
@@ -112,7 +117,7 @@ export class Nav {
           // than the dwarf is, just as it can jump up out of one; else out onto a ladder made fast below.
           const under2 = w.get(mx, y - 2, mz);
           if (SOLID[under2] || CLIMB[under2] || CLIMB[under]) {
-            const stairs = ((under2 & 0x7c) === STAIRS && under2 < 128) || (flight >= 0 && STAIR_DX[flight] === -DX[d] && STAIR_DZ[flight] === -DZ[d]);
+            const stairs = isStairs(under2) || (flight >= 0 && STAIR_DX[flight] === -DX[d] && STAIR_DZ[flight] === -DZ[d]);
             this.nx[n] = mx; this.ny[n] = y - 1; this.nz[n] = mz;
             this.nc[n++] = stairs ? COST.stairs : COST.down;
           } else if (rig && PASS[head] && this.canRig(mx, y - 1, mz)) {
@@ -121,7 +126,7 @@ export class Nav {
         }
       } else if (SOLID[feet] && PASS[head] && PASS[w.get(mx, y + 2, mz)] && (onFloor || onClimb)) {
         // A step up onto it - a jump, where it is a block and not a stair.
-        const stair = (feet & 0x7c) === STAIRS && feet < 128;
+        const stair = isStairs(feet);
         this.nx[n] = mx; this.ny[n] = y + 1; this.nz[n] = mz;
         this.nc[n++] = stair ? COST.stairs : COST.up;
       }
@@ -171,6 +176,7 @@ export class Nav {
       const mx = this.nx[i], my = this.ny[i], mz = this.nz[i];
       // No ladders, and nothing but rock underfoot.
       if (mx === x && mz === z) continue;
+      if (this.noTall.size > 0 && this.noTall.has(mx + (mz << 8) + my * 65536)) continue;
       if (!SOLID[w.get(mx, my - 1, mz)]) continue;
       if (!PASS[w.get(mx, my + 2, mz)]) continue;
       // Up a step, the head goes up before the feet go over; down one, after.

@@ -13,7 +13,7 @@ import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'bench' | 'furnace' | 'market' | 'yard'
+  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard'
   | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell';
 
 export interface ToolDef {
@@ -28,15 +28,18 @@ export interface ToolDef {
   colour: [number, number, number];
   /**
    * How it is marked: a box into the rock, a box out from it, either, a flight of steps, a cell before the
-   * face, a pillar up from a floor, one of the works on its floor, along a wall, or a stretch of ground.
+   * face, a pillar up from a floor, one of the works on its floor, along a wall, a stretch of ground, or a
+   * flight of steps built up from a floor.
    */
-  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area';
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight';
 }
 
 export interface ToolGroup {
   name: string;
   hint: string;
   tools: ToolDef[];
+  /** Its pieces are built of rock or of stone: the number after the last of its tools changes which. */
+  material?: boolean;
 }
 
 const AMBER: [number, number, number] = [1.0, 0.66, 0.2];
@@ -63,11 +66,13 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Build',
-    hint: 'Dressed stone: blocks, and pillars to hold the roof.',
+    hint: 'Blocks, pillars to hold the roof, and stairs: of rock as it was dug, dark grey - or of stone, which is rock burnt pale in the furnace.',
+    material: true,
     tools: [
-      { id: 'block', name: 'Stone block', hint: `Drag across a wall or a floor and let go. ${DEPTH}`, piece: 'block', colour: CYAN, how: 'out' },
-      { id: 'pillar', name: 'Pillar', hint: 'Click a floor: a pillar is planned up to the roof.', piece: 'pillar', colour: CYAN, how: 'pillar' },
-      { id: 'bigpillar', name: 'Great pillar', hint: 'Click a floor: a pillar two cells by two is planned up to the roof. It holds the roof twice as far out.', piece: 'bigpillar', colour: CYAN, how: 'pillar' },
+      { id: 'block', name: 'Block', hint: `Drag across a wall or a floor and let go. ${DEPTH}`, piece: 'block', colour: CYAN, how: 'out' },
+      { id: 'pillar', name: 'Pillar', hint: 'Click a floor: one pillar is planned there, up to the roof.', piece: 'pillar', colour: CYAN, how: 'pillar' },
+      { id: 'bigpillar', name: 'Great pillar', hint: 'Click a floor: one pillar two cells by two is planned up to the roof. It holds the roof twice as far out.', piece: 'bigpillar', colour: CYAN, how: 'pillar' },
+      { id: 'stairs', name: 'Stairs', hint: 'Drag across a floor and let go: a flight is built that climbs away from you - or point at a ledge, and it climbs up to it. Scroll up for more steps; then click.', piece: 'stairs', colour: CYAN, how: 'flight' },
     ],
   },
   {
@@ -165,6 +170,8 @@ export class Marker {
   onApply: ((n: number, tool: ToolId, why: string) => void) | null = null;
   /** The level the world is cut open at, if it is. */
   cut: number | null = null;
+  /** What blocks, pillars and stairs are built of: rock as it was dug, or - true - stone from the furnace. */
+  fine = false;
 
   private anchor: Hit | null = null;
   /** The other corner of the outline, as a cell in the anchor's layer. */
@@ -176,6 +183,10 @@ export class Marker {
   private wheel = 0;
   /** The way a flight of steps runs when it is marked on a floor: away from the eye. */
   private runDir = 0;
+  /** A flight that is built up to a ledge: it was begun by pointing at the wall, and ends against it. The way out from that wall. */
+  private toWall = false;
+  private ledgeX = 0;
+  private ledgeZ = 0;
   private frontOnly = false;
   /** One of the works: quarter turns it has been given, and the way its front faced when it was set down. */
   private turn = 0;
@@ -287,7 +298,7 @@ export class Marker {
       const tr = this.treeUnder(hit ? hit.t : 160, true);
       if (tr) return { x: tr.x, y: tr.y, z: tr.z, nx: 0, ny: 1, nz: 0, t: tr.t, id: w.get(tr.x, tr.y, tr.z) };
     }
-    if (hit && hit.ny === 0 && (how === 'works' || how === 'pillar')) {
+    if (hit && hit.ny === 0 && (how === 'works' || how === 'pillar' || how === 'flight')) {
       const x = hit.x + hit.nx, z = hit.z + hit.nz;
       let y = hit.y;
       while (y > hit.y - 8 && y > 2 && !SOLID[w.get(x, y - 1, z)]) y--;
@@ -377,6 +388,7 @@ export class Marker {
     const far = hit ? hit.t + 0.6 : 500;
     let best: Trader | null = null, bestT = far;
     for (const t of g.traders) {
+      if (t.raid) continue;
       // The trader itself, and its table when it has one set up.
       let [d, at] = this.pass(t.rx, t.ry + 0.2, t.ry + 2.5, t.rz);
       let near = d < 0.6;
@@ -483,9 +495,14 @@ export class Marker {
       this.cx = q.x;
       this.cz = q.z;
     }
-    if (def.how === 'steps') {
+    if (def.how === 'steps' || def.how === 'flight') {
       // On a floor the flight runs away from the eye.
       this.runDir = Math.abs(this.dir.x) >= Math.abs(this.dir.z) ? (this.dir.x >= 0 ? 0 : 1) : this.dir.z >= 0 ? 2 : 3;
+      // Built up to a ledge that was pointed at: it climbs towards that wall, and its last step stands against it.
+      this.toWall = def.how === 'flight' && (this.wallX !== 0 || this.wallZ !== 0);
+      this.ledgeX = this.wallX;
+      this.ledgeZ = this.wallZ;
+      if (this.toWall) this.runDir = this.wallX !== 0 ? (this.wallX > 0 ? 1 : 0) : this.wallZ > 0 ? 3 : 2;
     }
     this.phase = 1;
   }
@@ -496,7 +513,7 @@ export class Marker {
     const b = hit.id & 0x7f;
     const works = isVoid(hit.id) && (b === WORKS || b === WORKS_LIT);
     if (works && this.tool !== 'remove' && this.tool !== 'cancel') return false;
-    if ((def.how === 'works' || def.how === 'pillar') && hit.ny !== 1) return false;
+    if ((def.how === 'works' || def.how === 'pillar' || def.how === 'flight') && hit.ny !== 1) return false;
     // Trees are marked on the ground they stand on, under the sky.
     if (def.how === 'area' && (hit.ny !== 1 || !this.game.world.gen.outdoors(hit.x, hit.y + 1, hit.z))) return false;
     // A flight of steps is begun on a wall, or on a floor.
@@ -539,10 +556,42 @@ export class Marker {
     this.depth = this.startDepth();
   }
 
-  /** How deep a box begins: one cell - or, looked down on through a cut, a room three high. */
+  /** How deep a box begins: one cell - or, looked down on through a cut, a room three high; a flight built up to a ledge, as many steps as the ledge is high. */
   private startDepth(): number {
     const a = this.anchor!;
+    if (this.tool === 'stairs' && this.toWall) return this.ledge();
     return (this.tool === 'dig' || this.tool === 'cancel') && this.cut !== null && a.ny === 1 && a.y === this.cut - 1 ? 3 : 1;
+  }
+
+  /** How high the wall is that a flight is built up to: to the first place on it where one could stand. One, if there is none within reach. */
+  private ledge(): number {
+    const a = this.anchor!;
+    const w = this.game.world;
+    const x = a.x - this.ledgeX, z = a.z - this.ledgeZ;
+    for (let n = 1; n <= 10; n++) {
+      if (SOLID[w.get(x, a.y + n, z)] && !SOLID[w.get(x, a.y + n + 1, z)] && !SOLID[w.get(x, a.y + n + 2, z)]) return n;
+    }
+    return 1;
+  }
+
+  /** A flight that is built, as it is marked: where its first step stands, how wide it is, the way it climbs, and how many steps. */
+  private flight(): { ax: number; az: number; width: number; y0: number; dir: number; n: number } {
+    const a = this.anchor!;
+    const x0 = Math.min(a.x, this.cx), x1 = Math.max(a.x, this.cx);
+    const z0 = Math.min(a.z, this.cz), z1 = Math.max(a.z, this.cz);
+    const dir = this.runDir;
+    const dx = STAIR_DX[dir], dz = STAIR_DZ[dir];
+    // To the right of the way it runs.
+    const px = -dz, pz = dx;
+    const n = this.phase === 2 ? Math.max(1, this.depth) : 1;
+    // Its first step is the row of cells nearest the eye - or, built up to a ledge, as far out from the wall as it has steps.
+    let ax = dx !== 0 ? (this.toWall ? a.x : dx > 0 ? x0 : x1) : px > 0 ? x0 : x1;
+    let az = dz !== 0 ? (this.toWall ? a.z : dz > 0 ? z0 : z1) : pz > 0 ? z0 : z1;
+    if (this.toWall) {
+      ax -= dx * (n - 1);
+      az -= dz * (n - 1);
+    }
+    return { ax, az, width: dx !== 0 ? z1 - z0 + 1 : x1 - x0 + 1, y0: a.y + 1, dir, n };
   }
 
   private eachFront(fn: (x: number, y: number, z: number) => void): void {
@@ -640,6 +689,21 @@ export class Marker {
         this.label = `${def.name} · ${d} step${d === 1 ? '' : 's'} · ${size}`;
         this.tip = `Scroll ${this.tool === 'up' ? 'up' : 'down'} (or press ${this.tool === 'up' ? '↑' : '↓'}) for more steps · click to mark · right-click takes it back`;
       }
+    } else if (def.how === 'flight') {
+      // Each step, and the masonry it stands on.
+      const f = this.flight();
+      const dx = STAIR_DX[f.dir], dz = STAIR_DZ[f.dir];
+      const ex = -dz * (f.width - 1), ez = dx * (f.width - 1);
+      for (let i = 0; i < f.n; i++) {
+        const x = f.ax + dx * i, z = f.az + dz * i;
+        out.push({ x0: Math.min(x, x + ex), y0: f.y0, z0: Math.min(z, z + ez), x1: Math.max(x, x + ex), y1: f.y0 + i, z1: Math.max(z, z + ez) });
+      }
+      const of = this.fine ? 'stone' : 'rock';
+      if (this.phase !== 2) this.label = `Stairs of ${of} · ${f.width} wide`;
+      else {
+        this.label = `Stairs of ${of} · ${f.n} step${f.n === 1 ? '' : 's'} · ${f.width} wide`;
+        this.tip = 'Scroll up (or press ↑) for more steps · click to mark · right-click takes it back';
+      }
     } else if (def.how === 'area') {
       const n = this.trees(x0, z0, x1, z1).length;
       out.push({ x0, y0: a.y + 1, z0, x1, y1: a.y + 1, z1 });
@@ -651,14 +715,14 @@ export class Marker {
         out.push({ x0: x, y0: y, z0: z, x1: x, y1: top, z1: z });
         n += top - y + 1;
       });
-      this.label = `Pillar · ${n} high`;
+      this.label = `Pillar of ${this.fine ? 'stone' : 'rock'} · ${n} high`;
     } else if (this.tool === 'bigpillar') {
       // Four quarters, all to the height of the lowest roof over them.
       const qx = this.cx, qz = this.cz, y = a.y + 1;
       let top = Infinity;
       for (let k = 0; k < 4; k++) top = Math.min(top, this.roofOver(qx + (k & 1), y, qz + (k >> 1)));
       out.push({ x0: qx, y0: y, z0: qz, x1: qx + 1, y1: top, z1: qz + 1 });
-      this.label = `Great pillar · ${top - y + 1} high`;
+      this.label = `Great pillar of ${this.fine ? 'stone' : 'rock'} · ${top - y + 1} high`;
     } else if (def.how === 'wall' && !this.frontOnly) {
       // Ladders: in front of the wall, and from what was marked down to the floor - or to a ladder that
       // is there already. One that hangs in the air takes nobody anywhere.
@@ -687,7 +751,8 @@ export class Marker {
       this.label = this.phase === 2 ? `${def.name === 'Flat' ? 'Dig' : def.name} ${sides} × ${d} deep · ${cells * d} cells` : `${def.name === 'Flat' ? 'Dig' : def.name} ${sides}`;
     } else if (def.how === 'out') {
       out.push(order(shift(base, 1, d)));
-      this.label = this.phase === 2 ? `${def.name} ${sides} × ${d} · ${cells * d} blocks` : `${def.name} ${sides}`;
+      const what = `${def.name} of ${this.fine ? 'stone' : 'rock'}`;
+      this.label = this.phase === 2 ? `${what} ${sides} × ${d} · ${cells * d} blocks` : `${what} ${sides}`;
     } else {
       // Both ways: what is in front of the face and the face itself, and as far in - or out - as is pulled.
       out.push(order(d >= 0 ? shift(base, 1, -(d - 1)) : shift(base, 0, -d + 1)));
@@ -729,9 +794,17 @@ export class Marker {
           n = g.planSlope(sl.ax, sl.az, sl.width, sl.y0, sl.h, sl.dir, this.tool === 'up' ? this.depth : -this.depth);
           break;
         }
+        case 'stairs': {
+          const f = this.flight();
+          n = g.planFlight(f.ax, f.az, f.width, f.y0, f.dir, f.n, this.fine);
+          if (n === 0) why = 'There is no room for a step there';
+          break;
+        }
         case 'block':
         case 'pillar':
         case 'bigpillar':
+          for (const b of this.boxes) n += g.planBuild(this.tool, b, 0, this.fine);
+          break;
         case 'torch':
         case 'lantern':
         case 'ladder':
@@ -777,6 +850,8 @@ export class Marker {
     }
     const tools = GROUPS[this.group].tools;
     if (k < tools.length && this.tool !== tools[k].id) this.setTool(tools[k].id);
+    // The number after the last tool of a group whose pieces come of rock and of stone: the other of the two.
+    else if (k === tools.length && GROUPS[this.group].material && this.phase === 0) this.fine = !this.fine;
     return true;
   }
 
@@ -891,7 +966,8 @@ export class Marker {
           if (Math.hypot(this.input.x - this.px, this.input.y - this.py) > 6 || this.dir.angleTo(this.pdir) > 0.012) this.dragged = true;
         }
         if (this.dragged) this.dragTo();
-      } else if (this.tool !== 'bigpillar') {
+      } else if (def.how !== 'pillar') {
+        // (A pillar is set one at a click: nothing is dragged out with one in hand.)
         this.dragTo();
       }
     }
@@ -947,8 +1023,10 @@ export class Marker {
     if (th?.struct) {
       const s = th.struct;
       if (s.kind === 'furnace') {
-        const state = s.lit ? 'burning' : s.on ? 'lit, and waiting for ore and coal' : 'banked';
-        return `Furnace · ${state} · ${s.ore} ore, ${s.coal} coal, ${s.iron} ${s.iron === 1 ? 'bar' : 'bars'} · click to ${s.on ? 'bank it' : 'light it'}`;
+        const stone = s.mode === 1;
+        const state = s.lit ? `burning ${stone ? 'rock into stone' : 'ore into iron'}` : s.on ? `lit, and waiting for ${stone ? 'rock' : 'ore'} and coal` : 'banked';
+        const holds = stone ? `${s.rock} rock, ${s.coal} coal, ${s.stone} stone` : `${s.ore} ore, ${s.coal} coal, ${s.iron} ${s.iron === 1 ? 'bar' : 'bars'}`;
+        return `Furnace · ${state} · ${holds} · click to see to it`;
       }
       if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
       return 'Stockpile';

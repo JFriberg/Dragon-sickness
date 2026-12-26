@@ -3,7 +3,7 @@
 // modelled once, about the middle of the floor it stands on, and turned to face each way.
 import * as THREE from 'three';
 import { ball, boulder, box, cone, cyl, dress, ico, jitter, model, taper, topTint, torus, type Geo, type Skin } from './kit';
-import { DRESSED, DRESSED_TONES } from './stone';
+import { DRESSED, DRESSED_TONES, FINE_STONE } from './stone';
 
 export const C = {
   wood: 0x7d5c3d,
@@ -61,6 +61,27 @@ export function flatten(g: Geo): PropGeo {
     glow[i] = surf[i * 3 + 2];
   }
   return { n, pos: new Float32Array(pos), nor: new Float32Array(nor), col, metal, glow };
+}
+
+/** How much lighter the stone of the furnace is than rock, colour by colour, as the light counts it. */
+const PALE = ((): number[] => {
+  const a = new THREE.Color(FINE_STONE), b = new THREE.Color(DRESSED);
+  return [a.r / b.r, a.g / b.g, a.b / b.b];
+})();
+
+/** The same model built of the stone of the furnace: every colour of it as much lighter as that stone is than rock. */
+export function pale(g: PropGeo): PropGeo {
+  const col = new Float32Array(g.col.length);
+  for (let i = 0; i < col.length; i++) col[i] = Math.min(1, g.col[i] * Math.sqrt(PALE[i % 3]));
+  return { n: g.n, pos: g.pos, nor: g.nor, col, metal: g.metal, glow: g.glow };
+}
+
+/** And the same for a model that is drawn on its own. */
+export function paleGeo(g: Geo): Geo {
+  const out = g.clone();
+  const c = out.getAttribute('color');
+  for (let i = 0; i < c.count; i++) c.setXYZ(i, Math.min(1, c.getX(i) * PALE[0]), Math.min(1, c.getY(i) * PALE[1]), Math.min(1, c.getZ(i) * PALE[2]));
+  return out;
 }
 
 /** The four ways a thing can face: as modelled, and turned by quarter turns about the upright. */
@@ -741,6 +762,10 @@ export interface PropLib {
   pillar: PropGeo[][];
   /** A great pillar, by the quarter (see PILLAR_BIG): [quarter][stands on the floor][meets the roof]. */
   pillarBig: PropGeo[][][];
+  /** The same three of the stone of the furnace. */
+  pillarFine: PropGeo[][];
+  pillarBigFine: PropGeo[][][];
+  stairsFine: PropGeo[];
   /** By the way it climbs: +x, -x, +z, -z. */
   stairs: PropGeo[];
   /** Trees: three pines, three broad trees, three whose leaves have turned gold; each small, middling and tall. */
@@ -776,6 +801,16 @@ export function propLib(): PropLib {
     return [t[0], t[3], t[1], t[2]];
   };
   const q = [[quarter(false, false), quarter(false, true)], [quarter(true, false), quarter(true, true)]];
+  const pillars = [
+    [flatten(pillar(false, false)), flatten(pillar(false, true))],
+    [flatten(pillar(true, false)), flatten(pillar(true, true))],
+  ];
+  const bigs = [0, 1, 2, 3].map((k) => [[q[0][0][k], q[0][1][k]], [q[1][0][k], q[1][1][k]]]);
+  // Turned a quarter, +x goes to -z; then -x; then +z.
+  const flights = [st[0], st[2], st[3], st[1]];
+  const heaps = piles();
+  // Stone lies in the stores as rock does, in courses: the same blocks, pale.
+  heaps.push(heaps[0].map(paleGeo));
   lib = {
     ladder: byWall(turns(ladder)),
     ladderFree: flatten(free),
@@ -790,17 +825,16 @@ export function propLib(): PropLib {
     lanternWallOut: byWall(turns(() => lanternWall(false))),
     lanternPostOut: flatten(lanternPost(false)),
     fire: flatten(campFire()),
-    pillar: [
-      [flatten(pillar(false, false)), flatten(pillar(false, true))],
-      [flatten(pillar(true, false)), flatten(pillar(true, true))],
-    ],
-    pillarBig: [0, 1, 2, 3].map((k) => [[q[0][0][k], q[0][1][k]], [q[1][0][k], q[1][1][k]]]),
-    // Turned a quarter, +x goes to -z; then -x; then +z.
-    stairs: [st[0], st[2], st[3], st[1]],
+    pillar: pillars,
+    pillarBig: bigs,
+    stairs: flights,
+    pillarFine: pillars.map((row) => row.map(pale)),
+    pillarBigFine: bigs.map((a) => a.map((row) => row.map(pale))),
+    stairsFine: flights.map(pale),
     tree: [0, 1, 2].map((n) => grown(pine(n), 0.55)).concat([0, 1, 2].map((n) => grown(broad(n, false), 0.5)), [0, 1, 2].map((n) => grown(broad(n, true), 0.5))),
     bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => grown(lowGrowth(k), k < 2 ? 0.25 : k === 7 ? 0 : 0.9)),
     gate: [gateLeaf(-1), gateLeaf(1)],
-    piles: piles(),
+    piles: heaps,
     bench: bench(),
     forge: [forge(false), forge(true)],
     yard: yardFence(),

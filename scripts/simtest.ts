@@ -1,10 +1,10 @@
 // Plays the game without a screen and checks that it does what it should: `npm run simtest`.
 import {
-  AIR, BLOCK, BUSH, COAL, DUG, FIRE, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_STONE,
-  R_TORCH, R_WOOD, SOLID, STAIRS, TORCH, TORCH_OUT, TREE, WORKS, base, isVoid,
+  AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
+  R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { DWARF, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, ROAD_Z, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ } from '../src/sim/config';
-import { Game, type Dwarf, type Mover } from '../src/sim/game';
+import { DAY, DWARF, FURNACE_CFG, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, RAID, ROAD_Z, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ } from '../src/sim/config';
+import { Game, KING_ID, type Dwarf, type Mover, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
 
@@ -18,10 +18,36 @@ function check(name: string, ok: boolean, detail = ''): void {
 // looked at. One who is lifted stands on the other's shoulders, a dwarf's height up; and one knocked off
 // its feet lies where it fell.
 let nearest = 9, nearestAt = '', shared = 0, sharedAt = '';
+// And nobody is in the king, nor under the wheel of a barrow: how near anybody came to him (and how near,
+// of those who had to slip past him where there was no way round), and to the barrow of one of the tall folk.
+let nearKing = 9, nearKingAt = '', pastKing = 9, nearBarrow = 9, nearBarrowAt = '';
 function apart(g: Game): void {
   const all: Mover[] = g.visitor ? [...g.dwarfs, ...g.traders, g.visitor] : [...g.dwarfs, ...g.traders];
+  const k = g.king;
   for (let i = 0; i < all.length; i++) {
     const a = all[i] as Dwarf;
+    if (!(a.stun > 0) && Math.abs(a.ry - k.y) < 1.5) {
+      const d = Math.hypot(a.rx - k.x - g.kingLx, a.rz - k.z - g.kingLz);
+      if (a.pass === KING_ID) pastKing = Math.min(pastKing, d);
+      else if (d < nearKing) {
+        nearKing = d;
+        nearKingAt = `${a.name ?? 'a trader'} at ${a.rx.toFixed(2)},${a.ry.toFixed(2)},${a.rz.toFixed(2)}, ${g.time.toFixed(1)} s into seed ${g.seed}`;
+      }
+    }
+    if (a.tall && (a as unknown as Trader).state !== 1 && !(a as unknown as Trader).raid) {
+      // Its barrow: from its hands to its wheel.
+      const t = a as unknown as Trader;
+      for (const o of all) {
+        if (o === a || o.pass === a.id || a.pass === o.id || Math.abs(o.ry - a.ry) > 1.5) continue;
+        for (const f of [0.5, 0.75, 1]) {
+          const d = Math.hypot(a.rx + (t.wx - a.rx) * f - o.rx, a.rz + (t.wz - a.rz) * f - o.rz);
+          if (d < nearBarrow) {
+            nearBarrow = d;
+            nearBarrowAt = `${(o as Dwarf).name ?? 'a trader'} at ${o.rx.toFixed(2)},${o.ry.toFixed(2)},${o.rz.toFixed(2)}, ${g.time.toFixed(1)} s into seed ${g.seed}`;
+          }
+        }
+      }
+    }
     for (let j = i + 1; j < all.length; j++) {
       const b = all[j] as Dwarf;
       if (a.stun > 0 || b.stun > 0) continue;
@@ -79,7 +105,7 @@ check('each in a place of its own', new Set(g.dwarfs.map((d) => cellKey(d.x, d.y
   for (let z = GATE_Z; z < GATE_Z + 40; z++) for (let x = GATE_X - 30; x <= GATE_X + 30; x++) if (base(w.get(x, w.gen.heightAt(x, z), z)) === FIRE) fires++;
   check('no fire and no stockpile to begin with', fires === 0 && g.piles.size === 0 && g.structs.size === 0, `${fires} fires, ${g.structs.size} works`);
 }
-check('what they brought lies beside the road', g.total[R_STONE] === 0 && g.total[R_COAL] === 16 && g.total[R_IRON] === 6 && g.total[R_TORCH] === 4 && g.total[R_LADDER] === 2 && g.total[R_WOOD] === 8 && g.heaps.size >= 2 &&
+check('what they brought lies beside the road', g.total[R_ROCK] === 0 && g.total[R_COAL] === 16 && g.total[R_IRON] === 6 && g.total[R_TORCH] === 4 && g.total[R_LADDER] === 2 && g.total[R_WOOD] === 8 && g.heaps.size >= 2 &&
   loose(g, R_COAL) === 16 && loose(g, R_WOOD) === 8, `${g.heaps.size} heaps`);
 check('the gateway is open', isVoid(w.get(GATE_X, GROUND, GATE_Z - 1)) && isVoid(w.get(GATE_X, GROUND + 3, GATE_Z - 2)));
 check('rock behind the gateway', SOLID[w.get(GATE_X, GROUND, GATE_Z - 3)] === 1);
@@ -173,7 +199,7 @@ let worst = run(g, 240, () => w.dig.total === 0);
 check('the tunnel is dug', w.dig.total === 0, `${w.dig.total} left after ${g.time.toFixed(0)} s, worst tick ${worst.toFixed(1)} ms`);
 check('camera unlocked', g.unlocked);
 check('daylight fades along the tunnel', skyOf(w.lightAt(GATE_X, GROUND, zBack - 13)) <= SKY_MAX - 14 && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z)) === SKY_MAX, `sky ${skyOf(w.lightAt(GATE_X, GROUND, zBack - 13))} at the end`);
-check('with no stockpile, what is dug lies where it was set down', g.piles.size === 0 && g.total[R_STONE] > 60 && loose(g, R_STONE) > 60 && said.has('hint:yard'), `stone ${g.total[R_STONE]} in ${g.heaps.size} heaps`);
+check('with no stockpile, what is dug lies where it was set down', g.piles.size === 0 && g.total[R_ROCK] > 60 && loose(g, R_ROCK) > 60 && said.has('hint:yard'), `rock ${g.total[R_ROCK]} in ${g.heaps.size} heaps`);
 check('nothing fell in a three-wide tunnel', g.support.fallen === 0);
 {
   const dugOut = 3 * 3 * 14;
@@ -197,25 +223,25 @@ g.markDig({ x0: GATE_X - 4, y0: GROUND, z0: tz - 4, x1: GATE_X - 2, y1: GROUND +
 worst = run(g, 500, () => w.dig.total === 0);
 check('rooms are dug - one four high, from the top down, off blocks left to stand on', w.dig.total === 0, `${w.dig.total} left, worst tick ${worst.toFixed(1)} ms`);
 check('and nothing is left standing in them', isVoid(w.get(GATE_X + 3, GROUND, tz - 3)) && isVoid(w.get(GATE_X + 4, GROUND + 3, tz - 4)) && isVoid(w.get(GATE_X + 5, GROUND, tz + 4)));
-const stoneBefore = have(g, R_STONE);
+const stoneBefore = have(g, R_ROCK);
 check('a stockpile wants four by four', g.planStruct('yard', GATE_X - 4, GROUND, tz - 3, 1) !== '' && g.planStruct('yard', GATE_X + 2, GROUND, tz + 2, 1) === '');
 const yard = [...g.structs.values()].find((s) => s.kind === 'yard')!;
 worst = run(g, 200, () => yard.built);
-check('it is fenced with stone picked up off the floor', yard.built && g.piles.size === 16 && have(g, R_STONE) === stoneBefore - 4, `${g.piles.size} places, stone ${stoneBefore} -> ${have(g, R_STONE)}`);
+check('it is fenced with rock picked up off the floor', yard.built && g.piles.size === 16 && have(g, R_ROCK) === stoneBefore - 4, `${g.piles.size} places, rock ${stoneBefore} -> ${have(g, R_ROCK)}`);
 check('and at once what lies about is wanted in it', g.litter.total > 10, `${g.litter.total} heaps wanted`);
 run(g, 400, () => g.litter.total === 0 && g.dwarfs.every((d) => d.load === 0));
-check('it is all carried in - from out by the road, too', g.heaps.size === 0 && loose(g, R_COAL) === 0 && loose(g, R_WOOD) === 0 && g.lying(R_WOOD) === 8 && g.lying(R_STONE) === have(g, R_STONE),
+check('it is all carried in - from out by the road, too', g.heaps.size === 0 && loose(g, R_COAL) === 0 && loose(g, R_WOOD) === 0 && g.lying(R_WOOD) === 8 && g.lying(R_ROCK) === have(g, R_ROCK),
   `${g.heaps.size} heaps left, ${g.litter.total} wanted, after ${g.time.toFixed(0)} s`);
 {
-  // More stone than half the stockpile holds: half its places are filled, and the rest stays where it lies.
-  g.layDown(GATE_X, GROUND, tz + 6, R_STONE, 500);
+  // More rock than half the stockpile holds: half its places are filled, and the rest stays where it lies.
+  g.layDown(GATE_X, GROUND, tz + 6, R_ROCK, 500);
   run(g, 900, () => g.litter.total === 0 && g.dwarfs.every((d) => d.load === 0));
   let stonePlaces = 0, full = 0;
   for (const p of g.piles.values()) {
-    if (p.kind === R_STONE && p.n > 0) stonePlaces++;
-    if (p.kind === R_STONE && p.n === 60) full++;
+    if (p.kind === R_ROCK && p.n > 0) stonePlaces++;
+    if (p.kind === R_ROCK && p.n === 60) full++;
   }
-  check('stone takes half its places and no more: the rest stays where it lies', stonePlaces === 8 && full === 8 && loose(g, R_STONE) > 100, `${stonePlaces} places of stone, ${loose(g, R_STONE)} stone on the floor`);
+  check('rock takes half its places and no more: the rest stays where it lies', stonePlaces === 8 && full === 8 && loose(g, R_ROCK) > 100, `${stonePlaces} places of rock, ${loose(g, R_ROCK)} rock on the floor`);
   run(g, 10);
   check('and nobody stands about with a load there is no room for', g.dwarfs.every((d) => d.load === 0 && !d.task), g.dwarfs.map((d) => `${d.load} ${d.task?.kind ?? '-'}`).join(','));
 }
@@ -259,6 +285,71 @@ check('banked, it makes none', !furnace.on && !furnace.lit && g.total[R_IRON] ==
 g.toggleFurnace(furnace);
 run(g, 80, () => g.total[R_IRON] > ironBefore);
 check('and lit again, it carries on', furnace.on && g.total[R_IRON] > ironBefore);
+
+// Smelting comes before digging and building: with a great deal marked to dig, ore that turns up is still
+// taken to the furnace at once - and all of it is melted, and the bars are laid by in the stores.
+{
+  run(g, 200, () => furnace.ore === 0 && g.dwarfs.every((d) => d.load === 0));
+  const bars0 = have(g, R_IRON) ;
+  g.markDig({ x0: GATE_X - 13, y0: GROUND, z0: tz + 1, x1: GATE_X - 2, y1: GROUND + 2, z1: tz + 1 });
+  g.layDown(GATE_X, GROUND, tz - 3, R_ORE, 14);
+  g.layDown(GATE_X, GROUND, tz - 2, R_COAL, 30);
+  const t0 = g.time;
+  run(g, 60, () => furnace.ore >= 4);
+  check('ore is taken to the furnace before anything is dug or built', furnace.ore >= 4 && g.time - t0 < 30 && w.dig.total > 12, `${furnace.ore} ore in it after ${(g.time - t0).toFixed(0)} s, ${w.dig.total} cells still to dig`);
+  let seen = 0;
+  run(g, 700, () => {
+    seen = Math.max(seen, furnace.iron);
+    return have(g, R_ORE) === 0 && furnace.ore === 0 && !furnace.lit;
+  });
+  check('all the ore is melted', have(g, R_ORE) === 0 && furnace.ore === 0 && have(g, R_IRON) === bars0 + 14, `${have(g, R_ORE)} ore left, iron ${bars0} -> ${have(g, R_IRON)} after ${(g.time - t0).toFixed(0)} s`);
+  run(g, 60, () => g.dwarfs.every((d) => d.pack[R_IRON] === 0));
+  const stored = [...g.piles.values()].reduce((a, p) => a + (p.kind === R_IRON ? p.n : 0), 0);
+  check('and its plate is cleared: the bars are laid by in the stockpile', seen >= FURNACE_CFG.clearAt && furnace.iron < FURNACE_CFG.clearAt && stored >= FURNACE_CFG.clearAt, `most on the plate ${seen}, ${furnace.iron} on it now, ${stored} in the stockpile`);
+  run(g, 400, () => w.dig.total === 0);
+}
+
+// Rock is burnt into stone: set to it, the furnace is fed rock, and one coal burns four of it.
+{
+  const rock0 = have(g, R_ROCK), coalIn = furnace.coal;
+  g.setFurnaceMode(furnace, 1);
+  check('a furnace is set to burn rock into stone', furnace.mode === 1 && g.total[R_STONE] === 0);
+  run(g, 60, () => furnace.rock > 0 && furnace.coal > 0);
+  const t0 = g.time, coal0 = furnace.coal;
+  check('it is fed rock', furnace.rock >= FURNACE_CFG.rockBatch && furnace.coal > 0, `${furnace.rock} rock and ${furnace.coal} coal in it (it had ${coalIn} coal)`);
+  run(g, 60, () => g.total[R_STONE] >= FURNACE_CFG.rockBatch);
+  check('and makes stone of it: four for one coal, in half a minute', g.total[R_STONE] === FURNACE_CFG.rockBatch && g.time - t0 > 25 && g.time - t0 < 40 && furnace.coal <= coal0 - 1 + FURNACE_CFG.bring && have(g, R_ROCK) <= rock0 - FURNACE_CFG.rockBatch,
+    `${g.total[R_STONE]} stone after ${(g.time - t0).toFixed(0)} s, rock ${rock0} -> ${have(g, R_ROCK)}`);
+  run(g, 200, () => have(g, R_STONE) >= 12);
+  // What is built of stone is built of stone, and is pale; what is built of rock stays rock.
+  const bx = GATE_X - 1, bz = tz - 1;
+  const stone0 = have(g, R_STONE), rock1 = have(g, R_ROCK) + furnace.rock;
+  g.setFurnaceMode(furnace, 0);
+  g.planBuild('block', { x0: bx, y0: GROUND + 2, z0: bz, x1: bx, y1: GROUND + 2, z1: bz }, 0, true);
+  run(g, 120, () => g.builds.size === 0);
+  check('a block of stone is built of stone', w.get(bx, GROUND + 2, bz) === (BLOCK | FINE) && isFine(w.get(bx, GROUND + 2, bz)) && have(g, R_STONE) === stone0 - 1 && have(g, R_ROCK) + furnace.rock === rock1,
+    `block ${w.get(bx, GROUND + 2, bz)}, stone ${stone0} -> ${have(g, R_STONE)}`);
+  g.markRemove({ x0: bx, y0: GROUND + 2, z0: bz, x1: bx, y1: GROUND + 2, z1: bz });
+  run(g, 120, () => isVoid(w.get(bx, GROUND + 2, bz)));
+  check('and taken down, it gives its stone back', isVoid(w.get(bx, GROUND + 2, bz)) && have(g, R_STONE) === stone0, `stone ${have(g, R_STONE)}`);
+  // A flight of steps built in the open, of stone: three steps, each on masonry, and it can be walked.
+  const fx = GATE_X - 16, fz = GATE_Z + 4;
+  let fy = GROUND + 12;
+  while (fy > GROUND - 4 && !SOLID[w.get(fx, fy - 1, fz)]) fy--;
+  let level = true;
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) if (!SOLID[w.get(fx + i, fy - 1, fz + j)] || !isVoid(w.get(fx + i, fy, fz + j)) || base(w.get(fx + i, fy, fz + j)) === TREE) level = false;
+  const got = g.planFlight(fx, fz, 2, fy, 0, 3, true);
+  const stone1 = have(g, R_STONE);
+  run(g, 400, () => g.builds.size === 0);
+  let ok = 0;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+    const id = w.get(fx + i, fy + i, fz + j);
+    if (isStairs(id) && isFine(id) && (i === 0 || w.get(fx + i, fy + i - 1, fz + j) === (BLOCK | FINE))) ok++;
+  }
+  check('a flight of stairs is built of stone, on masonry of stone', level && got === 12 && ok === 6 && have(g, R_STONE) === stone1 - 12, `ground level there ${level}, ${got} pieces planned, ${ok} of 6 steps stand, stone ${stone1} -> ${have(g, R_STONE)}`);
+  check('and it can be walked up', !!g.nav.pathTo(fx - 1, fy, fz, fx + 2, fy + 3, fz, false) || !!g.nav.pathTo(fx - 1, fy, fz, fx + 3, fy + 3, fz, false), 'from the ground to the top step');
+  run(g, 5);
+}
 
 // A torch burns out, and is filled again.
 const tk = cellKey(GATE_X - 1, GROUND + 1, tz);
@@ -440,6 +531,80 @@ const home = (c: { game: Game; x: number; y: number; z: number }, half: number, 
   check('and climbed out of', c.game.dwarfs.every((d) => home(c, 2, d)));
 }
 {
+  // Ladders the dwarfs put up for themselves come down again when the work is done - but not while anybody
+  // would be cut off without them; and a ladder that was asked for stays.
+  const c = cave(27, 2);
+  const cg = c.game, cw = cg.world;
+  for (const d of cg.dwarfs.slice(0, 3)) {
+    d.pack[R_LADDER] = 2;
+    d.load += 2;
+  }
+  const ladders0 = have(cg, R_LADDER);
+  const rungs = (): number => {
+    let n = 0;
+    for (let x = c.x - 2; x <= c.x + 7; x++) for (let z = c.z - 2; z <= c.z + 2; z++) for (let y = c.y; y <= c.y + 8; y++) if (base(cw.get(x, y, z)) === LADDER) n++;
+    return n;
+  };
+  // A way up through the roof at the cave's edge, and a gallery off the top of it.
+  cg.markDig({ x0: c.x + 2, y0: c.y + 3, z0: c.z, x1: c.x + 2, y1: c.y + 6, z1: c.z });
+  cg.markDig({ x0: c.x + 3, y0: c.y + 5, z0: c.z, x1: c.x + 6, y1: c.y + 6, z1: c.z });
+  let most = 0;
+  run(cg, 900, () => {
+    most = Math.max(most, rungs());
+    return cw.dig.total === 0;
+  });
+  check('a gallery high over the floor is dug from ladders the dwarfs put up', cw.dig.total === 0 && most >= 3 && cg.rigged.size === rungs(), `${most} rungs at most, ${cw.dig.total} marks left, ${cg.rigged.size} of them the dwarfs' own`);
+  const park = (d: Dwarf, x: number, y: number, z: number): void => {
+    d.x = x; d.y = y; d.z = z;
+    d.rx = d.ox = x + 0.5; d.ry = d.oy = y; d.rz = d.oz = z + 0.5;
+    d.path = []; d.pi = 0; d.md = 0; d.task = null; d.act = 0;
+    cg.resetClaims();
+  };
+  // (Put by hand on the floor of the cave, each where nobody else is.)
+  const freeSpot = (): [number, number] => {
+    for (let z = c.z - 2; z <= c.z + 2; z++) for (let x = c.x - 2; x <= c.x + 1; x++) if (!cg.dwarfs.some((d) => d.x === x && d.z === z && d.y === c.y)) return [x, z];
+    return [c.x - 2, c.z - 2];
+  };
+  const allDown = (): void => {
+    for (const d of cg.dwarfs) {
+      if (d.y === c.y && d.x <= c.x + 1 && d.md <= 0) continue;
+      const [x, z] = freeSpot();
+      park(d, x, c.y, z);
+    }
+  };
+  // The rock that was dug lies up there, and there are no stores to take it to: the ladder is the way to it.
+  allDown();
+  const kept = rungs();
+  let upThere = 0;
+  for (const [k, h] of cg.heaps) if (keyY(k) > c.y) upThere += h.reduce((a, b) => a + b, 0);
+  run(cg, 70);
+  check('while what was dug lies up there to be fetched, the ladder stays', kept >= 3 && upThere > 0 && rungs() === kept && cw.dig.total === 0, `${rungs()} of ${kept} rungs, ${upThere} things up there`);
+  // It is carried off; but one of them is up in the gallery, and the ladder is its only way down.
+  for (const [k, h] of [...cg.heaps]) if (keyY(k) > c.y) for (let r = 0; r < R_COUNT; r++) if (h[r] > 0) cg.layDown(c.x - 1, c.y, c.z + 1, r, (cg as unknown as { pickUp(k: number, r: number, n: number): number }).pickUp(k, r, h[r]));
+  allDown();
+  const up = cg.dwarfs[0];
+  park(up, c.x + 6, c.y + 5, c.z);
+  // (It is kept there: it has nothing to come down for, and nothing to stay for either.)
+  let stayed = true;
+  run(cg, 70, () => {
+    if (up.y === c.y) stayed = false;
+    if (rungs() !== kept) return true;
+    return false;
+  });
+  check('while one of them is up there, the ladder stays', rungs() === kept && cw.dig.total === 0, `${rungs()} of ${kept} rungs${stayed ? '' : ' (it came down by itself)'}`);
+  // It comes down by the ladder: and then the ladder comes down too, whole, and goes back into a bag.
+  allDown();
+  run(cg, 150, () => rungs() === 0 && cg.dwarfs.every((d) => !d.task));
+  check('when nobody is, and nothing is wanted there, it is taken down - whole, from its foot', rungs() === 0 && cg.rigged.size === 0 && cw.dig.total === 0, `${rungs()} rungs left, ${cw.dig.total} marks, ${cg.time.toFixed(0)} s`);
+  check('and every ladder is back in a bag or laid by', have(cg, R_LADDER) === ladders0, `${have(cg, R_LADDER)} of ${ladders0}`);
+  // A ladder that was asked for is nobody's to take down.
+  cg.planBuild('ladder', { x0: c.x + 2, y0: c.y, z0: c.z + 1, x1: c.x + 2, y1: c.y + 1, z1: c.z + 1 });
+  run(cg, 120, () => cg.builds.size === 0);
+  const asked = rungs();
+  run(cg, 80);
+  check('a ladder that was asked for stays where it is', asked === 2 && rungs() === 2 && cg.rigged.size === 0, `${rungs()} rungs`);
+}
+{
   // A tunnel one cell wide: one dwarf is at the face and the rest can only wait. That is not being at a loss.
   const c = cave(26, 2);
   const cw = c.game.world;
@@ -576,6 +741,73 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('two sent to one place: one has it, the other stands off', (a.x === x1 && a.z === z) !== (b.x === x1 && b.z === z) && r4.near >= 0.45, `${r4.near.toFixed(2)} apart at the nearest`);
 }
 {
+  // The king stands in a passage three cells wide, in the middle of it: a dwarf sent along it goes round him.
+  const game = new Game(45);
+  const gw = game.world;
+  const y = GROUND - 30, z = GATE_Z - 60, x0 = GATE_X - 6, x1 = GATE_X + 5;
+  for (let x = x0; x <= x1; x++) for (let dz = -1; dz <= 1; dz++) for (let cy = y; cy < y + 2; cy++) gw.set(x, cy, z + dz, AIR | DUG);
+  game.dwarfs.length = 1;
+  const [a] = game.dwarfs;
+  const k = game.king;
+  const kingAt = (x: number, kz: number): void => {
+    k.x = x;
+    k.y = y;
+    k.z = kz;
+  };
+  kingAt(GATE_X + 0.5, z + 0.5);
+  game.kingIn = true;
+  setAt(a, x0, y, z);
+  game.resetClaims();
+  run(game, 0.2);
+  send(game, a, x1, y, z);
+  let near = 9, slipped = false;
+  const watch = (seconds: number, until: () => boolean): void => {
+    for (let i = 0; i < seconds / TICK; i++) {
+      game.tick(TICK);
+      for (const e of game.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type);
+      game.events.length = 0;
+      apart(game);
+      near = Math.min(near, Math.hypot(a.rx - k.x - game.kingLx, a.rz - k.z - game.kingLz));
+      if (a.pass === KING_ID) slipped = true;
+      if (until()) return;
+    }
+  };
+  watch(30, () => a.x === x1 && a.md <= 0);
+  check('a dwarf walks round the king where there is room', a.x === x1 && !slipped && near >= 0.7, `${near.toFixed(2)} of a cell from him at the nearest, in ${game.time.toFixed(1)} s`);
+  // Sent to the very place he stands in, it stops beside him.
+  send(game, a, GATE_X, y, z);
+  watch(20, () => a.md <= 0 && a.pi >= a.path.length && game.time > 8);
+  check('and nobody stops where the king stands', !(a.x === GATE_X && a.z === z) && Math.hypot(a.rx - k.x, a.rz - k.z) >= 0.9, `stopped at ${a.x},${a.z}`);
+  // He walks into the cell an idle dwarf stands in: it gets out of his way.
+  // (This once he is in a dwarf, by his own doing.)
+  const keepKing = [nearKing, nearKingAt] as const;
+  kingAt(a.x + 0.5, a.z + 0.5);
+  const was = [a.x, a.z];
+  watch(5, () => a.md <= 0 && (a.x !== was[0] || a.z !== was[1]));
+  nearKing = keepKing[0];
+  nearKingAt = keepKing[1];
+  check('an idle dwarf makes way for the king when he walks up to it', a.x !== was[0] || a.z !== was[1], `still at ${a.x},${a.z}`);
+  // The passage made one cell wide again: there is no way round. The dwarf waits a moment, begs his pardon and slips by.
+  for (let x = x0; x <= x1; x++) for (const dz of [-1, 1]) for (let cy = y; cy < y + 2; cy++) gw.set(x, cy, z + dz, STONE);
+  kingAt(GATE_X + 0.5, z + 0.5);
+  setAt(a, x0, y, z);
+  game.resetClaims();
+  run(game, 0.2);
+  said.delete('hail');
+  near = 9;
+  const t0 = game.time;
+  send(game, a, x1, y, z);
+  watch(40, () => a.x === x1 && a.md <= 0);
+  check('where there is no way round him, a dwarf waits a moment, begs his pardon and slips past', a.x === x1 && slipped && said.has('hail') && game.time - t0 > DWARF.pardon + 3 && near >= 0.3,
+    `${near.toFixed(2)} of a cell from him at the nearest, ${(game.time - t0).toFixed(1)} s`);
+  // Left standing there while the one who plays looks on from outside, he leans out of the way.
+  game.kingIn = false;
+  near = 9;
+  send(game, a, x0, y, z);
+  watch(40, () => a.x === x0 && a.md <= 0);
+  check('left standing in a narrow place, the king leans aside for whoever comes by', a.x === x0 && near >= 0.5, `${near.toFixed(2)} of a cell apart at the nearest`);
+}
+{
   // Two rooms joined by a doorway one cell wide and four long; six dwarfs in each, every one sent across.
   const game = new Game(42);
   const gw = game.world;
@@ -633,9 +865,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const cells = c.game.markDig({ x0: c.x + 4, y0: c.y, z0: c.z - 4, x1: c.x + 15, y1: c.y + 2, z1: c.z + 3 });
   const before = nearest;
   // (What they came with lies out by the road, where there is no way to from here: three heaps that stay.)
-  const worstTick = run(c.game, 900, () => cw.dig.total === 0 && c.game.heaps.size === 3 && c.game.dwarfs.every((d) => !d.task));
+  const worstTick = run(c.game, 900, () => cw.dig.total === 0 && c.game.heaps.size === 3 && c.game.dwarfs.every((d) => !d.task && d.load === 0));
   const yardBuilt = [...c.game.structs.values()].every((s) => s.built);
-  check('thirty dwarfs dig a hall and carry all of it into a stockpile', cw.dig.total === 0 && yardBuilt && c.game.heaps.size === 3 && have(c.game, R_STONE) === cells - 4 && c.game.dwarfs.every((d) => d.load === 0),
+  check('thirty dwarfs dig a hall and carry all of it into a stockpile', cw.dig.total === 0 && yardBuilt && c.game.heaps.size === 3 && have(c.game, R_ROCK) === cells - 4 && c.game.dwarfs.every((d) => d.load === 0),
     `${cw.dig.total} of ${cells} left and ${c.game.heaps.size - 3} heaps after ${c.game.time.toFixed(0)} s, worst tick ${worstTick.toFixed(1)} ms`);
   check('all thirty have a place of their own at the end of it', new Set(c.game.dwarfs.map((d) => cellKey(d.x, d.y, d.z))).size === 30);
   check('and nobody was cut off or left in the rock', c.game.dwarfs.every((d) => c.game.nav.fits(d.x, d.y, d.z)) && c.game.support.fallen === 0, `${c.game.support.fallen} cells fell`);
@@ -722,23 +954,27 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   for (let z = GATE_Z; z <= ROAD_Z - 2; z++) for (let x = GATE_X - 1; x <= GATE_X + 1; x++) if (mw.get(x, GROUND - 1, z) === PATH) path++;
   check('and the road puts out a branch to the gate', mg.branch && path === 3 * (ROAD_Z - 1 - GATE_Z), `${path} cells of path`);
   // Stone for the wall: a heap of it on the floor of the hall. There is no stockpile.
-  mg.layDown(GATE_X, GROUND, hz + 14, R_STONE, 110);
+  mg.layDown(GATE_X, GROUND, hz + 14, R_ROCK, 110);
   let worstTick = run(mg, 1500, () => m.open);
-  check('the dwarfs build the wall, of stone off the floor', m.open && mg.builds.size === 0, `${mg.builds.size} blocks left after ${mg.time.toFixed(0)} s, worst tick ${worstTick.toFixed(1)} ms`);
+  check('the dwarfs build the wall, of rock off the floor', m.open && mg.builds.size === 0, `${mg.builds.size} blocks left after ${mg.time.toFixed(0)} s, worst tick ${worstTick.toFixed(1)} ms`);
   said.clear();
   run(mg, 100);
   check('the tall folk of the valley do not come by a way two cells high - and that is said', mg.traders.length === 0 && said.has('hint:road'));
   for (let z = GATE_Z - 3; z >= hz + 20; z--) for (let x = GATE_X - 1; x <= GATE_X + 1; x++) mw.set(x, GROUND + 2, z, AIR | DUG);
   // By the road they come, and by the branch: never across the fields.
-  let offRoad = 0, steps = 0;
+  let offRoad = 0, steps = 0, overWall = 0;
+  // It is kept day, until the night is what is looked at.
+  let noon = true;
   const walk = (seconds: number, until: () => boolean): void => {
     const n = Math.round(seconds / TICK);
     for (let i = 0; i < n; i++) {
+      if (noon) mg.hour = 0.3;
       mg.tick(TICK);
-      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type);
+      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type === 'raid' ? `raid:${e.what}` : e.type === 'gate' && e.by ? `gate:${e.shut ? 'shut' : 'open'}` : e.type);
       mg.events.length = 0;
       apart(mg);
       for (const t of mg.traders) {
+        if (t.y !== GROUND) overWall++;
         if (t.z < GATE_Z) continue;
         steps++;
         const onBranch = Math.abs(t.x - GATE_X) <= 1 && t.z <= ROAD_Z;
@@ -748,13 +984,25 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     }
   };
   walk(300, () => mg.traders.some((t) => t.state === 1));
+  {
+    // The wall is there to be walked round: a dwarf may hop over it, the tall folk do not.
+    const nav = mg.nav, wx = hx + 2, wz = hz + 19;
+    const dwarfOver = nav.canStep(wx, GROUND, wz - 1, wx, GROUND + 1, wz);
+    nav.head = MARKET.head;
+    const tallOver = nav.canStep(wx, GROUND, wz - 1, wx, GROUND + 1, wz);
+    nav.head = 2;
+    check('the tall folk do not step over the market wall: they come in by the way in', dwarfOver && !tallOver && overWall === 0, `${overWall} steps on the wall`);
+    let lamps = 0;
+    for (const key of m.walls) if (keyY(key) === GROUND + 1 && mw.get(keyX(key), GROUND + 2, keyZ(key)) === (LANTERN | DUG)) lamps++;
+    check('and the market is lit: a lantern on each post of its wall, that the dwarfs need not feed', lamps === 8 && mg.lights.size === 0, `${lamps} lanterns, ${mg.lights.size} lights to feed`);
+  }
   check('with the way made three high, one comes along the road, in at the gate, and sets up a table in the hall', mg.traders.some((t) => t.state === 1) && offRoad === 0 && steps > 500,
     `${mg.traders.length} about, ${offRoad} steps off the road in ${steps}`);
   // Trade, with no stockpile: what is sold comes off the floor, and what is bought is set down by the table.
-  mg.layDown(GATE_X, GROUND, hz + 14, R_STONE, Math.max(0, 230 - mg.spare(R_STONE)));
-  const had = mg.total[R_STONE], wood = mg.total[R_WOOD];
+  mg.layDown(GATE_X, GROUND, hz + 14, R_ROCK, Math.max(0, 230 - mg.spare(R_ROCK)));
+  const had = mg.total[R_ROCK], wood = mg.total[R_WOOD];
   const sold = mg.trade(0, 2);
-  check('two hundred stone off the floor sell for two gold', sold.done === 2 && mg.total[R_STONE] === had - 200 && mg.total[R_GOLD] === 2, `${sold.done} done ${sold.why}`);
+  check('two hundred rock off the floor sell for two gold', sold.done === 2 && mg.total[R_ROCK] === had - 200 && mg.total[R_GOLD] === 2, `${sold.done} done ${sold.why}`);
   const bought = mg.trade(3, 1);
   const at = mg.stall(m, mg.traders.find((t) => t.state === 1)!.spot);
   let near = 0;
@@ -767,18 +1015,107 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('one comes every minute, and each stays five', there >= 4 && there <= MARKET.spots && new Set(mg.traders.filter((t) => t.state < 2).map((t) => t.spot)).size === mg.traders.filter((t) => t.state < 2).length,
     `${there} at their tables, ${mg.traders.length} about`);
   check('then packs up and goes home, by the road', (first.state === 2 || !mg.traders.includes(first)) && offRoad === 0, `${offRoad} steps off the road`);
-  // A shut gate keeps new ones away; those within are let out.
+  // A shut gate keeps new ones away, and those within stay where they are, though their time is up.
   mg.setGate(true);
   said.clear();
   walk(420, () => false);
-  check('nobody comes to a shut gate - and that is said', mg.traders.filter((t) => t.state < 2).length === 0 && said.has('hint:gate'), `${mg.traders.length} still about`);
+  const kept = mg.traders.filter((t) => t.state === 1);
+  check('nobody comes to a shut gate - and that is said', mg.traders.every((t) => t.z < GATE_Z - 1) && said.has('hint:gate'), `${mg.traders.filter((t) => t.z >= GATE_Z - 1).length} outside`);
+  check('and nobody within goes out by it: their time up, they stay at their tables', kept.length >= 4 && kept.length === mg.traders.length && kept.every((t) => t.t <= 0), `${kept.length} at their tables of ${mg.traders.length} about`);
+  mg.setGate(false);
+  walk(40, () => mg.traders.every((t) => t.state === 2));
+  check('opened again, they pack up and go', kept.every((t) => t.state === 2 || !mg.traders.includes(t)), `${kept.filter((t) => t.state === 1).length} still at their tables`);
+  walk(200, () => mg.traders.some((t) => t.state === 1));
+  check('and others come', mg.traders.some((t) => t.state === 1));
+  // One on its way out when the gate is shut goes back to its table.
+  const goer = mg.traders.find((t) => t.state === 2 && t.z < GATE_Z - 4);
+  mg.setGate(true);
+  walk(60, () => !goer || goer.state === 1);
+  check('shut on one who was on its way out, it goes back to its table to wait', !goer || (goer.state === 1 && goer.t <= 0), goer ? `state ${goer.state}` : 'none was on its way out');
+  mg.setGate(false);
+  walk(150, () => mg.traders.every((t) => t.z >= GATE_Z || t.state === 1) && !mg.traders.some((t) => t.state === 2 && t.z < GATE_Z));
+
+  // ---- night: those who rob --------------------------------------------------------------------------
+  const raiders = (): Trader[] => mg.traders.filter((t) => t.raid);
+  const nightfall = (): void => {
+    noon = false;
+    mg.hour = DAY.light - 2 / DAY.len;
+  };
+  const daybreak = (): void => {
+    noon = false;
+    mg.hour = 1 - 1 / DAY.len;
+    walk(2, () => false);
+    noon = true;
+  };
+  check('it is day, and then it is night', !mg.night && mg.days === 0);
+  // The king is far from the gate: he cannot shut it from where he is. At the door, he can.
+  mg.king.x = GATE_X + 0.5;
+  mg.king.y = GROUND;
+  mg.king.z = hz + 30.5;
+  const farOff = mg.workGate();
+  mg.king.z = GATE_Z - 3.5;
+  const atIt = mg.workGate() && mg.gateShut;
+  mg.workGate();
+  check('the king shuts the gate with his own hand, and only where he stands at it', !farOff && atIt && !mg.gateShut);
+  mg.king.z = hz + 30.5;
+  said.clear();
+  nightfall();
+  walk(RAID.after + RAID.gap * RAID.n + 8, () => raiders().length === RAID.n);
+  check('with a market, three come up the road in the night - and that is said', mg.night && raiders().length === 3 && said.has('dusk') && said.has('raid:come'), `${raiders().length} about`);
+  const atTables = mg.traders.filter((t) => t.state === 1);
+  walk(260, () => mg.robbed);
+  check('the gate standing open, they go in and rob the market', mg.robbed && said.has('raid:in') && said.has('raid:robbed') && raiders().every((t) => t.z < GATE_Z), `${raiders().map((t) => t.state).join(',')}`);
+  check('whoever was trading there packs up', atTables.every((t) => t.state === 2 || !mg.traders.includes(t)), `${atTables.length} were at their tables`);
+  walk(260, () => raiders().length === 0);
+  check('and they make off down the road', raiders().length === 0 && !mg.gateShut, `${raiders().length} still about`);
+  daybreak();
+  said.clear();
+  walk(240, () => false);
+  check('nobody comes to trade the day after', mg.robbed && !mg.night && mg.days === 1 && mg.traders.length === 0, `${mg.traders.length} about`);
+  // The night after, the gate is shut: they stand before it, and go off again.
+  mg.setGate(true);
+  said.clear();
+  nightfall();
+  walk(RAID.after + 140, () => said.has('raid:shut'));
+  check('a shut gate stops them: they stand before it', said.has('raid:shut') && raiders().length === 3 && raiders().every((t) => t.z >= GATE_Z), `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}`);
+  walk(200, () => raiders().length === 0);
+  check('and go off empty-handed', raiders().length === 0 && !mg.robbed && said.has('raid:gone') && !said.has('raid:robbed') && mg.gateShut, `${raiders().length} still about`);
+  daybreak();
   mg.setGate(false);
   walk(200, () => mg.traders.some((t) => t.state === 1));
-  check('opened again, they come back', mg.traders.some((t) => t.state === 1));
+  check('and the day after that, they come to trade again', !mg.robbed && mg.traders.some((t) => t.state === 1));
+  // Shut behind them, the gate is opened by them on their way out.
+  said.clear();
+  nightfall();
+  walk(400, () => raiders().length === 3 && raiders().every((t) => t.z < GATE_Z - 6));
+  mg.setGate(true);
+  walk(400, () => raiders().length === 0);
+  check('shut in, they open the gate themselves on their way out', raiders().length === 0 && !mg.gateShut && said.has('raid:opened') && mg.robbed, `${raiders().length} still about, gate ${mg.gateShut ? 'shut' : 'open'}`);
+  daybreak();
+  // The dwarfs keep the gate: one runs to shut it at nightfall, and one opens it at daybreak.
+  mg.keepGate(true);
+  said.clear();
+  nightfall();
+  const fell = mg.time;
+  walk(RAID.after + 100, () => mg.gateShut);
+  const took = mg.time - fell;
+  check('kept by the dwarfs, the gate is shut at nightfall: one of them runs to it', mg.gateShut && said.has('gate:shut') && took > 2, `${took.toFixed(0)} s after nightfall`);
+  walk(300, () => raiders().length === 0 && said.has('raid:gone'));
+  check('and those who come find it shut', !mg.robbed && said.has('raid:shut') && said.has('raid:gone'));
+  said.clear();
+  daybreak();
+  walk(120, () => !mg.gateShut);
+  check('and at daybreak one of them opens it', !mg.gateShut && said.has('gate:open'));
+  mg.keepGate(false);
 }
 
 // ---- someone at the gate -------------------------------------------------------------------------------
 {
+  // Whoever is at the gate already, or on the way to it, is sent away first.
+  for (let i = 0; i < 600 && g.visitor; i++) {
+    if (g.knocking) g.answer(false);
+    run(g, 1);
+  }
   g.nextKnock = g.time + 1;
   let offRoad = 0, steps = 0;
   const watch = (seconds: number, until: () => boolean): void => {
@@ -808,7 +1145,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('one turned away goes back along the road', g.visitor === null && g.dwarfs.length === before + 1 && offRoad === 0, `${offRoad} steps off the road`);
 }
 
-check('in all of this, no two were ever in each other', nearest >= 0.45, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);
+check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);
+check('nor was anybody in the king, whom they walk round', nearKing >= 0.6, `${nearKing.toFixed(2)} of a cell from him at the nearest: ${nearKingAt}`);
+check('nor under a barrow, which takes up room as its trader does', nearBarrow >= 0.45, `${nearBarrow.toFixed(2)} of a cell from its middle at the nearest: ${nearBarrowAt}`);
 check('nor stood in one place for longer than it takes to step out of it', shared === 0, sharedAt);
 
 console.log(`\nsearches ${g.nav.searches}, places looked at ${g.nav.totalNodes}, chunks ${w.live}, game time ${g.time.toFixed(0)} s, real ${((performance.now() - t0) / 1000).toFixed(1)} s`);

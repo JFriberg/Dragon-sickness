@@ -7,7 +7,7 @@ import { box } from '../art/kit';
 import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
-import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_LADDER, R_LANTERN, R_TORCH, SOLID, STAIRS, isBigPillar } from '../sim/blocks';
+import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_LADDER, R_LANTERN, R_TORCH, SOLID, isBigPillar, plain, stairDir } from '../sim/blocks';
 import { GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
@@ -173,6 +173,8 @@ export class ActorsView {
   private readonly vHand: Batch;
   private readonly vLeg: Batch;
   private readonly barrows: Batch;
+  /** How much of a stride each of them is taking: its legs stop when it has to wait. */
+  private readonly gait = new Map<number, number>();
   private readonly tables: Batch;
   private readonly folk: Batch[];
   // What the dwarfs have built that is bigger than a cell.
@@ -460,7 +462,7 @@ export class ActorsView {
   private drawDwarf(d: Dwarf, alpha: number, time: number, dt: number): void {
     const px = d.ox + (d.rx - d.ox) * alpha, pz = d.oz + (d.rz - d.oz) * alpha, py = d.oy + (d.ry - d.oy) * alpha;
     const holds = !d.task ? 0 : d.task.kind === 'dig' ? 1 : d.task.kind === 'fell' ? 3 : 0;
-    this.drawFigure(d.id, d.look, px, py, pz, d.face, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted);
+    this.drawFigure(d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted);
   }
 
   /** One piece of a villager: as `part`, with the light and the frame that are set. */
@@ -473,16 +475,49 @@ export class ActorsView {
     const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha, py = t.oy + (t.ry - t.oy) * alpha;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = villagerLook(t.look);
-    const walking = t.state !== 1;
-    const yaw = this.turned(t.id, t.face, dt);
+    const raid = t.raid;
+    const walking = raid ? t.state !== 6 && t.state !== 8 : t.state !== 1;
+    // Where the wheel of its barrow is: on the way ahead of it, round the corner and down the step first.
+    const wx = t.owx + (t.wx - t.owx) * alpha, wy = t.owy + (t.wy - t.owy) * alpha, wz = t.owz + (t.wz - t.owz) * alpha;
+    const ahead = Math.hypot(wx - px, wz - pz);
+    // It walks after its barrow, whichever way the step it is taking happens to lie.
+    const yaw = this.turned(t.id, !raid && walking && ahead > 0.4 ? Math.atan2(wx - px, wz - pz) : t.face, dt);
     const ph = time * 6.2 + t.id * 1.3;
     const breath = Math.sin(time * 1.4 + t.id * 2.1);
+    // Its legs go while it does, and stop when it has to wait.
+    const stride = this.gait.get(t.id) ?? 0;
+    const pace = stride + ((t.md > 0 ? 1 : 0) - stride) * Math.min(1, dt * 8);
+    this.gait.set(t.id, pace);
+    // Down a flight of stairs it leans back and holds the barrow in; up one, it puts its back into it.
+    const fall = Math.max(-1.6, Math.min(1.6, wy - py));
     let legA = 0, armL = 0.05, armR = 0.05, lean = 0, headYaw = 0, headPitch = 0;
-    if (walking) {
-      legA = Math.sin(ph) * 0.5;
+    if (raid) {
+      // One who has come to rob has its hands free: they swing as it goes, and are busy in the market.
+      const w = time * 0.5 + t.id * 1.7;
+      if (walking) {
+        legA = Math.sin(ph) * 0.55 * pace;
+        armL = legA * 0.75;
+        armR = -legA * 0.75;
+        lean = 0.07 * pace;
+        headYaw = Math.sin(w) * 0.25;
+      } else if (t.state === 8) {
+        armR = -0.95 + Math.sin(time * 5.2 + t.id) * 0.32;
+        armL = -0.7 + Math.sin(time * 4.4 + t.id * 2) * 0.3;
+        lean = 0.24;
+        headPitch = 0.22;
+        headYaw = Math.sin(w * 2) * 0.3;
+      } else {
+        // Before a shut gate: it looks it up and down, and over its shoulder.
+        headYaw = Math.sin(w) * 0.7 + Math.sin(w * 2.3) * 0.2;
+        headPitch = -0.12 + Math.sin(w * 0.8) * 0.12;
+        armL = 0.06 + breath * 0.02;
+        armR = 0.06 - breath * 0.02;
+      }
+    } else if (walking) {
+      legA = Math.sin(ph) * (0.5 - Math.min(0.2, Math.abs(fall) * 0.14)) * pace;
       // Both hands on the shafts.
       armL = armR = -0.62;
-      lean = 0.1;
+      lean = 0.1 + fall * (fall < 0 ? 0.13 : 0.1);
       headPitch = -0.04;
     } else {
       // Behind the table: it looks about for custom, and now and then lays a hand on its wares.
@@ -494,7 +529,7 @@ export class ActorsView {
     }
     mB.makeRotationFromEuler(eT.set(lean, yaw, 0, 'YXZ'));
     mB.scale(vS.set(1, L.tall, 1));
-    mB.setPosition(px, py + (walking ? Math.abs(Math.cos(ph)) * 0.035 : 0), pz);
+    mB.setPosition(px, py + (walking ? Math.abs(Math.cos(ph)) * 0.035 * pace : 0), pz);
     const J = JOINT_V;
     this.vpart(this.vBody, 0, 0, 0, 0, L.cloth);
     this.vpart(this.vTrim, 0, 0, 0, 0);
@@ -507,9 +542,14 @@ export class ActorsView {
     this.vpart(this.vLeg, -J.hipX, J.hipY, 0, legA);
     this.vpart(this.vLeg, J.hipX, J.hipY, 0, -legA);
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    if (raid) return;
     if (walking) {
-      // The barrow goes before, and rocks a little on its one wheel.
-      mO.makeRotationFromEuler(eT.set(-0.06, yaw, Math.sin(ph) * 0.03, 'YXZ')).setPosition(px + sy * 1.2, py + 0.02, pz + cy * 1.2);
+      // The barrow goes before: its shafts in the trader's hands, its wheel on the ground where the wheel
+      // is - nose down over a step, nose up onto one - and it rocks a little on that one wheel.
+      const tip = Math.asin(Math.max(-0.95, Math.min(0.95, (0.6696 + py - wy) / 1.98))) - 0.405;
+      const ct = Math.cos(tip), st = Math.sin(tip);
+      const up = 0.02 + 0.7126 - (0.78 * ct + 1.1 * st), fwd = 1.2 - 1.1448 - 0.78 * st + 1.1 * ct;
+      mO.makeRotationFromEuler(eT.set(tip, yaw, Math.sin(ph) * 0.03 * pace, 'YXZ')).setPosition(px + sy * fwd, py + up, pz + cy * fwd);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     } else if (game.market) {
       // The table before it, and the barrow set down at its elbow.
@@ -527,7 +567,7 @@ export class ActorsView {
     const k = game.king;
     const walking = k.pace > 0.08;
     // His look is where his eyes point; a figure faces the other way about from that.
-    this.drawFigure(-1, k.look, k.x, k.y, k.z, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, false, time, dt);
+    this.drawFigure(-1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, false, time, dt);
   }
 
   /** Which model a planned piece will be, going by what stands round it. */
@@ -541,12 +581,12 @@ export class ActorsView {
       case 'block':
         return this.blockGeo;
       case 'pillar': {
-        const below = w.get(x, y - 1, z) === PILLAR || game.builds.get(cellKey(x, y - 1, z))?.piece === 'pillar';
-        const above = w.get(x, y + 1, z) === PILLAR || game.builds.get(cellKey(x, y + 1, z))?.piece === 'pillar';
+        const below = plain(w.get(x, y - 1, z)) === PILLAR || game.builds.get(cellKey(x, y - 1, z))?.piece === 'pillar';
+        const above = plain(w.get(x, y + 1, z)) === PILLAR || game.builds.get(cellKey(x, y + 1, z))?.piece === 'pillar';
         return lib.pillar[below ? 0 : 1][above ? 0 : 1];
       }
       case 'stairs':
-        return lib.stairs[plan.id - STAIRS];
+        return lib.stairs[stairDir(plan.id)];
       case 'bigpillar': {
         const same = (yy: number): boolean => w.get(x, yy, z) === plan.id || game.builds.get(cellKey(x, yy, z))?.id === plan.id;
         return lib.pillarBig[plan.id & 3][same(y - 1) ? 0 : 1][same(y + 1) ? 0 : 1];

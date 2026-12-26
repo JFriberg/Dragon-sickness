@@ -2,9 +2,9 @@
 // dwarfs say to their king.
 import './hud.css';
 import type { Quality } from '../render/stage';
-import { RES_KEY, RES_NAME, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { DWARF, GROUND, PIECES, RECIPES, STRUCTS, TRADES } from '../sim/config';
-import type { Game } from '../sim/game';
+import { FINE, RES_KEY, RES_NAME, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
+import { DAY, DWARF, FURNACE_CFG, GROUND, RECIPES, STRUCTS, TRADES, pieceCost } from '../sim/config';
+import type { Game, Struct } from '../sim/game';
 import { GROUPS, type Marker, type ToolDef, type ToolId } from './marker';
 
 /** What the screen needs to know of the rest, and may ask of it. */
@@ -26,6 +26,7 @@ export interface HudLink {
   setSpeed(n: number): void;
   toggleCamera(): void;
   toggleGate(): void;
+  toggleKeep(): void;
   setCut(level: number | null): void;
   setQuality(q: Quality): void;
   setSound(on: boolean): void;
@@ -43,10 +44,10 @@ export interface Saying {
   y: number;
 }
 
-const RES_COLOUR = ['#9a958b', '#1c1d22', '#8a4a2c', '#7b8390', '#f6b21a', '#8a6642', '#e8842a', '#ffd27a', '#a5825a'];
-const RAW = [R_STONE, R_COAL, R_ORE, R_IRON, R_GOLD, R_WOOD];
+const RES_COLOUR = ['#6f6e6c', '#1c1d22', '#8a4a2c', '#7b8390', '#f6b21a', '#8a6642', '#e8842a', '#ffd27a', '#a5825a', '#bdb7ab'];
+const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_GOLD, R_WOOD];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
-const SHORT = ['stone', 'coal', 'ore', 'iron', 'gold', 'wood', 'torches', 'lanterns', 'ladders'];
+const SHORT = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torches', 'lanterns', 'ladders', 'stone'];
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -67,22 +68,22 @@ class Text {
   }
 }
 
-/** What something costs, in words: "2 stone · 1 coal". */
+/** What something costs, in words: "2 rock · 1 coal". */
 const costOf = (cost: readonly (readonly [number, number])[]): string => cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ');
 
-function toolCost(t: ToolDef): string {
-  if (t.piece) return costOf(PIECES[t.piece].cost) + (t.id === 'bigpillar' ? ' a quarter' : '');
+function toolCost(t: ToolDef, fine: boolean): string {
+  if (t.piece) return costOf(pieceCost(t.piece, fine ? FINE : 0)) + (t.id === 'bigpillar' ? ' a quarter' : t.id === 'stairs' ? ' a step' : '');
   if (t.struct) return costOf(STRUCTS[t.struct].cost);
   return '';
 }
 
 const KEYS_HELP = `
-<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the gate to go in<br>
+<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the gate to go in - or, if the king walked out of a tunnel of his own, up close to that<br>
 <b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out of the gate, or of any tunnel that opens to the sky, to leave · <kbd>L</kbd> lantern<br>
-<b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> stone block, <kbd>3</kbd><kbd>4</kbd> stockpile … · <kbd>6</kbd> fell trees · <kbd>0</kbd> back to the groups · right-click one step back<br>
-<b>Marking</b> — drag across a face and let go, then <b>scroll</b> or <kbd>↑</kbd><kbd>↓</kbd> for how far, and click · <kbd>Enter</kbd> also sets it, and opens the gate to one who knocks<br>
-<b>Click</b> with nothing in hand: a furnace, to bank or light it · a workbench, to order from it · a trader, to trade<br>
-<kbd>G</kbd> shut or open the gate · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
+<b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> block, <kbd>2</kbd><kbd>4</kbd> stairs, <kbd>2</kbd><kbd>5</kbd> of rock or of stone, <kbd>3</kbd><kbd>4</kbd> stockpile … · <kbd>6</kbd> fell trees · <kbd>0</kbd> back to the groups · right-click one step back<br>
+<b>Marking</b> — drag across a face and let go, then <b>scroll</b> or <kbd>↑</kbd><kbd>↓</kbd> for how far, and click · <kbd>Enter</kbd> also sets it, and welcomes one who knocks<br>
+<b>Click</b> with nothing in hand: a furnace, to bank or light it and to have it burn ore into iron or rock into stone · a workbench, to order from it · a trader, to trade<br>
+<kbd>G</kbd> shut or open the gate, with the king at it · <kbd>K</kbd> have the dwarfs keep it by night (raiders rob a market whose gate stands open) · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
 
 export class Hud {
   private readonly res: Text[] = [];
@@ -93,6 +94,9 @@ export class Hud {
   private readonly camText: Text;
   private readonly gateBtn: HTMLButtonElement;
   private readonly gateText: Text;
+  private readonly keepBtn: HTMLButtonElement;
+  private readonly keepText: Text;
+  private readonly clock: Text;
   private readonly look: HTMLElement;
   private readonly cutBox: HTMLElement;
   private readonly cutText: Text;
@@ -125,6 +129,13 @@ export class Hud {
   private readonly tradeRows: HTMLButtonElement[][] = [];
   private readonly tradeHave: Text;
   private readonly tradeSay: Text;
+  /** The furnace's panel: which furnace it is of, how it stands, and the buttons that are lit for what it is set to. */
+  private readonly forge: HTMLElement;
+  private forgeOf: Struct | null = null;
+  private readonly forgeState: Text;
+  private readonly forgeHold: Text;
+  private readonly forgeFire: HTMLButtonElement[] = [];
+  private readonly forgeMode: HTMLButtonElement[] = [];
   private readonly says: HTMLElement;
   private readonly bubbles = new Map<number, { e: HTMLElement; text: string }>();
   private readonly meters = new Map<number, { e: HTMLElement; fill: HTMLElement; part: number }>();
@@ -132,6 +143,7 @@ export class Hud {
   private slow = 0;
   private lastTool: ToolId | null = null;
   private lastGroup = -2;
+  private lastFine = false;
 
   constructor(private readonly root: HTMLElement, private readonly link: HudLink) {
     // What the dwarfs say goes under everything else that is written.
@@ -177,6 +189,15 @@ export class Hud {
     const low = el('div');
     low.id = 'botr';
     low.append(folkBox);
+
+    // The hour, and the gate with it - it is the fall of night that it has to be shut for: in the other corner.
+    const lowLeft = el('div');
+    lowLeft.id = 'botl';
+    const gate = el('div', 'p');
+    const clock = el('span', 'clock');
+    this.clock = new Text(clock, true);
+    gate.append(clock);
+    lowLeft.append(gate);
 
     const speed = el('div', 'p');
     for (const [n, text, tip] of [
@@ -229,14 +250,21 @@ export class Hud {
     };
     this.gateBtn = el('button');
     this.gateText = new Text(this.gateBtn, true);
-    this.gateBtn.title = 'Shut the gate, or open it (G). The dwarfs push through it either way; daylight and the king do not.';
     this.gateBtn.onclick = () => {
       link.press();
       link.toggleGate();
     };
-    view.append(this.camBtn, this.gateBtn, this.cutBox, menuBtn);
+    this.keepBtn = el('button');
+    this.keepText = new Text(this.keepBtn, true);
+    this.keepBtn.title = 'Have the dwarfs keep the gate (K): at nightfall the nearest of them runs to shut it, and one opens it at daybreak. Otherwise the king has to go there himself.';
+    this.keepBtn.onclick = () => {
+      link.press();
+      link.toggleKeep();
+    };
+    gate.append(this.gateBtn, this.keepBtn);
+    view.append(this.camBtn, this.cutBox, menuBtn);
     right.append(view);
-    root.append(top, right, low);
+    root.append(top, right, low, lowLeft);
 
     // The tools: the groups, or the tools of the group that is open.
     const tools = el('div', 'p');
@@ -270,7 +298,8 @@ export class Hud {
     this.knockText = new Text(kp, true);
     const row = el('div', 'row');
     const yes = el('button', 'on'), no = el('button', '', 'Turn away');
-    yes.append('Open the gate ', el('kbd', '', 'Enter'));
+    // (Not "open the gate": the gate is shut and opened in its own right, and a dwarf is let in through it either way.)
+    yes.append('Welcome ', el('kbd', '', 'Enter'));
     yes.onclick = () => {
       link.press();
       link.game.answer(true);
@@ -318,10 +347,49 @@ export class Hud {
     });
     root.append(this.bench);
 
+    // The furnace: lit or banked, and what it burns.
+    this.forge = el('div', 'p panel hide');
+    this.forge.id = 'forge';
+    this.forge.append(this.panelHead('The furnace', 'It burns coal: ore into bars of iron, or rock into stone - pale, and what the finer pieces are built of. The dwarfs see to it before any other work.'));
+    const fState = el('div', 'have');
+    this.forgeState = new Text(fState, true);
+    this.forge.append(fState);
+    const choice = (title: string, about: string, into: HTMLButtonElement[], opts: readonly (readonly [string, string, (s: Struct) => void])[]): void => {
+      const line = el('div', 'line');
+      const what = el('div', 'what');
+      what.append(el('b', '', title), el('small', '', about));
+      const btns = el('span', 'btns');
+      for (const [text, tip, act] of opts) {
+        const b = el('button', '', text);
+        b.title = tip;
+        b.onclick = () => {
+          link.press();
+          if (this.forgeOf) act(this.forgeOf);
+          this.slow = 0;
+        };
+        into.push(b);
+        btns.append(b);
+      }
+      line.append(what, btns);
+      this.forge.append(line);
+    };
+    choice('The fire', 'lit, or banked to rest', this.forgeFire, [
+      ['Lit', 'Light it: it burns while it has coal and something to burn', (s) => { if (!s.on) link.game.toggleFurnace(s); }],
+      ['Banked', 'Bank the fire: nothing is burnt, and the dwarfs leave it be', (s) => { if (s.on) link.game.toggleFurnace(s); }],
+    ]);
+    choice('It burns', 'one or the other', this.forgeMode, [
+      ['Ore into iron', `One ore and one coal make a bar, every ${FURNACE_CFG.smelt} seconds`, (s) => link.game.setFurnaceMode(s, 0)],
+      ['Rock into stone', `One coal burns ${FURNACE_CFG.rockBatch} rock into ${FURNACE_CFG.rockBatch} stone, every ${FURNACE_CFG.smelt} seconds`, (s) => link.game.setFurnaceMode(s, 1)],
+    ]);
+    const fHold = el('div', 'say hold');
+    this.forgeHold = new Text(fHold, true);
+    this.forge.append(fHold);
+    root.append(this.forge);
+
     // The market: what the traders give and take.
     this.trade = el('div', 'p panel hide');
     this.trade.id = 'trade';
-    this.trade.append(this.panelHead('The market', 'The traders take stone, coal and iron for gold, and sell cut wood.'));
+    this.trade.append(this.panelHead('The market', 'The traders take rock, coal and iron for gold, and sell cut wood.'));
     const have = el('div', 'have');
     this.tradeHave = new Text(have, true);
     this.trade.append(have);
@@ -455,7 +523,7 @@ export class Hud {
     g.tools.forEach((t, i) => {
       const b = el('button');
       b.append(el('kbd', '', String(i + 1)), el('span', '', t.name));
-      const cost = toolCost(t);
+      const cost = toolCost(t, !!g.material && m.fine);
       if (cost) b.append(el('small', '', cost));
       b.title = t.hint;
       b.onclick = () => {
@@ -466,6 +534,21 @@ export class Hud {
       this.toolBtns.set(t.id, b);
       rows.append(b);
     });
+    if (g.material) {
+      // What its pieces are built of: the number after the last tool changes it.
+      const b = el('button', 'of' + (m.fine ? ' fine' : ''));
+      const sw = el('i');
+      sw.style.background = RES_COLOUR[m.fine ? R_STONE : R_ROCK];
+      const name = el('span', '', m.fine ? 'Of stone' : 'Of rock');
+      name.prepend(sw);
+      b.append(el('kbd', '', String(g.tools.length + 1)), name, el('small', '', m.fine ? 'pale · rock burnt in the furnace' : 'dark grey · as it was dug'));
+      b.title = 'What these are built of: rock as it was dug, or stone - rock that has been through the furnace. Press to change.';
+      b.onclick = () => {
+        this.link.press();
+        m.fine = !m.fine;
+      };
+      rows.append(b);
+    }
   }
 
   private defaultCut(): number {
@@ -534,17 +617,24 @@ export class Hud {
     }
   }
 
-  /** Open the workbench's orders, or the market's trade. */
+  /** Open the workbench's orders, the market's trade, or a furnace's fire. */
   openBench(): void {
-    this.trade.classList.add('hide');
+    this.closePanel();
     this.bench.classList.remove('hide');
     this.slow = 0;
   }
 
   openTrade(): void {
-    this.bench.classList.add('hide');
+    this.closePanel();
     this.trade.classList.remove('hide');
     this.tradeSay.set('');
+    this.slow = 0;
+  }
+
+  openFurnace(s: Struct): void {
+    this.closePanel();
+    this.forgeOf = s;
+    this.forge.classList.remove('hide');
     this.slow = 0;
   }
 
@@ -553,11 +643,13 @@ export class Hud {
     const open = this.panelOpen;
     this.bench.classList.add('hide');
     this.trade.classList.add('hide');
+    this.forge.classList.add('hide');
+    this.forgeOf = null;
     return open;
   }
 
   get panelOpen(): boolean {
-    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide');
+    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.forge.classList.contains('hide');
   }
 
   /** The first screen. `when` is when a game was last saved, if one was; `stale`: there is one from an older version, that cannot be read. */
@@ -617,7 +709,7 @@ export class Hud {
     if (!built('bench') && g.dug > 90) return 'A <em>Workbench</em> — <kbd>3</kbd>, then <kbd>1</kbd> — makes torches and lanterns of iron, and ladders of wood.';
     if (!built('furnace') && g.total[R_ORE] > 0) return 'There is ore in the stores. A <em>Furnace</em> — <kbd>3</kbd>, then <kbd>2</kbd> — makes iron of ore and coal.';
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Wood comes from the trees out of doors: <em>Gather</em> <kbd>6</kbd>, then click a tree or drag across a stand of them.';
-    if (!g.market && g.total[R_STONE] >= 150) return 'Stone to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, in a hall dug for it under the mountain, 20 by 20 and 5 high — brings traders who pay gold for it, and sell wood.';
+    if (!g.market && g.total[R_ROCK] >= 150) return 'Rock to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, in a hall dug for it under the mountain, 20 by 20 and 5 high — brings traders who pay gold for it, and sell wood.';
     return '';
   }
 
@@ -631,8 +723,9 @@ export class Hud {
     this.label.classList.toggle('hide', !big && !small);
     this.cross.classList.toggle('hide', !l.locked);
     this.look.classList.toggle('hide', !(l.mode === 'king' && !l.locked && l.canLock && !this.titleOpen && !this.panelOpen));
-    if (m.group !== this.lastGroup) {
+    if (m.group !== this.lastGroup || m.fine !== this.lastFine) {
       this.lastGroup = m.group;
+      this.lastFine = m.fine;
       this.lastTool = null;
       this.drawTools(m.group);
     }
@@ -655,6 +748,18 @@ export class Hud {
     this.camText.set(!g.unlocked ? `🔒 Go inside · ${Math.min(10, g.reach)}/10` : l.mode === 'orbit' ? 'Be the king <kbd>Tab</kbd>' : 'Camera <kbd>Tab</kbd>');
     this.camBtn.title = g.unlocked ? 'Change between the camera and the king, wherever he stands (Tab)' : 'Opens when the dwarfs have dug ten cells into the mountain';
     this.gateText.set(g.gateShut ? 'Open the gate <kbd>G</kbd>' : 'Shut the gate <kbd>G</kbd>');
+    const near = g.kingAtGate;
+    this.gateBtn.classList.toggle('far', !near);
+    this.gateBtn.title = near
+      ? 'Shut the gate, or open it (G). The dwarfs push through it either way; daylight, the king, traders and raiders do not.'
+      : 'The king has to be at the gate to shut it or open it (G).';
+    this.keepText.set(g.gateKept ? 'Gate kept by night <kbd>K</kbd>' : 'Gate not kept <kbd>K</kbd>');
+    this.keepBtn.classList.toggle('on', g.gateKept);
+    // The hour: how far the day or the night has got.
+    const night = g.night;
+    const part = night ? (g.hour - DAY.light) / (1 - DAY.light) : g.hour / DAY.light;
+    const left = Math.max(0, Math.ceil(((night ? 1 : DAY.light) - g.hour) * DAY.len / 60));
+    this.clock.set(`<span title="${night ? `Night ${g.days + 1}: day breaks in about ${left} min` : `Day ${g.days + 1}: night falls in about ${left} min`}">${night ? '☾' : '☀'} ${night ? 'Night' : 'Day'} ${g.days + 1}<i style="--p:${Math.round(part * 100)}%"></i></span>`);
     this.cutBox.style.display = l.mode === 'orbit' ? 'inline-flex' : 'none';
     const cut = l.cut;
     this.cutText.set(cut === null ? 'Cut open <kbd>X</kbd>' : `Cut at ${cut - 1 - GROUND >= 0 ? '+' : '−'}${Math.abs(cut - 1 - GROUND)}`);
@@ -685,10 +790,38 @@ export class Hud {
         this.benchRows[i].set(`<b>${g.total[r.out]}</b> in store${want > 0 ? ` · <em>${want}</em> to make` : ''}${asked > 0 ? ` (${asked} asked for)` : ''}`);
       });
     }
+    if (!this.forge.classList.contains('hide')) {
+      const s = this.forgeOf;
+      if (!s || g.structs.get(s.id) !== s || !s.built || s.remove) this.closePanel();
+      else {
+        const stone = s.mode === 1;
+        const held = stone ? s.rock : s.ore, out = stone ? s.stone : s.iron;
+        const left = Math.max(1, Math.ceil(FURNACE_CFG.smelt - s.t));
+        const lacks = held === 0 && s.coal === 0 ? `${stone ? 'rock' : 'ore'} and coal` : held === 0 ? (stone ? 'rock' : 'ore') : 'coal';
+        this.forgeState.set(
+          !s.on
+            ? '<span class="who">Banked: the fire is covered, and nothing is burnt.</span>'
+            : s.lit
+              ? `<span class="who"><b class="lit">Burning.</b> ${stone ? `${Math.min(FURNACE_CFG.rockBatch, s.rock)} stone` : 'A bar of iron'} in ${left} s.</span>`
+              : out >= FURNACE_CFG.plate
+                ? '<span class="who">Lit, but its plate is full: it waits to be cleared.</span>'
+                : `<span class="who">Lit, and waiting for ${lacks}.</span>`,
+        );
+        this.forgeFire[0].classList.toggle('on', s.on);
+        this.forgeFire[1].classList.toggle('on', !s.on);
+        this.forgeMode[0].classList.toggle('on', !stone);
+        this.forgeMode[1].classList.toggle('on', stone);
+        const res = (k: number, n: number, of: number): string => `<span class="res${n === 0 ? ' none' : ''}"><i style="background:${RES_COLOUR[k]}"></i><b>${n}</b>${of > 0 ? `/${of}` : ''} ${SHORT[k]}</span>`;
+        this.forgeHold.set(
+          `<div class="row"><em>In it</em>${res(R_COAL, s.coal, FURNACE_CFG.hopper)}${res(R_ORE, s.ore, FURNACE_CFG.hopper)}${res(R_ROCK, s.rock, FURNACE_CFG.rockHopper)}</div>` +
+            `<div class="row"><em>On its plate</em>${res(R_IRON, s.iron, 0)}${res(R_STONE, s.stone, 0)}</div>`,
+        );
+      }
+    }
     if (!this.trade.classList.contains('hide')) {
       const here = g.traders.filter((t) => t.state === 1).length;
       this.tradeHave.set(
-        [R_STONE, R_COAL, R_IRON, R_GOLD, R_WOOD].map((k) => `<span class="res"><i style="background:${RES_COLOUR[k]}"></i><b>${g.total[k]}</b> ${SHORT[k]}</span>`).join('') +
+        [R_ROCK, R_COAL, R_IRON, R_GOLD, R_WOOD].map((k) => `<span class="res"><i style="background:${RES_COLOUR[k]}"></i><b>${g.total[k]}</b> ${SHORT[k]}</span>`).join('') +
           `<div class="who">${here === 0 ? 'No trader is at a table just now.' : here === 1 ? 'One trader is at a table.' : `${here} traders are at their tables.`}</div>`,
       );
       TRADES.forEach((t, i) => {

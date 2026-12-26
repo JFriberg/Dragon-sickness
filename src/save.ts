@@ -13,9 +13,10 @@ const SLOT = 'main';
 /**
  * Raised whenever a game written down before can no longer be read. Version 2 was another mountain; in
  * version 3 stockpiles, benches and furnaces are works of several cells, and the stores hold more kinds;
- * in version 4 the road passes the gate by, there is no camp, and things lie about on the floor.
+ * in version 4 the road passes the gate by, there is no camp, and things lie about on the floor; in
+ * version 5 rock and stone are two things, what is built comes of either, and a furnace burns both.
  */
-const VERSION = 4;
+const VERSION = 5;
 
 export interface CameraState {
   mode: 'orbit' | 'king';
@@ -23,8 +24,9 @@ export interface CameraState {
   orbit: number[];
   /** Which way the king looks up or down. Where he stands is kept with the game. */
   pitch: number;
-  day: number;
   seenInside: boolean;
+  /** The ground outside the mouth of a tunnel that the king walked out of and waits in, if he does. */
+  mouth?: number[] | null;
 }
 
 interface Saved {
@@ -41,6 +43,11 @@ interface Saved {
   /** The road has put out its branch to the gate. */
   branch: boolean;
   gateShut: boolean;
+  /** The hour and the days gone; whether the dwarfs keep the gate; and whether the market was robbed last night. */
+  hour: number;
+  days: number;
+  gateKept: boolean;
+  robbed: boolean;
   king: { name: string; look: number; x: number; y: number; z: number; face: number };
   camera: CameraState;
   chunks: { i: number; d: Uint8Array }[];
@@ -54,11 +61,18 @@ interface Saved {
   builds: [number, PieceId, number][];
   carve: number[][];
   /** The works: stockpiles, benches, furnaces and the market, planned or standing. */
-  structs: { kind: StructKind; x: number; y: number; z: number; dir: number; built: boolean; remove: boolean; ore: number; coal: number; iron: number; t: number; on: boolean; open: boolean }[];
+  structs: { kind: StructKind; x: number; y: number; z: number; dir: number; built: boolean; remove: boolean; ore: number; coal: number; iron: number; t: number; on: boolean; open: boolean; mode?: number; rock?: number; stone?: number }[];
   /** What has been asked for at the workbench, by kind. */
   orders: number[];
   lights: number[][];
   removals: number[];
+  /** Ladders the dwarfs put up for their own work: they come down again when it is done. */
+  rigged?: number[];
+  unrig?: number;
+  /** The valley folk at their tables in the market: the place, how long each still stays, and its looks. */
+  traders?: number[][];
+  /** When those who rob by night are due, or -1. */
+  raidAt?: number;
 }
 
 /** Runs of the same byte, as (count, value) pairs; a count of 255 says the run goes on. */
@@ -103,6 +117,10 @@ function snapshot(game: Game, camera: CameraState): Saved {
     felled: game.felled,
     branch: game.branch,
     gateShut: game.gateShut,
+    hour: game.hour,
+    days: game.days,
+    gateKept: game.gateKept,
+    robbed: game.robbed,
     king: { name: game.king.name, look: game.king.look, x: game.king.x, y: game.king.y, z: game.king.z, face: game.king.face },
     camera,
     chunks,
@@ -113,10 +131,15 @@ function snapshot(game: Game, camera: CameraState): Saved {
     fells: [...game.fells],
     builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
     carve: [...game.carve],
-    structs: [...game.structs.values()].map((t) => ({ kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.ore, coal: t.coal, iron: t.iron, t: t.t, on: t.on, open: t.open })),
+    structs: [...game.structs.values()].map((t) => ({ kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.ore, coal: t.coal, iron: t.iron, t: t.t, on: t.on, open: t.open, mode: t.mode, rock: t.rock, stone: t.stone })),
     orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
     removals: [...game.removals],
+    rigged: [...game.rigged],
+    unrig: game.unrigging,
+    // (Those on the road are not kept: others come.)
+    traders: game.traders.filter((t) => !t.raid && t.state === 1).map((t) => [t.spot, Math.round(t.t * 10) / 10, t.look]),
+    raidAt: game.raidDue,
   };
 }
 
@@ -152,6 +175,10 @@ function restore(s: Saved): Game {
   game.branch = s.branch === true;
   game.gateShut = s.gateShut;
   game.gateSwing = s.gateShut ? 0 : 1;
+  game.hour = s.hour ?? game.hour;
+  game.days = s.days ?? 0;
+  game.gateKept = s.gateKept === true;
+  game.robbed = s.robbed === true;
   Object.assign(game.king, s.king);
   for (const d of s.dwarfs) {
     const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
@@ -160,7 +187,7 @@ function restore(s: Saved): Game {
     game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
   }
   // The works first: what lies in a stockpile is put back into it after.
-  for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on).open = t.open;
+  for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on, t.mode ?? 0, t.rock ?? 0, t.stone ?? 0).open = t.open;
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
   for (const [k, ...n] of s.heaps ?? []) game.restoreHeap(k, n);
   for (const [k, done] of s.fells ?? []) game.restoreFell(k, done);
@@ -169,6 +196,9 @@ function restore(s: Saved): Game {
   for (let k = 0; k < R_COUNT; k++) game.orders[k] = s.orders[k] ?? 0;
   for (const [k, kind, fuel, burn, lit] of s.lights) game.restoreLight(k, { kind, fuel, burn, lit: lit === 1 });
   for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
+  game.restoreRigged(s.rigged ?? [], s.unrig ?? -1);
+  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2]);
+  game.raidDue = s.raidAt ?? -1;
   game.resetClaims();
   game.events.length = 0;
   return game;

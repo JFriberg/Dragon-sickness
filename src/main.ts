@@ -10,7 +10,7 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE_X, GATE_Z, GROUND, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
+import { GATE_X, GATE_Z, GROUND, MOUTH, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -89,6 +89,7 @@ const link: HudLink = {
   },
   toggleCamera,
   toggleGate,
+  toggleKeep,
   setCut,
   setQuality(q) {
     prefs.quality = link.quality = q;
@@ -167,18 +168,21 @@ function setGame(g: Game, cam: CameraState | null): void {
   hud.closePanel();
   link.mode = 'orbit';
   link.seenInside = false;
+  mouth = null;
   setCut(null);
   startView();
   king.take(g.king, g.world);
   if (cam) {
     link.seenInside = cam.seenInside;
-    stage.dayPhase = cam.day;
     const o = cam.orbit;
     orbit.jump(o[0], o[1], o[2], o[5]);
     orbit.face(o[3], o[4]);
     king.pitch = cam.pitch;
     if (cam.mode === 'king' && g.unlocked) link.mode = 'king';
-    else setCut(cam.cut);
+    else {
+      setCut(cam.cut);
+      if (cam.mouth && cam.mouth.length === 2) mouth = { x: cam.mouth[0], z: cam.mouth[1] };
+    }
   }
 }
 
@@ -188,8 +192,8 @@ function cameraState(): CameraState {
     cut: link.cut,
     orbit: [orbit.target.x, orbit.target.y, orbit.target.z, orbit.yaw, orbit.pitch, orbit.dist],
     pitch: king.pitch,
-    day: stage.dayPhase,
     seenInside: link.seenInside,
+    mouth: mouth && link.mode === 'orbit' ? [mouth.x, mouth.z] : null,
   };
 }
 
@@ -226,6 +230,30 @@ let blend: Blend | null = null;
 let snapRest = 0;
 /** It has been said, once, what happens at the mouth of a tunnel. */
 let saidMouth = false;
+/**
+ * The king has walked out of a way of his own digging, and stands in the mouth of it: this is the ground
+ * outside it that the camera went on to. It is the king again only where it is brought back up close to
+ * that - he is not at the gate, and is not fetched there.
+ */
+let mouth: { x: number; z: number } | null = null;
+/** When it was last said that he is not where the camera looks for him. */
+let saidAway = -100;
+
+/** Is the camera up close to the mouth the king stands in? `inAt`: close enough to go in of itself. */
+function byMouth(inAt: boolean): boolean {
+  if (!mouth) return true;
+  const t = orbit.target, k = game.king;
+  const far = Math.min(Math.hypot(t.x - mouth.x, t.z - mouth.z), Math.hypot(t.x - k.x, t.z - k.z));
+  return inAt ? far < MOUTH.near && orbit.dist < MOUTH.zoom : far < MOUTH.tab;
+}
+
+/** The king is somewhere else than the camera would go in: say so, but not over and over. */
+function sayAway(text: string): void {
+  const now = performance.now() / 1000;
+  if (now - saidAway < 6) return;
+  saidAway = now;
+  hud.toast(text, '', 7);
+}
 const toPos = new THREE.Vector3();
 const toQuat = new THREE.Quaternion();
 const vLook = new THREE.Vector3();
@@ -256,6 +284,17 @@ function kingByDoor(): boolean {
 function enterKing(atDoor: boolean): void {
   if (!game.unlocked || link.mode === 'king' || blend) return;
   const w = game.world, k = game.king;
+  if (mouth) {
+    // He waits in the mouth of his own tunnel: the way back to him is there.
+    if (atDoor) {
+      sayAway('The king is not at the gate. He waits in the mouth of the tunnel he walked out of: bring the camera up close to it.');
+      return;
+    }
+    if (!byMouth(false)) {
+      sayAway('The king waits in the mouth of the tunnel he walked out of. Bring the camera up close to it to be him again.');
+      return;
+    }
+  }
   marker.cancel();
   hud.closePanel();
   const door = atDoor || (link.cut === null && kingByDoor());
@@ -269,6 +308,7 @@ function enterKing(atDoor: boolean): void {
     king.take(k, w);
     link.mode = 'king';
     link.seenInside = true;
+    mouth = null;
   };
   // Where he stands in plain sight - at the mouth of a way he has had dug, say - the camera flies to him.
   const c = stage.camera.position;
@@ -327,10 +367,11 @@ function leaveKing(byDoor: boolean, byMouth = false): void {
     orbit.settle(w, null);
     setCut(null);
     snapRest = 1.6;
+    mouth = { x: at.x, z: at.z };
     startBlend(Math.min(2.2, 1 + far / 50));
     if (!saidMouth) {
       saidMouth = true;
-      hud.toast('Out of doors the king stays where he is, and the camera goes on. Tab takes you back to him.', '', 7);
+      hud.toast('Out of doors the king stays where he is, and the camera goes on. Bring it back up close to him to be him again.', '', 8);
     }
   } else if (byDoor || kingByDoor()) {
     // On out of the gate the way he was looking, and up: the land before the mountain opens out.
@@ -363,8 +404,24 @@ function toggleCamera(): void {
   else leaveKing(false);
 }
 
+/** The king puts his hand to the gate - where he is near enough to. */
 function toggleGate(): void {
-  game.setGate(!game.gateShut);
+  if (game.workGate()) return;
+  hud.toast(
+    link.mode === 'king'
+      ? 'The king is not at the gate. He has to go there to shut it or open it - or have the dwarfs keep it (K).'
+      : 'The king stands too far from the gate to shut it or open it. Be the king (Tab) and go there - or have the dwarfs keep it (K).',
+    'bad', 7);
+}
+
+/** Have the dwarfs keep the gate - shut at nightfall, open at daybreak - or not. */
+function toggleKeep(): void {
+  game.keepGate(!game.gateKept);
+  hud.toast(
+    game.gateKept
+      ? 'The dwarfs keep the gate: at nightfall the nearest of them runs to shut it, and one opens it at daybreak.'
+      : 'Nobody keeps the gate: it is as the king leaves it.',
+    '', 7);
 }
 
 // ---- keys and the mouse ------------------------------------------------------------------------------
@@ -390,12 +447,11 @@ function useThing(): boolean {
   }
   const s = th.struct;
   if (!s) return false;
-  if (s.kind === 'furnace') game.toggleFurnace(s);
-  else if (s.kind === 'bench') {
-    hud.openBench();
-    freeMouse();
-    sound.click();
-  } else return false;
+  if (s.kind === 'furnace') hud.openFurnace(s);
+  else if (s.kind === 'bench') hud.openBench();
+  else return false;
+  freeMouse();
+  sound.click();
   return true;
 }
 
@@ -454,6 +510,9 @@ input.onKey = (raw, e) => {
     case 'KeyG':
       toggleGate();
       break;
+    case 'KeyK':
+      toggleKeep();
+      break;
     case 'KeyL':
       link.setLamp(!link.lamp);
       break;
@@ -509,7 +568,36 @@ function hear(e: GameEvent): void {
       break;
     case 'gate':
       sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
-      hud.toast(e.shut ? 'The gate is shut. The dwarfs still push through it.' : 'The gate stands open.', '', 4);
+      if (e.by === 'raiders') break;
+      if (e.by) hud.toast(e.shut ? `${e.by} has shut the gate for the night.` : `${e.by} has opened the gate: it is day.`, '', 5);
+      else hud.toast(e.shut ? 'The gate is shut. The dwarfs still push through it; nobody else comes in or goes out.' : 'The gate stands open.', '', 4);
+      break;
+    case 'dusk':
+      if (e.market) {
+        sound.warn();
+        hud.toast(
+          game.gateShut
+            ? 'Night falls. There are those who rob markets by night: the gate is shut, and should stay so until morning.'
+            : e.kept
+              ? 'Night falls, and there are those who rob markets by night. A dwarf is running to shut the gate.'
+              : 'Night falls, and there are those who rob markets by night. Shut the gate (G, at the gate) - or have the dwarfs keep it (K).',
+          game.gateShut ? '' : 'bad', 10);
+      } else hud.toast('Night falls.', '', 4);
+      break;
+    case 'dawn':
+      hud.toast(e.robbed ? 'Day breaks. No trader will come today: word of the robbery has gone down the valley.' : 'Day breaks.', e.robbed ? 'bad' : '', e.robbed ? 9 : 4);
+      break;
+    case 'raid':
+      if (e.what === 'come') {
+        sound.warn();
+        hud.toast(game.gateShut ? 'Raiders are coming up the road. The gate is shut.' : 'Raiders are coming up the road - and the gate stands open!', 'bad', 9);
+      } else if (e.what === 'shut') hud.toast('The raiders stand before a shut gate.', '', 6);
+      else if (e.what === 'in') {
+        sound.warn();
+        hud.toast('The raiders are in at the gate, and making for the market!', 'bad', 8);
+      } else if (e.what === 'robbed') hud.toast('The market has been robbed. The traders have fled, and none will come tomorrow.', 'bad', 10);
+      else if (e.what === 'opened') hud.toast('The raiders have thrown the gate open on their way out.', 'bad', 7);
+      else hud.toast('The raiders have gone off empty-handed.', 'good', 7);
       break;
     case 'smelt':
       sound.hiss(0.35);
@@ -529,7 +617,8 @@ function hear(e: GameEvent): void {
       break;
     case 'furnace':
       sound.hiss(Math.max(0.3, nearness(e.x, e.y, e.z)));
-      hud.toast(e.on ? 'The furnace is lit: it burns when it has ore and coal.' : 'The furnace is banked: it burns nothing until it is lit again.', '', 4);
+      if (e.what === 'mode') hud.toast(e.mode ? 'The furnace is set to burn rock into stone.' : 'The furnace is set to smelt ore into iron.', '', 4);
+      else hud.toast(e.on ? `The furnace is lit: it burns when it has ${e.mode ? 'rock' : 'ore'} and coal.` : 'The furnace is banked: it burns nothing until it is lit again.', '', 4);
       break;
     case 'craft':
       sound.place(0.25);
@@ -609,7 +698,6 @@ function frame(now: number): void {
     }
     // More than can be done in a frame: let it go, and do not try to catch up.
     if (acc > TICK * 2) acc = 0;
-    stage.advance(dt * link.speed);
     sinceSave += dt;
     if (sinceSave > 60) {
       sinceSave = 0;
@@ -642,6 +730,8 @@ function frame(now: number): void {
         const near = Math.abs(t.x - DOOR_X) < 2.8 && t.z < GATE_Z + 3.4;
         const facing = Math.cos(orbit.yaw) > 0.35 && cam.position.z > GATE_Z + 0.5;
         if ((near && facing && orbit.dist < 6.2) || orbit.pushing > 0.28) enterKing(true);
+        // Or up close to the mouth of the tunnel he walked out of, where he waits.
+        else if (mouth && byMouth(true)) enterKing(false);
       }
     }
     orbit.pose(link.cut, toPos, toQuat);
@@ -697,8 +787,10 @@ function frame(now: number): void {
   } else U.uSee.value.w = 0;
   if (!titled) marker.update();
   speak(titled, alpha);
+  markKing(!titled && !!mouth && link.mode === 'orbit' && !blend);
   // The king's own lantern goes with him; seen from outside he is lit like any other dwarf.
   const own = link.mode === 'king' && !blend;
+  stage.dayPhase = game.hour;
   stage.frame(now / 1000, dt, sky, link.cut, link.lamp && own ? cam.position : null);
   stage.lamps.update(game, cam, link.mode === 'king' ? null : orbit.target, own, alpha, dt);
   const d = stage.def;
@@ -720,6 +812,53 @@ function frame(now: number): void {
       hud.toast('The picture has been made plainer to keep it smooth. It can be changed back under ☰.', '', 9);
     }
   }
+}
+
+/**
+ * Where the king waits, while he stands in the mouth of a tunnel of his own and the camera is abroad: a
+ * small mark over him, or at the edge of the picture on the side he is on.
+ */
+const kingMark = document.createElement('div');
+kingMark.id = 'kingmark';
+kingMark.innerHTML = '<i></i><span></span>';
+ui.append(kingMark);
+const kingMarkText = kingMark.querySelector('span')!;
+let kingMarkOff: boolean | null = null;
+const vMark = new THREE.Vector3();
+/** How far in from the picture's edges the mark of where the king waits stays: clear of the tools on the left, and of the bars. */
+const MARK_FREE = { left: 320, right: 95, top: 100, bottom: 74 };
+function markKing(show: boolean): void {
+  kingMark.classList.toggle('on', show);
+  if (!show) return;
+  const cam = stage.camera, k = game.king;
+  const wd = canvas.clientWidth, ht = canvas.clientHeight;
+  vMark.set(k.x, k.y + 1.9, k.z).project(cam);
+  let nx = vMark.x, ny = vMark.y;
+  // Behind the camera it comes out mirrored: it is put right, and sent to the edge.
+  const behind = vMark.z > 1;
+  if (behind) {
+    nx = -nx;
+    ny = -ny;
+  }
+  // It is kept in the part of the picture that the tools and the bars leave free, so that it never lies on them.
+  const l = Math.min(MARK_FREE.left, wd * 0.3), r = wd - MARK_FREE.right, t = MARK_FREE.top, b = ht - MARK_FREE.bottom;
+  const cx = (l + r) / 2, cy = (t + b) / 2;
+  let dx = (nx * 0.5 + 0.5) * wd - cx, dy = (-ny * 0.5 + 0.5) * ht - cy;
+  const over = Math.max(Math.abs(dx) / ((r - l) / 2), Math.abs(dy) / ((b - t) / 2));
+  const off = behind || over > 1;
+  if (off) {
+    const s = over > 1e-6 ? 1 / over : 1;
+    dx *= s;
+    dy *= s;
+  }
+  if (off !== kingMarkOff) {
+    kingMarkOff = off;
+    kingMark.classList.toggle('off', off);
+    kingMarkText.textContent = off ? 'The king waits that way' : 'The king waits here';
+  }
+  kingMark.classList.toggle('near', byMouth(false));
+  kingMark.style.transform = `translate(${(cx + dx).toFixed(1)}px, ${(cy + dy).toFixed(1)}px)`;
+  kingMark.style.setProperty('--turn', `${Math.atan2(dy, dx).toFixed(3)}rad`);
 }
 
 /** What the dwarfs are saying to their king, put over their heads. */
@@ -783,11 +922,11 @@ const UP = new THREE.Vector3(0, 1, 0);
 startView();
 stage.lamps.setWorld(game.world);
 stage.setLand(game.world.gen);
-if (params.has('day')) stage.dayPhase = Number(params.get('day'));
 
 function begin(): void {
   const name = params.get('demo');
   if (name) demo(game, name, Number(params.get('run') ?? 0));
+  if (params.has('day')) game.hour = Number(params.get('day'));
   if (params.has('yaw') || params.has('pitch')) orbit.face(Number(params.get('yaw') ?? orbit.yaw), Number(params.get('pitch') ?? orbit.pitch));
   if (params.has('dist') || params.has('x') || params.has('z')) {
     const x = Number(params.get('x') ?? GATE_X + 0.5), z = Number(params.get('z') ?? GATE_Z + 9.5);

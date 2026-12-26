@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import {
   AIR, BUSH, FIRE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SOLID, STAIRS, STONE, TORCH,
-  TORCH_OUT, TREE, CUBE, isBigPillar,
+  TORCH_OUT, TREE, CUBE, isBigPillar, isFine, isStairs, plain, stairDir,
 } from '../sim/blocks';
 import { CS, CX, CY, CZ, WX, WY, WZ } from '../sim/config';
 import { K_SKY } from '../sim/gen';
@@ -172,13 +172,15 @@ export class TerrainView {
         const f = this.world.gen.flora[wz * WX + wx];
         return f >= 16 ? lib.bush[(f - 16) % lib.bush.length] : null;
       }
-      case PILLAR:
-        return lib.pillar[pb[i - P2] === PILLAR ? 0 : 1][pb[i + P2] === PILLAR ? 0 : 1];
-      default:
-        if (b >= STAIRS && b < STAIRS + 4) return lib.stairs[b - STAIRS];
+      default: {
+        // What is built: of rock, or - the same piece, pale - of stone. A pillar is one from floor to roof whichever its levels are of.
+        const fine = isFine(b);
+        if (plain(b) === PILLAR) return (fine ? lib.pillarFine : lib.pillar)[plain(pb[i - P2]) === PILLAR ? 0 : 1][plain(pb[i + P2]) === PILLAR ? 0 : 1];
+        if (isStairs(b)) return (fine ? lib.stairsFine : lib.stairs)[stairDir(b)];
         // A quarter of a great pillar: its foot where no quarter of the same lies under it, its head where none lies over it.
-        if (isBigPillar(b)) return lib.pillarBig[b & 3][(pb[i - P2] & 0x7f) === b ? 0 : 1][(pb[i + P2] & 0x7f) === b ? 0 : 1];
+        if (isBigPillar(b)) return (fine ? lib.pillarBigFine : lib.pillarBig)[b & 3][plain(pb[i - P2] & 0x7f) === plain(b) ? 0 : 1][plain(pb[i + P2] & 0x7f) === plain(b) ? 0 : 1];
         return null;
+      }
     }
   }
 

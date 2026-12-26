@@ -59,7 +59,20 @@ export const RUNE = 36;
  * (1 for the one further along x, 2 for the one further along z, 3 for both).
  */
 export const PILLAR_BIG = 40;
-export const isBigPillar = (id: number): boolean => (id & 0xfc) === PILLAR_BIG;
+export const isBigPillar = (id: number): boolean => (id & 0xbc) === PILLAR_BIG;
+
+/**
+ * Whatever is built - a block, a pillar, a flight of stairs, a quarter of a great pillar - is built of
+ * rock as it was dug, or of stone: rock that has been through the furnace, and come out pale. The piece
+ * of stone has the number of the piece of rock, and this bit besides.
+ */
+export const FINE = 64;
+export const isFine = (id: number): boolean => id >= 64 && id < 128;
+/** The piece a block is, whichever of the two it is built of. */
+export const plain = (id: number): number => (id >= 64 && id < 128 ? id - 64 : id);
+/** A flight of stairs, of rock or of stone; and the way it climbs (see STAIR_DX). */
+export const isStairs = (id: number): boolean => id < 128 && (id & 0x3c) === STAIRS;
+export const stairDir = (id: number): number => id & 3;
 
 /** What a void holds, without the dug bit; a solid as it is. */
 export const base = (id: number): number => id & 0x7f;
@@ -68,7 +81,7 @@ export const isDug = (id: number): boolean => id >= 0x80;
 
 // ---- resources -------------------------------------------------------------------------------------
 
-export const R_STONE = 0;
+export const R_ROCK = 0;
 export const R_COAL = 1;
 export const R_ORE = 2;
 export const R_IRON = 3;
@@ -79,9 +92,11 @@ export const R_WOOD = 5;
 export const R_TORCH = 6;
 export const R_LANTERN = 7;
 export const R_LADDER = 8;
-export const R_COUNT = 9;
-export const RES_NAME = ['Stone', 'Coal', 'Iron ore', 'Iron', 'Gold', 'Wood', 'Torches', 'Lanterns', 'Ladders'] as const;
-export const RES_KEY = ['stone', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder'] as const;
+/** Rock that has been burnt in the furnace: pale stone, for building what is to look well. */
+export const R_STONE = 9;
+export const R_COUNT = 10;
+export const RES_NAME = ['Rock', 'Coal', 'Iron ore', 'Iron', 'Gold', 'Wood', 'Torches', 'Lanterns', 'Ladders', 'Stone'] as const;
+export const RES_KEY = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder', 'stone'] as const;
 
 // ---- what each id is like ----------------------------------------------------------------------------
 // Tables over the whole byte, so that a lookup needs no masking.
@@ -116,7 +131,8 @@ for (let id = 0; id < 256; id++) {
   const b = id & 0x7f;
   if (b >= 16 && id < 128) {
     SOLID[id] = 1;
-    const model = b === PILLAR || (b >= STAIRS && b < STAIRS + 4) || (b >= PILLAR_BIG && b < PILLAR_BIG + 4);
+    const p = plain(b);
+    const model = p === PILLAR || (p >= STAIRS && p < STAIRS + 4) || (p >= PILLAR_BIG && p < PILLAR_BIG + 4);
     if (!model) {
       OPAQUE[id] = 1;
       CUBE[id] = 1;
@@ -132,6 +148,9 @@ for (let id = 0; id < 256; id++) {
 for (let id = 0; id < 256; id++) DARK[id] = OPAQUE[id] || (id & 0x7f) === GATE_SHUT ? 1 : 0;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PATH, SNOW]) DIGGABLE[id] = 1;
 for (let q = 0; q < 4; q++) DIGGABLE[PILLAR_BIG + q] = 1;
+/** Every piece that is built, as it is of rock. */
+export const BUILT = [BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PILLAR_BIG, PILLAR_BIG + 1, PILLAR_BIG + 2, PILLAR_BIG + 3] as const;
+for (const id of BUILT) DIGGABLE[id | FINE] = 1;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAGMA]) NATURAL[id] = 1;
 
 // Light loses one step of strength for each cell, and half its brightness every six or so: a lantern
@@ -161,15 +180,20 @@ HARD[PILLAR] = 1.2;
 for (let d = 0; d < 4; d++) HARD[STAIRS + d] = 1.0;
 for (let q = 0; q < 4; q++) HARD[PILLAR_BIG + q] = 2.0;
 
-YIELD[STONE] = R_STONE;
-YIELD[RUBBLE] = R_STONE;
+YIELD[STONE] = R_ROCK;
+YIELD[RUBBLE] = R_ROCK;
 YIELD[COAL] = R_COAL;
 YIELD[IRON] = R_ORE;
 YIELD[GOLD] = R_GOLD;
-YIELD[BLOCK] = R_STONE;
-YIELD[PILLAR] = R_STONE;
-for (let d = 0; d < 4; d++) YIELD[STAIRS + d] = R_STONE;
-for (let q = 0; q < 4; q++) YIELD[PILLAR_BIG + q] = R_STONE;
+YIELD[BLOCK] = R_ROCK;
+YIELD[PILLAR] = R_ROCK;
+for (let d = 0; d < 4; d++) YIELD[STAIRS + d] = R_ROCK;
+for (let q = 0; q < 4; q++) YIELD[PILLAR_BIG + q] = R_ROCK;
+// What is built of stone is as hard to take down, and gives its stone back.
+for (const id of BUILT) {
+  HARD[id | FINE] = HARD[id];
+  YIELD[id | FINE] = R_STONE;
+}
 
 export const BLOCK_NAME: Record<number, string> = {
   [AIR]: 'Open air',
@@ -189,7 +213,17 @@ export const BLOCK_NAME: Record<number, string> = {
   [CRYSTAL]: 'Deep crystal',
   [RUBBLE]: 'Rubble',
   [MAGMA]: 'Lava',
-  [BLOCK]: 'Stone block',
+  [BLOCK]: 'Rock block',
+  [BLOCK | FINE]: 'Stone block',
+  [PILLAR | FINE]: 'Pillar of stone',
+  [STAIRS | FINE]: 'Stairs of stone',
+  [(STAIRS + 1) | FINE]: 'Stairs of stone',
+  [(STAIRS + 2) | FINE]: 'Stairs of stone',
+  [(STAIRS + 3) | FINE]: 'Stairs of stone',
+  [PILLAR_BIG | FINE]: 'Great pillar of stone',
+  [(PILLAR_BIG + 1) | FINE]: 'Great pillar of stone',
+  [(PILLAR_BIG + 2) | FINE]: 'Great pillar of stone',
+  [(PILLAR_BIG + 3) | FINE]: 'Great pillar of stone',
   [PILLAR]: 'Pillar',
   [STAIRS]: 'Stairs',
   [STAIRS + 1]: 'Stairs',

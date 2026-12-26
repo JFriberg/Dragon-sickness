@@ -1,6 +1,6 @@
 // Sizes and tunables of the simulation. Free of DOM and rendering code, so the game can be played headless
 // (see scripts/simtest.ts).
-import { R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_STONE, R_TORCH, R_WOOD } from './blocks';
+import { R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ROCK, R_STONE, R_TORCH, R_WOOD } from './blocks';
 
 /** A chunk is a cube this many cells a side. */
 export const CS = 32;
@@ -76,6 +76,12 @@ export const DWARF = {
   pack: 8,
   ladders: 2,
   /**
+   * A ladder a dwarf put up for its own work comes down again when it has not been wanted for this long;
+   * one that cannot be got at to take down is left this long before it is tried again.
+   */
+  rungIdle: 20,
+  rungLeave: 240,
+  /**
    * Reach of a pick: one cell away from the dwarf, every way. A dwarf is two cells tall, so that is one
    * cell sideways (and cornerwise), from one below its feet to one above its head.
    */
@@ -94,7 +100,13 @@ export const DWARF = {
    */
   yield: 0.7,
   squeeze: 1.5,
-  aside: 0.26,
+  aside: 0.3,
+  /** A way round another is taken, when the two meet face to face, if it is no more than this many cells longer. */
+  round: 3,
+  /** How long one waits before it slips past the king where there is no way round him; how far aside it keeps, and how far he leans the other way. */
+  pardon: 1.2,
+  pastKing: 0.36,
+  kingLean: 0.2,
 };
 
 /** Path costs, in cells of level walking. */
@@ -140,6 +152,15 @@ export const FURNACE_CFG = {
   /** It is fed when either falls to this; and how much of each is brought at a time. */
   feedAt: 4,
   bring: 4,
+  /**
+   * Burning rock into stone: so much rock it holds, so much is brought at a time, and so much goes
+   * through at one firing - which takes one coal and as long as a bar does.
+   */
+  rockHopper: 20,
+  rockBring: 8,
+  rockBatch: 4,
+  /** What lies on its plate is carried off to the stores by whoever feeds it, when there is this much of it. */
+  clearAt: 8,
 };
 
 /** What is made at the workbench: what of, how long one takes, and how many are made at a time. */
@@ -168,6 +189,11 @@ export const MARKET = {
   gap: 4,
   /** Cells a second, behind a barrow. */
   walk: 2.5,
+  /** How many times as long a step takes on a flight of stairs, and up or down a block, with a barrow to see over it. */
+  onStairs: 1.5,
+  onStep: 2,
+  /** How far before its trader the wheel of a barrow runs. */
+  reach: 1.92,
   /** The valley folk are tall: the way to the market has to be this many cells high. */
   head: 3,
 };
@@ -180,11 +206,39 @@ export interface Trade {
   m: number;
 }
 export const TRADES: readonly Trade[] = [
-  { give: R_STONE, n: 100, get: R_GOLD, m: 1 },
+  { give: R_ROCK, n: 100, get: R_GOLD, m: 1 },
   { give: R_COAL, n: 100, get: R_GOLD, m: 1 },
   { give: R_IRON, n: 10, get: R_GOLD, m: 1 },
   { give: R_GOLD, n: 1, get: R_WOOD, m: 20 },
 ];
+
+/** A day and a night, in seconds; how much of it is light; and the hour a new game begins at (0 is sunrise). */
+export const DAY = { len: 1500, light: 0.72, start: 0.1 };
+
+/**
+ * The king waiting in the mouth of a tunnel of his own: how near to it the camera has to be brought to be
+ * him again - at a keystroke, and of itself, when it is zoomed in as near as `zoom` besides.
+ */
+export const MOUTH = { tab: 11, near: 6, zoom: 6.2 };
+
+export const GATE = {
+  /** How near the gate the king has to be to shut it or open it, in cells. */
+  reach: 6,
+  /** How much faster than its walk a dwarf goes who runs to shut the gate at nightfall. */
+  run: 1.5,
+};
+
+/** Those who come by night to rob the market. */
+export const RAID = {
+  n: 3,
+  /** Seconds after nightfall that they set out along the road, and between one and the next. */
+  after: 45,
+  gap: 2.5,
+  walk: 3,
+  /** Seconds they hang about before a shut gate, and seconds they are at it in the market. */
+  linger: 15,
+  rob: 18,
+};
 
 export const LIGHT_CFG = {
   /** Seconds one coal burns in a torch and in a lantern, and how many each holds. */
@@ -210,14 +264,30 @@ export interface PieceDef {
 }
 
 export const PIECES: Record<PieceId, PieceDef> = {
-  block: { id: 'block', name: 'Stone block', cost: [[R_STONE, 1]], work: 1.0, blurb: 'Dressed stone. Walls, floors, and something to stand on.' },
-  pillar: { id: 'pillar', name: 'Pillar', cost: [[R_STONE, 2]], work: 1.4, blurb: 'Holds the roof six cells out, where bare rock holds four.' },
-  bigpillar: { id: 'bigpillar', name: 'Great pillar', cost: [[R_STONE, 2]], work: 1.6, blurb: 'Two cells by two, two stone a quarter. Holds the roof eight cells out.' },
-  stairs: { id: 'stairs', name: 'Stairs', cost: [[R_STONE, 1]], work: 1.2, blurb: 'A flight up one level. Quicker than scrambling.' },
+  block: { id: 'block', name: 'Block', cost: [[R_ROCK, 1]], work: 1.0, blurb: 'Walls, floors, and something to stand on.' },
+  pillar: { id: 'pillar', name: 'Pillar', cost: [[R_ROCK, 2]], work: 1.4, blurb: 'Holds the roof six cells out, where bare rock holds four. One a click.' },
+  bigpillar: { id: 'bigpillar', name: 'Great pillar', cost: [[R_ROCK, 2]], work: 1.6, blurb: 'Two cells by two, two a quarter. Holds the roof eight cells out. One a click.' },
+  stairs: { id: 'stairs', name: 'Stairs', cost: [[R_ROCK, 1]], work: 1.2, blurb: 'Built steps, one for each level they climb, on masonry of their own.' },
   torch: { id: 'torch', name: 'Torch', cost: [[R_TORCH, 1], [R_COAL, 1]], work: 0.8, blurb: 'A bracket of iron on a wall or the floor. Burns coal.' },
   lantern: { id: 'lantern', name: 'Lantern', cost: [[R_LANTERN, 1], [R_COAL, 1]], work: 1.0, blurb: 'Brighter and thriftier than a torch. Hangs from a roof too.' },
   ladder: { id: 'ladder', name: 'Ladder', cost: [[R_LADDER, 1]], work: 0.8, blurb: 'Made fast to a wall. Each one takes a dwarf a cell higher.' },
 };
+
+/**
+ * What a piece costs, built of rock or - its number having the bit for it (see FINE) - of stone: the same
+ * count, of the one or of the other.
+ */
+const STONE_COST = new Map<PieceId, readonly (readonly [number, number])[]>();
+export function pieceCost(piece: PieceId, id: number): readonly (readonly [number, number])[] {
+  const cost = PIECES[piece].cost;
+  if (id < 64 || id >= 128) return cost;
+  let fine = STONE_COST.get(piece);
+  if (!fine) {
+    fine = cost.map(([k, n]) => [k === R_ROCK ? R_STONE : k, n] as const);
+    STONE_COST.set(piece, fine);
+  }
+  return fine;
+}
 
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
@@ -236,10 +306,10 @@ export interface StructDef {
 }
 
 export const STRUCTS: Record<StructKind, StructDef> = {
-  yard: { kind: 'yard', name: 'Stockpile', w: 4, d: 4, h: 2, cost: [[R_STONE, 4]], work: 3, blurb: 'A stone fence, four cells by four, under the mountain. What lies about is carried here.' },
-  bench: { kind: 'bench', name: 'Workbench', w: 2, d: 1, h: 2, cost: [[R_STONE, 6]], work: 4, blurb: 'Torches, lanterns and ladders are made here.' },
-  furnace: { kind: 'furnace', name: 'Furnace', w: 2, d: 2, h: 4, cost: [[R_STONE, 8]], work: 6, blurb: 'Smelts a bar of iron from one ore and one coal, every half minute.' },
-  market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_STONE, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
+  yard: { kind: 'yard', name: 'Stockpile', w: 4, d: 4, h: 1, cost: [[R_ROCK, 4]], work: 3, blurb: 'A stone fence, four cells by four, under the mountain. What lies about is carried here.' },
+  bench: { kind: 'bench', name: 'Workbench', w: 2, d: 1, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Torches, lanterns and ladders are made here.' },
+  furnace: { kind: 'furnace', name: 'Furnace', w: 2, d: 2, h: 4, cost: [[R_ROCK, 8]], work: 6, blurb: 'Burns coal: ore into bars of iron, or rock into pale stone.' },
+  market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
 
 /** The most cells one stroke of the marker takes. */

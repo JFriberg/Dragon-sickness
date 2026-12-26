@@ -3,7 +3,7 @@
 // others - the king - and sees with his eyes: he walks, climbs the stairs and ladders the dwarfs have
 // made, and is stopped by rock.
 import * as THREE from 'three';
-import { CLIMB, GATE_SHUT, PASS, SOLID, STAIRS } from '../sim/blocks';
+import { CLIMB, GATE_SHUT, PASS, SOLID, isStairs, stairDir } from '../sim/blocks';
 import { GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
 import { DOOR_X, DOOR_Z, type King } from '../sim/game';
 import type { World } from '../sim/world';
@@ -525,7 +525,7 @@ export class KingRig {
             continue;
           }
           // A flight of stairs is in the way only of one who would be under its treads.
-          if ((id & 0x7c) === STAIRS && id < 128 && y + 0.4 >= rampAt(id - STAIRS, cx, cy, cz, x, z)) continue;
+          if (isStairs(id) && y + 0.4 >= rampAt(stairDir(id), cx, cy, cz, x, z)) continue;
           return true;
         }
       }
@@ -540,7 +540,7 @@ export class KingRig {
     for (let cy = Math.floor(y + 0.5); cy >= Math.floor(y - 0.62) && cy >= 0; cy--) {
       const id = world.get(cx, cy, cz);
       if (PASS[id]) continue;
-      const top = (id & 0x7c) === STAIRS && id < 128 ? rampAt(id - STAIRS, cx, cy, cz, x, z) : cy + 1;
+      const top = isStairs(id) ? rampAt(stairDir(id), cx, cy, cz, x, z) : cy + 1;
       return top >= y - 0.62 && top <= y + 0.56 ? top : null;
     }
     return null;
