@@ -149,9 +149,14 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   burns.
 - **The start.** There is no camp and no stockpile. What the dwarfs brought - coal, iron, wood,
   a few torches and ladders - lies in heaps beside the road, and counts as yours where it lies.
-  What is dug is carried in the pack until the pack is full, and is then set down in a heap
+  What is dug is carried until a dwarf has eight of it, and is then set down in a heap
   where the dwarf stands. Nothing is lost that way, and the dwarfs build from heaps as readily
   as from a stockpile, but a fortress with rock all over its floors wants one.
+- **What a dwarf carries** is seen: coal, ore and gold in a wide basket held before it, iron as
+  one great ingot across the arms, rock and stone in the arms, wood as logs on the shoulder.
+  While its hands are at work, what it carries stands on the floor behind it. The bag on its
+  back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand
+  behind it.
 - **Stockpiles** (four cells by four and one high, behind a stone fence, under the mountain;
   4 rock). A place
   in one holds sixty of one thing. Rock may take half the places and no more, so that there is
@@ -211,8 +216,6 @@ To come, asked for and not yet made - all of it is work on the shapes of things:
 - a gate that is built, in three sizes: two by two of wood, which no trader can pass; two
   wide and three high of wood; and the gate of today, with iron in it. Until then the gate
   stands from the start;
-- goods carried in the open: coal and ore in baskets, iron as an ingot, wood and rock in the
-  arms, and the bag kept for tools;
 - better-looking people of the valley, a trading table two cells wide, and raiders who do not
   look like traders.
 

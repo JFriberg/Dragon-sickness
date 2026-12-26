@@ -1,7 +1,8 @@
 // A dwarf, in pieces: each piece is modelled about the joint it turns on, so that whoever draws it can
 // swing the arms and legs and turn the head. It faces +z and stands with its feet at the origin.
 import * as THREE from 'three';
-import { ball, box, cone, cyl, ico, lathe, model, taper, torus, type Geo } from './kit';
+import { ball, boulder, box, cone, cyl, ico, lathe, model, taper, topTint, torus, type Geo } from './kit';
+import { DRESSED, FINE_STONE } from './stone';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 
@@ -28,8 +29,14 @@ export interface DwarfParts {
   hammer: Geo;
   /** And an axe: for felling. */
   axe: Geo;
-  /** What it carries on its back. */
+  /** The bag on its back: for its tools, and for what it has made at the bench. */
   pack: Geo;
+  /** The pick when it is not in hand: strapped across the bag, its head over the right shoulder. */
+  pickBack: Geo;
+  /** A ladder strapped upright behind the bag. */
+  ladderBack: Geo;
+  /** What it carries in its arms, by `LOAD`: baskets of coal, ore and gold, an ingot of iron, rock, stone, logs. */
+  loads: Geo[];
   /** The lantern at its belt, about the ring it hangs by. */
   lantern: Geo;
   /** A hood, for one who has come up the road and not yet been let in. */
@@ -48,6 +55,30 @@ export const JOINT = {
   lampY: 0.56,
   lampZ: 0.07,
 };
+
+/** What a dwarf can have in its arms: the place of each in `DwarfParts.loads`. A basket is a little full, or heaped. */
+export const LOAD = { coal: 0, coalFull: 1, ore: 2, oreFull: 3, gold: 4, goldFull: 5, iron: 6, rock: 7, stone: 8, wood: 9 } as const;
+
+/**
+ * How each of them is carried: how high its underside is and how far before the dwarf its middle, as it
+ * is modelled; how far forward the arms are swung to hold it, and how far in; and whether it goes on the
+ * shoulder and not before the body.
+ */
+export interface Carry {
+  y: number;
+  z: number;
+  hold: number;
+  roll: number;
+  shoulder: boolean;
+}
+const BASKET: Carry = { y: 0.47, z: 0.37, hold: -0.96, roll: 0, shoulder: false };
+export const CARRY: readonly Carry[] = [
+  BASKET, BASKET, BASKET, BASKET, BASKET, BASKET,
+  { y: 0.535, z: 0.34, hold: -1.02, roll: 0.2, shoulder: false },
+  { y: 0.47, z: 0.33, hold: -0.98, roll: 0.14, shoulder: false },
+  { y: 0.49, z: 0.33, hold: -0.98, roll: 0.16, shoulder: false },
+  { y: 1.005, z: 0, hold: -2.3, roll: 0, shoulder: true },
+];
 
 let parts: DwarfParts | null = null;
 
@@ -246,6 +277,81 @@ export function dwarfParts(): DwarfParts {
     noAO,
   );
 
+  // The pick, put away: its haft slants across the bag, and its head stands over the right shoulder.
+  const stow = (g: Geo): Geo => at(g.rotateZ(-0.5), 0, 0.72, -0.395);
+  const tineB = (side: number): Geo => at(cone(0.036, 0.19, 5, iron).rotateZ(-side * (Math.PI / 2)), side * 0.115, 0.32, 0);
+  const pickBack = model([stow(cyl(0.02, 0.022, 0.66, 5, wood)), stow(tineB(1)), stow(tineB(-1)), stow(at(box(0.07, 0.065, 0.065, iron, 0.01), 0, 0.32, 0))], false);
+
+  // A ladder on its back: as long as the dwarf is tall, so that it stands over its head.
+  const rail = { c: 0x7d5c3d, vary: 0.1 }, rung = { c: 0x5a4029, vary: 0.1 };
+  const ladderParts: Geo[] = [at(box(0.045, 1.0, 0.05, rail), -0.17, 0.8, -0.44), at(box(0.045, 1.0, 0.05, rail), 0.17, 0.8, -0.44)];
+  for (let k = 0; k < 4; k++) ladderParts.push(at(box(0.34, 0.035, 0.035, rung), 0, 0.43 + k * 0.25, -0.44));
+  const ladderBack = model(ladderParts, false);
+
+  // ---- what it carries in its arms ---------------------------------------------------------------------
+  // A basket, wide and woven, held before it by a loop at either side: for coal, for ore, for gold.
+  const wicker = { c: 0xb08a4e, vary: 0.1 }, wickerD = { c: 0x8a6838, vary: 0.1 };
+  const rr = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
+  const basket = (): Geo[] => {
+    const out: Geo[] = [
+      lathe([[0.15, 0], [0.19, 0.09], [0.213, 0.18], [0.225, 0.26]], 10, wicker, 'bottom'),
+      // The weave: a band of darker withies round its middle and its foot, and a thick rim.
+      at(cyl(0.197, 0.178, 0.04, 10, wickerD, true), 0, 0.07, 0),
+      at(cyl(0.218, 0.207, 0.04, 10, wickerD, true), 0, 0.17, 0),
+      at(torus(0.226, 0.022, 10, 5, wickerD), 0, 0.262, 0),
+      // What is in it lies on a dark floor, so that the inside is never seen through.
+      at(cyl(0.2, 0.2, 0.012, 10, { c: 0x2a2018 }), 0, 0.17, 0),
+    ];
+    for (const sx of [-1, 1]) out.push(at(torus(0.05, 0.014, 8, 4, wickerD).rotateX(Math.PI / 2).rotateY(Math.PI / 2), sx * 0.25, 0.27, 0));
+    return out;
+  };
+  /** A basket with something in it: a few lumps in its bottom, or heaped over the rim. */
+  const basketOf = (full: boolean, lump: (i: number) => Geo): Geo => {
+    const g: Geo[] = basket();
+    const n = full ? 12 : 6;
+    for (let i = 0; i < n; i++) {
+      // A ring of six low down; then, heaped, a ring of four over them and two on top.
+      const ring = i < 6 ? 0 : i < 10 ? 1 : 2;
+      const count = [6, 4, 2][ring], k = i - [0, 6, 10][ring];
+      const a = (k / count) * Math.PI * 2 + ring * 0.6, rad = [0.115, 0.085, 0.035][ring];
+      const y = (full ? 0.255 : 0.2) + ring * 0.062;
+      g.push(at(lump(i).rotateY(rr(i, 3) * 6).rotateX(rr(i, 4) * 3), Math.cos(a) * rad, y, Math.sin(a) * rad));
+    }
+    if (full) g.push(at(lump(13), 0, 0.26, 0));
+    const m = model(g, { dist: 0.14, strength: 0.5, ground: null });
+    m.scale(1, 1, 0.84).translate(0, BASKET.y, BASKET.z);
+    return m;
+  };
+  const coalLump = (i: number): Geo => ico(0.062 + rr(i, 5) * 0.022, 0, i % 4 === 0 ? { c: 0x2c2e36, metal: 0.6, rough: 0.25 } : { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 });
+  const oreLump = (i: number): Geo => {
+    const g = boulder(0.14 + rr(i, 5) * 0.04, 0.11 + rr(i, 6) * 0.03, 0.12 + rr(i, 7) * 0.04, 4, i + 3, { c: i % 3 === 0 ? 0x6a6660 : i % 3 === 1 ? 0x93502e : 0x7a4228, vary: 0.16 });
+    return i % 3 === 0 ? topTint(g, 0x9aa0aa, 0.5, 2) : g;
+  };
+  const goldLump = (i: number): Geo => ico(0.06 + rr(i, 5) * 0.022, 0, { c: i % 2 ? 0xf6b21a : 0xe09a12, metal: 0.9, rough: 0.3, glow: 0.12 });
+  // Iron: one great ingot, laid across both forearms.
+  // (Dark, blue-grey and heavy: cast in a mould, narrower at the top, with the mark of the mould along it.)
+  const ingot = model(
+    [
+      at(taper(box(0.44, 0.15, 0.2, { c: 0x4d5663, metal: 0.9, rough: 0.34, vary: 0.06 }, 0.016), 0.8, 0.62), 0, 0.61, 0.34),
+      at(box(0.24, 0.012, 0.05, { c: 0x2f353e, metal: 0.9, rough: 0.5 }), 0, 0.688, 0.34),
+    ],
+    false,
+  );
+  // Rock: a rough piece of it, as much as the arms will go round.
+  const rockLoad = model([at(boulder(0.42, 0.31, 0.33, 7, 77, { c: DRESSED, vary: 0.13 }), 0, 0.625, 0.33), at(boulder(0.2, 0.15, 0.2, 5, 12, { c: 0x6a6865, vary: 0.12 }), 0.07, 0.82, 0.3)], false);
+  // Stone: a dressed block, pale.
+  const stoneLoad = model([at(box(0.36, 0.25, 0.27, { c: FINE_STONE, vary: 0.07 }, 0.02), 0, 0.615, 0.33)], false);
+  // Wood: three logs on the right shoulder, bound with a cord, their cut ends pale.
+  const logParts: Geo[] = [];
+  const logAt: [number, number, number][] = [[0.245, 1.07, 0.064], [0.375, 1.068, 0.062], [0.31, 1.176, 0.058]];
+  logAt.forEach(([x, y, rad], i) => {
+    logParts.push(at(cyl(rad, rad, 0.86, 7, { c: i % 2 ? 0x6e4f33 : 0x5c4129, vary: 0.1 }).rotateX(Math.PI / 2), x, y, -0.03 + i * 0.03));
+    for (const e of [-1, 1]) logParts.push(at(cyl(rad * 0.84, rad * 0.84, 0.006, 7, { c: 0xc9a66f, vary: 0.08 }).rotateX(Math.PI / 2), x, y, -0.03 + i * 0.03 + e * 0.432));
+  });
+  for (const z of [-0.2, 0.22]) logParts.push(at(torus(0.135, 0.012, 9, 4, { c: 0x8a7a54 }).rotateX(Math.PI / 2), 0.31, 1.1, z));
+  const logs = model(logParts, { dist: 0.12, strength: 0.45, ground: null });
+  const loads = [basketOf(false, coalLump), basketOf(true, coalLump), basketOf(false, oreLump), basketOf(true, oreLump), basketOf(false, goldLump), basketOf(true, goldLump), ingot, rockLoad, stoneLoad, logs];
+
   // The lantern: an iron frame with horn panes, and a flame in it. It hangs from the origin.
   const glass = { c: 0xffc45e, glow: 1.25, vary: 0 };
   const post = (x: number, z: number): Geo => at(box(0.014, 0.13, 0.014, ironDark), x, -0.115, z);
@@ -279,7 +385,7 @@ export function dwarfParts(): DwarfParts {
     ground: null,
   });
 
-  parts = { body, gear, head, hats: [ironCap, clothHood, leatherCap], beards: [beardLong, beardForked, beardBroad], arm, hand, leg, pick, hammer, axe, pack, lantern, hood };
+  parts = { body, gear, head, hats: [ironCap, clothHood, leatherCap], beards: [beardLong, beardForked, beardBroad], arm, hand, leg, pick, hammer, axe, pack, pickBack, ladderBack, loads, lantern, hood };
   return parts;
 }
 
