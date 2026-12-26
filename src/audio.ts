@@ -159,6 +159,29 @@ export class Sound {
     this.burst(140, 0.8, 0.3, 0.5 * near, 'lowpass');
   }
 
+  /** A cudgel on the planks of the gate: a boom from the wood, and the rattle of its ironwork. */
+  bang(near: number): void {
+    if (near <= 0.02) return;
+    this.tone(74 + Math.random() * 10, 0.3, 0.55 * near, 'sine', 0.5);
+    this.burst(210, 0.9, 0.2, 0.3 * near, 'lowpass');
+    this.burst(2300 + Math.random() * 500, 3, 0.07, 0.07 * near);
+  }
+
+  /** A blow on a head: short, dull, and not to be mistaken for anything else. */
+  bonk(near: number): void {
+    if (near <= 0.02) return;
+    this.tone(330, 0.12, 0.3 * near, 'triangle', 0.45);
+    this.burst(600, 1.5, 0.05, 0.22 * near);
+  }
+
+  /** A stall goes to pieces: wood splitting, and what was on it coming down. */
+  crash(near: number): void {
+    if (near <= 0.02) return;
+    for (let i = 0; i < 5; i++) this.tone(140 + Math.random() * 260, 0.09, 0.16 * near, 'triangle', 0.55, i * 0.05 + Math.random() * 0.03);
+    this.burst(1500, 0.7, 0.35, 0.3 * near);
+    this.burst(180, 0.8, 0.4, 0.4 * near, 'lowpass');
+  }
+
   /** Three knocks on the gate. */
   knock(): void {
     for (let i = 0; i < 3; i++) {

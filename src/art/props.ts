@@ -2,7 +2,7 @@
 // the bigger things the dwarfs build: the workbench, the furnace, the fence of a stockpile. Each is
 // modelled once, about the middle of the floor it stands on, and turned to face each way.
 import * as THREE from 'three';
-import { Convex, ball, boulder, box, cone, cyl, dress, ico, jitter, mirrorX, model, rnd, taper, topTint, torus, type Geo, type Skin } from './kit';
+import { Convex, ball, boulder, box, cone, cyl, dress, ico, jitter, merge, mirrorX, model, rnd, taper, topTint, torus, type Geo, type Skin } from './kit';
 import { DRESSED, DRESSED_TONES, FINE_STONE } from './stone';
 
 export const C = {
@@ -720,6 +720,197 @@ function stallAwning(): Geo {
   return model(parts, { dist: 0.3, strength: 0.45, ground: null });
 }
 
+/** A piece laid down: rolled about z, pitched about x and turned about y, about its own middle, and set in its place. */
+const lay = (g: Geo, x: number, y: number, z: number, yaw = 0, pitch = 0, roll = 0): Geo => {
+  if (roll) g.rotateZ(roll);
+  if (pitch) g.rotateX(pitch);
+  if (yaw) g.rotateY(yaw);
+  return g.translate(x, y, z);
+};
+// Wood where it has only just split: paler than any face of it that has seen the weather.
+const splitWood = { c: 0xbf9c6c, vary: 0.07 };
+/** A timber lying on the floor, `len` long, broken off at one end (`end` 1) or at both (2): the break is pale and ragged. */
+function snapped(len: number, thick: number, s: Skin, end = 1): Geo {
+  const parts: Geo[] = [box(len, thick, thick, s)];
+  for (let e = 0; e < end; e++) {
+    const k = e === 0 ? 1 : -1;
+    parts.push(cone(thick * 0.62, thick * 2.2, 4, splitWood).rotateZ(-k * X90).scale(1, 0.75, 0.6).translate(k * (len / 2 + thick * 0.7), thick * 0.1, thick * 0.12));
+    parts.push(cone(thick * 0.4, thick * 1.5, 3, splitWood).rotateZ(-k * X90).translate(k * (len / 2 + thick * 0.4), -thick * 0.16, -thick * 0.2));
+  }
+  return merge(parts);
+}
+
+/**
+ * A stall after those who rob have been at it, in the frame of the stall as it stood: its top broken
+ * across the middle, its trestles kicked from under it, the posts of its awning snapped off short, and
+ * what it sold all over the floor. Nothing of it stands higher than a dwarf's knee, but for the stumps
+ * at its corners.
+ */
+function stallWreck(): Geo {
+  const parts: Geo[] = [];
+  const pale = { c: C.woodPale, vary: 0.1 };
+  const brown = { c: 0x8f6c48, vary: 0.1 };
+  const post = { c: 0x6a4c30, vary: 0.1 };
+  // The top, broken across the middle: each half lies down at the break, its far end up on what is left
+  // of a trestle - and no longer in line with the other.
+  for (const k of [-1, 1]) {
+    const half: Geo[] = [];
+    for (let i = 0; i < 4; i++) {
+      const len = 0.7 + ((i * 3 + (k > 0 ? 1 : 2)) % 4) * 0.075;
+      half.push(box(len, 0.06, 0.192, i % 2 ? pale : brown).translate(len / 2, 0, -0.3 + i * 0.2));
+      // Where it broke: a long pale splinter, and a short one under it.
+      half.push(cone(0.085, 0.22, 4, splitWood).rotateZ(-X90).scale(1, 0.34, 1).translate(len + 0.085, 0.004, -0.3 + i * 0.2 + 0.02));
+      half.push(cone(0.05, 0.13, 3, splitWood).rotateZ(-X90).scale(1, 0.5, 1).translate(len + 0.05, -0.012, -0.3 + i * 0.2 - 0.05));
+    }
+    // The batten that still holds the boards of it together.
+    half.push(box(0.07, 0.05, 0.74, woodD).translate(0.11, -0.055, 0));
+    const g = merge(half);
+    g.rotateZ(-0.36);
+    g.rotateY(k > 0 ? Math.PI - 0.16 : 0.11);
+    parts.push(at(g, k * 0.95, 0.375, k > 0 ? 0.06 : -0.03));
+    // Under its far end: the legs of the trestle, broken and lying across each other.
+    parts.push(lay(snapped(0.52, 0.07, woodD), k * 0.8, 0.045, 0.1, 1.25 * k, 0, 0));
+    parts.push(lay(snapped(0.5, 0.07, woodD), k * 0.83, 0.115, -0.08, -0.7 * k, 0, 0.08));
+    parts.push(lay(snapped(0.44, 0.07, woodD), k * 0.74, 0.185, 0.04, 2.2 * k, 0, -0.1));
+    parts.push(lay(box(0.055, 0.06, 0.46, woodD), k * 0.9, 0.25, 0, 0.3 * k, 0, 0.2 * k));
+    parts.push(lay(snapped(0.5, 0.07, woodD, 2), k * 0.62, 0.04, -0.33 * k, 0.4 + k, 0, 0));
+  }
+  // The trestle that stood in the middle, flat on the floor; and the rail that ran under the top, in two.
+  parts.push(lay(box(1.04, 0.07, 0.07, woodD), 0.05, 0.04, -0.38, 0.5));
+  parts.push(lay(snapped(0.86, 0.07, woodD), -0.12, 0.04, 0.44, -0.35));
+  parts.push(lay(snapped(0.78, 0.05, woodD), 0.42, 0.035, -0.3, 0.2));
+  parts.push(lay(snapped(0.7, 0.05, woodD), -0.5, 0.035, 0.33, -1.0));
+  // The posts of the awning, snapped off short: four stumps, each with a ragged top...
+  const stumps: [number, number, number, number][] = [[-0.94, -0.43, 0.5, 0.1], [0.94, -0.43, 0.36, -0.14], [-0.94, 0.43, 0.3, -0.1], [0.94, 0.43, 0.44, 0.12]];
+  for (const [x, z, h, tilt] of stumps) {
+    const st = merge([
+      box(0.065, h, 0.065, post).translate(0, h / 2, 0),
+      cone(0.034, 0.09, 4, splitWood).translate(0.012, h + 0.04, -0.01),
+      cone(0.024, 0.06, 3, splitWood).translate(-0.018, h + 0.025, 0.018),
+    ]);
+    parts.push(lay(st, x, 0, z, 0, tilt, tilt * 0.8));
+  }
+  // ... and what was above them, down across the wreck: the long ones lie over the broken top.
+  parts.push(lay(snapped(1.9, 0.065, post), -0.02, 0.3, 0.2, 0.42, 0, 0.13));
+  parts.push(lay(snapped(1.5, 0.065, post), 0.3, 0.045, 0.74, -0.2));
+  parts.push(lay(snapped(1.25, 0.065, post, 2), -0.52, 0.05, 0.8, 0.5));
+  parts.push(lay(snapped(1.3, 0.05, post), 0.5, 0.04, -0.47, -0.06));
+  // The cloth of the table, in a heap where it slid off, its border still showing.
+  const red = { c: 0x7a2c26, vary: 0.06 };
+  parts.push(at(ball(0.2, red, 7, 5).scale(1.5, 0.36, 1), -0.52, 0.06, 0.5));
+  parts.push(at(ball(0.16, red, 7, 5).scale(1.2, 0.5, 1.1), -0.3, 0.08, 0.62));
+  parts.push(lay(box(0.5, 0.02, 0.3, red), -0.66, 0.05, 0.3, 0.5, 0.15, 0.1));
+  parts.push(lay(box(0.42, 0.03, 0.03, { c: 0xc9a24a, vary: 0.06 }), -0.44, 0.115, 0.7, 0.35, 0, 0.05));
+  // The chest, on its side and empty, its lid torn back; one coin they did not see.
+  parts.push(lay(box(0.3, 0.17, 0.2, wood, 0.015), -0.86, 0.105, 0.7, 0.6, 1.57, 0));
+  parts.push(lay(box(0.31, 0.03, 0.2, iron), -0.98, 0.03, 0.95, 0.6, 0, 0));
+  parts.push(at(box(0.2, 0.012, 0.11, { c: 0x241a12 }), -0.86, 0.109, 0.7).rotateY(0));
+  parts.push(at(cyl(0.036, 0.036, 0.014, 7, { c: C.gold, metal: 0.9, rough: 0.3, glow: 0.16 }), -0.6, 0.012, 0.9));
+  // The scales: the post bent over, the beam off it, a pan here and a pan there.
+  parts.push(at(cyl(0.05, 0.065, 0.03, 7, iron), -0.22, 0.02, 0.86));
+  parts.push(lay(cyl(0.013, 0.013, 0.42, 5, iron), -0.1, 0.03, 0.9, 0.3, 0, 1.45));
+  parts.push(lay(box(0.4, 0.016, 0.016, iron), 0.12, 0.02, 0.98, -0.5));
+  parts.push(at(cyl(0.075, 0.05, 0.025, 8, { c: C.bar, metal: 0.8, rough: 0.4 }), 0.34, 0.02, 0.84));
+  parts.push(lay(cyl(0.075, 0.05, 0.025, 8, { c: C.bar, metal: 0.8, rough: 0.4 }), -0.34, 0.06, 0.94, 0, 1.2, 0));
+  // What it sold: logs rolled away over the floor, and the sawn boards with them - some of them in two.
+  const logs: [number, number, number][] = [[0.62, 0.3, 0.3], [0.98, 0.52, -1.1], [0.3, 0.62, 1.9], [1.1, -0.1, 0.9], [0.7, -0.22, -0.4], [0.86, 0.86, 0.15]];
+  logs.forEach(([x, z, yaw], i) => {
+    const log = merge([
+      cyl(0.078, 0.078, 0.62, 7, { c: i % 2 ? 0x7a5a3a : 0x6a4c30, vary: 0.1 }).rotateZ(X90),
+      cyl(0.064, 0.064, 0.006, 7, { c: 0xa5855f, vary: 0.1 }).rotateZ(X90).translate(-0.312, 0, 0),
+      cyl(0.064, 0.064, 0.006, 7, { c: 0xa5855f, vary: 0.1 }).rotateZ(X90).translate(0.312, 0, 0),
+    ]);
+    parts.push(lay(log, x, 0.08 + (i === 5 ? 0.13 : 0), z, yaw, 0, 0));
+  });
+  const boards: [number, number, number, number][] = [[0.16, 0.03, 0.6, 0.6], [0.34, -0.04, 1.3, 0.6], [-0.02, 0.22, -0.3, 0.34], [0.5, 0.1, 2.0, 0.3], [0.2, -0.44, 0.9, 0.6], [1.08, 0.3, 0.2, 0.27]];
+  boards.forEach(([x, z, yaw, len], i) => {
+    const b = len < 0.5 ? snapped(len, 0.045, { c: i % 2 ? 0xa98658 : 0x97764c, vary: 0.1 }).scale(1, 1, 3.3) : box(len, 0.045, 0.15, { c: i % 2 ? 0xa98658 : 0x97764c, vary: 0.1 });
+    parts.push(lay(b, x, 0.03 + (i % 3) * 0.046 + (i === 2 ? 0.14 : 0), z, yaw, 0, i === 2 ? 0.3 : 0));
+  });
+  // The crate, stove in: its sides flat on the floor, and what was in it among them.
+  parts.push(lay(box(0.5, 0.035, 0.36, wood), 0.36, 0.02, -0.6, 0.3));
+  parts.push(lay(box(0.38, 0.035, 0.36, wood), 0.72, 0.03, -0.72, -0.5, 0, 0.12));
+  parts.push(lay(snapped(0.3, 0.035, wood).scale(1, 1, 8), 0.12, 0.05, -0.76, 1.1, 0, -0.1));
+  for (let i = 0; i < 3; i++) parts.push(lay(cyl(0.07, 0.07, 0.44, 6, { c: 0x6a4c30, vary: 0.1 }).rotateZ(X90), 0.3 + i * 0.22, 0.09, -0.52 - i * 0.1, 0.4 + i * 0.9));
+  // The sack, slit open: flat, with what was in it run out over the floor.
+  parts.push(at(ball(0.2, { c: 0x9a8a66, vary: 0.1 }, 7, 5).scale(1.25, 0.3, 0.95), -0.42, 0.05, -0.36));
+  parts.push(at(cyl(0.26, 0.3, 0.016, 9, { c: 0xd9c58c, vary: 0.08 }).scale(1.2, 1, 0.8), -0.2, 0.01, -0.28));
+  for (let i = 0; i < 5; i++) parts.push(at(ball(0.03, { c: 0xd9c58c, vary: 0.1 }, 5, 4).scale(1, 0.5, 1), -0.02 + (i % 3) * 0.09, 0.012, -0.1 - i * 0.07));
+  // Its board, down from the rail and split along the tree that was cut into it.
+  parts.push(lay(box(0.17, 0.03, 0.26, pale), 0.5, 0.02, 1.02, 0.2));
+  parts.push(lay(box(0.17, 0.03, 0.26, pale), 0.71, 0.02, 1.0, -0.25));
+  parts.push(lay(cone(0.085, 0.15, 3, { c: 0x3e5a36, vary: 0.06 }).rotateX(-X90).scale(1, 0.12, 1), 0.52, 0.042, 1.03, 0.2));
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+}
+
+/**
+ * The cloth of the awning, torn down: one piece of it over the broken top, one spread on the floor before
+ * the stall, and a strip still caught on a stump. It takes the colour of whoever kept the stall.
+ */
+function awningWreck(): Geo {
+  const parts: Geo[] = [];
+  const a = { c: 0xf4f4f4, vary: 0.04, rough: 0.95 }, b = { c: 0xa6a6a6, vary: 0.04, rough: 0.95 };
+  // Over the half of the top that lies towards the barrow: three stripes, sagging between the timbers.
+  for (let i = 0; i < 3; i++) {
+    const s = i % 2 ? b : a;
+    const x = 0.3 + i * 0.3;
+    const y = 0.12 + i * 0.105;
+    parts.push(lay(box(0.31, 0.02, 0.62, s), x, y + 0.06, 0.02, -0.16, 0.06 - i * 0.04, 0.36));
+    // The end of it hangs down behind the wreck, to the floor.
+    parts.push(lay(box(0.31, 0.02, 0.36, s), x + 0.05, y - 0.02, -0.42, -0.16, -0.5, 0.3));
+  }
+  // On the floor before the stall: three stripes more, rumpled, their points to the front.
+  for (let i = 0; i < 3; i++) {
+    const s = i % 2 ? a : b;
+    const x = -0.92 + i * 0.33;
+    parts.push(lay(box(0.33, 0.02, 0.78, s), x, 0.035 + (i % 2) * 0.03, 0.9, 0.18, (i - 1) * 0.07, (i % 2 ? 0.1 : -0.06)));
+    const flap = cone(0.2, 0.2, 4, s).rotateY(Math.PI / 4).rotateX(X90).scale(0.85, 0.08, 1);
+    parts.push(lay(flap, x + 0.085, 0.03, 1.36, 0.18));
+  }
+  // And a strip of it caught on the stump at the back, hanging to the floor.
+  parts.push(lay(box(0.2, 0.02, 0.5, a), -0.94, 0.3, -0.62, 0.1, -0.95, 0));
+  parts.push(lay(box(0.2, 0.02, 0.34, b), -0.92, 0.04, -0.94, 0.3, 0.05, 0.08));
+  return model(parts, { dist: 0.3, strength: 0.45, ground: 0 });
+}
+
+/** A barrow that has been broken up, in the frame of the barrow as it stood: its wheel off, its tray stove in, its shafts snapped, its load all about. */
+function barrowWreck(): Geo {
+  const parts: Geo[] = [];
+  const pale = { c: C.woodPale, vary: 0.1 };
+  // The wheel, off its axle and flat on the floor; the axle beside it.
+  parts.push(at(cyl(0.3, 0.3, 0.07, 10, woodD), 0.2, 0.04, 0.7));
+  parts.push(at(cyl(0.31, 0.31, 0.04, 10, iron, true), 0.2, 0.04, 0.7));
+  parts.push(at(cyl(0.06, 0.06, 0.1, 6, iron), 0.2, 0.06, 0.7));
+  parts.push(lay(cyl(0.035, 0.035, 0.3, 6, iron).rotateZ(X90), -0.22, 0.04, 0.82, 0.7));
+  // The tray: its floor broken across, its sides fallen outwards, its front flat before it.
+  parts.push(lay(merge([box(0.62, 0.05, 0.42, pale), cone(0.09, 0.2, 4, splitWood).rotateX(X90).scale(2.2, 0.3, 1).translate(0.1, 0, 0.27), cone(0.06, 0.16, 3, splitWood).rotateX(X90).scale(1.6, 0.4, 1).translate(-0.17, 0, 0.25)]), 0.02, 0.1, -0.16, 0.12, -0.2, 0));
+  parts.push(lay(merge([box(0.62, 0.05, 0.4, pale), cone(0.08, 0.18, 4, splitWood).rotateX(-X90).scale(2, 0.3, 1).translate(-0.12, 0, -0.26)]), -0.03, 0.09, 0.3, -0.16, 0.2, 0.05));
+  for (const k of [-1, 1]) parts.push(lay(box(0.05, 0.3, 0.92, wood), k * 0.42, 0.05, 0.08 + k * 0.05, k * 0.14, 0, k * -1.42));
+  parts.push(lay(box(0.7, 0.3, 0.05, wood), 0.05, 0.03, 0.56, -0.1, -1.5, 0));
+  // The shafts: one whole, one in two; and the legs it stood on, kicked away.
+  parts.push(lay(box(0.05, 0.05, 1.85, woodD), -0.33, 0.035, -0.5, 0.16));
+  parts.push(lay(snapped(1.0, 0.05, woodD).rotateY(X90), 0.3, 0.035, -0.82, -0.3));
+  parts.push(lay(snapped(0.7, 0.05, woodD).rotateY(-X90), 0.38, 0.14, -0.1, 0.5, 0.22, 0));
+  parts.push(lay(snapped(0.44, 0.05, woodD), 0.0, 0.035, -1.05, 0.3));
+  parts.push(lay(snapped(0.44, 0.05, woodD), -0.1, 0.04, -0.62, -1.0));
+  // The load, rolled out of it; and the rope that held it.
+  const logs: [number, number, number, number][] = [[-0.1, 0.12, 0.2, 0.25], [0.26, 0.3, -0.5, 0.2], [0.02, -0.42, 1.2, 0.08], [0.34, -0.5, 0.3, 0.08], [-0.3, -0.2, -0.2, 0.08], [0.1, 0.02, 1.5, 0.3]];
+  logs.forEach(([x, z, yaw, y], i) => {
+    parts.push(lay(cyl(0.085, 0.085, 0.8, 6, { c: i % 2 ? 0x7a5a3a : 0x6a4c30, vary: 0.1 }).rotateZ(X90), x, y + 0.01, z, yaw + X90, 0, i === 0 || i === 5 ? 0.12 : 0));
+  });
+  parts.push(lay(box(0.5, 0.02, 0.04, { c: 0xc8b890 }), 0.32, 0.015, 0.2, 0.9));
+  parts.push(lay(box(0.34, 0.02, 0.04, { c: 0xc8b890 }), 0.12, 0.015, 0.42, -0.3));
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+}
+
+/** What goes round the head of one who has been knocked senseless: a small star, four points to it. */
+function dizzyStar(): Geo {
+  const s = { c: 0xffe9a0, glow: 1.5 };
+  const parts: Geo[] = [];
+  for (let i = 0; i < 4; i++) parts.push(cone(0.036, 0.1, 4, s).scale(1, 1, 0.5).translate(0, 0.05, 0).rotateZ(i * X90));
+  return model(parts, false);
+}
+
 /** A barrow, pushed towards +z: one wheel before, two shafts behind, and a load of cut wood under a rope. */
 function barrow(): Geo {
   const parts: Geo[] = [];
@@ -1093,6 +1284,11 @@ export interface PropLib {
   table: THREE.BufferGeometry;
   awning: THREE.BufferGeometry;
   barrow: THREE.BufferGeometry;
+  /** The same three after a robbery, in the same frames; and the star over one who was knocked down. */
+  tableWreck: THREE.BufferGeometry;
+  awningWreck: THREE.BufferGeometry;
+  barrowWreck: THREE.BufferGeometry;
+  star: THREE.BufferGeometry;
 }
 
 let lib: PropLib | null = null;
@@ -1154,6 +1350,10 @@ export function propLib(): PropLib {
     table: stallTable(),
     awning: stallAwning(),
     barrow: barrow(),
+    tableWreck: stallWreck(),
+    awningWreck: awningWreck(),
+    barrowWreck: barrowWreck(),
+    star: dizzyStar(),
   };
   return lib;
 }

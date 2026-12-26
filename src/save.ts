@@ -72,8 +72,13 @@ interface Saved {
   /** Ladders the dwarfs put up for their own work: they come down again when it is done. */
   rigged?: number[];
   unrig?: number;
-  /** The valley folk at their tables in the market: the place, how long each still stays, and its looks. */
+  /**
+   * The valley folk at their tables in the market: the place, how long each still stays, and its looks -
+   * and a 1 after those for one who lies struck down by it. And the stalls that were broken up: the place,
+   * and the looks of whoever kept it.
+   */
   traders?: number[][];
+  wrecks?: number[][];
   /** When those who rob by night are due, or -1. */
   raidAt?: number;
 }
@@ -101,7 +106,7 @@ function unpack(src: Uint8Array, out: Uint8Array): void {
   }
 }
 
-function snapshot(game: Game, camera: CameraState): Saved {
+export function snapshot(game: Game, camera: CameraState): Saved {
   const w = game.world;
   const chunks: Saved['chunks'] = [];
   for (const ch of w.chunks) if (ch && ch.modified) chunks.push({ i: ch.index, d: pack(ch.blocks) });
@@ -143,12 +148,15 @@ function snapshot(game: Game, camera: CameraState): Saved {
     rigged: [...game.rigged],
     unrig: game.unrigging,
     // (Those on the road are not kept: others come.)
-    traders: game.traders.filter((t) => !t.raid && t.state === 1).map((t) => [t.spot, Math.round(t.t * 10) / 10, t.look]),
+    traders: game.traders
+      .filter((t) => !t.raid && (t.state === 1 || t.state === 3 || t.state === 4))
+      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look] : [t.spot, 0, t.look, 1])),
+    wrecks: [...game.wrecks],
     raidAt: game.raidDue,
   };
 }
 
-function restore(s: Saved): Game {
+export function restore(s: Saved): Game {
   const game = new Game(s.seed, false);
   const w = game.world;
   for (const c of s.chunks) {
@@ -204,7 +212,8 @@ function restore(s: Saved): Game {
   for (const [k, kind, fuel, burn, lit] of s.lights) game.restoreLight(k, { kind, fuel, burn, lit: lit === 1 });
   for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
   game.restoreRigged(s.rigged ?? [], s.unrig ?? -1);
-  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2]);
+  for (const w of s.wrecks ?? []) game.wrecks.set(w[0], w[1]);
+  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1);
   game.raidDue = s.raidAt ?? -1;
   game.resetClaims();
   game.events.length = 0;

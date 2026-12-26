@@ -9,7 +9,7 @@ import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
+import { FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, RAID, TICK, cellKey, keyX, keyY, keyZ } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -19,7 +19,9 @@ const mB = new THREE.Matrix4();
 const mT = new THREE.Matrix4();
 const mO = new THREE.Matrix4();
 const vS = new THREE.Vector3();
+const vP = new THREE.Vector3();
 const eT = new THREE.Euler();
+const STAR = new THREE.Color(1, 1, 1);
 const SIDES = [
   [0, -1],
   [1, 0],
@@ -230,6 +232,12 @@ export class ActorsView {
   private readonly rSack: Batch;
   private readonly awnings: Batch;
   private readonly barrows: Batch;
+  // The same after a robbery, and the stars over whoever was knocked down in it.
+  private readonly tableWrecks: Batch;
+  private readonly awningWrecks: Batch;
+  private readonly barrowWrecks: Batch;
+  private readonly stars: Batch;
+  private leafShake = 0;
   /** How much of a stride each of them is taking: its legs stop when it has to wait. */
   private readonly gait = new Map<number, number>();
   private readonly tables: Batch;
@@ -327,9 +335,14 @@ export class ActorsView {
     this.barrows = new Batch(lib.barrow, 8, mat, g);
     this.tables = new Batch(lib.table, 8, mat, g);
     this.awnings = new Batch(lib.awning, 8, mat, g);
+    this.tableWrecks = new Batch(lib.tableWreck, 8, mat, g);
+    this.awningWrecks = new Batch(lib.awningWreck, 8, mat, g);
+    this.barrowWrecks = new Batch(lib.barrowWreck, 8, mat, g);
+    this.stars = new Batch(lib.star, 24, mat, g);
     this.folk = [
       this.vBody, this.vTrim, this.vHead, ...this.vOvers, ...this.vHairs, ...this.vFaces, ...this.vHats, this.vArm, this.vHand, this.vLeg, this.vBoot,
       this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.barrows, this.tables, this.awnings,
+      this.tableWrecks, this.awningWrecks, this.barrowWrecks, this.stars,
     ];
     this.benches = new Batch(lib.bench, 4, mat, g);
     this.forges = lib.forge.map((f) => new Batch(f, 4, mat, g));
@@ -427,14 +440,18 @@ export class ActorsView {
     }
     const swing = game.gateSwing;
     this.leafAge += dt;
-    if (swing === this.leafSwing && this.leafAge < 0.5) return;
+    // Struck from outside, the leaves shake on their hinges for a moment.
+    const since = game.time - game.gateStruck;
+    const shake = since >= 0 && since < 0.5 ? Math.exp(-since * 8) * Math.sin(since * 62) * 0.045 : 0;
+    if (swing === this.leafSwing && this.leafAge < 0.5 && shake === 0 && this.leafShake === 0) return;
+    this.leafShake = shake;
     this.leafSwing = swing;
     this.leafAge = 0;
     const w = this.world;
     // Eased, so that they start and stop gently; open, they stand out from the face like wings.
     const e = swing * swing * (3 - 2 * swing);
     for (const L of this.leaves) {
-      const a = L.side * e * 1.95;
+      const a = L.side * (e * 1.95 - shake * (1 - e));
       const ca = Math.cos(a), sa = Math.sin(a);
       const hz = GATE_Z + 0.08 + L.pz;
       L.mesh.matrix.makeRotationY(a).setPosition(L.hx, GROUND, hz);
@@ -651,13 +668,26 @@ export class ActorsView {
     this.part(b, jx, jy, jz, rx, colour, 1, ry);
   }
 
-  /** One of the valley folk: on the road behind a barrow, or standing at a table with the barrow set down beside it. */
+  /** The swing of a cudgel that comes down when `f` reaches 0, `f` running from 1 just after the last blow: up over the head, and down. */
+  private static blow(f: number): number {
+    const up = -3.05, down = -1.15;
+    if (f > 0.34) return down + (up - down) * Math.min(1, (1 - f) / 0.5);
+    const d = 1 - f / 0.34;
+    return up + (down - up) * d * d;
+  }
+
+  /**
+   * One of the valley folk: on the road behind a barrow, or standing at a table with the barrow set down
+   * beside it - or flat on its back behind it, or on its way home without it. And those who come by night.
+   */
   private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
     const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha, py = t.oy + (t.ry - t.oy) * alpha;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const raid = t.raid;
     const L = villagerLook(t.look, raid);
-    const walking = raid ? t.state !== 6 && t.state !== 8 : t.state !== 1;
+    const down = !raid && (t.state === 3 || t.state === 4);
+    const walking = raid ? (t.state !== 6 && t.state !== 8) || t.md > 0 : !down && t.state !== 1;
+    const bare = !raid && t.bare;
     // Where the wheel of its barrow is: on the way ahead of it, round the corner and down the step first.
     const wx = t.owx + (t.wx - t.owx) * alpha, wy = t.owy + (t.wy - t.owy) * alpha, wz = t.owz + (t.wz - t.owz) * alpha;
     const ahead = Math.hypot(wx - px, wz - pz);
@@ -671,7 +701,12 @@ export class ActorsView {
     this.gait.set(t.id, pace);
     // Down a flight of stairs it leans back and holds the barrow in; up one, it puts its back into it.
     const fall = Math.max(-1.6, Math.min(1.6, wy - py));
+    // How long it has been at what it is at, to the moment that is drawn.
+    const since = t.hit - (1 - alpha) * TICK;
     let legA = 0, armL = 0.05, armR = 0.05, lean = 0, headYaw = 0, headPitch = 0;
+    // Flat on its back: 0 on its feet, 1 on the floor.
+    let lie = 0;
+    const shouting = t.sayT > 0;
     if (raid) {
       // One who has come to rob has its hands free: they swing as it goes, and are busy in the market.
       const w = time * 0.5 + t.id * 1.7;
@@ -681,19 +716,71 @@ export class ActorsView {
         armR = -legA * 0.75;
         lean = 0.07 * pace;
         headYaw = Math.sin(w) * 0.25;
+      } else if (t.state === 8 && t.job === 2) {
+        // Up goes the cudgel, and down on a head.
+        const f = Math.max(0, Math.min(1, t.hit / RAID.strike));
+        armR = f > 0.28 ? -0.3 - 2.75 * Math.min(1, (1 - f) / 0.55) : -3.05 + 1.9 * (1 - f / 0.28) ** 2;
+        armL = -0.5;
+        lean = f > 0.28 ? -0.08 : 0.2;
+        headPitch = 0.1;
+      } else if (t.state === 8 && t.job === 3) {
+        // It lays about it: blow after blow, each as it is heard.
+        const f = ((t.hit / RAID.blowEvery) % 1 + 1) % 1;
+        armR = ActorsView.blow(f);
+        armL = -0.9 + Math.sin(time * 7 + t.id) * 0.3;
+        lean = f < 0.34 ? 0.3 : 0.1;
+        headPitch = 0.2;
       } else if (t.state === 8) {
         armR = -0.95 + Math.sin(time * 5.2 + t.id) * 0.32;
         armL = -0.7 + Math.sin(time * 4.4 + t.id * 2) * 0.3;
         lean = 0.24;
         headPitch = 0.22;
         headYaw = Math.sin(w * 2) * 0.3;
+      } else if (t.job === 5) {
+        // At the leaves of a shut gate: the cudgel on them, and a fist beside it.
+        const f = Math.max(0, Math.min(1, t.hit / RAID.bangEvery));
+        armR = ActorsView.blow(f);
+        armL = -1.5 + Math.sin(time * 9 + t.id * 2) * 0.5;
+        lean = f < 0.34 ? 0.22 : 0.04;
+        headPitch = shouting ? -0.3 : -0.05;
       } else {
-        // Before a shut gate: it looks it up and down, and over its shoulder.
+        // Before a shut gate with no place at it: it looks it up and down, and shakes its cudgel at it.
         headYaw = Math.sin(w) * 0.7 + Math.sin(w * 2.3) * 0.2;
         headPitch = -0.12 + Math.sin(w * 0.8) * 0.12;
         armL = 0.06 + breath * 0.02;
         armR = 0.06 - breath * 0.02;
+        if (shouting) {
+          headYaw *= 0.2;
+          headPitch = -0.32;
+          armR = -2.55 + Math.sin(time * 11 + t.id) * 0.3;
+          armL = -0.4;
+        }
       }
+    } else if (down) {
+      // Struck, it goes over backwards in half a second, and lies; come round, it gets up more slowly than it fell.
+      const a = t.state === 3 ? Math.min(1, Math.max(0, since) / 0.5) : 1 - Math.min(1, Math.max(0, since) / 1.4);
+      lie = t.state === 3 ? a * a : a * a * (3 - 2 * a);
+      armR = 0.05 + (-2.8 - 0.05) * lie;
+      armL = 0.05 + (-0.4 - 0.05) * lie;
+      legA = 0.07 * lie;
+      headYaw = 0.85 * lie;
+      headPitch = -0.12 * lie;
+      if (t.state === 4 && lie < 0.2) {
+        // On its feet again, none too steady, and with a good deal to say: a fist goes with it.
+        const w = time * 1.9 + t.id;
+        lean = Math.sin(w) * 0.05;
+        headYaw = Math.sin(time * 4.4 + t.id) * 0.34;
+        headPitch = 0.04;
+        armL = 0.1;
+        armR = shouting ? -2.45 + Math.sin(time * 11 + t.id) * 0.26 : -0.25;
+      }
+    } else if (bare) {
+      // Home on its own two feet, head down, and in a hurry.
+      legA = Math.sin(ph) * 0.52 * pace;
+      armL = legA * 0.7;
+      armR = -legA * 0.7;
+      lean = 0.13 * pace;
+      headPitch = 0.24;
     } else if (walking) {
       legA = Math.sin(ph) * (0.5 - Math.min(0.2, Math.abs(fall) * 0.14)) * pace;
       // Both hands on the shafts.
@@ -708,9 +795,11 @@ export class ActorsView {
       armR = -0.5 + Math.sin(w * 0.9) * 0.25;
       armL = 0.08 + breath * 0.02;
     }
-    mB.makeRotationFromEuler(eT.set(lean, yaw, 0, 'YXZ'));
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    // Going over, its feet go from under it towards its table, and it comes down on its back behind where it stood.
+    mB.makeRotationFromEuler(eT.set(lean - lie * 1.53, yaw, 0, 'YXZ'));
     mB.scale(vS.set(L.broad, L.tall, L.broad));
-    mB.setPosition(px, py + (walking ? Math.abs(Math.cos(ph)) * 0.035 * pace : 0), pz);
+    mB.setPosition(px + sy * lie * 0.36, py + (walking ? Math.abs(Math.cos(ph)) * 0.035 * pace : 0) + lie * 0.2 * L.broad, pz + cy * lie * 0.36);
     const J = JOINT_V;
     this.vpart(this.vBody, 0, 0, 0, 0, L.cloth);
     this.vpart(this.vTrim, 0, 0, 0, 0);
@@ -726,7 +815,8 @@ export class ActorsView {
     } else {
       this.vpart(this.vHairs[L.locks], 0, J.neckY, 0, headPitch, L.hair, headYaw);
       this.vpart(this.vFaces[L.face], 0, J.neckY, 0, headPitch, L.hair, headYaw);
-      if (L.hat >= 0) this.vpart(this.vHats[L.hat], 0, J.neckY, 0, headPitch, WHITE, headYaw);
+      // (Its hat is off its head as it goes over, and lies where it fell until its owner has gone.)
+      if (L.hat >= 0 && lie < 0.25 && t.state !== 4 && !bare) this.vpart(this.vHats[L.hat], 0, J.neckY, 0, headPitch, WHITE, headYaw);
       if (L.over >= 0) this.vpart(this.vOvers[L.over], 0, 0, 0, 0);
     }
     this.vpart(this.vArm, -J.shoulderX, J.shoulderY, 0, armL, L.cloth);
@@ -737,8 +827,18 @@ export class ActorsView {
     this.vpart(this.vLeg, J.hipX, J.hipY, 0, -legA, L.legs);
     this.vpart(this.vBoot, -J.hipX, J.hipY, 0, legA);
     this.vpart(this.vBoot, J.hipX, J.hipY, 0, -legA);
-    const sy = Math.sin(yaw), cy = Math.cos(yaw);
     if (raid) return;
+    if (down && (t.state === 3 ? lie > 0.5 : since < 2.6)) {
+      // Senseless, or only just not: stars go round its head.
+      vP.set(0, J.neckY + 0.3, 0).applyMatrix4(mB);
+      const n = t.state === 3 ? 3 : 2;
+      for (let i = 0; i < n; i++) {
+        const a = time * 2.6 + t.id + (i * Math.PI * 2) / n;
+        mO.makeRotationY(time * 3.1 + i * 2).setPosition(vP.x + Math.cos(a) * 0.3, vP.y + 0.34 + Math.sin(a * 2 + i) * 0.04, vP.z + Math.sin(a) * 0.3);
+        this.stars.add(mO, 1, 1, 1, STAR);
+      }
+    }
+    if (bare || !game.market) return;
     if (walking) {
       // The barrow goes before: its shafts in the trader's hands, its wheel on the ground where the wheel
       // is - nose down over a step, nose up onto one - and it rocks a little on that one wheel.
@@ -747,16 +847,46 @@ export class ActorsView {
       const up = 0.02 + 0.7126 - (0.78 * ct + 1.1 * st), fwd = 1.2 - 1.1448 - 0.78 * st + 1.1 * ct;
       mO.makeRotationFromEuler(eT.set(tip, yaw, Math.sin(ph) * 0.03 * pace, 'YXZ')).setPosition(px + sy * fwd, py + up, pz + cy * fwd);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
-    } else if (game.market) {
+    } else if (!game.wrecks.has(t.spot)) {
       // Its stall before it, two cells wide, under an awning of its own colour: half of it before the trader,
-      // and half before the barrow, which is set down at its elbow.
+      // and half before the barrow, which is set down at its elbow. (Broken up, it is drawn with the wrecks.)
       const st = game.stall(game.market, t.spot);
       const fs = Math.sin(st.face), fc = Math.cos(st.face);
-      mO.makeRotationY(st.face).setPosition(st.tx + 0.5 + fc * 0.5, game.market.y, st.tz + 0.5 - fs * 0.5);
+      // Under the cudgels it jumps at every blow.
+      const jolt = this.stallJolt(game, t, time);
+      mO.makeRotationFromEuler(eT.set(jolt * 0.05, st.face, jolt * 0.035, 'YXZ')).setPosition(st.tx + 0.5 + fc * 0.5, game.market.y, st.tz + 0.5 - fs * 0.5);
       this.tables.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       this.awnings.add(mO, this.lit[0], this.lit[1], this.lit[2], L.cloth);
-      mO.makeRotationY(st.face + 0.1).setPosition(st.x + 0.5 + fc - fs * 0.62, game.market.y, st.z + 0.5 - fs - fc * 0.62);
+      mO.makeRotationFromEuler(eT.set(0, st.face + 0.1, -jolt * 0.06, 'YXZ')).setPosition(st.x + 0.5 + fc - fs * 0.62, game.market.y, st.z + 0.5 - fs - fc * 0.62);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+    }
+  }
+
+  /** How hard the stall of one who lies struck down is being hit this moment: 0 when nobody is at it, and a jump that dies away after each blow. */
+  private stallJolt(game: Game, t: Trader, time: number): number {
+    if (t.state !== 3) return 0;
+    for (const r of game.traders) {
+      if (!r.raid || r.aim !== t.id || r.job !== 3) continue;
+      const f = ((r.hit / RAID.blowEvery) % 1 + 1) % 1;
+      const s = (1 - f) * RAID.blowEvery;
+      return Math.exp(-s * 7) * Math.sin(s * 40 + time * 0.001);
+    }
+    return 0;
+  }
+
+  /** What is left of the stalls that were broken up: each where it stood, in the colours of whoever kept it. */
+  private drawWrecks(game: Game): void {
+    const m = game.market;
+    if (!m || game.wrecks.size === 0) return;
+    for (const [spot, look] of game.wrecks) {
+      const st = game.stall(m, spot);
+      const fs = Math.sin(st.face), fc = Math.cos(st.face);
+      this.lightAt(st.tx, m.y, st.tz);
+      mO.makeRotationY(st.face).setPosition(st.tx + 0.5 + fc * 0.5, m.y, st.tz + 0.5 - fs * 0.5);
+      this.tableWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      this.awningWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2], villagerLook(look, false).cloth);
+      mO.makeRotationY(st.face + 0.1).setPosition(st.x + 0.5 + fc - fs * 0.62, m.y, st.z + 0.5 - fs - fc * 0.62);
+      this.barrowWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
   }
 
@@ -1033,6 +1163,7 @@ export class ActorsView {
     for (const b of all) b.end();
     for (const b of this.folk) b.begin();
     for (const t of game.traders) this.drawTrader(game, t, alpha, time, dt);
+    this.drawWrecks(game);
     for (const b of this.folk) b.end();
     this.drawGate(game, dt);
 

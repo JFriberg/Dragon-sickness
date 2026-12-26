@@ -396,8 +396,9 @@ export class Marker {
     for (const t of g.traders) {
       if (t.raid) continue;
       // The trader itself, and its table when it has one set up.
-      let [d, at] = this.pass(t.rx, t.ry + 0.2, t.ry + 2.5, t.rz);
-      let near = d < 0.6;
+      // (One who lies struck down is found where it stood, and on the floor behind that.)
+      let [d, at] = this.pass(t.rx, t.ry + 0.2, t.ry + (t.state === 3 ? 0.7 : 2.5), t.rz);
+      let near = d < (t.state === 3 ? 1.1 : 0.6);
       if (!near && t.state === 1 && g.market) {
         const st = g.stall(g.market, t.spot);
         [d, at] = this.pass(st.tx + 0.5, g.market.y + 0.2, g.market.y + 1.3, st.tz + 0.5);
@@ -1058,7 +1059,13 @@ export class Marker {
   /** What lies under the cursor, in words. */
   describe(): string {
     const th = this.thing;
-    if (th?.trader) return th.trader.state === 1 ? 'A trader from the valley · click to trade' : 'A trader from the valley, on the road';
+    if (th?.trader) {
+      const s = th.trader.state;
+      if (s === 1) return 'A trader from the valley · click to trade';
+      if (s === 3) return 'A trader from the valley, knocked senseless';
+      if (s === 4 || th.trader.bare) return 'A trader from the valley, robbed and beaten';
+      return 'A trader from the valley, on the road';
+    }
     if (th?.struct) {
       const s = th.struct;
       if (s.kind === 'furnace') {

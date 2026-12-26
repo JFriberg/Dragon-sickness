@@ -7,7 +7,14 @@ import { DAY, DWARF, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARK
 import { Game, KING_ID, type Dwarf, type Mover, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
+import { restore, snapshot, type CameraState } from '../src/save';
 import { SCENES, measure } from './traffic';
+
+/** A game written down and read back, as the browser does it: what is read is a copy, not the game. */
+const CAM: CameraState = { mode: 'orbit', cut: null, orbit: [0, 0, 0, 0, 0, 0], pitch: 0, seenInside: true };
+function reread(g: Game): Game {
+  return restore(structuredClone(snapshot(g, CAM)));
+}
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -53,6 +60,10 @@ function apart(g: Game): void {
       const b = all[j] as Dwarf;
       if (a.stun > 0 || b.stun > 0) continue;
       const d = Math.hypot(a.rx - b.rx, a.ry + (a.lifted ?? 0) - b.ry - (b.lifted ?? 0), a.rz - b.rz);
+      if (d < 0.3 && process.env.NEAR) {
+        const say = (m: Dwarf): string => { const t = m as unknown as Trader; return `${m.name ?? 'trader'}#${m.id} tall ${m.tall} raid ${t.raid} bare ${t.bare} state ${t.state} visitor ${m.visitor} at ${m.x},${m.y},${m.z} from ${m.fx},${m.fz} md ${m.md.toFixed(2)} mt ${m.mt.toFixed(2)} path ${m.path.length - m.pi} pass ${m.pass} side ${m.side}`; };
+        console.log(`NEAR ${d.toFixed(2)} at ${g.time.toFixed(2)}: ${say(a)} | ${say(b)}`);
+      }
       if (d < nearest) {
         nearest = d;
         nearestAt = `${a.name ?? 'a trader'} and ${b.name ?? 'a trader'} at ${a.rx.toFixed(2)},${a.ry.toFixed(2)},${a.rz.toFixed(2)}, ${g.time.toFixed(1)} s into seed ${g.seed}`;
@@ -1130,19 +1141,52 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const atTables = mg.traders.filter((t) => t.state === 1);
   walk(260, () => mg.robbed);
   check('the gate standing open, they go in and rob the market', mg.robbed && said.has('raid:in') && said.has('raid:robbed') && raiders().every((t) => t.z < GATE_Z), `${raiders().map((t) => t.state).join(',')}`);
-  check('whoever was trading there packs up', atTables.every((t) => t.state === 2 || !mg.traders.includes(t)), `${atTables.length} were at their tables`);
-  walk(260, () => raiders().length === 0);
+  // (Whoever came to its table while they were on the road is among them.)
+  const struck = mg.traders.filter((t) => !t.raid && t.state === 3);
+  check('whoever was trading there is struck down, and lies by its stall', atTables.length > 0 && atTables.every((t) => t.state === 3) && said.has('raid:struck') && said.has('blow'), `${atTables.length} were at their tables: ${atTables.map((t) => t.state).join(',')}`);
+  check('and every stall of theirs is broken up, barrow and all', struck.every((t) => mg.wrecks.has(t.spot)) && mg.wrecks.size === struck.length, `${mg.wrecks.size} broken up, ${struck.length} struck down`);
+  {
+    // Written down in the middle of it and read back: they lie where they lay, by what is left of their stalls.
+    const back = reread(mg);
+    const lying = back.traders.filter((t) => !t.raid && t.state === 3);
+    check('a game saved in the middle of that is read back with them lying there', back.robbed && back.wrecks.size === mg.wrecks.size && lying.length === struck.length && lying.every((t) => back.wrecks.has(t.spot)), `${lying.length} lying, ${back.wrecks.size} broken stalls`);
+    for (let i = 0; i < 30 * 30; i++) back.tick(TICK);
+    check('and they come round there too, and go home', back.traders.every((t) => t.raid || t.bare || t.state === 4), `${back.traders.map((t) => t.state).join(',')}`);
+  }
+  // They lie there for as long as those who did it are under the mountain; then they come round, say
+  // what they think of it, and go home on their own two feet.
+  let upEarly = false;
+  const words = new Set<string>();
+  walk(400, () => {
+    if (raiders().some((t) => t.z < GATE_Z - 1) && struck.some((t) => t.state !== 3)) upEarly = true;
+    for (const t of struck) if (t.sayT > 0 && t.say) words.add(t.say);
+    return raiders().length === 0 && struck.every((t) => !mg.traders.includes(t));
+  });
   check('and they make off down the road', raiders().length === 0 && !mg.gateShut, `${raiders().length} still about`);
+  check('when those are gone the traders come round, and say what they think of it', !upEarly && said.has('raid:woke') && words.size >= 2, `${upEarly ? 'up too soon; ' : ''}${[...words].join(' / ')}`);
+  check('and go home without their barrows', struck.every((t) => t.bare && !mg.traders.includes(t)), `${struck.filter((t) => mg.traders.includes(t)).length} still about`);
   daybreak();
   said.clear();
   walk(240, () => false);
-  check('nobody comes to trade the day after', mg.robbed && !mg.night && mg.days === 1 && mg.traders.length === 0, `${mg.traders.length} about`);
+  check('nobody comes to trade the day after - and what was broken lies there', mg.robbed && !mg.night && mg.days === 1 && mg.traders.length === 0 && mg.wrecks.size === struck.length, `${mg.traders.length} about, ${mg.wrecks.size} broken stalls`);
   // The night after, the gate is shut: they stand before it, and go off again.
   mg.setGate(true);
   said.clear();
   nightfall();
   walk(RAID.after + 140, () => said.has('raid:shut'));
-  check('a shut gate stops them: they stand before it', said.has('raid:shut') && raiders().length === 3 && raiders().every((t) => t.z >= GATE_Z), `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}`);
+  check('a shut gate stops them: they stand before it', said.has('raid:shut') && raiders().length === 3 && raiders().every((t) => t.z >= GATE_Z) && mg.wrecks.size === 0, `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}`);
+  // They beat on it and shout for a while.
+  said.delete('blow');
+  const shouts = new Set<string>();
+  let atLeaves = 0;
+  const since = mg.time;
+  walk(200, () => {
+    for (const t of raiders()) if (t.sayT > 0 && t.say) shouts.add(t.say);
+    atLeaves = Math.max(atLeaves, raiders().filter((t) => t.job === 5 && t.z === GATE_Z).length);
+    return raiders().every((t) => t.state !== 6);
+  });
+  const stayed = mg.time - since;
+  check('they beat on it and shout for a while', said.has('blow') && shouts.size >= 2 && atLeaves >= 2 && stayed > RAID.linger - 12 && mg.gateShut, `${atLeaves} at the leaves, ${shouts.size} things shouted, ${stayed.toFixed(0)} s`);
   walk(200, () => raiders().length === 0);
   check('and go off empty-handed', raiders().length === 0 && !mg.robbed && said.has('raid:gone') && !said.has('raid:robbed') && mg.gateShut, `${raiders().length} still about`);
   daybreak();

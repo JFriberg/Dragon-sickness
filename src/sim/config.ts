@@ -279,9 +279,20 @@ export const RAID = {
   after: 45,
   gap: 2.5,
   walk: 3,
-  /** Seconds they hang about before a shut gate, and seconds they are at it in the market. */
-  linger: 15,
+  /** Seconds they are at a shut gate, beating on it and shouting; and seconds they are at it in a market with nobody in it. */
+  linger: 25,
   rob: 18,
+  /** A blow at the gate, this often; and one of them shouts something this often. */
+  bangEvery: 1.15,
+  shoutEvery: 2.6,
+  /** Seconds from the cudgel going up to the trader going down; seconds to break up a stall, and a blow at it this often. */
+  strike: 0.9,
+  smash: 3.6,
+  blowEvery: 0.72,
+  /** When there is nobody left standing, they are this much longer at what is left. */
+  grab: 5,
+  /** Seconds a trader who has come round stands and says what it thinks of it, before it goes home. */
+  wake: 7,
 };
 
 export const LIGHT_CFG = {

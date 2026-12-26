@@ -464,7 +464,14 @@ function useThing(): boolean {
     if (th.trader.state === 1) {
       hud.openTrade();
       freeMouse();
-    } else hud.toast(th.trader.state === 0 ? 'That trader is still on the way to a table.' : 'That trader has packed up and is going home.', '', 3);
+    } else {
+      const s = th.trader.state;
+      hud.toast(
+        s === 0 ? 'That trader is still on the way to a table.'
+          : s === 3 ? 'That trader is out cold. It will come round when the raiders are gone.'
+            : s === 4 || th.trader.bare ? 'That trader has been robbed, and has nothing left to trade.'
+              : 'That trader has packed up and is going home.', '', 3);
+    }
     sound.click();
     return true;
   }
@@ -632,10 +639,23 @@ function hear(e: GameEvent): void {
       else if (e.what === 'in') {
         sound.warn();
         hud.toast('The raiders are in at the gate, and making for the market!', 'bad', 8);
-      } else if (e.what === 'robbed') hud.toast('The market has been robbed. The traders have fled, and none will come tomorrow.', 'bad', 10);
+      } else if (e.what === 'struck') {
+        sound.warn();
+        hud.toast('The raiders are beating the traders down, and breaking up their stalls!', 'bad', 8);
+      } else if (e.what === 'robbed') hud.toast('The market has been robbed, and none will come to trade tomorrow.', 'bad', 9);
+      else if (e.what === 'woke') hud.toast('The traders come round, robbed and beaten. They are going home without their barrows - and they will tell the valley why.', 'bad', 11);
       else if (e.what === 'opened') hud.toast('The raiders have thrown the gate open on their way out.', 'bad', 7);
       else hud.toast('The raiders have gone off empty-handed.', 'good', 7);
       break;
+    case 'blow': {
+      // Under the mountain a blow carries; at the gate it is heard from the hall behind it.
+      const near = Math.max(e.what === 'gate' ? 0.3 : 0.12, nearness(e.x, e.y, e.z));
+      if (e.what === 'gate') sound.bang(near);
+      else if (e.what === 'head') sound.bonk(near);
+      else if (e.what === 'wood') sound.chop(near);
+      else sound.crash(near);
+      break;
+    }
     case 'smelt':
       sound.hiss(0.35);
       break;
@@ -917,6 +937,17 @@ function speak(titled: boolean, alpha: number): void {
       const x = (vSay.x * 0.5 + 0.5) * wd, y = (-vSay.y * 0.5 + 0.5) * ht;
       if (x < 40 || x > wd - 40 || y < 50 || y > ht - 20) continue;
       list.push({ id: d.id, text: d.say, x, y });
+    }
+    // The tall folk say their piece over their own heads: those who were robbed, and those who did it.
+    for (const t of game.traders) {
+      if (t.sayT <= 0 || !t.say) continue;
+      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + 3.05, t.oz + (t.rz - t.oz) * alpha);
+      if (vSay.distanceToSquared(cam.position) > 70 * 70) continue;
+      vSay.project(cam);
+      if (vSay.z > 1 || vSay.z < -1) continue;
+      const x = (vSay.x * 0.5 + 0.5) * wd, y = (-vSay.y * 0.5 + 0.5) * ht;
+      if (x < 40 || x > wd - 40 || y < 50 || y > ht - 20) continue;
+      list.push({ id: t.id, text: t.say, x, y });
     }
   }
   hud.sayings(list);

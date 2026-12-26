@@ -163,14 +163,29 @@ export interface Trader extends Mover {
   /** Which of the market's places it has. */
   spot: number;
   /**
-   * 0 on the way, 1 at its table, 2 going home. One who has come to rob: 5 on the way to the gate, 6
-   * before it and finding it shut, 7 on the way in, 8 at it in the market, 9 making off.
+   * 0 on the way, 1 at its table, 2 going home, 3 struck down and lying behind its stall, 4 come round
+   * and saying what it thinks of it. One who has come to rob: 5 on the way to the gate, 6 before it and
+   * finding it shut, 7 on the way in, 8 at it in the market, 9 making off.
    */
   state: number;
   /** It has come by night to rob the market, with no barrow and nothing to sell. */
   raid: boolean;
   /** Its time was up, and it found the gate shut: back at its table, it goes as soon as that is opened. */
   late: boolean;
+  /** It has been robbed, and its barrow broken up: it goes home on its own two feet. */
+  bare: boolean;
+  /** What it is saying, and for how much longer it is shown. */
+  say: string;
+  sayT: number;
+  /**
+   * What one who robs is at. In the market: 0 looking for somebody to go for, 1 on the way to them, 2
+   * striking, 3 breaking up the stall, 4 helping itself. Before a shut gate: 5 beating on it, 6 standing off.
+   */
+  job: number;
+  /** Whom it is going for: a trader's number, or -1. */
+  aim: number;
+  /** Seconds to its next blow. For a trader, seconds since it was struck down, or since it came round. */
+  hit: number;
   /** Seconds it still stays. */
   t: number;
   /**
@@ -182,6 +197,8 @@ export interface Trader extends Mover {
   /** At its stall: the other half of the table, and where the shafts of its barrow lie. */
   b3: number;
   b4: number;
+  /** Of one struck down: the second cell behind where it stood, where its head and shoulders lie. */
+  b5: number;
   /** Where the wheel of its barrow is, for drawing: now and a tick ago. */
   wx: number;
   wy: number;
@@ -286,7 +303,8 @@ export type GameEvent =
   | { type: 'timber'; level: number }
   | { type: 'dusk'; market: boolean; kept: boolean }
   | { type: 'dawn'; robbed: boolean }
-  | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' }
+  | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' }
+  | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' }
   | { type: 'smelt' }
   | { type: 'furnace'; on: boolean; mode: number; what: 'on' | 'mode'; x: number; y: number; z: number }
   | { type: 'craft'; out: number }
@@ -305,6 +323,21 @@ const NAMES = [
   'Borrik', 'Dagna', 'Hroth', 'Kelda', 'Ulfa', 'Torvald', 'Brynja', 'Eikin', 'Grettir', 'Halla', 'Ingmar', 'Jorunn', 'Ketil', 'Lofn', 'Mundi',
   'Nanna', 'Orm', 'Ragna', 'Skadi', 'Tova', 'Ulrik', 'Vigdis', 'Yngvar', 'Asta', 'Bodil', 'Dyri', 'Embla', 'Gudrun', 'Hakon', 'Idunn', 'Sindri',
   'Thrand', 'Runa', 'Svala', 'Geir', 'Alfhild', 'Brand', 'Eydis', 'Frodi', 'Gisla',
+];
+
+// What the valley folk say when they come round after a robbery: that they have been robbed, and whose fault it is.
+const ROBBED = [
+  'Robbed! We have been robbed!', 'Ohh, my head... Robbed, and beaten too!', 'My stall. My barrow. All of it in splinters!', 'Thieves! They have taken the lot!',
+  'Everything I brought up the road, gone.', 'Robbed, under a king\'s own roof!',
+];
+const BLAME = [
+  'An open gate at night! What did you expect?', 'Where were your guards, king under the mountain?', 'No watch, no guard, not so much as a shut door.', 'I do not trade where nobody keeps the gate.',
+  'Shut your gate at night - or trade with the bats.', 'Is there no law in this hall? I am going home.',
+];
+// What those who rob shout at a shut gate.
+const TAUNTS = [
+  'Open up, little diggers!', 'We know what you keep in there!', 'Come out and trade with us!', 'Open, or we break it down!', 'Hiding behind planks, king of moles?',
+  'A fine door. It will not always be shut!', 'We can wait. Can you?', 'Hand it over, and nobody gets hurt!', 'We will be back, stone-eaters!',
 ];
 
 // What a dwarf says to its king when he comes by. `{k}` is his name, `{n}` its own.
@@ -515,6 +548,12 @@ export class Game {
   readonly structAt = new Map<number, Struct>();
   market: Struct | null = null;
   readonly traders: Trader[] = [];
+  /** Stalls that have been broken up, and lie where they stood: the place, and the looks of whoever kept it. */
+  readonly wrecks = new Map<number, number>();
+  /** When one of those at the gate last shouted. */
+  private raidShout = -1000;
+  /** When the gate was last struck: it shakes. */
+  gateStruck = -1000;
   nextTrader = 0;
   stallTurn = 0;
   readonly piles = new Map<number, Pile>();
@@ -891,7 +930,7 @@ export class Game {
     this.bar(shut);
     this.events.push({ type: 'gate', shut, by });
     // Shut on one of the valley folk who was on its way out: back to its table it goes, to wait.
-    if (shut) for (const t of this.traders) if (!t.raid && t.state === 2 && t.z < GATE_Z - 1) this.turnBack(t);
+    if (shut) for (const t of this.traders) if (!t.raid && !t.bare && t.state === 2 && t.z < GATE_Z - 1) this.turnBack(t);
   }
 
   /** The leaves stand in the way through the gate, or they do not. */
@@ -913,7 +952,12 @@ export class Game {
     // (Those who rob are of the valley too, and as tall: at a low gate there is nothing for them.)
     const market = !!m && m.open && this.gateLevel >= GATE.tall;
     // Yesterday's robbery is slept on: they come to trade again in the morning, if nothing happens tonight.
+    // (What was broken up has been cleared away by then.)
     this.robbed = false;
+    if (this.wrecks.size > 0) {
+      this.wrecks.clear();
+      this.structVersion++;
+    }
     this.raidSaid = 0;
     this.raidLeft = 0;
     this.raidAt = market ? this.time + RAID.after : -1;
@@ -2328,11 +2372,12 @@ export class Game {
     for (const t of this.traders) this.reserve(t, false);
     for (const t of this.traders) {
       this.reserveAhead(t);
-      if (t.state === 1) {
+      if (t.state === 1 || t.state === 3 || t.state === 4) {
         if (t.b1 >= 0) busy.add(t.b1);
         if (t.b2 >= 0) busy.add(t.b2);
         if (t.b3 >= 0) busy.add(t.b3);
         if (t.b4 >= 0) busy.add(t.b4);
+        if (t.b5 >= 0) busy.add(t.b5);
       }
     }
     // The king stands where he stands: nobody stops there, and whoever comes by goes round him.
@@ -2361,11 +2406,11 @@ export class Game {
   private reserve(t: Trader, ahead = true): void {
     const occ = this.occ;
     const body = cellKey(t.x, t.y, t.z);
-    for (const b of [t.b1, t.b2, t.b3, t.b4]) if (b >= 0 && b !== body && occ.get(b) === t) occ.delete(b);
-    let b1 = -1, b2 = -1, b3 = -1, b4 = -1;
-    if (t.raid) {
+    for (const b of [t.b1, t.b2, t.b3, t.b4, t.b5]) if (b >= 0 && b !== body && occ.get(b) === t) occ.delete(b);
+    let b1 = -1, b2 = -1, b3 = -1, b4 = -1, b5 = -1;
+    if (t.raid || t.bare) {
       // Nothing goes before it, and nothing stands by it.
-    } else if (t.state === 1) {
+    } else if (t.state === 1 || t.state === 3 || t.state === 4) {
       const m = this.market;
       if (m) {
         const st = this.stall(m, t.spot);
@@ -2375,7 +2420,10 @@ export class Game {
         b1 = cellKey(st.tx, m.y, st.tz);
         b2 = cellKey(st.x + px, m.y, st.z + pz);
         b3 = cellKey(st.tx + px, m.y, st.tz + pz);
-        b4 = cellKey(st.x + px - dx, m.y, st.z + pz - dz);
+        // Behind the barrow, where its shafts lie - or, of one struck down, behind where it stood: it lies
+        // on its back, its feet under its table, two cells long.
+        b4 = t.state === 1 ? cellKey(st.x + px - dx, m.y, st.z + pz - dz) : cellKey(st.x - dx, m.y, st.z - dz);
+        if (t.state === 3) b5 = cellKey(st.x - dx * 2, m.y, st.z - dz * 2);
       }
     } else {
       if (t.pi < t.path.length) b1 = t.path[t.pi];
@@ -2385,9 +2433,10 @@ export class Game {
     t.b2 = b2;
     t.b3 = b3;
     t.b4 = b4;
+    t.b5 = b5;
     // On the way, the first of them is where the barrow is; the second is only where it is going.
-    for (const b of [b1, b3, b4]) if (b >= 0 && !occ.has(b)) occ.set(b, t);
-    if (ahead || t.state === 1) this.reserveAhead(t);
+    for (const b of [b1, b3, b4, b5]) if (b >= 0 && !occ.has(b)) occ.set(b, t);
+    if (ahead || t.state === 1 || t.state === 3 || t.state === 4) this.reserveAhead(t);
   }
 
   /** The second of the cells before one who wheels a barrow: where it is going next, if nobody has that already. */
@@ -2405,6 +2454,7 @@ export class Game {
       if (t.b2 >= 0) out.push(t.b2);
       if (t.b3 >= 0) out.push(t.b3);
       if (t.b4 >= 0) out.push(t.b4);
+      if (t.b5 >= 0) out.push(t.b5);
     }
     return out;
   }
@@ -2573,7 +2623,7 @@ export class Game {
     if (o.md > 0 || o === this.kingM) return false;
     if (o.tall) {
       const s = (o as Trader).state;
-      return s !== 1 && s !== 6 && s !== 8;
+      return s !== 1 && s !== 3 && s !== 4 && s !== 6 && s !== 8;
     }
     const d = o as Dwarf;
     if (d.stun > 0 || d.up > 0 || d.mate >= 0 || d.act === A_RIG || this.calls.has(d.id)) return false;
@@ -2619,7 +2669,7 @@ export class Game {
         const block = this.world.get(ty > m.fy ? tx : m.fx, Math.max(ty, m.fy) - 1, ty > m.fy ? tz : m.fz);
         t.ramp = isStairs(block);
       }
-      m.md = (ty === m.fy ? flat : t.ramp ? MARKET.onStairs : MARKET.onStep) / (t.raid ? RAID.walk : MARKET.walk);
+      m.md = (ty === m.fy ? flat : t.ramp ? MARKET.onStairs : MARKET.onStep) / (t.raid || t.bare ? RAID.walk : MARKET.walk);
     } else {
       const d = m as Dwarf;
       // One who runs to shut the gate runs, whatever it carries.
@@ -2868,8 +2918,11 @@ export class Game {
       } else if (t.state === 9) this.raidOut(t);
       else if (t.state === 5) {
         // Before the gate, as near as it can get.
-        t.state = 6;
-        t.t = RAID.linger;
+        this.atGate(t);
+      } else if (t.state === 8 || t.state === 6) {
+        // No getting at that one, or at that place by the gate: it thinks again where it stands.
+        t.job = t.state === 8 ? 0 : 6;
+        t.aim = -1;
         this.go(t, []);
       }
       return;
@@ -5372,6 +5425,11 @@ export class Game {
     const at = this.freeNear(GATE_X, GROUND, GATE_Z + 1, v, 5) ?? [GATE_X, GROUND, GATE_Z + 1];
     const way = this.wayIn(side, at[0], at[1], at[2], false);
     if (!way) return;
+    if (this.endTaken(way.from, way.path)) {
+      // Somebody is at the end of the road this moment: it sets out when they are out of the way.
+      this.nextKnock = this.time + 2;
+      return;
+    }
     v.task = { kind: 'visit', cell: -1, need: null, stage: 0 };
     this.visitor = v;
     this.go(v, way.path);
@@ -5437,15 +5495,17 @@ export class Game {
   }
 
   /** From a save: one of the valley folk at its table in the market, with so long still to stay. */
-  restoreTrader(spot: number, stay: number, look: number): void {
+  restoreTrader(spot: number, stay: number, look: number, down = false): void {
     const m = this.market;
-    if (!m || !m.open || spot < 0 || spot >= MARKET.spots || this.traders.some((t) => t.spot === spot && t.state < 2)) return;
+    if (!m || !m.open || spot < 0 || spot >= MARKET.spots) return;
+    // (One who was struck down lies by what is left of its own stall.)
+    if (down ? this.traders.some((t) => !t.raid && t.spot === spot) : this.spotTaken(spot)) return;
     const st = this.stall(m, spot);
     if (!this.nav.fits(st.x, m.y, st.z)) return;
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
-      look, spot, state: 1, raid: false, late: false, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
+      look, spot, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
@@ -5457,6 +5517,12 @@ export class Game {
     t.owy = t.wy;
     t.owz = t.wz;
     this.structVersion++;
+  }
+
+  /** Is a place at the market somebody's - on its way there, at its table, or lying by it - or does a broken stall lie there? */
+  private spotTaken(i: number, but: Trader | null = null): boolean {
+    if (this.wrecks.has(i)) return true;
+    return this.traders.some((t) => t !== but && !t.raid && t.spot === i && (t.state < 2 || t.state === 3 || t.state === 4));
   }
 
   /** One of the valley folk sets out along the road for a free place at the market. */
@@ -5480,7 +5546,7 @@ export class Game {
     let spot = -1;
     for (let k = 0; k < MARKET.spots; k++) {
       const i = (this.stallTurn + k) % MARKET.spots;
-      if (!this.traders.some((t) => t.spot === i && t.state < 2)) {
+      if (!this.spotTaken(i)) {
         spot = i;
         break;
       }
@@ -5505,7 +5571,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
-      look: this.rng.int(1 << 30), spot, state: 0, raid: false, late: false, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -5523,6 +5589,8 @@ export class Game {
   private endTaken(from: readonly [number, number, number], path: readonly number[]): boolean {
     const occ = this.occ;
     if (occ.has(cellKey(from[0], from[1], from[2]))) return true;
+    // (One who set out from there this moment is still in it, though its next cell is the one it is counted in.)
+    if (this.stillIn(from[0], from[2], from[1], from[1])) return true;
     for (let i = 0; i < 3 && i < path.length; i++) if (occ.has(path[i])) return true;
     for (const t of this.traders) {
       if (t.state !== 2 && t.state !== 9) continue;
@@ -5548,7 +5616,7 @@ export class Game {
     let spot = -1;
     for (let k = 0; k < MARKET.spots && spot < 0; k++) {
       const i = (t.spot + k) % MARKET.spots;
-      if (!this.traders.some((o) => o !== t && !o.raid && o.spot === i && o.state < 2)) spot = i;
+      if (!this.spotTaken(i, t)) spot = i;
     }
     if (spot < 0) return false;
     const st = this.stall(m, spot);
@@ -5572,7 +5640,7 @@ export class Game {
   // ---- those who come by night ---------------------------------------------------------------------------
 
   /** Say a thing about those who rob, once a night. */
-  private sayRaid(what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone', bit: number): void {
+  private sayRaid(what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke', bit: number): void {
     if (this.raidSaid & bit) return;
     this.raidSaid |= bit;
     this.events.push({ type: 'raid', what });
@@ -5587,7 +5655,7 @@ export class Game {
     const from = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
-      look: this.rng.int(1 << 30), spot: i, state: 5, raid: true, late: false, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot: i, state: 5, raid: true, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
       x: from[0], y: from[1], z: from[2], fx: from[0], fy: from[1], fz: from[2], mt: 0, md: 0,
       rx: from[0] + 0.5, ry: from[1], rz: from[2] + 0.5, ox: from[0] + 0.5, oy: from[1], oz: from[2] + 0.5,
@@ -5635,6 +5703,178 @@ export class Game {
     this.sayRaid('robbed', 4);
   }
 
+  /** Before the gate, and it is shut - or there is no way on from it: it stays a while, and makes itself heard. */
+  private atGate(t: Trader): void {
+    t.state = 6;
+    t.t = RAID.linger;
+    t.job = 6;
+    t.aim = -1;
+    t.hit = 0.5 + (t.spot % 3) * 0.4;
+    this.go(t, []);
+    if (this.gateShut) this.sayRaid('shut', 1);
+  }
+
+  /** One of the valley folk, by its number. */
+  private traderOf(id: number): Trader | null {
+    for (const t of this.traders) if (t.id === id) return t;
+    return null;
+  }
+
+  /** Are any of those who rob still under the mountain - or still to come? */
+  private raidersIn(): boolean {
+    return this.raidLeft > 0 || this.traders.some((r) => r.raid && r.z < GATE_Z - 1);
+  }
+
+  /**
+   * At a shut gate: up to the leaves, if there is room at them, to beat on them; and every so often one
+   * of them shouts something. False where it has a way to go first.
+   */
+  private besiege(t: Trader, dt: number): boolean {
+    if (t.pi < t.path.length) return false;
+    t.face = Math.PI;
+    if (t.job === 6) {
+      // A place at the gate itself, if no other of them has it.
+      const { x0, x1 } = this.gateSpan();
+      const x = x0 + t.spot;
+      if (x <= x1) {
+        if (t.x === x && t.z === GATE_Z && t.y === GROUND) t.job = 5;
+        else if (!this.inWay(t, x, GROUND, GATE_Z)) {
+          this.nav.head = MARKET.head;
+          const f = this.nav.pathTo(t.x, t.y, t.z, x, GROUND, GATE_Z, false, 4000);
+          this.nav.head = 2;
+          if (f && f.path.length > 0 && f.path.length <= 6) {
+            this.go(t, f.path);
+            return false;
+          }
+        }
+      }
+    }
+    t.hit -= dt;
+    if (t.hit <= 0) {
+      t.hit = RAID.bangEvery * (0.8 + this.rng.next() * 0.4);
+      if (t.job === 5) {
+        this.gateStruck = this.time;
+        this.events.push({ type: 'blow', x: t.x, y: GROUND + 1, z: GATE_Z - 1, what: 'gate' });
+      }
+    }
+    if (this.time - this.raidShout >= RAID.shoutEvery && t.sayT <= 0 && this.rng.next() < dt * 1.5) {
+      this.raidShout = this.time;
+      t.say = TAUNTS[this.rng.int(TAUNTS.length)];
+      t.sayT = 2.8;
+    }
+    return true;
+  }
+
+  /** The nearest of the valley folk still on its feet at a table, that no other of them is going for. */
+  private raidTarget(t: Trader): Trader | null {
+    let best: Trader | null = null, bestD = Infinity;
+    for (const v of this.traders) {
+      if (v.raid || v.state !== 1) continue;
+      if (this.traders.some((r) => r !== t && r.raid && r.aim === v.id)) continue;
+      const d = Math.abs(v.x - t.x) + Math.abs(v.z - t.z);
+      if (d < bestD) {
+        best = v;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** Where to stand to get at one who is at its table: beside it, or at the end of its table. A way there, or null. */
+  private wayToStrike(t: Trader, v: Trader, m: Struct): number[] | null {
+    const st = this.stall(m, v.spot);
+    const px = Math.round(Math.cos(st.face)), pz = -Math.round(Math.sin(st.face));
+    const dx = st.tx - st.x, dz = st.tz - st.z;
+    const nav = this.nav;
+    for (const [x, z] of [[st.x - px, st.z - pz], [st.tx - px, st.tz - pz], [st.x - px - dx, st.z - pz - dz]]) {
+      if (t.x === x && t.z === z && t.y === m.y) return [];
+      nav.head = MARKET.head;
+      const ok = nav.fits(x, m.y, z) && !this.inWay(t, x, m.y, z);
+      const f = ok ? nav.pathTo(t.x, t.y, t.z, x, m.y, z, false, 20000) : null;
+      nav.head = 2;
+      if (f) return f.path;
+    }
+    return null;
+  }
+
+  /** One of the valley folk is struck down where it stands at its table. */
+  private strike(v: Trader): void {
+    v.state = 3;
+    v.hit = 0;
+    v.t = 0;
+    v.say = '';
+    v.sayT = 0;
+    v.late = false;
+    this.reserve(v);
+    this.structVersion++;
+    this.events.push({ type: 'blow', x: v.x, y: v.y + 1, z: v.z, what: 'head' });
+    this.sayRaid('struck', 64);
+  }
+
+  /**
+   * In the market. Each of them goes for one of the valley folk at its table, strikes it down, and
+   * breaks up its stall and its barrow; then for the next. When nobody is left standing they help
+   * themselves a little longer, and make off together.
+   */
+  private raidWork(t: Trader, m: Struct, dt: number): void {
+    if (t.job === 2 || t.job === 3) {
+      const v = this.traderOf(t.aim);
+      if (!v || (t.job === 2 && v.state !== 1)) {
+        t.job = 0;
+        t.aim = -1;
+        return;
+      }
+      const st = this.stall(m, v.spot);
+      if (t.job === 2) {
+        t.face = Math.atan2(v.rx - t.rx, v.rz - t.rz);
+        t.hit -= dt;
+        if (t.hit <= 0) {
+          this.strike(v);
+          t.job = 3;
+          t.hit = RAID.smash;
+        }
+        return;
+      }
+      // It lays about it at the table and the barrow.
+      const px = Math.round(Math.cos(st.face)), pz = -Math.round(Math.sin(st.face));
+      t.face = Math.atan2(st.tx + 0.5 + px * 0.5 - t.rx, st.tz + 0.5 + pz * 0.5 - t.rz);
+      const before = Math.floor(t.hit / RAID.blowEvery);
+      t.hit -= dt;
+      if (t.hit > 0 && Math.floor(t.hit / RAID.blowEvery) !== before) this.events.push({ type: 'blow', x: st.tx, y: m.y, z: st.tz, what: 'wood' });
+      if (t.hit <= 0) {
+        this.wrecks.set(v.spot, v.look);
+        this.structVersion++;
+        this.events.push({ type: 'blow', x: st.tx, y: m.y, z: st.tz, what: 'crash' });
+        t.job = 0;
+        t.aim = -1;
+        // There is not much left to stay for.
+        t.t = Math.min(t.t, RAID.grab);
+      }
+      return;
+    }
+    const v = this.raidTarget(t);
+    if (v) {
+      const way = this.wayToStrike(t, v, m);
+      if (way) {
+        t.aim = v.id;
+        if (way.length === 0) {
+          t.job = 2;
+          t.hit = RAID.strike;
+        } else {
+          t.job = 1;
+          this.go(t, way);
+        }
+        return;
+      }
+    }
+    // Nobody to go for: it helps itself, until the others have done.
+    t.job = 4;
+    t.t -= dt;
+    if (t.t > 0 || this.traders.some((r) => r.raid && r.state === 8 && r.job >= 1 && r.job <= 3)) return;
+    this.rob();
+    this.raidOut(t);
+  }
+
   /** Move one of those who rob on. False when it has gone. */
   private updateRaider(t: Trader, dt: number): boolean {
     t.ox = t.rx;
@@ -5646,22 +5886,24 @@ export class Game {
     t.wz = t.owz = t.rz;
     const m = this.market;
     if (t.state === 6) {
-      // Before the gate, and it is shut: if it opens while they hang about, in they go.
-      t.face = Math.PI;
+      // Before the gate, and it is shut: if it opens while they are at it, in they go.
       t.t -= dt;
       if (!this.gateShut && this.raidIn(t)) return true;
       if (t.t <= 0) {
         this.sayRaid('gone', 8);
         this.raidOut(t);
+        return true;
       }
-      return true;
+      if (!this.gateShut) {
+        // Open, and no way on from it to any market: it only stands and looks.
+        t.face = Math.PI;
+        t.job = 6;
+        if (t.pi >= t.path.length) return true;
+      } else if (this.besiege(t, dt)) return true;
     }
-    if (t.state === 8) {
-      t.t -= dt;
-      if (t.t <= 0 || !m) {
-        if (m && m.open) this.rob();
-        this.raidOut(t);
-      }
+    if (t.state === 8 && t.job !== 1) {
+      if (!m || !m.open) this.raidOut(t);
+      else this.raidWork(t, m, dt);
       return true;
     }
     if (t.pi >= t.path.length) {
@@ -5678,13 +5920,20 @@ export class Game {
       if (t.state === 5) {
         // Before the gate.
         if (this.raidIn(t)) return true;
-        t.state = 6;
-        t.t = RAID.linger;
-        if (this.gateShut) this.sayRaid('shut', 1);
+        this.atGate(t);
         return true;
       }
-      // In the market: they help themselves.
+      if (t.state === 8) {
+        // Beside the one it came for: up goes the cudgel.
+        t.job = 2;
+        t.hit = RAID.strike;
+        return true;
+      }
+      if (t.state === 6) return true;
+      // In the market: each looks for somebody to go for.
       t.state = 8;
+      t.job = 0;
+      t.aim = -1;
       t.t = RAID.rob;
       return true;
     }
@@ -5693,6 +5942,12 @@ export class Game {
     if (!this.canGo(t, t.x, t.y, t.z, tx, ty, tz)) {
       // The way has changed under its feet: on to where it was going by another, or off.
       if (t.state === 7 && this.raidIn(t)) return true;
+      if (t.state === 8 || t.state === 6) {
+        t.job = t.state === 8 ? 0 : 6;
+        t.aim = -1;
+        this.go(t, []);
+        return true;
+      }
       if (t.state === 5) {
         this.nav.head = MARKET.head;
         const f = this.nav.pathTo(t.x, t.y, t.z, GATE_X + t.spot - 1, GROUND, GATE_Z + 2, false, 20000);
@@ -5709,10 +5964,7 @@ export class Game {
     if (this.gateShut && this.inGate(tx, ty, tz)) {
       if (t.z > tz) {
         // Shut in its face.
-        t.state = 6;
-        t.t = RAID.linger;
-        this.go(t, []);
-        this.sayRaid('shut', 1);
+        this.atGate(t);
         return true;
       }
       // Shut behind it: it opens it on its way out.
@@ -5748,6 +6000,7 @@ export class Game {
 
   /** Move a trader on. False when it has gone. */
   private updateTrader(t: Trader, dt: number): boolean {
+    if (t.sayT > 0) t.sayT -= dt;
     if (t.raid) return this.updateRaider(t, dt);
     const m = this.market;
     t.ox = t.rx;
@@ -5757,8 +6010,45 @@ export class Game {
     t.owy = t.wy;
     t.owz = t.wz;
     const moving = this.stepping(t, dt);
-    this.wheel(t);
+    if (t.bare) {
+      // No barrow goes before it.
+      t.wx = t.owx = t.rx;
+      t.wy = t.owy = t.ry;
+      t.wz = t.owz = t.rz;
+    } else this.wheel(t);
     if (moving) return true;
+    if (t.state === 3) {
+      // Struck down: it lies where it fell until those who did it are gone from under the mountain.
+      t.hit += dt;
+      if (t.hit > 2 && !this.raidersIn()) {
+        t.state = 4;
+        t.hit = 0;
+        t.t = RAID.wake + (t.spot % 3) * 0.8;
+        t.say = ROBBED[this.rng.int(ROBBED.length)];
+        t.sayT = 3.4;
+        this.sayRaid('woke', 128);
+      }
+      return true;
+    }
+    if (t.state === 4) {
+      // Come round: it says what it thinks of it, and goes home on its own two feet.
+      t.hit += dt;
+      t.t -= dt;
+      if (!t.late && t.t <= RAID.wake * 0.5) {
+        t.late = true;
+        t.say = BLAME[this.rng.int(BLAME.length)];
+        t.sayT = 3.6;
+      }
+      if (t.t <= 0) {
+        t.late = false;
+        t.bare = true;
+        this.sendHome(t);
+        this.reserve(t);
+        this.events.push({ type: 'trader', came: false });
+        this.structVersion++;
+      }
+      return true;
+    }
     if (t.state === 1) {
       t.t -= dt;
       // Its time is up - but nobody goes out by a shut gate: it stays at its table until that is opened.
@@ -5787,7 +6077,9 @@ export class Game {
       return t.path.length > 0 || t.state !== 2;
     }
     if (this.gateShut && this.inGate(tx, ty, tz)) {
-      // The gate is shut. One who was coming turns back; one who was going goes back to its table, to wait.
+      // The gate is shut. One who was coming turns back; one who was going goes back to its table, to wait
+      // - or, if it has no table any more, stands before the gate until that is opened.
+      if (t.bare) return true;
       if (t.state === 0) this.sendHome(t);
       else this.turnBack(t);
       return true;
@@ -5795,8 +6087,8 @@ export class Game {
     // Somebody is there: it does not walk into them. Nor does its barrow, which goes two cells before it.
     // (Nor into where another's barrow stands, whichever of the two has laid claim to that cell: of two who
     // meet head on, each has the other's barrow before it, and goes round it.)
-    let o = this.barred(t, tx, ty, tz) ?? this.barrowAt(t, key);
-    for (let a = 1; a <= 2 && !o && t.pi + a < t.path.length; a++) {
+    let o = this.barred(t, tx, ty, tz) ?? (t.bare ? null : this.barrowAt(t, key));
+    for (let a = 1; a <= 2 && !o && !t.bare && t.pi + a < t.path.length; a++) {
       const k = t.path[t.pi + a];
       o = this.inWay(t, keyX(k), keyY(k), keyZ(k)) ?? (a === 1 ? this.barrowAt(t, k) : null);
     }
@@ -5813,7 +6105,7 @@ export class Game {
   /** Another of the tall folk whose barrow is over a cell just now, if there is one. */
   private barrowAt(t: Trader, k: number): Mover | null {
     for (const o of this.traders) {
-      if (o === t || o.raid || o.state === 1 || o.b1 !== k || this.passing(o, t)) continue;
+      if (o === t || o.raid || o.bare || o.state === 1 || o.state === 3 || o.state === 4 || o.b1 !== k || this.passing(o, t)) continue;
       return o;
     }
     return null;
