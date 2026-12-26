@@ -131,8 +131,10 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   burn coal: a torch one piece in eight minutes, a lantern one in sixteen. The dwarfs keep them
   filled while there is coal, and the furnaces leave enough for them.
 - **Rock and stone.** What is dug is **rock**: dark grey, and what the works, the market's wall
-  and the plain pieces are built of. Burnt in the furnace it becomes **stone**: pale, and what
-  the finer pieces are built of. A piece taken down gives back what it was built of.
+  and the plain pieces are built of. A piece of rock shows it: rough stones fitted together, a
+  pillar of drums one on another, stairs of chipped slabs. Burnt in the furnace rock becomes
+  **stone**: pale, dressed smooth, and what the finer pieces are built of. A piece taken down
+  gives back what it was built of.
 - **The workbench** (two cells wide, one deep, two high; 6 rock). Torches are made there of
   1 iron, lanterns of 2 iron, ladders of 2 wood. The dwarfs make what the plans call for by
   themselves; click the bench to ask for more.
@@ -211,9 +213,7 @@ To come, asked for and not yet made - all of it is work on the shapes of things:
   arms, and the bag kept for tools;
 - a furnace that shows its coal and its ore, and has a place for the iron;
 - better-looking people of the valley, a trading table two cells wide, and raiders who do not
-  look like traders;
-- rock pieces that show the rough rock they are made of. For now the two materials differ in
-  colour only.
+  look like traders.
 
 To come later, none of it started:
 

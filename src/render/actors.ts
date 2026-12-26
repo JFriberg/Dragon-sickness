@@ -7,7 +7,7 @@ import { box } from '../art/kit';
 import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
-import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_LADDER, R_LANTERN, R_TORCH, SOLID, isBigPillar, plain, stairDir } from '../sim/blocks';
+import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_LADDER, R_LANTERN, R_TORCH, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
 import { GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
@@ -577,19 +577,21 @@ export class ActorsView {
       for (let s = 0; s < 4; s++) if (SOLID[w.get(x + SIDES[s][0], y, z + SIDES[s][1])]) return s;
       return -1;
     };
+    // Of rock a piece is rough, of stone dressed: the plan shows which it will be.
+    const fine = isFine(plan.id);
     switch (plan.piece) {
       case 'block':
         return this.blockGeo;
       case 'pillar': {
         const below = plain(w.get(x, y - 1, z)) === PILLAR || game.builds.get(cellKey(x, y - 1, z))?.piece === 'pillar';
         const above = plain(w.get(x, y + 1, z)) === PILLAR || game.builds.get(cellKey(x, y + 1, z))?.piece === 'pillar';
-        return lib.pillar[below ? 0 : 1][above ? 0 : 1];
+        return (fine ? lib.pillarFine : lib.pillar)[below ? 0 : 1][above ? 0 : 1];
       }
       case 'stairs':
-        return lib.stairs[stairDir(plan.id)];
+        return (fine ? lib.stairsFine : lib.stairs)[stairDir(plan.id)];
       case 'bigpillar': {
         const same = (yy: number): boolean => w.get(x, yy, z) === plan.id || game.builds.get(cellKey(x, yy, z))?.id === plan.id;
-        return lib.pillarBig[plan.id & 3][same(y - 1) ? 0 : 1][same(y + 1) ? 0 : 1];
+        return (fine ? lib.pillarBigFine : lib.pillarBig)[plan.id & 3][same(y - 1) ? 0 : 1][same(y + 1) ? 0 : 1];
       }
       case 'ladder': {
         // The sides as the library has them: -z, +x, +z, -x.

@@ -20,8 +20,10 @@ export const PAD3 = PAD * PAD * PAD;
 /** What the shader is told a face is made of. */
 /** What the brickwork drawn on a block leaves of its colour, taken over a whole face: its joints are darker. */
 const MASONRY_MEAN = 0.97;
+/** And what the joints between the rough pieces of a block of rock leave of its. */
+const RUBBLE_MEAN = 0.9;
 
-export const KIND = { rock: 0, soil: 1, grass: 2, coal: 3, iron: 4, gold: 5, crystal: 6, magma: 7, masonry: 8, rubble: 9, gate: 10, snow: 11, path: 12, cap: 13, rune: 14, crag: 15 } as const;
+export const KIND = { rock: 0, soil: 1, grass: 2, coal: 3, iron: 4, gold: 5, crystal: 6, magma: 7, masonry: 8, rubble: 9, gate: 10, snow: 11, path: 12, cap: 13, rune: 14, crag: 15, rough: 16 } as const;
 
 // For each side: the step to the cell beyond it, and the two ways its face runs (u, then v; u x v points out).
 const NX = [1, -1, 0, 0, 0, 0], NY = [0, 0, 1, -1, 0, 0], NZ = [0, 0, 0, 0, 1, -1];
@@ -177,11 +179,15 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
       ck = KIND.magma;
       return;
     case BLOCK:
+      // Rock as it was dug, laid up in rough pieces that run on from one block into the next: one grey for
+      // all of it, made up for what the joints take, and the shader gives every piece its own.
+      cr = Math.min(255, (DRESSED >> 16) / RUBBLE_MEAN); cg = Math.min(255, ((DRESSED >> 8) & 255) / RUBBLE_MEAN); cb = Math.min(255, (DRESSED & 255) / RUBBLE_MEAN);
+      ck = KIND.rough;
+      return;
     case BLOCK | FINE: {
-      // The colour of dressed stone - rock, or the pale stone of the furnace - made up for what the joints between its courses take from it.
+      // The pale stone of the furnace, dressed and laid in courses: its colour, made up for what the joints between them take from it.
       const k = (0.96 + 0.08 * hash3(wx, wy, wz, 3)) / MASONRY_MEAN;
-      const c = id === BLOCK ? DRESSED : FINE_STONE;
-      cr = Math.min(255, (c >> 16) * k); cg = Math.min(255, ((c >> 8) & 255) * k); cb = Math.min(255, (c & 255) * k);
+      cr = Math.min(255, (FINE_STONE >> 16) * k); cg = Math.min(255, ((FINE_STONE >> 8) & 255) * k); cb = Math.min(255, (FINE_STONE & 255) * k);
       ck = KIND.masonry;
       return;
     }

@@ -541,7 +541,7 @@ export class Hud {
       sw.style.background = RES_COLOUR[m.fine ? R_STONE : R_ROCK];
       const name = el('span', '', m.fine ? 'Of stone' : 'Of rock');
       name.prepend(sw);
-      b.append(el('kbd', '', String(g.tools.length + 1)), name, el('small', '', m.fine ? 'pale · rock burnt in the furnace' : 'dark grey · as it was dug'));
+      b.append(el('kbd', '', String(g.tools.length + 1)), name, el('small', '', m.fine ? 'pale and dressed · rock burnt in the furnace' : 'dark and rough · as it was dug'));
       b.title = 'What these are built of: rock as it was dug, or stone - rock that has been through the furnace. Press to change.';
       b.onclick = () => {
         this.link.press();

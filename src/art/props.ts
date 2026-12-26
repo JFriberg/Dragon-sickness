@@ -2,7 +2,7 @@
 // the bigger things the dwarfs build: the workbench, the furnace, the fence of a stockpile. Each is
 // modelled once, about the middle of the floor it stands on, and turned to face each way.
 import * as THREE from 'three';
-import { ball, boulder, box, cone, cyl, dress, ico, jitter, model, taper, topTint, torus, type Geo, type Skin } from './kit';
+import { Convex, ball, boulder, box, cone, cyl, dress, ico, jitter, model, rnd, taper, topTint, torus, type Geo, type Skin } from './kit';
 import { DRESSED, DRESSED_TONES, FINE_STONE } from './stone';
 
 export const C = {
@@ -231,6 +231,161 @@ function pillarBig(foot: boolean, head: boolean): Geo {
     parts.push(arc(0.77, 0.77, 0.47, 0.53));
   }
   return model(parts, false);
+}
+
+// ---- of rock as it was dug ----------------------------------------------------------------------------
+// What is built of rock is built of it rough: pieces fitted together as they came out of the mountain,
+// their edges knocked off and no two alike. The same pieces of stone - rock burnt pale in the furnace -
+// are dressed smooth: those are the models above.
+
+/** The greys of rock as it comes out of the mountain. */
+const RAW = [0x5f5e5d, 0x6a6865, 0x545352, 0x625f5b, 0x57595c];
+const rawSkin = (i: number): Skin => ({ c: RAW[((i % RAW.length) + RAW.length) % RAW.length], vary: 0.09 });
+
+/** How far a solid reaches a given way. */
+function reach(c: Convex, nx: number, ny: number, nz: number): number {
+  let m = -Infinity;
+  for (const f of c.faces) for (const q of f) m = Math.max(m, nx * q[0] + ny * q[1] + nz * q[2]);
+  return m;
+}
+
+/** Take an edge or a corner off a stone: a cut made the given way, so much in from where the stone ends that way. */
+function knock(c: Convex, nx: number, ny: number, nz: number, deep: number): void {
+  const l = Math.hypot(nx, ny, nz) || 1;
+  c.cut(nx / l, ny / l, nz / l, reach(c, nx / l, ny / l, nz / l) - deep);
+}
+
+/** One level of a pillar of rock: rough drums one on another, a broad stone under the lowest and over the highest. */
+function pillarRaw(foot: boolean, head: boolean): Geo {
+  const parts: Geo[] = [];
+  const r = rnd(73 + (foot ? 1 : 0) + (head ? 2 : 0));
+  const y0 = foot ? 0.2 : 0, y1 = head ? 0.8 : 1;
+  const n = y1 - y0 > 0.7 ? 3 : 2;
+  // The joints between the drums are not quite evenly spaced.
+  const ys = [y0];
+  for (let k = 1; k < n; k++) ys.push(y0 + ((y1 - y0) * k) / n + (r() - 0.5) * 0.05);
+  ys.push(y1);
+  for (let k = 0; k < n; k++) {
+    const h = ys[k + 1] - ys[k];
+    const rad = 0.305 + r() * 0.02;
+    const c = Convex.box(0.8, h, 0.8);
+    const sides = 7 + (k & 1), turn = r() * 6;
+    for (let s = 0; s < sides; s++) {
+      const a = (s / sides) * Math.PI * 2 + turn;
+      c.cut(Math.cos(a), 0, Math.sin(a), rad * (0.94 + r() * 0.09));
+    }
+    // Its edges knocked off above and below, so that every joint shows as a groove.
+    for (let s = 0; s < sides; s++) {
+      const a = ((s + 0.5) / sides) * Math.PI * 2 + turn;
+      for (const up of [1, -1]) knock(c, Math.cos(a), up * (0.8 + r() * 0.6), Math.sin(a), 0.012 + r() * 0.022);
+    }
+    c.move((r() - 0.5) * 0.014, ys[k] + h / 2, (r() - 0.5) * 0.014);
+    parts.push(c.geo(rawSkin(k + (foot ? 2 : 0) + (head ? 1 : 0))));
+  }
+  // A broad rough stone to stand on, and one to carry the roof.
+  const slab = (y: number, up: number, seed: number): Geo => {
+    const q = rnd(seed);
+    const c = Convex.box(0.93, 0.2, 0.93);
+    for (let s = 0; s < 4; s++) {
+      const a = Math.PI / 4 + (s * Math.PI) / 2 + (q() - 0.5) * 0.5;
+      knock(c, Math.cos(a), 0, Math.sin(a), 0.07 + q() * 0.07);
+    }
+    for (let s = 0; s < 6; s++) {
+      const a = q() * Math.PI * 2;
+      knock(c, Math.cos(a), up * (0.7 + q() * 0.5), Math.sin(a), 0.03 + q() * 0.035);
+    }
+    c.move(0, y, 0);
+    return c.geo(rawSkin(seed));
+  };
+  if (foot) parts.push(slab(0.1, 1, 5));
+  if (head) parts.push(slab(0.9, -1, 8));
+  return model(parts, { dist: 0.12, strength: 0.55, ground: foot ? 0 : null });
+}
+
+/**
+ * A quarter of one level of a great pillar of rock: three courses of rough stones round its middle, the
+ * joints of one course over the middles of the stones beneath. As with the dressed one, the pillar's
+ * middle is this cell's +x, +z corner.
+ */
+function pillarBigRaw(foot: boolean, head: boolean): Geo {
+  const parts: Geo[] = [];
+  const r = rnd(211 + (foot ? 1 : 0) + (head ? 2 : 0));
+  // About the pillar's own middle, with x = cos and z = sin, this quarter runs from a half turn to three quarters.
+  const A0 = Math.PI, A1 = Math.PI * 1.5, E = Math.PI / 8;
+  /** One stone of a course. A side of it that lies on the edge of the quarter is left whole: it goes on in the next. */
+  const stoneOf = (a0: number, a1: number, ya: number, yb: number, rad: number, tone: number, up: number): Geo => {
+    const h = yb - ya;
+    const c = Convex.box(2.4, h, 2.4);
+    c.cut(Math.sin(a0), 0, -Math.cos(a0), 0);
+    c.cut(-Math.sin(a1), 0, Math.cos(a1), 0);
+    // Its face: flats, two to the eighth of a turn.
+    const flats = Math.max(1, Math.round((a1 - a0) / E));
+    for (let f = 0; f < flats; f++) {
+      const a = a0 + ((f + 0.5) / flats) * (a1 - a0);
+      c.cut(Math.cos(a), 0, Math.sin(a), rad * Math.cos((a1 - a0) / flats / 2));
+    }
+    // The edges of the face knocked off: above and below, and down its two sides where another stone lies against it.
+    for (let f = 0; f < flats; f++) {
+      const a = a0 + ((f + 0.5) / flats) * (a1 - a0);
+      if (up >= 0) knock(c, Math.cos(a), 0.9 + r() * 0.5, Math.sin(a), 0.014 + r() * 0.024);
+      if (up <= 0) knock(c, Math.cos(a), -(0.9 + r() * 0.5), Math.sin(a), 0.014 + r() * 0.024);
+    }
+    if (a0 > A0 + 1e-6) knock(c, Math.cos(a0 - 0.75), 0, Math.sin(a0 - 0.75), 0.012 + r() * 0.02);
+    if (a1 < A1 - 1e-6) knock(c, Math.cos(a1 + 0.75), 0, Math.sin(a1 + 0.75), 0.012 + r() * 0.02);
+    c.move(0.5, ya + h / 2, 0.5);
+    return c.geo({ c: tone, vary: 0.09 });
+  };
+  /** A course: `bond` 0 has its joints on the eighths of a turn, 1 between them. */
+  const course = (ya: number, yb: number, bond: number, rad: number, k: number, up = 0): void => {
+    // A stone cut in two by the edge of the quarter is the same in both halves: one radius, one grey.
+    const ends = RAW[(k + 2) % RAW.length];
+    if (bond) {
+      parts.push(stoneOf(A0, A0 + E, ya, yb, rad, ends, up));
+      parts.push(stoneOf(A0 + E, A1 - E, ya, yb, rad * (0.975 + r() * 0.035), RAW[(k + 4) % RAW.length], up));
+      parts.push(stoneOf(A1 - E, A1, ya, yb, rad, ends, up));
+    } else {
+      parts.push(stoneOf(A0, A0 + 2 * E, ya, yb, rad * (0.975 + r() * 0.035), RAW[k % RAW.length], up));
+      parts.push(stoneOf(A0 + 2 * E, A1, ya, yb, rad * (0.975 + r() * 0.035), RAW[(k + 3) % RAW.length], up));
+    }
+  };
+  // The lowest course of a pillar that stands on the floor is of bigger stones, and so is the one that carries the roof.
+  if (foot) course(0, 0.32, 1, 0.9, 1, 1);
+  else course(0, 0.34, 1, 0.75, 1);
+  course(foot ? 0.32 : 0.34, head ? 0.7 : 0.67, 0, 0.75, 2);
+  if (head) course(0.7, 1, 1, 0.92, 3, -1);
+  else course(0.67, 1, 1, 0.75, 0);
+  return model(parts, { dist: 0.14, strength: 0.55, ground: foot ? 0 : null });
+}
+
+/** A flight of rock that climbs towards +x: each step two or three rough stones, their joints not in line. */
+function stairsRaw(): Geo {
+  const parts: Geo[] = [];
+  const r = rnd(97);
+  for (let i = 0; i < 4; i++) {
+    const h = (i + 1) * 0.25;
+    const cuts = i % 2 ? [-0.5, -0.1 + r() * 0.12, 0.5] : [-0.5, -0.25 + r() * 0.08, 0.14 + r() * 0.12, 0.5];
+    for (let s = 0; s + 1 < cuts.length; s++) {
+      const len = cuts[s + 1] - cuts[s];
+      const c = Convex.box(0.25, h, len);
+      // No tread lies quite level, nor quite as high as the next stone's.
+      c.cut((r() - 0.5) * 0.12, 1, (r() - 0.5) * 0.12, h / 2 - r() * 0.012);
+      // The nose of the tread is worn and chipped, more at one end than the other; and where two stones
+      // meet, the edge of each is off, on the tread and down the riser.
+      knock(c, -1, 0.6 + r() * 0.8, (r() - 0.5) * 0.7, 0.02 + r() * 0.025);
+      knock(c, -0.9, 0.8, r() < 0.5 ? 0.8 : -0.8, 0.03 + r() * 0.03);
+      if (s > 0) {
+        knock(c, -0.2, 1, -1.1, 0.012 + r() * 0.012);
+        knock(c, -1, 0, -1, 0.012 + r() * 0.012);
+      }
+      if (s + 2 < cuts.length) {
+        knock(c, -0.2, 1, 1.1, 0.012 + r() * 0.012);
+        knock(c, -1, 0, 1, 0.012 + r() * 0.012);
+      }
+      c.move(-0.375 + i * 0.25, h / 2, (cuts[s] + cuts[s + 1]) / 2);
+      parts.push(c.geo(rawSkin(i * 3 + s)));
+    }
+  }
+  return model(parts, { dist: 0.2, strength: 0.6, ground: null });
 }
 
 /** A flight that climbs towards +x. */
@@ -624,7 +779,7 @@ function piles(): Geo[][] {
   const quarters = (n: number): number[] => [1, 2, 3, 4].map((k) => Math.max(1, Math.ceil((n * k) / 4)));
   const r = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
 
-  // Stone: dressed blocks, laid in courses that break joint.
+  // Stone - rock burnt in the furnace - is dressed: blocks laid in courses that break joint. They are made in the grey of rock and turned pale.
   const stoneAll: Geo[] = [];
   for (let layer = 0; layer < 3; layer++) {
     const n = 3 - layer;
@@ -662,6 +817,8 @@ function piles(): Geo[][] {
     }
     return out;
   };
+  // Rock: as it was dug, in a heap of rough pieces.
+  const rockAll = heap(22, (i) => boulder(0.22 + r(i, 5) * 0.08, 0.16 + r(i, 6) * 0.06, 0.2 + r(i, 7) * 0.07, 5, i + 31, rawSkin(i)), 0.115);
   // Coal: black and faceted, with a face here and there that catches the light.
   const coalAll = heap(26, (i) => ico(0.085 + r(i, 5) * 0.045, 0, i % 5 === 0 ? { c: 0x2c2e36, metal: 0.6, rough: 0.25 } : { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 }));
   // Ore: rusty rock with the grey of the metal showing through.
@@ -725,7 +882,7 @@ function piles(): Geo[][] {
   }
 
   return [
-    stage(stoneAll, quarters(stoneAll.length)),
+    stage(rockAll, quarters(rockAll.length)),
     stage(coalAll, quarters(coalAll.length)),
     stage(oreAll, quarters(oreAll.length)),
     stage(barAll, quarters(barAll.length)),
@@ -738,6 +895,7 @@ function piles(): Geo[][] {
     stage(lampAll, [1 + 6 * 1, 1 + 6 * 3, 1 + 6 * 6, lampAll.length]),
     // Six pieces a ladder.
     stage(ladderAll, [6, 12, 24, ladderAll.length]),
+    stage(stoneAll, quarters(stoneAll.length)).map(paleGeo),
   ];
 }
 
@@ -758,11 +916,11 @@ export interface PropLib {
   lanternWallOut: PropGeo[];
   lanternPostOut: PropGeo;
   fire: PropGeo;
-  /** [stands on the floor][meets the roof] */
+  /** Of rock, rough as it was dug: [stands on the floor][meets the roof] */
   pillar: PropGeo[][];
   /** A great pillar, by the quarter (see PILLAR_BIG): [quarter][stands on the floor][meets the roof]. */
   pillarBig: PropGeo[][][];
-  /** The same three of the stone of the furnace. */
+  /** The same three of the stone of the furnace: dressed smooth, and pale. */
   pillarFine: PropGeo[][];
   pillarBigFine: PropGeo[][][];
   stairsFine: PropGeo[];
@@ -793,24 +951,26 @@ export function propLib(): PropLib {
   free.translate(0, 0, 0.42);
   // A quarter turn about the upright carries -z to -x, so the turns come out in the order -z, -x, +z, +x.
   const byWall = (t: PropGeo[]): PropGeo[] => [t[0], t[3], t[2], t[1]];
-  const st = turns(stairs);
+  // Turned a quarter, +x goes to -z; then -x; then +z.
+  const flightsOf = (make: () => Geo): PropGeo[] => {
+    const st = turns(make);
+    return [st[0], st[2], st[3], st[1]];
+  };
   // A quarter turn carries the corner at +x, +z to +x, -z; then to -x, -z; then to -x, +z. The quarter
   // whose corner that is: 0, 2, 3, 1.
-  const quarter = (foot: boolean, head: boolean): PropGeo[] => {
-    const t = turns(() => pillarBig(foot, head));
-    return [t[0], t[3], t[1], t[2]];
+  const bigsOf = (make: (foot: boolean, head: boolean) => Geo): PropGeo[][][] => {
+    const quarter = (foot: boolean, head: boolean): PropGeo[] => {
+      const t = turns(() => make(foot, head));
+      return [t[0], t[3], t[1], t[2]];
+    };
+    const q = [[quarter(false, false), quarter(false, true)], [quarter(true, false), quarter(true, true)]];
+    return [0, 1, 2, 3].map((k) => [[q[0][0][k], q[0][1][k]], [q[1][0][k], q[1][1][k]]]);
   };
-  const q = [[quarter(false, false), quarter(false, true)], [quarter(true, false), quarter(true, true)]];
-  const pillars = [
-    [flatten(pillar(false, false)), flatten(pillar(false, true))],
-    [flatten(pillar(true, false)), flatten(pillar(true, true))],
+  const pillarsOf = (make: (foot: boolean, head: boolean) => Geo): PropGeo[][] => [
+    [flatten(make(false, false)), flatten(make(false, true))],
+    [flatten(make(true, false)), flatten(make(true, true))],
   ];
-  const bigs = [0, 1, 2, 3].map((k) => [[q[0][0][k], q[0][1][k]], [q[1][0][k], q[1][1][k]]]);
-  // Turned a quarter, +x goes to -z; then -x; then +z.
-  const flights = [st[0], st[2], st[3], st[1]];
   const heaps = piles();
-  // Stone lies in the stores as rock does, in courses: the same blocks, pale.
-  heaps.push(heaps[0].map(paleGeo));
   lib = {
     ladder: byWall(turns(ladder)),
     ladderFree: flatten(free),
@@ -825,12 +985,12 @@ export function propLib(): PropLib {
     lanternWallOut: byWall(turns(() => lanternWall(false))),
     lanternPostOut: flatten(lanternPost(false)),
     fire: flatten(campFire()),
-    pillar: pillars,
-    pillarBig: bigs,
-    stairs: flights,
-    pillarFine: pillars.map((row) => row.map(pale)),
-    pillarBigFine: bigs.map((a) => a.map((row) => row.map(pale))),
-    stairsFine: flights.map(pale),
+    pillar: pillarsOf(pillarRaw),
+    pillarBig: bigsOf(pillarBigRaw),
+    stairs: flightsOf(stairsRaw),
+    pillarFine: pillarsOf(pillar).map((row) => row.map(pale)),
+    pillarBigFine: bigsOf(pillarBig).map((a) => a.map((row) => row.map(pale))),
+    stairsFine: flightsOf(stairs).map(pale),
     tree: [0, 1, 2].map((n) => grown(pine(n), 0.55)).concat([0, 1, 2].map((n) => grown(broad(n, false), 0.5)), [0, 1, 2].map((n) => grown(broad(n, true), 0.5))),
     bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => grown(lowGrowth(k), k < 2 ? 0.25 : k === 7 ? 0 : 0.9)),
     gate: [gateLeaf(-1), gateLeaf(1)],

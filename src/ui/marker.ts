@@ -66,7 +66,7 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Build',
-    hint: 'Blocks, pillars to hold the roof, and stairs: of rock as it was dug, dark grey - or of stone, which is rock burnt pale in the furnace.',
+    hint: 'Blocks, pillars to hold the roof, and stairs: of rock as it was dug, dark and rough - or of stone, which is rock burnt pale in the furnace and dressed smooth.',
     material: true,
     tools: [
       { id: 'block', name: 'Block', hint: `Drag across a wall or a floor and let go. ${DEPTH}`, piece: 'block', colour: CYAN, how: 'out' },

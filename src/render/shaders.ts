@@ -256,6 +256,39 @@ void main() {
     vec2 eb = min(fb, 1.0 - fb);
     float brick = hash13(vec3(floor(b), dot(cell, vec3(1.0, 17.0, 31.0))));
     alb *= (0.96 + 0.06 * brick) * mix(1.0, grit, 0.3) * mix(0.86, 1.0, smoothstep(0.0, 0.07, min(eb.x, eb.y)));
+  } else if (vKind == 16) {
+    // Rock as it was dug, built up dry: rough pieces fitted together, no two the same grey or the same
+    // shape, dark in the joints between them. The pieces run on from one block into the next, so that a
+    // wall of them is one wall. Each face is laid out in its own plane, so no two faces of a block match.
+    vec2 p = abs(vN.x) > 0.5 ? inner.zy + vec2(3.3, 7.1) : (abs(vN.y) > 0.5 ? inner.xz + vec2(11.7, 5.3) : inner.xy);
+    // In a wall the pieces lie flat, wider than they are high, in rows that are only roughly rows.
+    p *= abs(vN.y) > 0.5 ? vec2(3.1, 3.1) : vec2(2.7, 3.9);
+    vec2 ip = floor(p), fp = fract(p);
+    float d1 = 8.0, d2 = 8.0;
+    vec2 own = vec2(0.0), to = vec2(0.0);
+    for (int j = -1; j <= 1; j++) {
+      for (int i = -1; i <= 1; i++) {
+        vec2 g = vec2(float(i), float(j));
+        vec2 c = ip + g;
+        // Every other row is set half a piece along, as a mason breaks joint.
+        vec2 at = vec2(0.5 * mod(c.y, 2.0) + 0.1 + 0.8 * hash12(c + 0.37), 0.22 + 0.56 * hash12(c.yx + 19.1));
+        vec2 r = g + at - fp;
+        float d = dot(r, r);
+        if (d < d1) { d2 = d1; d1 = d; own = c; to = r; } else if (d < d2) { d2 = d; }
+      }
+    }
+    // How far in from the joint; and how fine the joints are on the screen: too fine, and they are let go.
+    float edge = sqrt(d2) - sqrt(d1);
+    float fw = fwidth(p.x) + fwidth(p.y);
+    float fine = clamp(fw * 2.2, 0.0, 1.0);
+    float piece = hash12(own + 4.9);
+    float joint = smoothstep(0.03, 0.055 + fw, edge);
+    // Each piece its own grey, a little warm or a little cold; darker towards its joints; lit from above, where it stands in a wall.
+    float tone = (0.76 + 0.4 * piece) * mix(0.4, 1.0, joint) * (0.88 + 0.12 * smoothstep(0.03, 0.26, edge));
+    if (abs(vN.y) < 0.5) tone *= 1.0 - 0.09 * clamp(to.y * 2.6, -1.0, 1.0);
+    vec3 hue = mix(vec3(1.035, 1.0, 0.94), vec3(0.95, 1.0, 1.06), hash12(own.yx + 8.3));
+    float show = near * (1.0 - fine);
+    alb *= mix(vec3(0.9), hue * tone * mix(1.0, grit, 0.75), show);
   } else if (vKind == 9) {
     float lump = hash13(floor(inner * 3.0) + 1.3);
     alb *= (0.62 + 0.55 * lump) * grit;
