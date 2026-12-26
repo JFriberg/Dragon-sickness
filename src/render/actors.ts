@@ -8,7 +8,7 @@ import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_LADDER, R_LANTERN, R_TORCH, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
+import { FURNACE_CFG, GATE_X, GATE_Z, GROUND, PILE, cellKey, keyX, keyY, keyZ } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -142,6 +142,25 @@ const FRONT_X = [1, -1, 0, 0], FRONT_Z = [0, 0, 1, -1];
 /** How full a place in a stockpile looks, 0..3: made things are counted singly, the rest by the heap. */
 /** How far off what lies about on the floor is still drawn. */
 const HEAP_FAR = 72;
+/** How full a bin of a furnace looks: 0 empty, 3 full. */
+const binLevel = (n: number, cap: number): number => (n <= 0 ? 0 : n * 3 <= cap ? 1 : n * 3 <= cap * 2 ? 2 : 3);
+/** Which of the five heaps on its slab stands for so many bars, or blocks: -1 for none. */
+const slabLevel = (n: number, steps: readonly number[]): number => {
+  let k = -1;
+  for (let i = 0; i < steps.length; i++) if (n >= steps[i]) k = i;
+  return k;
+};
+const BAR_STEPS = [1, 2, 3, 5, 9], BLOCK_STEPS = [1, 2, 4, 7, 12];
+/** What shows at a furnace, as one number: its bins, left and right (right +4 when it is rock), and its slab (+8 when it is stone). */
+function forgeShows(s: Struct): number {
+  const coal = binLevel(s.coal, FURNACE_CFG.hopper);
+  // The right-hand bin holds what the furnace is set to burn - or what is left in it of the other.
+  const rock = s.mode === 1 ? s.rock > 0 || s.ore <= 0 : s.ore <= 0 && s.rock > 0;
+  const right = rock ? binLevel(s.rock, FURNACE_CFG.rockHopper) + (s.rock > 0 ? 4 : 0) : binLevel(s.ore, FURNACE_CFG.hopper);
+  const stone = s.mode === 1 ? s.stone > 0 || s.iron <= 0 : s.iron <= 0 && s.stone > 0;
+  const slab = stone ? slabLevel(s.stone, BLOCK_STEPS) + 1 + (s.stone > 0 ? 8 : 0) : slabLevel(s.iron, BAR_STEPS) + 1;
+  return coal + right * 8 + slab * 64;
+}
 function fullness(kind: number, n: number): number {
   if (kind === R_TORCH || kind === R_LANTERN || kind === R_LADDER) return n <= 2 ? 0 : n <= 5 ? 1 : n <= 11 ? 2 : 3;
   return Math.min(3, Math.max(0, Math.ceil((n / PILE) * 4) - 1));
@@ -180,6 +199,9 @@ export class ActorsView {
   // What the dwarfs have built that is bigger than a cell.
   private readonly benches: Batch;
   private readonly forges: Batch[];
+  /** What is in a furnace's bins and on its slab: coal, ore, rock, bars, blocks - each by how much. */
+  private readonly forgeGoods: Batch[][];
+  private forgeSeen = 0;
   private readonly yards: Batch;
   private seenStruct = -1;
   private structAge = 0;
@@ -246,6 +268,8 @@ export class ActorsView {
     this.folk = [this.vBody, this.vTrim, this.vHead, ...this.vTops, this.vArm, this.vHand, this.vLeg, this.barrows, this.tables];
     this.benches = new Batch(lib.bench, 4, mat, g);
     this.forges = lib.forge.map((f) => new Batch(f, 4, mat, g));
+    const fg = lib.forgeGoods;
+    this.forgeGoods = [fg.coal, fg.ore, fg.rock, fg.bars, fg.blocks].map((row) => row.map((geo) => new Batch(geo, 4, mat, g)));
     this.yards = new Batch(lib.yard, 4, mat, g);
     for (let k = 0; k < lib.piles.length; k++) this.piles.push(lib.piles[k].map((geo) => new Batch(geo, 16, mat, g)));
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
@@ -675,6 +699,11 @@ export class ActorsView {
       b.reserve(count[i]);
       b.begin();
     });
+    for (const row of this.forgeGoods) for (const b of row) {
+      b.reserve(count[1] + count[2]);
+      b.begin();
+    }
+    this.forgeSeen = 0;
     for (const s of game.structs.values()) {
       const k = slot(s);
       if (!s.built || k < 0) continue;
@@ -689,8 +718,19 @@ export class ActorsView {
       }
       mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(cx, s.y, cz);
       all[k].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (s.kind === 'furnace') {
+        // What lies in its bins and on its slab, in the light of its own mouth.
+        const shows = forgeShows(s);
+        this.forgeSeen = this.forgeSeen * 31 + shows + 1;
+        const coal = shows & 7, right = (shows >> 3) & 7, slab = shows >> 6;
+        const warm = Math.max(this.lit[1], k === 2 ? 0.75 : 0);
+        if (coal) this.forgeGoods[0][coal - 1].add(mO, this.lit[0], warm, this.lit[2]);
+        if (right & 3) this.forgeGoods[right & 4 ? 2 : 1][(right & 3) - 1].add(mO, this.lit[0], warm, this.lit[2]);
+        if (slab & 7) this.forgeGoods[slab & 8 ? 4 : 3][(slab & 7) - 1].add(mO, this.lit[0], warm, this.lit[2]);
+      }
     }
     for (const b of all) b.end();
+    for (const row of this.forgeGoods) for (const b of row) b.end();
   }
 
   /** With the mountain cut open, what is marked for digging just under the cut is drawn on the cut itself. */
@@ -841,7 +881,10 @@ export class ActorsView {
       this.rebuildPlans(game);
       this.rebuildMarks(game);
     }
-    if (structs || this.structAge > 2.5) {
+    // A furnace shows what is in it: again as soon as that looks different.
+    let shows = 0;
+    for (const s of game.structs.values()) if (s.built && s.kind === 'furnace') shows = shows * 31 + forgeShows(s) + 1;
+    if (structs || this.structAge > 2.5 || shows !== this.forgeSeen) {
       this.seenStruct = game.structVersion;
       this.structAge = 0;
       this.rebuildStructs(game);

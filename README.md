@@ -140,10 +140,12 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   themselves; click the bench to ask for more.
 - **The furnace** (two by two, four high; 8 rock). It burns one coal every thirty seconds, and
   is set to one of two things: **ore into iron**, a bar from one ore, or **rock into stone**,
-  up to four stone from as many rock. It holds ten coal, ten ore and twenty rock, and what it
-  has made lies on its plate. Feeding it comes before all other work - before digging and
+  up to four stone from as many rock. It holds ten coal, ten ore and twenty rock, and shows
+  what it holds: coal in the bin to the left of its mouth, ore or rock in the bin to the right,
+  as full as they are; and what it has made - bars, or pale blocks - lies on the slab before
+  the mouth. Feeding it comes before all other work - before digging and
   building - and goes on until all the ore is melted; whoever feeds it carries off what is on
-  the plate once there are eight there. A click opens its panel: lit or banked, and what it
+  the slab once there are eight there. A click opens its panel: lit or banked, and what it
   burns.
 - **The start.** There is no camp and no stockpile. What the dwarfs brought - coal, iron, wood,
   a few torches and ladders - lies in heaps beside the road, and counts as yours where it lies.
@@ -211,7 +213,6 @@ To come, asked for and not yet made - all of it is work on the shapes of things:
   stands from the start;
 - goods carried in the open: coal and ore in baskets, iron as an ingot, wood and rock in the
   arms, and the bag kept for tools;
-- a furnace that shows its coal and its ore, and has a place for the iron;
 - better-looking people of the valley, a trading table two cells wide, and raiders who do not
   look like traders.
 
