@@ -7,6 +7,7 @@ import { DAY, DWARF, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARK
 import { Game, KING_ID, type Dwarf, type Mover, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
+import { SCENES, measure } from './traffic';
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -724,15 +725,26 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('two who meet in a passage one cell wide squeeze past each other', a.x === x1 && b.x === x0 && r.squeezed, `${game.time.toFixed(1)} s`);
   check('keeping each to its right, and never in each other', r.near >= 0.45, `${r.near.toFixed(2)} of a cell apart at the nearest`);
 
-  // One stands in the middle of it with nothing to do; another has to get by. The one who stood goes back.
+  // One stands in the middle of it with nothing to do; another has to get by. The one who stands makes
+  // for a place off the other's way - the end that one came from - and the two pass as they meet.
   const mid = x0 + 6;
   setAt(a, x0, y, z);
   setAt(b, mid, y, z);
   game.resetClaims();
   run(game, 0.2);
   send(game, a, x1, y, z);
-  const r2 = closest(game, 30, () => a.x === x1 && a.md <= 0 && b.x === mid && b.md <= 0 && game.time > 3);
-  check('one who stands in the way is squeezed past, and steps back to where it stood', a.x === x1 && b.x === mid && r2.squeezed && r2.near >= 0.45, `${r2.near.toFixed(2)} apart at the nearest`);
+  const r2 = closest(game, 30, () => a.x === x1 && a.md <= 0 && b.md <= 0 && b.pi >= b.path.length);
+  check('one who stands idle in a narrow way gets out of it, and the other gets by', a.x === x1 && b.x < mid && r2.near >= 0.45, `${r2.near.toFixed(2)} apart at the nearest; one at ${a.x - x0}, the other at ${b.x - x0} of ${mid - x0}`);
+  // One that stays where it is, whatever comes: the two change places.
+  setAt(a, x0, y, z);
+  setAt(b, mid, y, z);
+  b.clearAt = 1e9;
+  game.resetClaims();
+  run(game, 0.2);
+  send(game, a, x1, y, z);
+  const r2b = closest(game, 30, () => a.x === x1 && a.md <= 0 && b.md <= 0);
+  check('one who stays where it stands is squeezed past', a.x === x1 && Math.abs(b.x - mid) <= 1 && r2b.squeezed && r2b.near >= 0.45, `${r2b.near.toFixed(2)} apart at the nearest; one at ${a.x - x0}, the other at ${b.x - x0} of ${mid - x0}${r2b.squeezed ? '' : ', and nobody squeezed'}`);
+  b.clearAt = -1000;
 
   // The same, with room to go round: nobody is pushed.
   for (let x = x0; x <= x1; x++) for (let dz = -1; dz <= 1; dz++) for (let cy = y; cy < y + 2; cy++) gw.set(x, cy, z + dz, AIR | DUG);
@@ -896,6 +908,17 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('all thirty have a place of their own at the end of it', new Set(c.game.dwarfs.map((d) => cellKey(d.x, d.y, d.z))).size === 30);
   check('and nobody was cut off or left in the rock', c.game.dwarfs.every((d) => c.game.nav.fits(d.x, d.y, d.z)) && c.game.support.fallen === 0, `${c.game.support.fallen} cells fell`);
   void before;
+}
+{
+  // Thirty dwarfs and one narrow way that everything has to pass - a ladder up a shaft, a stair one cell
+  // wide. They wait their turn in a line; nobody pushes into it, and no two stand changing places to and
+  // fro while the work beyond waits. (Before there were rules of the road, the shaft was never finished.)
+  for (const name of ['shaft', 'stair']) {
+    const t = measure(SCENES[name](11, 30), 600, 0, apart);
+    check(`thirty dwarfs and one ${name}: all of it is dug`, t.left === 0, `${t.left} cells left after ${t.seconds.toFixed(0)} s`);
+    check('with next to nobody walking to and fro', t.toFro <= 60 && t.worstToFro <= 12, `${t.toFro} times in ${t.seconds.toFixed(0)} s, ${t.worstToFro} in the worst minute`);
+    check('and nobody kept standing for minutes', t.longest <= 60, `${t.longest.toFixed(0)} s at the longest`);
+  }
 }
 
 // ---- felling trees ---------------------------------------------------------------------------------------

@@ -62,6 +62,13 @@ export interface Mover {
   bumpN: number;
   /** When it was first barred, since it last took a step; -1 if it has not been. */
   barT: number;
+  /** When it last began a step; when it last turned off its way to go round somebody; whom it last changed places with, and when. */
+  stepT: number;
+  roundT: number;
+  swapId: number;
+  swapT: number;
+  /** It has been put off its way and found no other: it thinks again as soon as it stands. */
+  astray: boolean;
   /** It has ended up in a place that is somebody else's, and has to get out of it. */
   crowded: boolean;
   /** One it is slipping past, where there was no way round and no changing places: its number, or -1. */
@@ -143,6 +150,8 @@ export interface Dwarf extends Mover {
   sawBusy: boolean;
   /** When it last looked for a way out of the place of something planned. */
   offAt: number;
+  /** When it last looked for a roomier place to stand, having nothing to do. */
+  clearAt: number;
   /** When it last found no way to a furnace that wanted feeding. */
   feedFail: number;
 }
@@ -341,6 +350,8 @@ const RING_X = [1, -1, 0, 0, 1, 1, -1, -1];
 const RING_Z = [0, 0, 1, -1, 1, -1, 1, -1];
 /** Places a search may look at in one step of time, over all dwarfs. */
 const SEARCH_BUDGET = 9000;
+/** The eight places round one, by twos (x, z). */
+const AROUND = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, 1, -1, -1, 1, -1, -1];
 /** Marked rock this far above a cell keeps it from being dug: it may be wanted to stand on. */
 const HOLD_HIGH = 32;
 /** How often a cell is left alone for the sake of rock that would fall, before it is dug all the same. */
@@ -527,9 +538,14 @@ export class Game {
   private readonly spots = new Map<number, number>();
   /** Who is in each cell: by the cell their feet are in, or are going into. */
   private readonly occ = new Map<number, Mover>();
+  /** How many are on their way through each cell: counted once in a step of time, when it is first asked for. */
+  private readonly load = new Map<number, number>();
+  private loadAt = -1;
+  /** What the rules of the road have had to do, counted: for the checks. */
+  readonly traffic = { swap: 0, round: 0, ring: 0, yielded: 0, gaveUp: 0, cleared: 0, metered: 0 };
   /** The king, as one who stands in the way: he is gone round, and nobody asks him to move. */
   private readonly kingM: Mover = {
-    id: KING_ID, tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+    id: KING_ID, tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
     x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0, mt: 0, md: 0, rx: 0, ry: 0, rz: 0, ox: 0, oy: 0, oz: 0, face: 0, path: [], pi: 0,
   };
   private kingKey = -1;
@@ -957,6 +973,13 @@ export class Game {
     d.wait = 0.6;
   }
 
+  /** For the made-up scenes: one more dwarf, set down at a place. */
+  addDwarf(x: number, y: number, z: number): Dwarf {
+    const d = this.makeDwarf(x, y, z);
+    this.dwarfs.push(d);
+    return d;
+  }
+
   private makeDwarf(x: number, y: number, z: number): Dwarf {
     const id = this.nextId++;
     const used = new Set(this.dwarfs.map((d) => d.name));
@@ -968,9 +991,9 @@ export class Game {
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
       face: 0, path: [], pi: 0, task: null, act: A_IDLE, work: 0, workCell: -1,
       pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
-      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
-      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, feedFail: -1000,
+      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000,
     };
   }
 
@@ -2583,6 +2606,7 @@ export class Game {
     this.occ.set(cellKey(tx, ty, tz), m);
     m.mt = 0;
     m.side = squeeze ? 1 : 0;
+    m.stepT = this.time;
     m.bumpAt = -1;
     m.bumpN = 0;
     m.barT = -1;
@@ -2622,6 +2646,8 @@ export class Game {
    */
   private exchange(a: Mover, b: Mover): boolean {
     if (a.md > 0 || !this.movable(b)) return false;
+    // Not with the same one again, straight away: once is passing, twice is dancing.
+    if ((a.swapId === b.id && this.time - a.swapT < DWARF.again) || (b.swapId === a.id && this.time - b.swapT < DWARF.again)) return false;
     const ax = a.x, ay = a.y, az = a.z, bx = b.x, by = b.y, bz = b.z;
     const ka = cellKey(ax, ay, az), kb = cellKey(bx, by, bz);
     let mid = -1;
@@ -2648,6 +2674,9 @@ export class Game {
       const d = b as Dwarf;
       if (d.work > 0 && d.shoved < 0) d.shoved = d.act;
     }
+    a.swapId = b.id;
+    b.swapId = a.id;
+    a.swapT = b.swapT = this.time;
     this.beginStep(a, bx, by, bz, true);
     this.beginStep(b, ax, ay, az, true);
     // Each is in the other's cell now: the map of who is where has to say so.
@@ -2658,7 +2687,12 @@ export class Game {
     return true;
   }
 
-  /** After changing places: take up its way again from where it now is - by way of where it was, if it has to. */
+  /**
+   * After changing places: take up its way again from where it now is. One that has been put off its way
+   * finds a new one to where it was going - never back to where it was first, which is where the other
+   * now is, and would only set the two changing places again. One that stood still stays where it has
+   * been put, unless it was at work: then back it goes to its place, when the other has gone on.
+   */
   private rejoin(m: Mover, from: number, mid: number): void {
     const now = cellKey(m.x, m.y, m.z), path = m.path, pi = m.pi;
     if (pi < path.length && path[pi] === now) {
@@ -2669,9 +2703,29 @@ export class Game {
       m.pi = pi + 2;
       return;
     }
-    const back = mid >= 0 ? [mid, from] : [from];
-    m.path = pi < path.length ? back.concat(path.slice(pi)) : back;
-    m.pi = 0;
+    if (pi < path.length) {
+      // (Whatever has been looked for in this step of time already: this is one short look, and there is no doing without it.)
+      const end = path[path.length - 1];
+      const nav = this.nav;
+      nav.head = m.tall ? MARKET.head : 2;
+      const f = now === end ? null : nav.pathTo(m.x, m.y, m.z, keyX(end), keyY(end), keyZ(end), false, 4000);
+      nav.head = 2;
+      this.searchNodes += nav.lastNodes;
+      m.path = f ? f.path : [];
+      m.pi = 0;
+      // No way from here: it thinks again when it has stepped.
+      if (!f && now !== end) m.astray = true;
+      return;
+    }
+    const d = m.tall ? null : (m as Dwarf);
+    if (d && (d.shoved >= 0 || d.task)) {
+      m.path = mid >= 0 ? [mid, from] : [from];
+      m.pi = 0;
+    } else {
+      m.path = [];
+      m.pi = 0;
+      this.claimPlace(m, now);
+    }
   }
 
   /**
@@ -2680,6 +2734,9 @@ export class Game {
    */
   private wayRound(m: Mover, o: Mover, most = Infinity): number[] | null {
     if (this.searchNodes >= SEARCH_BUDGET) return null;
+    // One way round at a time: turning off again at once, round whoever is in the way of that, is how two
+    // come to walk to and fro between two ways that are both barred.
+    if (!m.tall && this.time - m.roundT < DWARF.roundEvery) return null;
     const end = m.path[m.path.length - 1];
     const nav = this.nav;
     nav.head = m.tall ? MARKET.head : 2;
@@ -2710,6 +2767,13 @@ export class Game {
     }
     for (const c of added) nav.busy.delete(c);
     nav.head = 2;
+    // A way that begins by running into somebody else who stands there is no way round. (The tall folk are let by.)
+    if (out && !m.tall) {
+      for (let i = 0; i < out.length && i < 4; i++) {
+        const e = this.occ.get(out[i]) ?? this.occ.get(out[i] + 65536) ?? this.occ.get(out[i] - 65536);
+        if (e && e !== m && e.md <= 0 && !this.paired(e, m)) return null;
+      }
+    }
     return out;
   }
 
@@ -2718,6 +2782,8 @@ export class Game {
     m.path = round;
     m.pi = 0;
     m.bumpAt = -1;
+    m.roundT = this.time;
+    this.traffic.round++;
     if (m.tall) this.reserve(m as Trader);
   }
 
@@ -2826,9 +2892,125 @@ export class Game {
   }
 
   /**
-   * Its way is barred by another. One that is on the move is waited for; one coming the other way is
-   * passed, the two changing places; one that stands still is gone round if there is a way round, and
-   * squeezed past if there is none - after a moment, in case it was about to move on by itself.
+   * The ring that begins with these two, if there is one: each of them standing, going somewhere, and
+   * kept from it by the next - and the last by the first. Null where the line leads off to somebody who
+   * is not waiting, or comes round on itself further along: then it is a line, and is waited in.
+   */
+  private ringOf(m: Mover, o: Mover): Mover[] | null {
+    if (m.tall || m.md > 0 || m.pi >= m.path.length) return null;
+    const ring: Mover[] = [m];
+    let e = o;
+    for (;;) {
+      if (ring.length > 5 || e.tall || e === this.kingM || e.md > 0 || e.pi >= e.path.length) return null;
+      ring.push(e);
+      const k = e.path[e.pi];
+      const next = this.inWay(e, keyX(k), keyY(k), keyZ(k));
+      if (!next || next === e) return null;
+      if (next === m) return ring;
+      if (ring.includes(next)) return null;
+      e = next;
+    }
+  }
+
+  /**
+   * A ring of them - four at a crossing, or two at the foot of a ladder, where one wants off as the
+   * other wants on - turns as one: all step at once. False if they would not be clear of each other as
+   * they stepped.
+   */
+  private turnRing(ring: Mover[]): boolean {
+    const n = ring.length;
+    // Two who want each other's places are two who change places: that is done by squeezing past, not here.
+    if (n === 2 && ring[0].path[ring[0].pi] === cellKey(ring[1].x, ring[1].y, ring[1].z) && ring[1].path[ring[1].pi] === cellKey(ring[0].x, ring[0].y, ring[0].z)) return false;
+    // Each can take its step as things are, into a place that nobody outside the ring is in the way of -
+    // and when all have stepped, no two of them are in each other.
+    for (let i = 0; i < n; i++) {
+      const a = ring[i];
+      if (a.pass !== -1 || !this.movable(a)) return false;
+      const t = (a as Dwarf).task;
+      if (t && t.kind === 'lift') return false;
+      const k = a.path[a.pi];
+      const tx = keyX(k), ty = keyY(k), tz = keyZ(k);
+      if (!this.canGo(a, a.x, a.y, a.z, tx, ty, tz)) return false;
+      // Three or four turn about a square, on the level, each straight into the next one's place: across
+      // a corner, or one of them slower than the rest on a step, they would brush each other.
+      if (n > 2 && (Math.abs(tx - a.x) + Math.abs(tz - a.z) !== 1 || ty !== a.y || ((a as Dwarf).load > 0) !== ((ring[0] as Dwarf).load > 0))) return false;
+      for (let j = 0; j < 3; j++) {
+        const b = this.occ.get(j === 0 ? k : j === 1 ? k + 65536 : k - 65536);
+        if (b && !ring.includes(b)) return false;
+      }
+      for (let j = i + 1; j < n; j++) {
+        const kb = ring[j].path[ring[j].pi];
+        if (kb === k || kb === k + 65536 || kb === k - 65536) return false;
+      }
+      // (Two keep each to its right as they turn: not beside others who are squeezing past each other.)
+      if (n === 2) {
+        for (let s = 0; s < AROUND.length; s += 2) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const b = this.occ.get(cellKey(a.x + AROUND[s], a.y + dy, a.z + AROUND[s + 1]));
+            if (b && !ring.includes(b) && b.side === 1 && b.md > 0) return false;
+          }
+        }
+      }
+    }
+    for (const a of ring) {
+      const k = a.path[a.pi];
+      a.pi++;
+      this.beginStep(a, keyX(k), keyY(k), keyZ(k), n === 2);
+    }
+    for (const a of ring) this.occ.set(cellKey(a.x, a.y, a.z), a);
+    this.traffic.ring++;
+    return true;
+  }
+
+  /**
+   * A ring that cannot turn, or two face to face who cannot change places - across a corner with
+   * somebody in each of the cells beside it. Waiting will not undo it: every one of them waits for
+   * another. So this one gives way: it goes another way if there is any, however long, and else steps
+   * out of the ring into whatever place is free beside it, and thinks again from there.
+   */
+  private giveWay(m: Mover, o: Mover): boolean {
+    if (m.tall || m === this.kingM || m.md > 0 || !this.movable(m)) return false;
+    const d = m as Dwarf;
+    const t = d.task;
+    if (t && t.kind === 'lift') return false;
+    const round = this.wayRound(m, o);
+    if (round) {
+      this.turnOff(m, round);
+      this.traffic.yielded++;
+      return true;
+    }
+    if (!this.stepAside(d, true, o)) return false;
+    this.traffic.yielded++;
+    return true;
+  }
+
+  /**
+   * Two on a ladder, a rung apart, who both want off it at the rung between them: neither can step
+   * there while the other is so near. One of them backs off a rung - the upper, if it can - lets the
+   * other off, and comes back. Says whether one did.
+   */
+  private backOff(m: Mover, o: Mover): boolean {
+    const upper = m.y > o.y ? m : o, lower = upper === m ? o : m;
+    for (const e of [upper, lower]) {
+      if (e.md > 0 || !this.movable(e)) continue;
+      const ty = e.y + (e === upper ? 1 : -1);
+      if (!this.canGo(e, e.x, e.y, e.z, e.x, ty, e.z) || this.inWay(e, e.x, ty, e.z)) continue;
+      e.path = [cellKey(e.x, ty, e.z), cellKey(e.x, e.y, e.z)].concat(e.path.slice(e.pi));
+      e.pi = 0;
+      e.bumpAt = -1;
+      this.traffic.yielded++;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Its way is barred by another. One that is on the move is waited for. One coming the other way is
+   * passed, the two changing places - or gone round, where there is room. One that is going somewhere
+   * and is itself kept waiting is waited behind: nobody pushes into a line, which only sets the two of
+   * them changing places to and fro; and a line is waited in for as long as it moves. One that stands
+   * still is gone round if there is a way round; if it has nothing to do it steps aside; and otherwise
+   * the two change places, and the one who stood goes back to where it stood.
    */
   private bump(m: Mover, o: Mover, key: number): void {
     const now = this.time;
@@ -2847,35 +3029,72 @@ export class Game {
     const king = o === this.kingM;
     // One behind a barrow is three cells long, and the king is the king: there is no changing places with either.
     const long = m.tall || o.tall || king;
-    if (!long && going && direct && o.path[o.pi] === mine) {
-      // Face to face, each wanting the other's place. Where there is room one of them goes round; where
-      // there is none, they pass at once.
-      if ((m.bumpN & 1) === 0) {
-        m.bumpN |= 1;
-        const round = this.wayRound(m, o, DWARF.round);
-        if (round) {
-          this.turnOff(m, round);
+    // How long it stands before it thinks again: not all of a line at the same moment.
+    const patience = DWARF.patience + (m.id % 5);
+    if (!long && going) {
+      const next = o.path[o.pi];
+      // (On a ladder the two are a rung apart when they meet, and each wants the rung between them.)
+      const rungs = !direct && o.x === m.x && o.z === m.z && Math.abs(o.y - m.y) === 2 && next === key;
+      const past = rungs && ((m.pi + 1 < m.path.length && m.path[m.pi + 1] === theirs) || (o.pi + 1 < o.path.length && o.path[o.pi + 1] === mine));
+      if ((direct && next === mine) || past) {
+        // Face to face, each wanting the other's place. Where there is room one of them goes round; where
+        // there is none, they pass at once.
+        if ((m.bumpN & 1) === 0) {
+          m.bumpN |= 1;
+          const round = this.wayRound(m, o, DWARF.round);
+          if (round) {
+            this.turnOff(m, round);
+            return;
+          }
+        }
+        if (this.exchange(m, o)) {
+          this.traffic.swap++;
           return;
         }
+        // No changing places as things are - hemmed in at a corner. A moment, in case that clears; then this one gives way.
+        if (waited > 1 + (m.id % 3) * 0.5 && this.giveWay(m, o)) return;
+      } else if (rungs) {
+        // Both want off the ladder at the rung between them: one backs off to let the other.
+        if (this.backOff(m, o)) return;
+      } else {
+        const ring = this.ringOf(m, o);
+        if (ring) {
+          // Each of them waits for the next, and the last for this one. They turn as one, where they can;
+          // or this one changes places with the next; or it gives way.
+          if (this.turnRing(ring)) return;
+          if (this.exchange(m, o)) {
+            this.traffic.swap++;
+            return;
+          }
+          if (waited > 0.6 + (m.id % 3) * 0.4 && this.giveWay(m, o)) return;
+        }
       }
-      if (this.exchange(m, o)) return;
+      // It stands in a line, behind one who is waiting too - or is about to step. It waits its turn.
+      if (o.stepT > m.barT) m.barT = o.stepT;
+      if (now - m.barT > patience) {
+        this.traffic.gaveUp++;
+        this.giveUp(m);
+      }
+      return;
     }
-    if (waited < (going ? (long ? 0.4 : 1.2) : DWARF.yield)) return;
+    if (waited < (going ? 0.4 : DWARF.yield)) return;
     const last = m.path[m.path.length - 1];
     const idle = !king && !going && !o.tall && !(o as Dwarf).task && this.movable(o);
     if (key === last && direct) {
       // Somebody stands where it was going to stop. One with nothing to do makes room; else it thinks again.
-      if (idle && this.stepAside(o as Dwarf, true)) return;
-      if (waited > 2) this.giveUp(m);
+      if (idle && this.stepAside(o as Dwarf, true, m)) return;
+      if (waited > 2) {
+        this.traffic.gaveUp++;
+        this.giveUp(m);
+      }
       return;
     }
     // One with nothing to do gets out of the way of a barrow.
-    if (m.tall && idle && this.stepAside(o as Dwarf, false)) return;
-    // One way round is tried. If that is barred too, there is no going back and forth between the two:
-    // it squeezes past whoever is in front of it.
+    if (m.tall && idle && this.stepAside(o as Dwarf, false, m)) return;
+    // One way round is tried. If that is barred too, there is no going back and forth between the two.
     if ((m.bumpN & 2) === 0) {
       m.bumpN |= 2;
-      const round = this.wayRound(m, o);
+      const round = this.wayRound(m, o, long ? Infinity : DWARF.roundStill);
       if (round) {
         this.turnOff(m, round);
         return;
@@ -2885,10 +3104,23 @@ export class Game {
       // The king is given a moment to step aside of his own accord.
       if (king && this.kingIn && waited < DWARF.pardon) return;
       if (this.slipPast(m, o)) return;
-    } else if (this.exchange(m, o)) return;
-    // Hemmed in by one with nothing to do, and no changing places with it: that one makes room.
-    if (idle && this.stepAside(o as Dwarf, true)) return;
-    if (now - m.barT > 4) this.giveUp(m);
+      // Hemmed in by one with nothing to do: that one makes room.
+      if (idle && this.stepAside(o as Dwarf, true, m)) return;
+      if (now - m.barT > 4) this.giveUp(m);
+      return;
+    }
+    // No way round. One with nothing to do steps out of the way - off the way, if there is anywhere off
+    // it to step to. Otherwise the two change places, and one who was at work goes back to it.
+    if (idle && this.stepAside(o as Dwarf, false, m)) return;
+    if (this.exchange(m, o)) {
+      this.traffic.swap++;
+      return;
+    }
+    if (idle && this.stepAside(o as Dwarf, true, m)) return;
+    if (now - m.barT > patience) {
+      this.traffic.gaveUp++;
+      this.giveUp(m);
+    }
   }
 
   /** What a dwarf lays claim to when it works at a cell: the cell, or the whole of what stands there. */
@@ -3620,8 +3852,16 @@ export class Game {
       // Every fourth try it looks all round, in case what is nearest as the crow flies cannot be got at.
       // Work that others have in hand will not be found by looking further afield: then it is done less often.
       const wide = d.fails % 4 === 3 && (!d.sawBusy || d.fails % 12 === 11);
-      const f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
+      let f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
       d.sawBusy = this.sawBusy;
+      // The way there is by a ladder or a narrow place that enough are on their way through already: one
+      // more would only stand in the line before it. It leaves that work to them, and looks again later.
+      if (f && !this.viaRig && this.thronged(f.path)) {
+        f = null;
+        d.sawBusy = true;
+        this.sawBusy = true;
+        this.traffic.metered++;
+      }
       if (f && (this.viaRig || (f.token === 1 && this.wantLadder)) && d.pack[R_LADDER] <= 0) {
         // The way wants ladders, and it has none: it goes for some, and looks again.
         const n = Math.min(DWARF.ladders, this.avail(R_LADDER));
@@ -3728,11 +3968,84 @@ export class Game {
     return true;
   }
 
+  /** Does this way lead by a ladder, a stair or a way one cell wide that as many as it will bear are on their way through already? */
+  private thronged(path: number[]): boolean {
+    const load = this.loads();
+    if (load.size === 0) return false;
+    const w = this.world, nav = this.nav;
+    for (let i = 0; i < path.length; i++) {
+      const k = path[i];
+      const n = load.get(k) ?? 0;
+      if (n < DWARF.throng) continue;
+      const x = keyX(k), y = keyY(k), z = keyZ(k);
+      const below = w.get(x, y - 1, z);
+      if (CLIMB[w.get(x, y, z)] || CLIMB[below]) return true;
+      if (n >= DWARF.throngWide && (isStairs(below) || nav.steps(x, y, z, false) <= 2)) return true;
+    }
+    return false;
+  }
+
+  /** How many are on their way through each cell, as far as eighty cells ahead of each of them. */
+  private loads(): Map<number, number> {
+    const load = this.load;
+    if (this.loadAt === this.time) return load;
+    this.loadAt = this.time;
+    load.clear();
+    for (const d of this.dwarfs) {
+      if (d.pi >= d.path.length) continue;
+      const path = d.path, end = Math.min(path.length, d.pi + 80);
+      for (let i = d.pi; i < end; i++) load.set(path[i], (load.get(path[i]) ?? 0) + 1);
+    }
+    return load;
+  }
+
+  /**
+   * Is this a place where one who stands about is in everybody's way? On a ladder or the top of one, on
+   * a stair; where two or more are on their way through this very cell; and in a way one cell wide that
+   * anybody at all is on the way through. (A quiet tunnel is as good a place to stand as any.)
+   */
+  private narrow(x: number, y: number, z: number): boolean {
+    const w = this.world;
+    const below = w.get(x, y - 1, z);
+    if (CLIMB[w.get(x, y, z)] || CLIMB[below] || isStairs(below)) return true;
+    const n = this.loads().get(cellKey(x, y, z)) ?? 0;
+    if (n >= 2) return true;
+    return n === 1 && this.nav.steps(x, y, z, false) <= 2;
+  }
+
+  /** And is this one where it would be in nobody's way: off the ladders and stairs, and off every way that anybody is going? */
+  private roomy(x: number, y: number, z: number): boolean {
+    const w = this.world;
+    const below = w.get(x, y - 1, z);
+    if (CLIMB[w.get(x, y, z)] || CLIMB[below] || isStairs(below)) return false;
+    return !this.loads().has(cellKey(x, y, z));
+  }
+
+  /**
+   * One with nothing to do, standing where it is in the way, walks off to the nearest place where it is
+   * not - somewhere with room round it, that nobody has and nothing is planned for. Says whether it went.
+   */
+  private standClear(d: Dwarf): boolean {
+    d.clearAt = this.time;
+    if (d.md > 0 || d.visitor || this.searchNodes >= SEARCH_BUDGET || !this.narrow(d.x, d.y, d.z)) return false;
+    const w = this.world;
+    const f = this.nav.find(
+      d.x, d.y, d.z,
+      (x, y, z) => (!this.taken(x, y, z, d) && !this.inPlan(x, y, z) && !w.dig.has(x, y - 1, z) && !this.inWay(d, x, y, z) && this.roomy(x, y, z) ? 1 : 0),
+      false, 700,
+    );
+    this.searchNodes += this.nav.lastNodes;
+    if (!f || f.path.length === 0) return false;
+    this.go(d, f.path);
+    this.traffic.cleared++;
+    return true;
+  }
+
   /**
    * Step off to a place next to it that nobody is in or has laid claim to - and that is not in the way of
    * anything planned, if there is such a one. With `must`, any free place will do. Says whether it went.
    */
-  private stepAside(d: Dwarf, must: boolean): boolean {
+  private stepAside(d: Dwarf, must: boolean, from: Mover | null = null): boolean {
     if (d.md > 0) return false;
     const nav = this.nav;
     const n = nav.steps(d.x, d.y, d.z, false);
@@ -3741,7 +4054,10 @@ export class Game {
       const x = nav.nx[i], y = nav.ny[i], z = nav.nz[i];
       if (this.taken(x, y, z, d) || this.inWay(d, x, y, z)) continue;
       const k = cellKey(x, y, z);
-      if (this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k)) {
+      // Out of the way of whoever it makes room for: not on along the way that one is going - unless there is nowhere else.
+      let on = false;
+      if (from) for (let j = from.pi; j < from.path.length && j < from.pi + 4 && !on; j++) on = from.path[j] === k;
+      if (on || this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k)) {
         if (this.rng.int(++seenSpare) === 0) spare = i;
         continue;
       }
@@ -4879,6 +5195,11 @@ export class Game {
       // (Where there is no place beside it to step to - on a ladder - it goes as far as the nearest that is free.)
       if (d.pi >= d.path.length && d.up === 0 && d.mate < 0 && (this.stepAside(d, true) || this.clearOff(d))) d.work = 0;
     }
+    if (d.astray) {
+      d.astray = false;
+      this.giveUp(d);
+      return;
+    }
     if (d.shoved >= 0) {
       // Pushed off its place in the middle of a piece of work: back it goes, and takes it up again.
       if (d.pi < d.path.length) {
@@ -4926,9 +5247,12 @@ export class Game {
     // Nothing has changed since it last looked in vain: no use looking again, yet.
     if (d.seen === this.workVersion && this.time - d.seenAt < 20) {
       d.wait = 0.5;
+      // It has nothing to do: then not on the ladder, the stair or the narrow way it stopped in, where everybody has to get by it.
+      if (this.time - d.clearAt > 1.5) this.standClear(d);
       return;
     }
     this.findWork(d);
+    if (!d.task && d.pi >= d.path.length && d.seen === this.workVersion && this.time - d.clearAt > 1.5) this.standClear(d);
   }
 
   // ---- newcomers ---------------------------------------------------------------------------------------
@@ -5120,7 +5444,7 @@ export class Game {
     if (!this.nav.fits(st.x, m.y, st.z)) return;
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
       look, spot, state: 1, raid: false, late: false, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
@@ -5180,7 +5504,7 @@ export class Game {
     this.stallTurn = (spot + 1) % MARKET.spots;
     const at = way.from;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
       look: this.rng.int(1 << 30), spot, state: 0, raid: false, late: false, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
@@ -5262,7 +5586,7 @@ export class Game {
     if (!way || this.endTaken(way.from, way.path)) return false;
     const from = way.from;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
       look: this.rng.int(1 << 30), spot: i, state: 5, raid: true, late: false, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
       x: from[0], y: from[1], z: from[2], fx: from[0], fy: from[1], fz: from[2], mt: 0, md: 0,

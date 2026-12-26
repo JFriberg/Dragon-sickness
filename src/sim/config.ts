@@ -101,8 +101,27 @@ export const DWARF = {
   yield: 0.7,
   squeeze: 1.5,
   aside: 0.3,
-  /** A way round another is taken, when the two meet face to face, if it is no more than this many cells longer. */
+  /**
+   * One who stands in a line behind another waits its turn for as long as the line moves, and this long
+   * after it has stopped moving. And the same two do not change places again within `again` seconds:
+   * once is passing, twice is dancing.
+   */
+  patience: 8,
+  again: 5,
+  /**
+   * No more than this many take work whose way lies by one ladder at a time, and no more than `throngWide`
+   * by one stair or one way a cell wide: the rest leave it to them, and do not stand in a line before it.
+   */
+  throng: 5,
+  throngWide: 9,
+  /**
+   * A way round another is taken, when the two meet face to face, if it is no more than this many cells
+   * longer; round one that stands still, this many; and not again for this long after one was taken -
+   * nor ever one that begins by running into somebody else.
+   */
   round: 3,
+  roundStill: 6,
+  roundEvery: 2,
   /** How long one waits before it slips past the king where there is no way round him; how far aside it keeps, and how far he leans the other way. */
   pardon: 1.2,
   pastKing: 0.36,

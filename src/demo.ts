@@ -1,5 +1,5 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
-import { AIR, BLOCK, DUG, FINE, PILLAR, PILLAR_BIG, R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
+import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
 import { GATE_X, GATE_Z, GROUND, TICK } from './sim/config';
 import type { Game } from './sim/game';
 
@@ -109,6 +109,25 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     }
     g.layDown(GATE_X + 5, GROUND, GATE_Z + 5, R_ROCK, 30);
     g.layDown(GATE_X + 5, GROUND, GATE_Z + 2, R_STONE, 30);
+  } else if (name === 'throng') {
+    // Thirty dwarfs in a hall, and all the work down one ladder: a shaft to a gallery, and a floor to dig out there.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 5, GROUND, hz - 11, GATE_X + 5, GROUND + 3, hz);
+    g.unlocked = true;
+    g.reach = 24;
+    yard(g, GATE_X - 4, hz - 2, 3);
+    g.stock(R_LADDER, 24);
+    while (g.dwarfs.length < 30) {
+      const i = g.dwarfs.length;
+      g.addDwarf(GATE_X - 4 + (i % 9), GROUND, hz - 5 - ((i / 9) | 0));
+    }
+    g.resetClaims();
+    const sx = GATE_X, sz = hz - 12, deep = GROUND - 10;
+    open(g, sx, deep, sz, sx, GROUND + 1, sz);
+    for (let y = deep; y < GROUND; y++) w.set(sx, y, sz, LADDER | DUG);
+    open(g, GATE_X - 4, deep, sz - 3, GATE_X + 4, deep + 2, sz - 1);
+    g.markDig({ x0: GATE_X - 4, y0: deep, z0: sz - 12, x1: GATE_X + 4, y1: deep + 2, z1: sz - 4 });
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.
     open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
