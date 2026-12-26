@@ -38,6 +38,16 @@ export class Nav {
   readonly ny = new Int32Array(24);
   readonly nz = new Int32Array(24);
   readonly nc = new Float32Array(24);
+  /**
+   * Where somebody stands still: a way through such a place costs more, so that a way round is taken if
+   * there is one that is not much longer. The game keeps it up to date.
+   */
+  readonly busy = new Set<number>();
+  /**
+   * How many cells high whoever is walking is, with its headroom: two for a dwarf. Set to three, ways
+   * are found for the tall folk of the valley, who climb no ladders and push a barrow.
+   */
+  head = 2;
   /** Places looked at in the last search, and in all of them. */
   lastNodes = 0;
   totalNodes = 0;
@@ -150,7 +160,27 @@ export class Nav {
         }
       }
     }
-    return n;
+    return this.head > 2 ? this.tallOnly(x, y, z, n) : n;
+  }
+
+  /** Of the steps just worked out, those that one who is three cells high and climbs nothing can take. */
+  private tallOnly(x: number, y: number, z: number, n: number): number {
+    const w = this.w;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const mx = this.nx[i], my = this.ny[i], mz = this.nz[i];
+      // No ladders, and nothing but rock underfoot.
+      if (mx === x && mz === z) continue;
+      if (!SOLID[w.get(mx, my - 1, mz)]) continue;
+      if (!PASS[w.get(mx, my + 2, mz)]) continue;
+      // Up a step, the head goes up before the feet go over; down one, after.
+      if (my > y && !PASS[w.get(x, y + 3, z)]) continue;
+      if (my < y && !PASS[w.get(mx, y + 2, mz)]) continue;
+      // Across a corner, there is room over both ways round.
+      if (mx !== x && mz !== z && (!PASS[w.get(mx, y + 2, z)] || !PASS[w.get(x, y + 2, mz)])) continue;
+      this.nx[m] = mx; this.ny[m] = my; this.nz[m] = mz; this.nc[m++] = this.nc[i];
+    }
+    return m;
   }
 
   /** Is the step from one place to the next still there to be taken - with a new ladder, if need be? */
@@ -257,6 +287,7 @@ export class Nav {
     const maxF = lean && tight ? Math.max(0, h0) * 1.5 + 30 : Infinity;
     this.push(h0, s0);
     let nodes = 0, used = 1;
+    const busy = this.busy, crowd = busy.size > 0;
     while (this.heapN > 0) {
       const s = this.pop();
       if (this.closed[s]) continue;
@@ -277,7 +308,7 @@ export class Nav {
       const n = this.steps(x, y, z, rig);
       for (let i = 0; i < n; i++) {
         const k = this.nx[i] + (this.nz[i] << 8) + this.ny[i] * 65536;
-        const ng = gs + this.nc[i];
+        const ng = gs + this.nc[i] + (crowd && busy.has(k) ? COST.crowd : 0);
         const f = ng + hOf(this.nx[i], this.ny[i], this.nz[i]);
         if (f > maxF) continue;
         const t = this.slot(k);

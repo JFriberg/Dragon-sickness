@@ -4,11 +4,12 @@ Dig a dwarven fortress a thousand levels down. A game for the browser about digg
 building under a mountain, and nothing else yet: no enemies, no hunger, only rock, light and
 what the roof will bear.
 
-Five dwarfs, a fire, and a gate in the foot of a mountain with nothing behind it but rock. Mark
-out a tunnel and they cut it. Ten cells in, you go under the mountain yourself, as their king
-and on your own feet. Every ten minutes someone knocks at the gate and asks to join.
+Five dwarfs on a road, with what they could carry, and a gate in the foot of a mountain with
+nothing behind it but rock. Mark out a tunnel and they cut it. Ten cells in, you go under the
+mountain yourself, as their king and on your own feet. Every ten minutes someone knocks at the
+gate and asks to join.
 
-This is the third iteration. What is in it, and what is not, is listed under
+This is the fourth iteration. What is in it, and what is not, is listed under
 [What is here, and what is to come](#what-is-here-and-what-is-to-come).
 
 ## Playing
@@ -36,11 +37,14 @@ and see with his eyes. For now he looks like any of the others.
 | Move | `W` `A` `S` `D` or the arrows; or drag the ground with the middle button | `W` `A` `S` `D` walk, `Shift` runs |
 | Turn | `Q` `E`, or drag with the right button | the mouse: click the view once and it is held; `Esc` lets it go |
 | Closer | the wheel: it goes towards what the cursor is on | |
-| The other view | bring the camera up close to the gate, or `Tab` | walk out of the gate, or `Tab` |
+| The other view | bring the camera up close to the gate, or `Tab` | walk out of doors, or `Tab` |
 
 Going in is open once the tunnel is ten cells deep. The camera then goes in at the gate, through
 the king who stands there, and is him. He walks, climbs stairs and ladders, and is stopped by rock
 and by a shut gate. When he walks out of the gate he stays in the doorway and the camera goes on.
+It is the same wherever a tunnel of his own breaks out through the side of the mountain: he stops
+in its mouth, and the camera flies out and looks back at where he stands. `Tab` then goes back
+into him: flying in, if he is in plain sight, and through the dark if he is not.
 
 `G` shuts and opens the gate. The dwarfs still push through it; it is the king it stops, and one
 day what comes up the road.
@@ -53,7 +57,7 @@ head. Every dwarf carries a lantern, and so does the king (`L` puts his out).
 
 ### Marking
 
-Everything is done by marking; the dwarfs do the work. The tools are in five groups. A number
+Everything is done by marking; the dwarfs do the work. The tools are in six groups. A number
 opens a group, and a number again picks a tool from it: `1` `1` digs. `0`, or `Esc`, goes back.
 
 | | `1` | `2` | `3` | `4` |
@@ -63,6 +67,7 @@ opens a group, and a number again picks a tool from it: `1` `1` digs. `0`, or `E
 | `3` **Construct** | Workbench | Furnace | Market | Stockpile |
 | `4` **Place** | Torch | Lantern | Ladder | |
 | `5` **Clear** | Take down | Cancel orders | | |
+| `6` **Gather** | Fell trees | | | |
 
 With a tool in hand:
 
@@ -83,7 +88,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   turned with the wheel, and confirmed by a second click. They are shown green where there is
   room, and say why where there is not: the cells that are in the way are shown red. Pointed
   at a wall, they stand with their back against it. What is as wide as it is deep keeps its
-  place as it is turned, and only its way in goes round.
+  place as it is turned, and only its way in goes round. All four stand **under the mountain
+  only**: nothing of the kind is built out of doors. (Blocks, pillars and lights still are.)
+- **Fell trees** is in hand as soon as `6` is pressed. Click a tree, by its stem or its crown,
+  or drag across the ground for every tree that stands there. There is no depth to it.
+  **Cancel orders**, pointed at a marked tree, lets it off.
 - A **Ladder** marked on a wall is planned from there down to the floor: one that hangs in the
   air takes nobody anywhere. Drag up the wall for a longer one.
 - With **nothing in hand**, a click on a furnace banks it or lights it, a click on a workbench
@@ -113,15 +122,31 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **The furnace** (two by two, four high; 8 stone). It holds ten ore and ten coal, and makes one
   bar of iron of one ore and one coal every thirty seconds. The dwarfs keep it fed. A click
   banks it or lights it again.
-- **Stockpiles** (four cells by four, behind a stone fence; 4 stone). A place in one holds
-  sixty of one thing. Stone may take half the places and no more, so that there is always room
-  for the rest; stone there is no room for is left where it fell. Dwarfs who stand about with
-  full packs want another stockpile.
-- **The market** (twenty cells by twenty of level ground out of doors; 80 stone). The dwarfs
-  build a wall round it with a way in four cells wide. Then people come up the road from the
-  valley with barrows, one a minute: each sets up a table at one of six places, stays five
-  minutes and goes home. Click one to trade, as much as you like: 100 stone, 100 coal or
-  10 iron for 1 gold, and 1 gold for 20 wood.
+- **The start.** There is no camp and no stockpile. What the dwarfs brought - coal, iron, wood,
+  a few torches and ladders - lies in heaps beside the road, and counts as yours where it lies.
+  What is dug is carried in the pack until the pack is full, and is then set down in a heap
+  where the dwarf stands. Nothing is lost that way, and the dwarfs build from heaps as readily
+  as from a stockpile, but a fortress with stone all over its floors wants one.
+- **Stockpiles** (four cells by four, behind a stone fence, under the mountain; 4 stone). A place
+  in one holds sixty of one thing. Stone may take half the places and no more, so that there is
+  always room for the rest. Once one stands, the dwarfs gather the heaps into it when they have
+  nothing better to do, and carry what they dig straight there. What there is no room for stays
+  in its heap until there is.
+- **Wood** grows out of doors. One dwarf fells one tree, in a minute, and ten wood lies where it
+  stood. A small bar over the tree and over the dwarf shows how far it has got.
+- **The road** runs past the gate, from one town to another, nine cells out from it. It is the
+  way newcomers come, and the traders.
+- **The market** (the floor of a hall under the mountain, twenty cells by twenty and five high;
+  80 stone). The hall is yours to dig: it stands on roof pillars, which may be anywhere but
+  where the wall, the way in and the tables go. Set down near enough, the market finds its own
+  place in the hall. The dwarfs build a wall round it with a way in four cells wide, and lay a
+  branch of the road up to the gate. Then people come along the road with barrows, one a
+  minute, and in by the gate: each sets up a table at one of six places, stays five minutes and
+  goes home. They are twice as tall as a dwarf, so the way from the gate to the market has to
+  be three cells high, and they do not come while the gate is shut. Click one to trade, as much
+  as you like: 100 stone, 100 coal or 10 iron for 1 gold, and 1 gold for 20 wood.
+- **Room.** There is one dwarf to a cell, and one trader. Where two meet in a narrow place one
+  waits, or goes round, or they squeeze past each other; none stands in another.
 - **What is in the rock** is not seen until it has been dug to: coal, iron ore and gold in
   seams, crystal that gives a cold light, great caverns in the deep, and fire under the bottom.
 - **The gate.** A newcomer waits two and a half minutes for an answer, and goes away again
@@ -133,9 +158,10 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 
 Here: the mountain (256 by 256 cells, a little over a thousand levels below the gate and one
 peak 226 above it, with snow on it, a sheer face round the gate, water coming down to either
-side of it, and woods and hills before it), digging level and in stairs by dwarfs who reach one
-cell, lift each other and set ladders, carrying and fenced stockpiles, building with blocks,
-pillars and great pillars, the workbench, the furnace, torches and lanterns, the market and its
+side of it, woods and hills before it, and a road going by), digging level and in stairs by
+dwarfs who reach one cell, lift each other, set ladders and keep out of each other's way,
+heaps on the ground and fenced stockpiles, felling trees, building with blocks, pillars and
+great pillars, the workbench, the furnace, torches and lanterns, the market hall and its
 traders, cave-ins, the king and the camera outside, the cut, a gate that shuts, arrivals at it,
 saving, and sound.
 
@@ -199,12 +225,15 @@ npm run build       # the game, built into dist/
 
 For looking at a state without playing up to it, the address takes `?demo=hall&run=120`
 (a hall cut by hand with a furnace, a workbench and a stockpile in it, then two minutes of
-work), `?demo=market&run=700` (a market before the gate, built and visited), `?demo=town` (both)
-and `?play=1` (no title screen); `&view=king` begins as the king. Games started that way are
-not saved by themselves.
+work), `?demo=town&run=500` (that, and a market in a hall of its own, built and visited),
+`?demo=heaps&run=150` (the first tunnel being cut, with nowhere to put the stone),
+`?demo=fell` (trees marked by the gate), `?demo=mouth` (a second tunnel that comes out of the
+mountain's side) and `?play=1` (no title screen); `&view=king` begins as the king. Games
+started that way are not saved by themselves.
 
-A game saved by an earlier iteration cannot be read by this one: stockpiles, benches and
-furnaces are kept differently. The title screen says so, and begins a new one.
+A game saved by an earlier iteration cannot be read by this one: the land before the gate is
+different, and what lies on the ground was not kept. The title screen says so, and begins a
+new one.
 
 ## Publishing
 

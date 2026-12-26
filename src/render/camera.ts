@@ -264,6 +264,32 @@ export class OrbitRig {
   }
 
   /**
+   * The ground the camera may look at that lies nearest to a place: the place itself if it is such
+   * ground, else the nearest of the plain, its hills and the mountain's foot. Null if there is none.
+   */
+  nearest(world: World, x: number, z: number): { x: number; z: number } | null {
+    if (this.lowGround(world, x, z)) return { x, z };
+    let best: { x: number; z: number } | null = null, bestD = Infinity;
+    const cx = Math.floor(x) + 0.5, cz = Math.floor(z) + 0.5;
+    for (let r = 1; r <= 160; r++) {
+      // Nothing on a ring further out can be nearer than what a ring further in has given.
+      if (best && r - 1 > Math.sqrt(bestD)) break;
+      for (let k = -r; k <= r; k++) {
+        for (const [dx, dz] of [[k, -r], [k, r], [-r, k], [r, k]]) {
+          const px = cx + dx, pz = cz + dz;
+          if (!this.lowGround(world, px, pz)) continue;
+          const d = (px - x) * (px - x) + (pz - z) * (pz - z);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: px, z: pz };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
    * `arrows`: the arrow keys move it (they do not while they are choosing a depth). `toward`: the place on
    * the ground under the cursor, if there is one: zooming in goes towards it.
    */
@@ -442,6 +468,13 @@ export class KingRig {
   private grounded = true;
   /** He has come to the door from within, making outwards. */
   atDoor = false;
+  /**
+   * He has come to where a way that was dug runs out under the open sky - somewhere other than the gate -
+   * and is making to go on out of it. There he stays: out of doors, the one who plays is not a dwarf.
+   */
+  atMouth = false;
+  /** What stopped him last was the open sky, and not rock. */
+  private sky = false;
   /** How far he has walked, and how fast he goes (0..1): for his stride, and for whoever draws him. */
   stride = 0;
   pace = 0;
@@ -455,6 +488,7 @@ export class KingRig {
     this.vy = 0;
     this.lift = 0;
     this.atDoor = false;
+    this.atMouth = false;
     this.grounded = true;
     if (this.blocked(world, this.pos.x, this.pos.y, this.pos.z)) this.place(world, this.pos.x, this.pos.y, this.pos.z);
   }
@@ -479,9 +513,12 @@ export class KingRig {
       for (let cz = z0; cz <= z1; cz++) {
         for (let cx = x0; cx <= x1; cx++) {
           if (cx < 0 || cz < 0 || cx >= WX || cz >= WZ) return true;
-          // He keeps under the mountain: out of doors, the one who plays is not a dwarf.
-          if (cy >= world.gen.heightAt(cx, cz)) return true;
           const id = world.get(cx, cy, cz);
+          // He keeps under the mountain: out of doors, the one who plays is not a dwarf.
+          if (cy >= world.gen.heightAt(cx, cz)) {
+            if (PASS[id]) this.sky = true;
+            return true;
+          }
           if (PASS[id]) {
             // The gate, shut, stops him at its leaves.
             if ((id & 0x7f) === GATE_SHUT && z + KING_R > GATE_Z - 0.12) return true;
@@ -585,10 +622,13 @@ export class KingRig {
     const steps = Math.max(1, Math.ceil(travel / 0.12));
     const h = dt / steps;
     let went = 0;
+    // Stopped by the open sky, while making for it.
+    let out = false;
     for (let i = 0; i < steps; i++) {
       for (let axis = 0; axis < 2; axis++) {
         const nx = axis === 0 ? p.x + this.vel.x * h : p.x, nz = axis === 1 ? p.z + this.vel.y * h : p.z;
         if (nx === p.x && nz === p.z) continue;
+        this.sky = false;
         if (!this.blocked(world, nx, p.y, nz)) {
           went += Math.abs(nx - p.x) + Math.abs(nz - p.z);
           p.x = nx;
@@ -599,12 +639,18 @@ export class KingRig {
           this.lift += top - p.y;
           went += Math.abs(nx - p.x) + Math.abs(nz - p.z);
           p.set(nx, top, nz);
-        } else if (axis === 0) this.vel.x = 0;
-        else this.vel.y = 0;
+        } else {
+          // (The sky, on the level or a step up: either way it is the way out that he is at.)
+          if (this.sky && (axis === 0 ? Math.abs(wx) : Math.abs(wz)) > 0.5) out = true;
+          if (axis === 0) this.vel.x = 0;
+          else this.vel.y = 0;
+        }
       }
       if (ladder) {
         const ny = p.y + this.vy * h;
+        this.sky = false;
         if (!this.blocked(world, p.x, ny, p.z)) p.y = ny;
+        else if (this.sky && this.vy > 0) out = true;
         this.grounded = true;
         continue;
       }
@@ -644,6 +690,8 @@ export class KingRig {
     this.stride += went;
     // At the door, making outwards.
     this.atDoor = p.z > GATE_Z - 0.36 && Math.abs(p.x - DOOR_X) < 1.6 && p.y < GROUND + 1.5 && wz > 0.5;
+    // Or at the mouth of some other way out.
+    this.atMouth = out && !this.atDoor;
   }
 
   /** Where his eyes are and which way they look, into `pos` and `quat`. */

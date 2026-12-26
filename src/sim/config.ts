@@ -24,9 +24,8 @@ export const MAGMA_TOP = 8;
 /** The main gate: the middle of its sill. It faces +z, towards the plain. */
 export const GATE_X = 128;
 export const GATE_Z = 146;
-/** The camp fire. */
-export const CAMP_X = 128;
-export const CAMP_Z = 157;
+/** Where the road passes before the gate, running from west to east: the middle of it. */
+export const ROAD_Z = GATE_Z + 9;
 
 /** Simulation steps a second. */
 export const TICK_HZ = 30;
@@ -88,6 +87,14 @@ export const DWARF = {
   /** How near the king has to come to be greeted, and how long before the same dwarf greets him again. */
   hailNear: 3.4,
   hailEvery: 80,
+  /**
+   * Two do not stand in one place. One whose way is barred by another who is going somewhere waits this
+   * long for it to move on; one who has to squeeze past takes this many times as long over the step, and
+   * keeps this far to its own right while it does.
+   */
+  yield: 0.7,
+  squeeze: 1.5,
+  aside: 0.26,
 };
 
 /** Path costs, in cells of level walking. */
@@ -98,21 +105,31 @@ export const COST = {
   stairs: 1.15,
   rung: 2.2,
   newRung: 7,
+  /** Going through a place where somebody stands: a way round that is this much longer is taken instead. */
+  crowd: 5,
 };
 
 // ---- stores and works --------------------------------------------------------------------------------
 
 /** How much of one thing lies on one cell of a stockpile. */
 export const PILE = 60;
-/** What the camp starts with. */
-export const START_STORES: readonly [number, number][] = [
-  [R_STONE, 24],
+/**
+ * What the dwarfs come with: set down beside the road where they stand, since there is no stockpile yet.
+ * Stone they cut themselves.
+ */
+export const START_KIT: readonly [number, number][] = [
   [R_COAL, 16],
   [R_IRON, 6],
   [R_WOOD, 8],
   [R_TORCH, 4],
   [R_LADDER, 2],
 ];
+
+/** Felling a tree: how long it takes one dwarf, and the wood it gives. */
+export const TREE_CFG = {
+  time: 60,
+  wood: 10,
+};
 
 export const FURNACE_CFG = {
   /** Ore and coal the furnace holds, and bars that lie on its plate before it stops. */
@@ -151,6 +168,8 @@ export const MARKET = {
   gap: 4,
   /** Cells a second, behind a barrow. */
   walk: 2.5,
+  /** The valley folk are tall: the way to the market has to be this many cells high. */
+  head: 3,
 };
 
 /** What the traders give and take: so many of one thing for so many of another. */
@@ -217,10 +236,10 @@ export interface StructDef {
 }
 
 export const STRUCTS: Record<StructKind, StructDef> = {
-  yard: { kind: 'yard', name: 'Stockpile', w: 4, d: 4, h: 2, cost: [[R_STONE, 4]], work: 3, blurb: 'A stone fence, four cells by four. What is dug is carried here.' },
+  yard: { kind: 'yard', name: 'Stockpile', w: 4, d: 4, h: 2, cost: [[R_STONE, 4]], work: 3, blurb: 'A stone fence, four cells by four, under the mountain. What lies about is carried here.' },
   bench: { kind: 'bench', name: 'Workbench', w: 2, d: 1, h: 2, cost: [[R_STONE, 6]], work: 4, blurb: 'Torches, lanterns and ladders are made here.' },
   furnace: { kind: 'furnace', name: 'Furnace', w: 2, d: 2, h: 4, cost: [[R_STONE, 8]], work: 6, blurb: 'Smelts a bar of iron from one ore and one coal, every half minute.' },
-  market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_STONE, 80]], work: 0, blurb: 'A walled yard where traders set up their tables.' },
+  market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_STONE, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
 
 /** The most cells one stroke of the marker takes. */

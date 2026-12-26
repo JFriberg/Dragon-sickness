@@ -4,7 +4,7 @@
 // worked out a chunk at a time, when something first needs to know (see World.materialize). Rock that
 // nobody has dug towards costs nothing.
 import { AIR, BUSH, CAVERN, COAL, CRYSTAL, GOLD, GRASS, IRON, MAGMA, PATH, SNOW, SOIL, STONE, TREE } from './blocks';
-import { CAMP_X, CAMP_Z, CS, CX, CZ, GATE_X, GATE_Z, GROUND, MAGMA_TOP, WX, WY, WZ } from './config';
+import { CS, CX, CZ, GATE_X, GATE_Z, GROUND, MAGMA_TOP, ROAD_Z, WX, WY, WZ } from './config';
 import { clamp, fbm2, fbm3, hash2, hash3, smoothstep } from './rng';
 
 /** What a chunk that has not been worked out is known to be. */
@@ -39,6 +39,10 @@ export const FALLS: readonly { x: number; z: number; w: number }[] = [
 ];
 
 /** What lies on top of a column. */
+/** The middle of the level ground before the gate. */
+const COURT_X = GATE_X;
+const COURT_Z = GATE_Z + 11;
+
 export const C_ROCK = 0;
 export const C_GRASS = 1;
 export const C_SNOW = 2;
@@ -61,7 +65,7 @@ export class Gen {
   readonly height = new Uint16Array(WX * WZ);
   /** 1 on the mountain, 0 on the plain. */
   readonly mount = new Uint8Array(WX * WZ);
-  /** 1 on the road and round the camp. */
+  /** 1 on the road. */
   readonly road = new Uint8Array(WX * WZ);
   /** What lies on top of each column: rock, turf, snow or trodden earth. */
   readonly cover = new Uint8Array(WX * WZ);
@@ -87,9 +91,15 @@ export class Gen {
     this.shape();
   }
 
-  /** Where the road runs at a distance from the gate. */
-  roadX(z: number): number {
-    return GATE_X + Math.round(Math.sin(z / 17) * 3 * smoothstep(CAMP_Z + 6, CAMP_Z + 30, z));
+  /**
+   * Where the road runs, for each x: it comes over the plain from one town and goes on to another, and
+   * passes before the gate on its way. Straight and level in front of the gate; to either side it swings
+   * away south, round the mountain's foot, and wanders a little as it goes.
+   */
+  roadZ(x: number): number {
+    const gx = Math.abs(x - GATE_X);
+    const u = Math.max(0, gx - 10) / 118;
+    return Math.round(ROAD_Z + 66 * Math.pow(u, 1.3) + Math.sin(x / 13) * 2.2 * smoothstep(24, 60, gx));
   }
 
   /** How high the mountain stands at a place, over the plain, before the court is cut out of its foot. */
@@ -130,12 +140,15 @@ export class Gen {
       const side = i % 2 ? 1 : -1;
       arms.push([side * (1.25 + 0.55 * (i >> 1) + 0.3 * hash2(i, 3, s + 5)), 0.2 + 0.12 * hash2(i, 5, s + 5), 0.08 + 0.09 * hash2(i, 7, s + 5)]);
     }
+    const roadAt = new Int16Array(WX);
+    for (let x = 0; x < WX; x++) roadAt[x] = this.roadZ(x);
     for (let z = 0; z < WZ; z++) {
-      const px = this.roadX(z);
       for (let x = 0; x < WX; x++) {
         const c = z * WX + x;
         const gx = x - GATE_X;
         const edge = Math.min(x, z, WX - 1 - x, WZ - 1 - z);
+        // How far off the road this is.
+        const rd = Math.abs(z - roadAt[x]);
         let n = this.rise(x, z, arms);
         if (z >= GATE_Z) {
           // The court before the gate is cut out of the mountain's foot, and widens as it goes south.
@@ -143,6 +156,8 @@ export class Gen {
           const out = Math.abs(gx) - half;
           if (out <= 0) n = 0;
           else n *= smoothstep(0, 2.5 + Math.min(12, (z - GATE_Z) * 0.22), out);
+          // And the road has level ground all its way: no spur of the mountain comes down across it.
+          n *= smoothstep(3.5, 9, rd);
         } else if (Math.abs(gx) <= FACE_HALF && z >= GATE_Z - 7) {
           // The face itself: sheer, and nowhere lower than its height.
           n = Math.max(n, FACE_HIGH + (GATE_Z - 1 - z) * 1.3 + Math.floor(fbm2(x / 9, z / 5, s + 13, 2) * 4));
@@ -155,13 +170,13 @@ export class Gen {
           h = Math.min(WY - 8, GROUND + Math.round(n));
         } else {
           // The plain: level before the gate and along the road, rolling further off.
-          const dc = Math.hypot(x - CAMP_X, z - CAMP_Z);
+          const dc = Math.hypot(x - COURT_X, z - COURT_Z);
           const hill = fbm2(x / 34, z / 34, s + 41, 3);
           let p = Math.max(0, hill - 0.4) * 24 * smoothstep(168, 206, z);
           p += Math.max(0, fbm2(x / 15, z / 15, s + 43, 2) - 0.55) * 5 * smoothstep(160, 180, z);
-          p *= smoothstep(3, 10, Math.abs(x - px)) * smoothstep(2, 14, edge) * smoothstep(20, 34, dc);
+          p *= smoothstep(3, 10, rd) * smoothstep(2, 14, edge) * smoothstep(20, 34, dc);
           h = GROUND + Math.round(p);
-          if ((z >= GATE_Z && Math.abs(x - px) <= 1) || dc < 4.6) road[c] = 1;
+          if (rd <= 1) road[c] = 1;
         }
         height[c] = h;
       }
@@ -252,7 +267,7 @@ export class Gen {
     }
   }
 
-  /** Trees, bushes and flowers: on the plain and on the green shelves low on the mountain, clear of the road and the camp. */
+  /** Trees, bushes and flowers: on the plain and on the green shelves low on the mountain, clear of the road and of the ground before the gate. */
   private plant(): void {
     const s = this.seed;
     const height = this.height, mount = this.mount, cover = this.cover, flora = this.flora;
@@ -260,11 +275,12 @@ export class Gen {
       if (x < 2 || z < 2 || x >= WX - 2 || z >= WZ - 2) return false;
       const c = z * WX + x;
       if (cover[c] !== C_GRASS) return false;
-      if (Math.hypot(x - CAMP_X, z - CAMP_Z) < 9) return false;
-      // The way up to the gate, and the ground before it, are kept clear.
-      if (z >= GATE_Z && Math.abs(x - this.roadX(z)) <= 3) return false;
+      // Where the dwarfs first stand, on the road before the gate.
+      if (Math.hypot(x - GATE_X, z - ROAD_Z) < 8) return false;
+      // The road and its verges, and the ground before the gate, are kept clear.
+      if (Math.abs(z - this.roadZ(x)) <= 3) return false;
       if (z < GATE_Z + 16 && Math.abs(x - GATE_X) <= 7) return false;
-      // And so is the way the camera first looks along, from beyond the fire to the gate.
+      // And so is the way the camera first looks along, from beyond the road to the gate.
       if (z < GATE_Z + 32 && Math.abs(x - (GATE_X + 2 + (z - GATE_Z) * 0.16)) <= 4) return false;
       // Nothing grows in the pools the water falls into.
       for (const f of FALLS) if (z <= GATE_Z + 13 && Math.abs(x - (f.x + f.w / 2)) <= 7) return false;

@@ -7,14 +7,14 @@
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { GROUND, MARK_SIDE, MARKET, STRUCTS, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
+import { GROUND, MARK_SIDE, MARKET, STRUCTS, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'bench' | 'furnace' | 'market' | 'yard'
-  | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel';
+  | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell';
 
 export interface ToolDef {
   id: ToolId;
@@ -28,9 +28,9 @@ export interface ToolDef {
   colour: [number, number, number];
   /**
    * How it is marked: a box into the rock, a box out from it, either, a flight of steps, a cell before the
-   * face, a pillar up from a floor, one of the works on its floor, or along a wall.
+   * face, a pillar up from a floor, one of the works on its floor, along a wall, or a stretch of ground.
    */
-  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall';
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area';
 }
 
 export interface ToolGroup {
@@ -46,6 +46,7 @@ const WARM: [number, number, number] = [1.0, 0.8, 0.4];
 const GREEN: [number, number, number] = [0.42, 0.95, 0.5];
 const RED: [number, number, number] = [1.0, 0.32, 0.22];
 const PALE: [number, number, number] = [0.85, 0.85, 0.9];
+const LEAF: [number, number, number] = [0.72, 0.95, 0.42];
 
 const DEPTH = 'Scroll, or press the up and down arrows, for how far; then click.';
 
@@ -71,12 +72,12 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Construct',
-    hint: 'The bigger works: a bench, a furnace, the market, a stockpile.',
+    hint: 'The bigger works, all of them under the mountain: a bench, a furnace, the market, a stockpile.',
     tools: [
-      { id: 'bench', name: 'Workbench', hint: 'Click a floor, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
-      { id: 'furnace', name: 'Furnace', hint: 'Click a floor, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, every half minute.', struct: 'furnace', colour: GREEN, how: 'works' },
-      { id: 'market', name: 'Market', hint: 'Click level ground out of doors, turn it with the wheel, and click again. Traders come to it once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
-      { id: 'yard', name: 'Stockpile', hint: 'Click a floor, turn it with the wheel, and click again. What is dug is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
+      { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
+      { id: 'furnace', name: 'Furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, every half minute.', struct: 'furnace', colour: GREEN, how: 'works' },
+      { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high - turn it with the wheel, and click again. Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
+      { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
     ],
   },
   {
@@ -96,6 +97,13 @@ export const GROUPS: ToolGroup[] = [
       { id: 'cancel', name: 'Cancel orders', hint: 'Drag across anything marked or planned, to take the order back.', colour: PALE, how: 'both' },
     ],
   },
+  {
+    name: 'Gather',
+    hint: 'What grows out of doors: trees are felled for wood.',
+    tools: [
+      { id: 'fell', name: 'Fell trees', hint: `Click a tree, or drag across the ground out of doors: every tree in it is felled. A tree takes a dwarf ${TREE_CFG.time / 60 === 1 ? 'a minute' : TREE_CFG.time + ' seconds'}, and gives ${TREE_CFG.wood} wood.`, colour: LEAF, how: 'area' },
+    ],
+  },
 ];
 
 const toolOf = (id: ToolId): ToolDef | null => {
@@ -105,6 +113,11 @@ const toolOf = (id: ToolId): ToolDef | null => {
 const groupOf = (id: ToolId): number => GROUPS.findIndex((g) => g.tools.some((t) => t.id === id));
 
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
+
+/** How far the market may be moved from the cell pointed at to where it fits, in cells. */
+const MARKET_REACH = 6;
+/** How tall a tree is taken to be, and how wide, when it is pointed at or shown as marked. */
+const TREE_TALL = 3.6, TREE_WIDE = 0.8;
 
 /** What a click with nothing in hand would be on. */
 export interface Thing {
@@ -173,10 +186,17 @@ export class Marker {
   /** The way out from the wall that was pointed at, when what is in hand stands on a floor; or nothing. */
   private wallX = 0;
   private wallZ = 0;
+  /** With the axe in hand: the tree the cursor is on. */
+  private tree: { x: number; y: number; z: number; t: number } | null = null;
   /** Where the right button went down, and when: a click of it takes a step back, a drag of it does not. */
   private rx = 0;
   private ry = 0;
   private rt = -1;
+  /** Where the left button went down on a stretch of ground, and whether the cursor has since left that spot: a click is not a drag. */
+  private px = 0;
+  private py = 0;
+  private dragged = false;
+  private readonly pdir = new THREE.Vector3();
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
   private boxes: Box[] = [];
@@ -208,12 +228,15 @@ export class Marker {
     this.tool = this.tool === id ? 'none' : id;
     this.turn = 0;
     if (this.tool !== 'none') this.group = groupOf(id);
+    else if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.group = -1;
   }
 
   openGroup(i: number): void {
     this.cancel();
     this.tool = 'none';
     this.group = i >= 0 && i < GROUPS.length ? i : -1;
+    // A group of one: there is nothing to choose between, so it is in hand at once.
+    if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.tool = GROUPS[this.group].tools[0].id;
   }
 
   /** Give up what is being marked. */
@@ -227,8 +250,10 @@ export class Marker {
   /** One step back: out of what is being marked, else put the tool down, else shut the group. False if there was nothing to go back from. */
   back(): boolean {
     if (this.phase > 0) this.cancel();
-    else if (this.tool !== 'none') this.tool = 'none';
-    else if (this.group >= 0) this.group = -1;
+    else if (this.tool !== 'none') {
+      this.tool = 'none';
+      if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.group = -1;
+    } else if (this.group >= 0) this.group = -1;
     else return false;
     return true;
   }
@@ -249,6 +274,19 @@ export class Marker {
     // What stands on a floor is set down at the foot of a wall that is pointed at.
     const how = toolOf(this.tool)?.how;
     this.wallX = this.wallZ = 0;
+    this.tree = null;
+    if (how === 'area') {
+      // The axe is put to a tree by pointing at any of it, crown and all: the ground it stands on is what is marked.
+      const tr = this.treeUnder(hit ? hit.t : 160);
+      if (tr) {
+        this.tree = tr;
+        return { x: tr.x, y: tr.y - 1, z: tr.z, nx: 0, ny: 1, nz: 0, t: tr.t, id: w.get(tr.x, tr.y - 1, tr.z) };
+      }
+    } else if (this.tool === 'cancel' && this.game.fells.size > 0 && this.cut === null) {
+      // A tree that is marked is let off by pointing at any of it.
+      const tr = this.treeUnder(hit ? hit.t : 160, true);
+      if (tr) return { x: tr.x, y: tr.y, z: tr.z, nx: 0, ny: 1, nz: 0, t: tr.t, id: w.get(tr.x, tr.y, tr.z) };
+    }
     if (hit && hit.ny === 0 && (how === 'works' || how === 'pillar')) {
       const x = hit.x + hit.nx, z = hit.z + hit.nz;
       let y = hit.y;
@@ -262,12 +300,56 @@ export class Marker {
     return hit;
   }
 
+  /** The tree that the cursor's ray passes through first, if it passes through one before it has gone `far`. */
+  private treeUnder(far: number, marked = false): { x: number; y: number; z: number; t: number } | null {
+    const g = this.game, gen = g.world.gen;
+    const o = this.origin, d = this.dir;
+    let best: { x: number; y: number; z: number; t: number } | null = null;
+    let lx = -1, lz = -1;
+    const end = Math.min(far, 220);
+    for (let t = 0; t <= end; t += 0.5) {
+      const cx = Math.floor(o.x + d.x * t), cz = Math.floor(o.z + d.z * t);
+      if (cx === lx && cz === lz) continue;
+      lx = cx;
+      lz = cz;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const x = cx + dx, z = cz + dz;
+          if (x < 1 || z < 1 || x >= WX - 1 || z >= WZ - 1) continue;
+          const y = gen.heightAt(x, z);
+          if (!g.treeAt(x, y, z) || (marked && !g.fells.has(cellKey(x, y, z)))) continue;
+          const [off, at] = this.pass(x + 0.5, y, y + TREE_TALL, z + 0.5);
+          if (off < TREE_WIDE && at <= end && (!best || at < best.t)) best = { x, y, z, t: at };
+        }
+      }
+      // Nothing further off can come before one that has been found.
+      if (best && t > best.t + 2) break;
+    }
+    return best;
+  }
+
+  /** The trees that stand on a stretch of ground, as boxes to show; and how many there are. */
+  private trees(x0: number, z0: number, x1: number, z1: number): Slab[] {
+    const g = this.game, gen = g.world.gen;
+    const out: Slab[] = [];
+    for (let z = Math.max(1, z0); z <= Math.min(WZ - 2, z1); z++) {
+      for (let x = Math.max(1, x0); x <= Math.min(WX - 2, x1); x++) {
+        const y = gen.heightAt(x, z);
+        if (!g.treeAt(x, y, z) || g.fells.has(cellKey(x, y, z))) continue;
+        if (out.length < 400) out.push({ x: x + 0.5 - TREE_WIDE / 2, y, z: z + 0.5 - TREE_WIDE / 2, sx: TREE_WIDE, sy: TREE_TALL, sz: TREE_WIDE });
+      }
+    }
+    return out;
+  }
+
   /**
    * Where one of the works would stand, set down at the cell pointed at. At the foot of a wall that was
    * pointed at it is moved out from the wall until it stands clear: its back is against the wall then.
+   * The market, which fills the hall that was dug for it, goes wherever in reach of the cursor it fits.
    */
   private setDown(kind: StructKind, hit: Hit, dir: number): { site: StructSite; x: number; z: number } {
     const g = this.game;
+    if (kind === 'market') return g.fitStruct(kind, hit.x, hit.y + 1, hit.z, dir, MARKET_REACH);
     const site = g.checkStruct(kind, hit.x, hit.y + 1, hit.z, dir);
     if (site.why && (this.wallX !== 0 || this.wallZ !== 0)) {
       const def = STRUCTS[kind];
@@ -374,6 +456,10 @@ export class Marker {
     this.cz = hit.z;
     this.depth = 1;
     this.wheel = 0;
+    this.px = this.input.x;
+    this.py = this.input.y;
+    this.pdir.copy(this.dir);
+    this.dragged = false;
     if (def.how === 'works') {
       // Set down where it is pointed at, if there is room; then it is turned, and set for good.
       const dir = this.frontDir();
@@ -411,6 +497,8 @@ export class Marker {
     const works = isVoid(hit.id) && (b === WORKS || b === WORKS_LIT);
     if (works && this.tool !== 'remove' && this.tool !== 'cancel') return false;
     if ((def.how === 'works' || def.how === 'pillar') && hit.ny !== 1) return false;
+    // Trees are marked on the ground they stand on, under the sky.
+    if (def.how === 'area' && (hit.ny !== 1 || !this.game.world.gen.outdoors(hit.x, hit.y + 1, hit.z))) return false;
     // A flight of steps is begun on a wall, or on a floor.
     if (def.how === 'steps' && hit.ny === -1) return false;
     if (def.how === 'wall' && hit.ny !== 0) return false;
@@ -425,7 +513,7 @@ export class Marker {
     }
     if (button !== 0 || this.phase !== 1 || !this.anchor) return;
     const def = toolOf(this.tool)!;
-    if (def.how === 'cell' || def.how === 'pillar' || def.how === 'wall') {
+    if (def.how === 'cell' || def.how === 'pillar' || def.how === 'wall' || def.how === 'area') {
       this.apply();
       return;
     }
@@ -552,6 +640,10 @@ export class Marker {
         this.label = `${def.name} · ${d} step${d === 1 ? '' : 's'} · ${size}`;
         this.tip = `Scroll ${this.tool === 'up' ? 'up' : 'down'} (or press ${this.tool === 'up' ? '↑' : '↓'}) for more steps · click to mark · right-click takes it back`;
       }
+    } else if (def.how === 'area') {
+      const n = this.trees(x0, z0, x1, z1).length;
+      out.push({ x0, y0: a.y + 1, z0, x1, y1: a.y + 1, z1 });
+      this.label = n === 0 ? `${def.name} · no tree stands there` : `${def.name} · ${n} ${n === 1 ? 'tree' : 'trees'} · ${n * TREE_CFG.wood} wood`;
     } else if (this.tool === 'pillar') {
       let n = 0;
       this.eachFront((x, y, z) => {
@@ -626,6 +718,10 @@ export class Marker {
           break;
         case 'cancel':
           for (const b of this.boxes) n += g.cancel(b);
+          break;
+        case 'fell':
+          for (const b of this.boxes) n += g.markFell(b);
+          if (n === 0) why = 'No tree stands there that is not marked already';
           break;
         case 'up':
         case 'down': {
@@ -756,6 +852,19 @@ export class Marker {
         this.actors.setPreview(this.worksShapes(site, dir, def.struct!, false, site.why ? RED : GREEN), r, g, b, 0.24);
         return;
       }
+      if (def.how === 'area') {
+        // A tree that is pointed at is shown whole; else the ground a drag would begin on.
+        const tr = this.tree;
+        if (tr && !this.game.fells.has(cellKey(tr.x, tr.y, tr.z))) {
+          this.label = `${def.name} · ${TREE_CFG.wood} wood`;
+          this.tip = 'Click to mark this tree · or drag across the ground for all that stand there';
+          this.actors.setPreview(this.trees(tr.x, tr.z, tr.x, tr.z), r, g, b, 0.2);
+        } else {
+          if (tr) this.label = `${def.name} · this one is marked already`;
+          this.actors.setPreview([onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], r, g, b, 0.26);
+        }
+        return;
+      }
       if (this.tool === 'bigpillar') {
         const q = this.quad(hit);
         const ok = this.quadOk(q.x, hit.y + 1, q.z);
@@ -773,6 +882,15 @@ export class Marker {
         // The button came up somewhere it was not seen to.
         this.release(0);
         if ((this.phase as number) === 0) return;
+      } else if (def.how === 'area') {
+        // A tree is clicked by its crown, which the ground behind lies far beyond: nothing is dragged out
+        // until the cursor has been moved.
+        // (As the king, it is his head that is turned, and the cursor stays where it is.)
+        if (!this.dragged) {
+          this.ray();
+          if (Math.hypot(this.input.x - this.px, this.input.y - this.py) > 6 || this.dir.angleTo(this.pdir) > 0.012) this.dragged = true;
+        }
+        if (this.dragged) this.dragTo();
       } else if (this.tool !== 'bigpillar') {
         this.dragTo();
       }
@@ -784,6 +902,13 @@ export class Marker {
       const y0 = Math.min(a.y, this.cy), y1 = Math.max(a.y, this.cy);
       const z0 = Math.min(a.z, this.cz), z1 = Math.max(a.z, this.cz);
       const flat = this.tool === 'bigpillar' ? onFace(0, 1, 0, this.cx, a.y, this.cz, this.cx + 1, a.y, this.cz + 1) : onFace(a.nx, a.ny, a.nz, x0, y0, z0, x1, y1, z1);
+      if (def.how === 'area') {
+        // The stretch of ground, faintly, and every tree on it that would be marked.
+        const shapes: Slab[] = [{ ...flat, tint: [r, g, b, 0.14] }];
+        for (const t of this.trees(x0, z0, x1, z1)) shapes.push(t);
+        this.actors.setPreview(shapes, r, g, b, 0.22);
+        return;
+      }
       this.actors.setPreview([flat], r, g, b, 0.3);
       return;
     }

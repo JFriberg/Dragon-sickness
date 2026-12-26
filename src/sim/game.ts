@@ -1,12 +1,12 @@
 // The game itself: the mountain, the dwarfs, what they have been told to do, and what they have laid by.
 // Nothing in here knows about the screen; it can be run headless (scripts/simtest.ts).
 import {
-  AIR, BLOCK, BUSH, CAVERN, CLIMB, DIGGABLE, DUG, FIRE, GATEWORK, GATE_SHUT, HARD, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PILLAR,
+  AIR, BLOCK, BUSH, CAVERN, CLIMB, DIGGABLE, DUG, GATEWORK, GATE_SHUT, GRASS, HARD, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
   PILLAR_BIG, RES_NAME, RUBBLE, RUNE, R_COAL, R_COUNT, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STAIR_DX,
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isVoid,
 } from './blocks';
 import {
-  CAMP_X, CAMP_Z, DWARF, FURNACE_CFG, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RECIPES, START_STORES, STRUCTS, TRADES,
+  DWARF, FURNACE_CFG, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RECIPES, ROAD_Z, START_KIT, STRUCTS, TRADES, TREE_CFG,
   WX, WY, WZ, cellKey, keyX, keyY, keyZ, type PieceId, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -24,8 +24,10 @@ export const A_RIG = 5;
 export const A_STUN = 6;
 /** Holding another up on its shoulders. */
 export const A_LIFT = 7;
+/** Felling a tree. */
+export const A_FELL = 8;
 
-export type TaskKind = 'dig' | 'build' | 'works' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'ladders' | 'lift' | 'visit' | 'leave';
+export type TaskKind = 'dig' | 'build' | 'works' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave';
 
 export interface Task {
   kind: TaskKind;
@@ -46,6 +48,22 @@ export interface Task {
 
 /** Whatever walks: where it is, and the step it is taking. */
 export interface Mover {
+  id: number;
+  /** One of the tall folk of the valley, and not a dwarf. */
+  tall: boolean;
+  /** The place it has laid claim to, to stop in: where it is going, or where it stands. A cell key, or -1. */
+  place: number;
+  /** 1 while it squeezes past another: it keeps to its own right. */
+  side: number;
+  /** The cell it wants to step into and cannot, for somebody is there; since when; and whether it has looked for a way round. */
+  bumpAt: number;
+  bumpT: number;
+  /** Ways round it has tried since it last took a step. */
+  bumpN: number;
+  /** When it was first barred, since it last took a step; -1 if it has not been. */
+  barT: number;
+  /** It has ended up in a place that is somebody else's, and has to get out of it. */
+  crowded: boolean;
   /** The cell its feet are in - or are going into. */
   x: number;
   y: number;
@@ -82,8 +100,8 @@ export interface Dwarf extends Mover {
   load: number;
   /** Things in the stores that are promised to it. */
   res: number[];
-  /** The place it has taken to work from. */
-  spot: number;
+  /** What it was doing when it was pushed off its place in the middle of a piece of work, or -1. */
+  shoved: number;
   /** Seconds until it looks for work again; and how often it has looked in vain. */
   wait: number;
   fails: number;
@@ -111,6 +129,12 @@ export interface Dwarf extends Mover {
   /** How the stores stood, and when, as it last found nowhere to empty its pack. */
   haulSeen: number;
   haulAt: number;
+  /** When it last looked for a way to something lying about, and found none. */
+  tidyFail: number;
+  /** The last time it looked for work, the work it saw was in other hands. */
+  sawBusy: boolean;
+  /** When it last looked for a way out of the place of something planned. */
+  offAt: number;
 }
 
 /** One of the folk from the valley, come to trade: twice a dwarf's height, with a barrow. */
@@ -214,9 +238,11 @@ export type GameEvent =
   | { type: 'trader'; came: boolean }
   | { type: 'trade'; give: number; n: number; get: number; m: number }
   | { type: 'hail'; id: number; name: string; text: string }
-  | { type: 'hint'; what: 'bench' | 'wood' | 'road' }
+  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' }
   | { type: 'out'; x: number; y: number; z: number }
   | { type: 'full' }
+  | { type: 'felled'; x: number; y: number; z: number }
+  | { type: 'chop'; x: number; y: number; z: number }
   | { type: 'depth'; depth: number };
 
 const NAMES = [
@@ -346,6 +372,18 @@ const STALLS: readonly (readonly [number, number, number, number])[] = [
   [3, 6, 1, 0], [3, 13, 1, 0], [7, 16, 0, -1], [12, 16, 0, -1], [16, 13, -1, 0], [16, 6, -1, 0],
 ];
 
+/** A stroke of the axe, in seconds: a tree is felled a stroke at a time. */
+const FELL_STROKE = 0.5;
+
+/** Something laid out four-square that faces one of four ways: the market, or where one would stand. */
+interface Frame {
+  x: number;
+  z: number;
+  sx: number;
+  sz: number;
+  dir: number;
+}
+
 /** One who waits to be lifted: where, since when, and who has said it will come. */
 interface Call {
   x: number;
@@ -391,18 +429,36 @@ export class Game {
   nextTrader = 0;
   stallTurn = 0;
   readonly piles = new Map<number, Pile>();
-  /** Where things can be fetched from: stockpiles, and furnaces with bars on the plate. */
+  /**
+   * What lies about on the floor, by cell: how many of each kind of thing. It is set down where a dwarf
+   * stood with a full pack and no stockpile to take it to, and carried in when there is one.
+   */
+  readonly heaps = new Map<number, number[]>();
+  /** The heaps that hold something a stockpile has room for: work for whoever tidies up. */
+  readonly litter = new MarkSet(() => this.workVersion++);
+  /** Every cell of a stockpile that stands and is not being taken down: where a full pack is carried to. */
+  private readonly yardCells = new MarkSet();
+  /** Where things can be fetched from: stockpiles, heaps on the floor, and furnaces with bars on the plate. */
   readonly stores = new MarkSet(() => this.workVersion++);
   readonly total = new Int32Array(R_COUNT);
   readonly reserved = new Int32Array(R_COUNT);
   readonly lights = new Map<number, Light>();
 
   private readonly claims = new Map<number, number>();
+  /** The place each mover has laid claim to, to stop in: cell to who. */
   private readonly spots = new Map<number, number>();
+  /** Who is in each cell: by the cell their feet are in, or are going into. */
+  private readonly occ = new Map<number, Mover>();
+  /** Trees that are to be felled, by the cell they stand in: how many seconds of work have gone into each. */
+  readonly fells = new Map<number, number>();
+  /** The road has put out a branch to the gate. */
+  branch = false;
   private readonly calls = new Map<number, Call>();
   /** Cells that may not be dug just now - it would cut somebody off - and until when; and how often each has been refused. */
   private readonly keep = new Map<number, number>();
   private readonly keepN = new Map<number, number>();
+  /** How often a cell has been left alone because marked rock would have come down with it. */
+  private readonly dropN = new Map<number, number>();
   events: GameEvent[] = [];
   /** The camera may go inside. */
   unlocked = false;
@@ -420,6 +476,8 @@ export class Game {
   /** How far in from the gate the digging has got, in cells: ten of them open the mountain to the camera. */
   reach = 0;
   dug = 0;
+  /** Trees felled. */
+  felled = 0;
   /** Count up whenever plans, stores or works change, for whoever draws them. */
   planVersion = 0;
   storeVersion = 0;
@@ -427,7 +485,7 @@ export class Game {
 
   private nextId = 1;
   /** Which kinds of thing the stockpiles still have room for. */
-  private readonly room = new Uint8Array(R_COUNT).fill(1);
+  private readonly room = new Uint8Array(R_COUNT);
   /** Pieces planned that want something made at the bench, by kind of thing. */
   private readonly planned = new Int32Array(R_COUNT);
   /** When a dwarf last wanted a ladder and there was none. */
@@ -455,17 +513,24 @@ export class Game {
   private revealHead = 0;
   private second = 0;
   private half = 0;
-  private lastFull = -100;
+  private lastFull = -1000;
+  /** It has been said that there is no stockpile. */
+  private saidNoYard = false;
   private searchNodes = 0;
 
   // What the search goals look at.
   private seeker!: Dwarf;
   private seekNeed: number[] = [];
   private seekLift = false;
+  /** When anybody last looked in vain for something lying about to carry in. */
+  private tidyLost = -1000;
+  /** When a place to be lifted from was last looked for and not found. */
+  private liftFail = -1000;
   private hit = 0;
   private readonly goalJob: GoalFn;
   private readonly goalSource: GoalFn;
   private readonly goalDrop: GoalFn;
+  private readonly goalLitter: GoalFn;
   // What the asking "what if this were gone?" looks for.
   private readonly cutX = new Int32Array(24);
   private readonly cutY = new Int32Array(24);
@@ -489,6 +554,7 @@ export class Game {
     this.goalJob = (x, y, z) => this.jobAt(x, y, z);
     this.goalSource = (x, y, z) => this.sourceAt(x, y, z);
     this.goalDrop = (x, y, z) => this.dropAt(x, y, z);
+    this.goalLitter = (x, y, z) => this.litterAt(x, y, z);
     this.goalCut = (x, y, z) => {
       for (let i = 0; i < this.cutN; i++) {
         if (!this.cutGot[i] && this.cutX[i] === x && this.cutY[i] === y && this.cutZ[i] === z) {
@@ -503,7 +569,7 @@ export class Game {
 
   // ---- the beginning -----------------------------------------------------------------------------------
 
-  /** The gate in the cliff, the fire before it, a stockpile with a few stores and five dwarfs. */
+  /** The gate in the cliff, and on the road before it five dwarfs, with what they brought set down beside them. */
   private settle(): void {
     const w = this.world;
     const gx = GATE_X, gz = GATE_Z - 1, y0 = GROUND;
@@ -519,28 +585,21 @@ export class Game {
     }
     for (let x = gx - 2; x <= gx + 2; x++) w.set(x, y0 + 4, gz, GATEWORK);
     for (let x = gx - 1; x <= gx + 1; x++) w.set(x, y0 + 5, gz, x === gx ? RUNE : GATEWORK);
-    // The camp: a fire, and a stockpile in its fence beside it.
-    w.set(CAMP_X, y0, CAMP_Z, FIRE);
-    const yard = this.newStruct('yard', CAMP_X + 3, y0, CAMP_Z - 2, 1);
-    this.clearGround(yard);
-    this.raise(yard);
-    this.takeStock();
-    let i = 0;
-    for (const [kind, n] of START_STORES) {
-      const p = this.piles.get(cellKey(yard.x + (i & 3), y0, yard.z + (i >> 2)))!;
-      p.kind = kind;
-      p.n = n;
-      this.total[kind] += n;
-      i++;
-    }
-    const spots = [[-2, -1], [-1, 2], [2, 2], [1, -2], [-2, 1], [2, -1]];
+    // No camp, no fire, no stockpile: they have come up the road and stopped where it passes the gate.
+    const spots = [[-2, 0], [0, -1], [2, 0], [-1, 1], [1, 1], [3, -1]];
     for (let k = 0; k < DWARF.start; k++) {
       const [dx, dz] = spots[k % spots.length];
-      const d = this.makeDwarf(CAMP_X + dx, y0, CAMP_Z + dz);
-      d.face = Math.atan2(-dx, -dz);
+      const d = this.makeDwarf(gx + dx, y0, ROAD_Z + dz);
+      // They look up at the gate.
+      d.face = Math.atan2(-dx * 0.2, -1);
       this.dwarfs.push(d);
+      this.go(d, []);
     }
-    // The king: one of them, who has not come out to the fire.
+    // What they carried lies beside the road: there is nowhere else to put it yet.
+    this.takeStock();
+    const lay = [[4, 2], [4, 2], [5, 2], [4, 3], [4, 3]];
+    START_KIT.forEach(([kind, n], i) => this.layDown(gx + lay[i % lay.length][0], y0, ROAD_Z + lay[i % lay.length][1], kind, n));
+    // The king: one of them, who has gone in at the gate before the rest.
     const used = new Set(this.dwarfs.map((d) => d.name));
     const free = NAMES.filter((n) => !used.has(n));
     this.king.name = free[this.rng.int(free.length)];
@@ -573,9 +632,10 @@ export class Game {
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
       face: 0, path: [], pi: 0, task: null, act: A_IDLE, work: 0, workCell: -1,
-      pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), spot: -1,
+      pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
+      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
-      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000,
+      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000,
     };
   }
 
@@ -607,6 +667,15 @@ export class Game {
     }
     const wasSolid = SOLID[was] === 1, nowSolid = SOLID[now] === 1;
     if (wasSolid !== nowSolid) this.support.disturb(x, y, z);
+    if ((was & 0x7f) === TREE && was < 16 && this.fells.delete(key)) {
+      this.sites.set(x, y, z, false);
+      this.planVersion++;
+    }
+    if (this.heaps.size > 0) {
+      // What lay there cannot lie in rock; and what lay on it cannot lie on nothing.
+      if (!PASS[now] && this.heaps.has(key)) this.moveHeap(key);
+      if (PASS[now] && !PASS[was] && this.heaps.has(key + 65536)) this.moveHeap(key + 65536);
+    }
     if (!nowSolid) {
       if (wasSolid) {
         // What grew on it goes with it.
@@ -618,7 +687,7 @@ export class Game {
           const id = w.get(lx, y, lz);
           if (isVoid(id) && (id & 0x7f) === LADDER && !this.wallBeside(lx, y, lz)) {
             w.set(lx, y, lz, AIR | (id & DUG));
-            this.stock(R_LADDER, 1);
+            this.store(R_LADDER, 1, lx, y, lz);
           }
         }
       }
@@ -632,6 +701,7 @@ export class Game {
     if ((nowSolid && !wasSolid) || (isVoid(now) && (now & 0x7f) === LADDER)) {
       this.keep.clear();
       this.keepN.clear();
+      this.dropN.clear();
     }
     if (isVoid(was) && isLight(was & 0x7f) && !(isVoid(now) && isLight(now & 0x7f))) {
       this.lights.delete(key);
@@ -679,15 +749,15 @@ export class Game {
     d.stun = Math.max(d.stun, seconds);
     d.act = A_STUN;
     d.md = 0;
-    const at = this.nav.stands(d.x, d.y, d.z) ? null : (this.nav.nearestStand(d.x, d.y, d.z, 6) ?? this.nav.nearestStand(d.x, d.y, d.z, 24));
-    if (at) {
-      d.x = at[0];
-      d.y = at[1];
-      d.z = at[2];
-    }
+    d.side = 0;
+    // Not in the rock, and not on top of anybody.
+    const here = this.nav.stands(d.x, d.y, d.z);
+    const at = here && !this.inWay(d, d.x, d.y, d.z) ? null : (this.freeNear(d.x, d.y, d.z, d, 6) ?? (here ? null : (this.nav.nearestStand(d.x, d.y, d.z, 6) ?? this.nav.nearestStand(d.x, d.y, d.z, 24))));
+    if (at) this.putAt(d, at[0], at[1], at[2]);
     d.rx = d.x + 0.5;
     d.ry = d.y;
     d.rz = d.z + 0.5;
+    this.go(d, []);
   }
 
   // ---- stores ------------------------------------------------------------------------------------------
@@ -710,16 +780,17 @@ export class Game {
     return Math.max(0, this.avail(R_COAL) - this.keptCoal);
   }
 
-  /** How much of a kind lies in the stockpiles. */
-  inPiles(kind: number): number {
+  /** How much of a kind lies in the stockpiles and about on the floor: what can be had for the taking. */
+  lying(kind: number): number {
     let n = 0;
     for (const p of this.piles.values()) if (p.kind === kind) n += p.n;
+    for (const h of this.heaps.values()) n += h[kind];
     return n;
   }
 
-  /** How much of a kind can be traded away at once: what lies in the stockpiles and is promised to nobody. */
+  /** How much of a kind can be traded away at once: what lies in the stockpiles or on the floor, and is promised to nobody. */
   spare(kind: number): number {
-    return Math.max(0, Math.min(this.avail(kind), this.inPiles(kind)));
+    return Math.max(0, Math.min(this.avail(kind), this.lying(kind)));
   }
 
   /** How much more of a kind the stockpiles would take. */
@@ -770,7 +841,7 @@ export class Game {
     return put;
   }
 
-  /** Take things straight out of the stockpiles. Says how many there were to take. */
+  /** Take things straight out of the stockpiles, and then from what lies about. Says how many there were to take. */
   takeOut(kind: number, n: number): number {
     let left = n;
     for (const p of this.piles.values()) {
@@ -783,6 +854,18 @@ export class Game {
         if (kind === R_STONE) this.stoneCells--;
         p.kind = -1;
       }
+    }
+    if (left > 0) {
+      const gone: number[] = [];
+      for (const [key, h] of this.heaps) {
+        if (left <= 0) break;
+        if (h[kind] <= 0) continue;
+        const k = Math.min(left, h[kind]);
+        h[kind] -= k;
+        left -= k;
+        gone.push(key);
+      }
+      for (const key of gone) this.heapGone(key);
     }
     const took = n - left;
     if (took > 0) {
@@ -806,6 +889,111 @@ export class Game {
   private give(d: Dwarf, kind: number, n: number): void {
     d.pack[kind] += n;
     d.load += n;
+  }
+
+  // ---- what lies about -----------------------------------------------------------------------------------
+
+  /**
+   * Where something let go of at a place comes to rest: straight down on the first floor under it - or,
+   * if the place itself is taken up, the nearest place a dwarf could stand.
+   */
+  private restAt(x: number, y: number, z: number): [number, number, number] | null {
+    const w = this.world;
+    if (x < 0 || z < 0 || x >= WX || z >= WZ) return null;
+    y = Math.max(2, Math.min(WY - 2, y));
+    if (PASS[w.get(x, y, z)]) {
+      while (y > 2 && PASS[w.get(x, y - 1, z)]) y--;
+      return [x, y, z];
+    }
+    return this.nav.nearestStand(x, y, z, 6) ?? this.nav.nearestStand(x, y, z, 24);
+  }
+
+  /** Set things down on the floor at a place, or as near to it as they can lie. */
+  layDown(x: number, y: number, z: number, kind: number, n: number): void {
+    if (n <= 0) return;
+    const at = this.restAt(x, y, z);
+    if (!at) return;
+    const key = cellKey(at[0], at[1], at[2]);
+    let h = this.heaps.get(key);
+    if (!h) {
+      h = new Array(R_COUNT).fill(0);
+      this.heaps.set(key, h);
+      this.stores.set(at[0], at[1], at[2], true);
+    }
+    h[kind] += n;
+    this.total[kind] += n;
+    if (this.room[kind]) this.litter.set(at[0], at[1], at[2], true);
+    this.storeVersion++;
+    this.workVersion++;
+  }
+
+  /** Take things up off the floor. Says how many there were to take. */
+  private pickUp(key: number, kind: number, n: number): number {
+    const h = this.heaps.get(key);
+    if (!h) return 0;
+    const k = Math.min(n, h[kind]);
+    if (k <= 0) return 0;
+    h[kind] -= k;
+    this.total[kind] -= k;
+    this.heapGone(key);
+    this.storeVersion++;
+    this.workVersion++;
+    return k;
+  }
+
+  /** A heap with nothing left in it is no heap. */
+  private heapGone(key: number): void {
+    const h = this.heaps.get(key);
+    if (!h) return;
+    for (let k = 0; k < R_COUNT; k++) if (h[k] > 0) return;
+    const x = keyX(key), y = keyY(key), z = keyZ(key);
+    this.heaps.delete(key);
+    this.stores.set(x, y, z, false);
+    this.litter.set(x, y, z, false);
+    this.storeVersion++;
+  }
+
+  /** What lay in a cell has to lie somewhere else: the floor has gone from under it, or something stands there now. */
+  private moveHeap(key: number): void {
+    const h = this.heaps.get(key);
+    if (!h) return;
+    const x = keyX(key), y = keyY(key), z = keyZ(key);
+    this.heaps.delete(key);
+    this.stores.set(x, y, z, false);
+    this.litter.set(x, y, z, false);
+    for (let k = 0; k < R_COUNT; k++) {
+      if (h[k] <= 0) continue;
+      this.total[k] -= h[k];
+      this.layDown(x, y, z, k, h[k]);
+    }
+    this.storeVersion++;
+  }
+
+  /** Put things in the stockpiles if they have room; what they have none for is set down at the place given. */
+  store(kind: number, n: number, x: number, y: number, z: number): void {
+    const put = this.stock(kind, n);
+    if (put < n) this.layDown(x, y, z, kind, n - put);
+  }
+
+  /** A dwarf empties its pack where it stands: there is nowhere to take it. */
+  private unload(d: Dwarf): void {
+    // On a heap that lies within arm's reach, rather than beginning another beside it.
+    let x = d.x, z = d.z;
+    if (!this.heaps.has(cellKey(d.x, d.y, d.z))) {
+      for (let i = 0; i < 4; i++) {
+        if (this.heaps.has(cellKey(d.x + SIDE_X[i], d.y, d.z + SIDE_Z[i]))) {
+          x = d.x + SIDE_X[i];
+          z = d.z + SIDE_Z[i];
+          break;
+        }
+      }
+    }
+    for (let k = 0; k < R_COUNT; k++) {
+      if (d.pack[k] <= 0) continue;
+      this.layDown(x, d.y, z, k, d.pack[k]);
+      d.pack[k] = 0;
+    }
+    d.load = 0;
   }
 
   // ---- telling the dwarfs what to do -------------------------------------------------------------------
@@ -889,6 +1077,46 @@ export class Game {
     return n;
   }
 
+  /** Is there a tree in this cell? */
+  treeAt(x: number, y: number, z: number): boolean {
+    return (this.world.get(x, y, z) & 0x7f) === TREE;
+  }
+
+  /** Mark every tree that stands on the ground of a box to be felled. Says how many were marked. */
+  markFell(b: Box): number {
+    const gen = this.world.gen;
+    let n = 0;
+    for (let z = Math.max(1, b.z0); z <= Math.min(WZ - 2, b.z1); z++) {
+      for (let x = Math.max(1, b.x0); x <= Math.min(WX - 2, b.x1); x++) {
+        const y = gen.heightAt(x, z);
+        const key = cellKey(x, y, z);
+        if (!this.treeAt(x, y, z) || this.fells.has(key)) continue;
+        this.fells.set(key, 0);
+        this.sites.set(x, y, z, true);
+        n++;
+      }
+    }
+    if (n) {
+      this.planVersion++;
+      this.ordered();
+    }
+    return n;
+  }
+
+  /** How far a tree is on the way to coming down, from nought to one - and who is at it, if anybody. */
+  felling(key: number): { part: number; who: Dwarf | null } {
+    const done = this.fells.get(key) ?? 0;
+    let who: Dwarf | null = null;
+    const id = this.claims.get(key);
+    if (id !== undefined) {
+      const d = this.byId(id);
+      if (d && d.task && d.task.kind === 'fell' && d.task.cell === key) who = d;
+    }
+    // The stroke in hand counts for as much of it as is done.
+    const stroke = who && who.act === A_FELL ? FELL_STROKE - who.work : 0;
+    return { part: Math.min(1, (done + stroke) / TREE_CFG.time), who };
+  }
+
   /** Take back whatever has been asked for in a box: digging, building, taking away. */
   cancel(b: Box): number {
     let n = 0;
@@ -911,7 +1139,25 @@ export class Game {
         n++;
         if (this.marketWalls.has(key)) market = true;
       }
+      if (this.fells.delete(key)) {
+        this.sites.set(x, y, z, false);
+        n++;
+      }
     });
+    // A tree is taken back by the ground it stands on, as well.
+    if (this.fells.size > 0) {
+      const gen = this.world.gen;
+      for (let z = Math.max(0, b.z0); z <= Math.min(WZ - 1, b.z1); z++) {
+        for (let x = Math.max(0, b.x0); x <= Math.min(WX - 1, b.x1); x++) {
+          const y = gen.heightAt(x, z);
+          if (y < b.y0 - 1 || y > b.y1 + 3) continue;
+          if (this.fells.delete(cellKey(x, y, z))) {
+            this.sites.set(x, y, z, false);
+            n++;
+          }
+        }
+      }
+    }
     for (const s of hit) {
       if (!s.built) {
         this.dropStruct(s);
@@ -1048,19 +1294,59 @@ export class Game {
     return !!m && x >= m.x && x < m.x + m.sx && z >= m.z && z < m.z + m.sz && y >= m.y && y < m.y + m.h;
   }
 
+  /** Is there rock - or a pillar built - from the floor to the roof of something, in one column? */
+  private column(x: number, y: number, z: number, h: number): boolean {
+    for (let cy = y; cy < y + h; cy++) if (!SOLID[this.world.get(x, cy, z)]) return false;
+    return true;
+  }
+
+  /** A cell of the market the other way about: how far across it lies, and how far in from the front. */
+  private localOf(m: Frame, x: number, z: number): [number, number] {
+    const x1 = m.x + m.sx - 1, z1 = m.z + m.sz - 1;
+    switch (m.dir) {
+      case 0:
+        return [z - m.z, x1 - x];
+      case 1:
+        return [z1 - z, x - m.x];
+      case 2:
+        return [x - m.x, z1 - z];
+      default:
+        return [x1 - x, z - m.z];
+    }
+  }
+
+  /**
+   * May a pillar stand in this cell of the market hall? Anywhere but where the wall goes, in the way in,
+   * and next to where a trader stands or sets up a table.
+   */
+  private pillarPlace(m: Frame, x: number, z: number): boolean {
+    const W = STRUCTS.market.w, D = STRUCTS.market.d;
+    const [u, v] = this.localOf(m, x, z);
+    if (u < 1 || v < 1 || u > W - 2 || v > D - 2) return false;
+    const g0 = (W - MARKET.gap) >> 1, g1 = g0 + MARKET.gap - 1;
+    if (v <= 3 && u >= g0 - 1 && u <= g1 + 1) return false;
+    for (const [su, sv, du, dv] of STALLS) {
+      if (Math.abs(u - su) <= 1 && Math.abs(v - sv) <= 1) return false;
+      if (Math.abs(u - su - du) <= 1 && Math.abs(v - sv - dv) <= 1) return false;
+    }
+    return true;
+  }
+
   /**
    * Where something of a kind would stand if the cell pointed at is (x, y, z) and its front faces `dir`:
    * that cell is in its front row, as near the middle as may be, and the rest runs back from there.
-   * `why` says what is against it, if anything is.
+   * `why` says what is against it, if anything is. Everything stands under the mountain: nothing is built
+   * out of doors. The market wants a hall dug for it; the pillars that hold the roof of one up may stay.
+   * With `quick`, the first thing against it is enough, and the cells in the way are not all found.
    */
-  checkStruct(kind: StructKind, x: number, y: number, z: number, dir: number): StructSite {
+  checkStruct(kind: StructKind, x: number, y: number, z: number, dir: number, quick = false): StructSite {
     const def = STRUCTS[kind];
     const across = dir >= 2;
     const sx = across ? def.w : def.d, sz = across ? def.d : def.w;
     const x0 = across ? x - ((def.w - 1) >> 1) : dir === 0 ? x - (def.d - 1) : x;
     const z0 = across ? (dir === 2 ? z - (def.d - 1) : z) : z - ((def.w - 1) >> 1);
     const site: StructSite = { x: x0, y, z: z0, sx, sz, h: def.h, why: '', bad: [] };
-    const w = this.world;
+    const w = this.world, gen = w.gen;
     if (x0 < 2 || z0 < 2 || x0 + sx > WX - 2 || z0 + sz > WZ - 2 || y < 2 || y + def.h > WY - 2) {
       site.why = 'Too near the edge of the world';
       return site;
@@ -1079,13 +1365,18 @@ export class Game {
       }
     };
     const market = kind === 'market';
-    const noRoom = market ? `The ground rises there: it wants level ground, ${def.w} by ${def.d}` : `No room: it wants ${def.w} wide, ${def.d} deep and ${def.h} high`;
+    const frame: Frame = { x: x0, z: z0, sx, sz, dir };
+    const noRoom = market ? `It wants a hall dug for it: ${def.w} by ${def.d}, and ${def.h} high` : `No room: it wants ${def.w} wide, ${def.d} deep and ${def.h} high`;
     for (let cz = z0; cz < z0 + sz; cz++) {
       for (let cx = x0; cx < x0 + sx; cx++) {
         let bad = false;
-        if (market && w.gen.mount[cz * WX + cx] && w.gen.heightAt(cx, cz) > y + def.h) {
-          // Under the mountain: the people of the valley do not go in there.
-          say(0, 'The market is held out of doors');
+        if (gen.outdoors(cx, y, cz)) {
+          say(0, 'It has to stand under the mountain: nothing is built out of doors');
+          bad = true;
+        } else if (market && this.column(cx, y, cz, def.h)) {
+          // Rock left standing from floor to roof, or a pillar built there: a hall this wide wants them.
+          if (this.pillarPlace(frame, cx, cz)) continue;
+          say(1, 'A pillar stands where the wall, the way in or a table goes');
           bad = true;
         }
         for (let cy = y; cy < y + def.h && !bad; cy++) {
@@ -1101,17 +1392,40 @@ export class Game {
         if (!bad) {
           const under = w.get(cx, y - 1, cz);
           if (!SOLID[under] || (under < 128 && (under & 0x7c) === STAIRS)) {
-            say(3, 'The ground is not level there');
+            say(3, 'The floor is not level there');
             bad = true;
           } else if (w.dig.has(cx, y - 1, cz)) {
             say(4, 'The floor there is to be dug');
             bad = true;
           }
         }
-        if (bad) site.bad.push(cx, cz);
+        if (bad) {
+          if (quick) return site;
+          site.bad.push(cx, cz);
+        }
       }
     }
     return site;
+  }
+
+  /**
+   * As `checkStruct` - but where it will not go just there, the nearest place within `reach` cells where
+   * it will: so that a hall dug for the market need not be pointed at to the very cell. Says where it
+   * would stand, and the cell to plan it at.
+   */
+  fitStruct(kind: StructKind, x: number, y: number, z: number, dir: number, reach: number): { site: StructSite; x: number; z: number } {
+    const first = this.checkStruct(kind, x, y, z, dir);
+    if (!first.why || reach <= 0) return { site: first, x, z };
+    for (let r = 1; r <= reach; r++) {
+      for (let dz = -r; dz <= r; dz++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+          if (this.checkStruct(kind, x + dx, y, z + dz, dir, true).why) continue;
+          return { site: this.checkStruct(kind, x + dx, y, z + dz, dir), x: x + dx, z: z + dz };
+        }
+      }
+    }
+    return { site: first, x, z };
   }
 
   /** Plan a stockpile, a bench, a furnace or the market. Says what is against it, or nothing if it is planned. */
@@ -1120,8 +1434,11 @@ export class Game {
     if (site.why) return site.why;
     const s = this.newStruct(kind, site.x, site.y, site.z, dir);
     this.clearGround(s);
-    if (kind === 'market') this.planWalls(s);
-    else this.siteCells(s, true);
+    if (kind === 'market') {
+      this.planWalls(s);
+      // And the road, which has passed the gate by until now, puts out a branch to it.
+      this.layBranch();
+    } else this.siteCells(s, true);
     this.planVersion++;
     this.structVersion++;
     this.ordered();
@@ -1165,10 +1482,25 @@ export class Game {
     return empty;
   }
 
-  /** It is built: its cells are taken up, and it begins to be what it is. */
-  private raise(s: Struct): void {
+  /** It is built: its cells are taken up, and it begins to be what it is. (Called from outside only to set a scene.) */
+  raise(s: Struct): void {
     const w = this.world;
     s.built = true;
+    // What lay on the ground a stockpile is built on is in it from the first.
+    const had: number[] = new Array(R_COUNT).fill(0);
+    if (s.kind === 'yard') {
+      this.eachBase(s, (cx, cz) => {
+        const key = cellKey(cx, s.y, cz);
+        const h = this.heaps.get(key);
+        if (!h) return;
+        for (let k = 0; k < R_COUNT; k++) {
+          had[k] += h[k];
+          this.total[k] -= h[k];
+          h[k] = 0;
+        }
+        this.heapGone(key);
+      });
+    }
     for (let cy = s.y; cy < s.y + s.h; cy++) {
       this.eachBase(s, (cx, cz) => {
         const was = w.get(cx, cy, cz);
@@ -1180,7 +1512,12 @@ export class Game {
       this.eachBase(s, (x, z) => {
         this.piles.set(cellKey(x, s.y, z), { kind: -1, n: 0, closing: false });
         this.stores.set(x, s.y, z, true);
+        this.yardCells.set(x, s.y, z, true);
       });
+      this.takeStock();
+      for (let k = R_COUNT - 1; k >= 0; k--) if (had[k] > 0) this.store(k, had[k], s.x, s.y, s.z);
+      // There is room now: whatever lies about is wanted in it, from this moment.
+      this.sweep();
     }
     this.structVersion++;
     this.storeVersion++;
@@ -1209,6 +1546,7 @@ export class Game {
     this.eachBase(s, (x, z) => {
       this.sites.set(x, s.y, z, false);
       this.stores.set(x, s.y, z, false);
+      this.yardCells.set(x, s.y, z, false);
     });
     this.structs.delete(s.id);
     this.claims.delete(s.key);
@@ -1274,7 +1612,7 @@ export class Game {
   // The market. Its wall is plain masonry, planned a block at a time; it is open when the wall stands.
 
   /** A cell of the market by how far across it lies and how far in from the front. */
-  private local(m: Struct, u: number, v: number): [number, number] {
+  private local(m: Frame, u: number, v: number): [number, number] {
     const x1 = m.x + m.sx - 1, z1 = m.z + m.sz - 1;
     switch (m.dir) {
       case 0:
@@ -1366,10 +1704,12 @@ export class Game {
     const t = TRADES[i];
     const can = Math.min(times, Math.floor(this.spare(t.give) / t.n));
     if (can <= 0) return { done: 0, why: `Not enough ${RES_NAME[t.give].toLowerCase()}: ${t.n} for ${t.m} ${RES_NAME[t.get].toLowerCase()}` };
-    const n = Math.min(can, Math.floor(this.roomFor(t.get) / t.m));
-    if (n <= 0) return { done: 0, why: 'There is no room in the stockpiles for it' };
+    const n = can;
     this.takeOut(t.give, t.n * n);
-    this.stock(t.get, t.m * n);
+    // What is bought goes into the stockpiles if they have room, and is set down before the trader's table if not.
+    const who = this.traders.find((tr) => tr.state === 1)!;
+    const st = this.stall(m, who.spot);
+    this.store(t.get, t.m * n, st.x, m.y, st.z);
     this.events.push({ type: 'trade', give: t.give, n: t.n * n, get: t.get, m: t.m * n });
     return { done: n, why: n < times ? 'That is all the stores allow' : '' };
   }
@@ -1384,6 +1724,7 @@ export class Game {
 
   private someoneIn(x: number, y: number, z: number, but: Dwarf | null): boolean {
     for (const d of this.dwarfs) if (d !== but && d.x === x && d.z === z && (d.y === y || d.y + 1 === y)) return true;
+    for (const t of this.traders) if (t.x === x && t.z === z && y >= t.y && y <= t.y + 2) return true;
     const v = this.visitor;
     return !!v && v.x === x && v.z === z && (v.y === y || v.y + 1 === y);
   }
@@ -1392,7 +1733,348 @@ export class Game {
   private someoneInside(s: Struct): boolean {
     const inside = (m: Mover): boolean => m.x >= s.x && m.x < s.x + s.sx && m.z >= s.z && m.z < s.z + s.sz && m.y + 1 >= s.y && m.y < s.y + s.h;
     for (const d of this.dwarfs) if (inside(d)) return true;
+    for (const t of this.traders) if (inside(t)) return true;
     return !!this.visitor && inside(this.visitor);
+  }
+
+  // ---- keeping out of each other's way -------------------------------------------------------------------
+  //
+  // No two stand in one place. Whatever walks has a cell it is in - or is going into, while it takes a
+  // step - and nobody else steps into that. Each has, besides, one place it has laid claim to: where it is
+  // going to stop, or where it stands; nobody else picks that to stop in. Where one bars another's way it
+  // is waited for if it is going somewhere, gone round if there is a way round, and otherwise the two
+  // squeeze past each other, changing places. Everything is done one mover at a time, in turn: whoever
+  // comes first has the place, and the next finds it taken.
+
+  /** Count everybody in: who is where, and who stands still. Whoever has ended up in another's place is told to move. */
+  private census(): void {
+    const occ = this.occ, busy = this.nav.busy;
+    occ.clear();
+    busy.clear();
+    const put = (m: Mover): void => {
+      const k = cellKey(m.x, m.y, m.z);
+      const o = occ.get(k);
+      if (!o) occ.set(k, m);
+      else if (!this.paired(o, m)) {
+        // Two in one place: one of them fell there, or was put there. The one with no claim to it moves off.
+        const loser = m.tall ? o : o.tall ? m : this.spots.get(k) === m.id ? o : m;
+        if (loser === o) occ.set(k, m);
+        loser.crowded = true;
+      }
+      if (m.md <= 0 && m.pi >= m.path.length) busy.add(k);
+    };
+    for (const d of this.dwarfs) put(d);
+    if (this.visitor) put(this.visitor);
+    for (const t of this.traders) put(t);
+  }
+
+  /** The two of a lift - or one who has called and the one coming to it - share a place. */
+  private paired(a: Mover, b: Mover): boolean {
+    if (a.tall || b.tall) return false;
+    const da = a as Dwarf, db = b as Dwarf;
+    if (da.mate === db.id || db.mate === da.id) return true;
+    const ca = this.calls.get(da.id);
+    if (ca && ca.helper === db.id) return true;
+    const cb = this.calls.get(db.id);
+    return !!cb && cb.helper === da.id;
+  }
+
+  /** Who bars the way into a cell, if anybody. One on the rungs just over or under it does too: a dwarf is two cells high. */
+  private inWay(m: Mover, x: number, y: number, z: number): Mover | null {
+    const k = cellKey(x, y, z), occ = this.occ;
+    let o = occ.get(k);
+    if (o && o !== m && !this.paired(o, m)) return o;
+    o = occ.get(k + 65536);
+    if (o && o !== m && !this.paired(o, m)) return o;
+    o = occ.get(k - 65536);
+    if (o && o !== m && !this.paired(o, m)) return o;
+    return null;
+  }
+
+  /** One who is cutting the corner this step would cut, the other way: the two would meet in the middle of it. */
+  private crossing(m: Mover, tx: number, ty: number, tz: number): Mover | null {
+    if (tx === m.x || tz === m.z) return null;
+    const a = this.occ.get(cellKey(tx, ty, m.z)), b = this.occ.get(cellKey(m.x, ty, tz));
+    if (a && a !== m && a.md > 0 && a.fx === m.x && a.fz === tz) return a;
+    if (b && b !== m && b.md > 0 && b.fx === tx && b.fz === m.z) return b;
+    return null;
+  }
+
+  /**
+   * One who is only just leaving the cell this step goes into, and not straight ahead of the one who
+   * wants it: it is given half its step's start, or the two would rub shoulders in the doorway.
+   */
+  private leaving(m: Mover, tx: number, ty: number, tz: number): Mover | null {
+    const dx = tx - m.x, dz = tz - m.z;
+    const test = (e: Mover): boolean =>
+      e !== m && e.md > 0 && e.fx === tx && e.fz === tz && e.fy === ty && e.mt < e.md * 0.5 && !(e.x - e.fx === dx && e.z - e.fz === dz && e.y === e.fy);
+    for (const d of this.dwarfs) if (test(d)) return d;
+    for (const t of this.traders) if (test(t)) return t;
+    const v = this.visitor;
+    return v && test(v) ? v : null;
+  }
+
+  /** Who keeps a mover from stepping into a cell just now, if anybody. */
+  private barred(m: Mover, tx: number, ty: number, tz: number): Mover | null {
+    return this.inWay(m, tx, ty, tz) ?? this.crossing(m, tx, ty, tz) ?? this.leaving(m, tx, ty, tz);
+  }
+
+  /** Has somebody else laid claim to a cell, to stop in - or to the one just over or under it? */
+  private taken(x: number, y: number, z: number, m: Mover): boolean {
+    const k = cellKey(x, y, z), spots = this.spots;
+    let s = spots.get(k);
+    if (s !== undefined && s !== m.id) return true;
+    s = spots.get(k + 65536);
+    if (s !== undefined && s !== m.id) return true;
+    s = spots.get(k - 65536);
+    return s !== undefined && s !== m.id;
+  }
+
+  /** Lay claim to a place to stop in, giving up the one it had. If somebody else has it, it has none. */
+  private claimPlace(m: Mover, cell: number): void {
+    if (m.place >= 0 && m.place !== cell && this.spots.get(m.place) === m.id) this.spots.delete(m.place);
+    const o = this.spots.get(cell);
+    if (o === undefined || o === m.id) {
+      this.spots.set(cell, m.id);
+      m.place = cell;
+    } else m.place = -1;
+  }
+
+  private unclaim(m: Mover): void {
+    if (m.place >= 0 && this.spots.get(m.place) === m.id) this.spots.delete(m.place);
+    m.place = -1;
+  }
+
+  /** Set off along a way - or, with no way, stay - laying claim to the place at the end of it. */
+  private go(m: Mover, path: number[], claim = true): void {
+    m.path = path;
+    m.pi = 0;
+    m.bumpAt = -1;
+    m.bumpN = 0;
+    m.barT = -1;
+    if (claim) this.claimPlace(m, path.length ? path[path.length - 1] : cellKey(m.x, m.y, m.z));
+    else this.unclaim(m);
+  }
+
+  /** Put a mover in a cell at once - it has fallen there, or been set there. */
+  private putAt(m: Mover, x: number, y: number, z: number): void {
+    const from = cellKey(m.x, m.y, m.z);
+    if (this.occ.get(from) === m) this.occ.delete(from);
+    m.x = x;
+    m.y = y;
+    m.z = z;
+    const to = cellKey(x, y, z);
+    if (!this.occ.has(to)) this.occ.set(to, m);
+  }
+
+  /** The nearest place to a cell where a mover could stop: somewhere to stand that nobody is in or has laid claim to. */
+  private freeNear(x: number, y: number, z: number, m: Mover, r = 4): [number, number, number] | null {
+    const nav = this.nav;
+    for (let d = 0; d <= r; d++) {
+      for (let dz = -d; dz <= d; dz++) {
+        for (let dx = -d; dx <= d; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dz)) !== d) continue;
+          for (const dy of [0, 1, -1]) {
+            const px = x + dx, py = y + dy, pz = z + dz;
+            if (nav.stands(px, py, pz) && !this.taken(px, py, pz, m) && !this.inWay(m, px, py, pz)) return [px, py, pz];
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Can this one be got to move out of the way? Not while it lies stunned, is in a lift, makes a ladder fast, or keeps a table. */
+  private movable(o: Mover): boolean {
+    if (o.md > 0) return false;
+    if (o.tall) return (o as Trader).state !== 1;
+    const d = o as Dwarf;
+    if (d.stun > 0 || d.up > 0 || d.mate >= 0 || d.act === A_RIG || this.calls.has(d.id)) return false;
+    return !(d.visitor && this.knocking);
+  }
+
+  /** Can a mover take the step from one cell to the next as things are, with nothing to put up first? */
+  private canGo(m: Mover, x: number, y: number, z: number, tx: number, ty: number, tz: number): boolean {
+    const nav = this.nav;
+    nav.head = m.tall ? MARKET.head : 2;
+    const ok = nav.canStep(x, y, z, tx, ty, tz) && nav.rungFor(x, y, z, tx, ty, tz) < 0;
+    nav.head = 2;
+    return ok;
+  }
+
+  /**
+   * Begin a step into a cell. From now on the mover is in that cell, as far as anybody else is concerned,
+   * and the one it leaves is free - which is what keeps two from stepping into the same place.
+   */
+  private beginStep(m: Mover, tx: number, ty: number, tz: number, squeeze: boolean): void {
+    const from = cellKey(m.x, m.y, m.z);
+    if (this.occ.get(from) === m) this.occ.delete(from);
+    const vertical = tx === m.x && tz === m.z;
+    m.fx = m.x;
+    m.fy = m.y;
+    m.fz = m.z;
+    m.x = tx;
+    m.y = ty;
+    m.z = tz;
+    this.occ.set(cellKey(tx, ty, tz), m);
+    m.mt = 0;
+    m.side = squeeze ? 1 : 0;
+    m.bumpAt = -1;
+    m.bumpN = 0;
+    m.barT = -1;
+    const flat = tx !== m.fx && tz !== m.fz ? 1.414 : 1;
+    if (m.tall) {
+      m.md = (ty !== m.fy ? 1.3 : flat) / MARKET.walk;
+    } else {
+      const d = m as Dwarf;
+      if (vertical) {
+        d.md = DWARF.rung * Math.abs(ty - m.fy);
+        d.act = A_CLIMB;
+      } else if (ty !== m.fy) {
+        const block = this.world.get(ty > m.fy ? tx : m.fx, Math.max(ty, m.fy) - 1, ty > m.fy ? tz : m.fz);
+        d.md = (block & 0x7c) === STAIRS && block < 128 ? DWARF.stairs : DWARF.step;
+        d.act = A_WALK;
+      } else {
+        d.md = flat / (d.load > 0 ? DWARF.loaded : DWARF.walk);
+        d.act = A_WALK;
+      }
+    }
+    if (squeeze) m.md *= DWARF.squeeze;
+    if (!vertical) m.face = Math.atan2(tx - m.fx, tz - m.fz);
+  }
+
+  /**
+   * Two change places, squeezing past each other: each steps into the cell the other is in, keeping to
+   * its own right. On a ladder, where they are a rung apart, they pass on it. False if they cannot.
+   */
+  private exchange(a: Mover, b: Mover): boolean {
+    if (a.md > 0 || !this.movable(b)) return false;
+    const ax = a.x, ay = a.y, az = a.z, bx = b.x, by = b.y, bz = b.z;
+    const ka = cellKey(ax, ay, az), kb = cellKey(bx, by, bz);
+    let mid = -1;
+    if (ax === bx && az === bz) {
+      if (Math.abs(ay - by) !== 2 || a.tall || b.tall) return false;
+      mid = cellKey(ax, (ay + by) >> 1, az);
+    } else {
+      if (!this.canGo(a, ax, ay, az, bx, by, bz) || !this.canGo(b, bx, by, bz, ax, ay, az)) return false;
+      // Across a corner, each keeps to its right into the corner beside it: not where somebody stands.
+      if (ax !== bx && az !== bz && (this.occ.has(cellKey(ax, ay, bz)) || this.occ.has(cellKey(bx, ay, az)) || this.occ.has(cellKey(ax, by, bz)) || this.occ.has(cellKey(bx, by, az)))) return false;
+    }
+    // What the one pushed aside was in the middle of, it takes up again when it is back.
+    if (!b.tall) {
+      const d = b as Dwarf;
+      if (d.work > 0 && d.shoved < 0) d.shoved = d.act;
+    }
+    this.beginStep(a, bx, by, bz, true);
+    this.beginStep(b, ax, ay, az, true);
+    // Each is in the other's cell now: the map of who is where has to say so.
+    this.occ.set(kb, a);
+    this.occ.set(ka, b);
+    this.rejoin(a, ka, mid);
+    this.rejoin(b, kb, mid);
+    return true;
+  }
+
+  /** After changing places: take up its way again from where it now is - by way of where it was, if it has to. */
+  private rejoin(m: Mover, from: number, mid: number): void {
+    const now = cellKey(m.x, m.y, m.z), path = m.path, pi = m.pi;
+    if (pi < path.length && path[pi] === now) {
+      m.pi = pi + 1;
+      return;
+    }
+    if (pi + 1 < path.length && path[pi + 1] === now) {
+      m.pi = pi + 2;
+      return;
+    }
+    const back = mid >= 0 ? [mid, from] : [from];
+    m.path = pi < path.length ? back.concat(path.slice(pi)) : back;
+    m.pi = 0;
+  }
+
+  /** A way round whoever bars the way, to where the mover is going: one that does not begin by walking into them. */
+  private wayRound(m: Mover, barred: number): number[] | null {
+    if (this.searchNodes >= SEARCH_BUDGET) return null;
+    const end = m.path[m.path.length - 1];
+    const nav = this.nav;
+    nav.head = m.tall ? MARKET.head : 2;
+    // Whoever stands there counts as standing still, whatever they are about.
+    const had = nav.busy.has(barred);
+    nav.busy.add(barred);
+    const f = nav.pathTo(m.x, m.y, m.z, keyX(end), keyY(end), keyZ(end), false, 1500);
+    if (!had) nav.busy.delete(barred);
+    nav.head = 2;
+    this.searchNodes += nav.lastNodes;
+    if (!f || f.path.length === 0 || f.path.includes(barred)) return null;
+    return f.path;
+  }
+
+  /** It cannot get where it was going: it thinks again. */
+  private giveUp(m: Mover): void {
+    m.bumpAt = -1;
+    if (m.tall) {
+      this.reroute(m as Trader);
+      return;
+    }
+    const d = m as Dwarf;
+    const t = d.task;
+    if (t && t.kind === 'visit') {
+      // Somewhere else before the gate will do to knock from - or where it stands.
+      const at = this.freeNear(GATE_X, GROUND, GATE_Z + 1, d, 5);
+      const f = at ? this.nav.pathTo(d.x, d.y, d.z, at[0], at[1], at[2], false, 4000) : null;
+      this.go(d, f ? f.path : []);
+      return;
+    }
+    if (t && t.kind === 'leave') {
+      this.go(d, []);
+      return;
+    }
+    this.dropTask(d);
+    d.wait = 0.3 + this.rng.next() * 0.5;
+  }
+
+  /**
+   * Its way is barred by another. One that is on the move is waited for; one coming the other way is
+   * passed, the two changing places; one that stands still is gone round if there is a way round, and
+   * squeezed past if there is none - after a moment, in case it was about to move on by itself.
+   */
+  private bump(m: Mover, o: Mover, key: number): void {
+    const now = this.time;
+    if (m.bumpAt !== key) {
+      m.bumpAt = key;
+      m.bumpT = now;
+    }
+    // How long it has been kept from taking a step at all - whichever way it tried to go.
+    if (m.barT < 0) m.barT = now;
+    if (!m.tall) (m as Dwarf).act = A_IDLE;
+    if (o.md > 0) return;
+    const waited = now - m.bumpT;
+    const mine = cellKey(m.x, m.y, m.z), theirs = cellKey(o.x, o.y, o.z);
+    const direct = theirs === key;
+    const going = o.pi < o.path.length;
+    // Face to face, each wanting the other's place: they pass at once.
+    if (going && direct && o.path[o.pi] === mine && this.exchange(m, o)) return;
+    if (waited < (going ? 1.2 : DWARF.yield)) return;
+    const last = m.path[m.path.length - 1];
+    if (key === last && direct) {
+      // Somebody stands where it was going to stop. One with nothing to do makes room; else it thinks again.
+      if (!going && !o.tall && !(o as Dwarf).task && this.movable(o) && this.stepAside(o as Dwarf, true)) return;
+      if (waited > 2) this.giveUp(m);
+      return;
+    }
+    // One way round is tried. If that is barred too, there is no going back and forth between the two:
+    // it squeezes past whoever is in front of it.
+    if (m.bumpN === 0) {
+      m.bumpN = 1;
+      const round = this.wayRound(m, theirs);
+      if (round) {
+        m.path = round;
+        m.pi = 0;
+        m.bumpAt = -1;
+        return;
+      }
+    }
+    if (this.exchange(m, o)) return;
+    if (now - m.barT > 4) this.giveUp(m);
   }
 
   /** What a dwarf lays claim to when it works at a cell: the cell, or the whole of what stands there. */
@@ -1666,36 +2348,60 @@ export class Game {
       for (const d of this.dwarfs) if (set.has(cellKey(d.x, d.y, d.z))) return true;
       for (const k of set) {
         const sx = keyX(k), sy = keyY(k), sz = keyZ(k);
-        if (this.sites.near(sx - 1, sy - 1, sz - 1, sx + 1, sy + 2, sz + 1) || this.stores.near(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1)) return true;
-        // Whatever is still to be dug from here has to be within reach of some place outside.
-        for (let i = 0; i < REACH.length; i += 3) {
-          const mx = sx + REACH[i], my = sy + REACH[i + 1], mz = sz + REACH[i + 2];
-          if ((mx === x && my === y && mz === z) || !w.dig.has(mx, my, mz)) continue;
-          let other = false;
-          look: for (let dy = -1; dy <= 2; dy++) {
+        // Whatever is to be built from here, and whatever is stored here, has to be within reach of some
+        // place outside. What only lies about on the floor is no reason to leave rock standing: set down
+        // on a block that is to go, it comes down with the block.
+        const sites = this.sites.near(sx - 1, sy - 1, sz - 1, sx + 1, sy + 2, sz + 1), stores = this.stores.near(sx - 1, sy - 1, sz - 1, sx + 1, sy + 1, sz + 1);
+        if (sites || stores) {
+          for (let dy = -1; dy <= 2; dy++) {
             for (let dz = -1; dz <= 1; dz++) {
               for (let dx = -1; dx <= 1; dx++) {
-                if (dx === 0 && dz === 0 && (dy === 0 || dy === 1)) continue;
-                const px = mx + dx, py = my - dy, pz = mz + dz;
-                if (!set.has(cellKey(px, py, pz)) && nav.stands(px, py, pz)) {
-                  other = true;
-                  break look;
-                }
+                const mx = sx + dx, my = sy + dy, mz = sz + dz;
+                if (sites && this.sites.has(mx, my, mz) && !this.reachOutside(set, mx, my, mz, 2, false)) return true;
+                if (stores && dy <= 1 && this.stores.has(mx, my, mz) && !this.heaps.has(cellKey(mx, my, mz)) && !this.reachOutside(set, mx, my, mz, 1, true)) return true;
               }
             }
           }
-          if (!other) return true;
+        }
+        // And whatever is still to be dug from here.
+        for (let i = 0; i < REACH.length; i += 3) {
+          const mx = sx + REACH[i], my = sy + REACH[i + 1], mz = sz + REACH[i + 2];
+          if ((mx === x && my === y && mz === z) || !w.dig.has(mx, my, mz)) continue;
+          if (!this.reachOutside(set, mx, my, mz, 2, false)) return true;
         }
       }
     }
     return false;
   }
 
-  /** Leave a cell alone for a while: longer each time it is refused. */
-  private keepFor(key: number, seconds = 0): void {
+  /**
+   * Can a cell be got at from some place to stand that is not one of a set: beside it, up to a cell above
+   * it and `down` below? With `within`, standing in the cell itself will do - for what lies on the floor.
+   */
+  private reachOutside(set: Set<number>, mx: number, my: number, mz: number, down: number, within: boolean): boolean {
+    const nav = this.probe;
+    for (let dy = -1; dy <= down; dy++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!within && dx === 0 && dz === 0 && (dy === 0 || dy === 1)) continue;
+          const px = mx + dx, py = my - dy, pz = mz + dz;
+          if (!set.has(cellKey(px, py, pz)) && nav.stands(px, py, pz)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Leave a cell alone for a while: longer each time it is refused. With `drop` it is refused because rock
+   * that is to be dug would come down with it; that is counted by itself, for there is an end to waiting
+   * for that - and none to waiting for somebody to get off a block.
+   */
+  private keepFor(key: number, seconds = 0, drop = false): void {
     const n = (this.keepN.get(key) ?? 0) + 1;
     this.keepN.set(key, n);
-    this.keep.set(key, this.time + (seconds || Math.min(30, 3 * 2 ** (n - 1))));
+    if (drop) this.dropN.set(key, (this.dropN.get(key) ?? 0) + 1);
+    this.keep.set(key, this.time + (seconds || Math.min(drop ? 30 : 10, 3 * 2 ** (n - 1))));
   }
 
   private kept(key: number): boolean {
@@ -1711,15 +2417,13 @@ export class Game {
     const key = cellKey(x, y, z);
     if (this.kept(key)) return false;
     if (isVoid(this.world.get(x, y, z)) || this.carve.has(key)) return true;
-    // Nothing is dug from under rock that is still to be dug and wants it to stand on, or that would come
-    // down if it were - but for what makes a step up towards it.
-    if (!this.stepCut(sx, sy, sz, x, y, z)) {
-      if (this.wouldDrop(x, y, z) && (this.keepN.get(key) ?? 0) < PATIENCE) {
-        this.keepFor(key);
-        return false;
-      }
-      if (this.held(x, y, z) && !this.overhead(sx, sy, sz, x, y, z)) return false;
+    // Nothing is dug from under rock that is still to be dug and would come down if it were; nor from
+    // under rock that wants it to stand on - but for what makes a step up towards it.
+    if (this.wouldDrop(x, y, z) && (this.dropN.get(key) ?? 0) < PATIENCE) {
+      this.keepFor(key, 0, true);
+      return false;
     }
+    if (!this.stepCut(sx, sy, sz, x, y, z) && this.held(x, y, z) && !this.overhead(sx, sy, sz, x, y, z)) return false;
     if (this.cuts(x, y, z, false)) {
       this.keepFor(key);
       return false;
@@ -1813,6 +2517,7 @@ export class Game {
       for (const [kind, n] of PIECES[plan.piece].cost) if (d.pack[kind] + this.avail(kind) < n) return 0;
       return 2;
     }
+    if (this.fells.has(key)) return 9;
     const l = this.lights.get(key);
     if (l && this.lightWants(l) && d.pack[R_COAL] + this.avail(R_COAL) > 0) return 4;
     return 0;
@@ -1822,9 +2527,20 @@ export class Game {
   private jobAt(x: number, y: number, z: number): number {
     const d = this.seeker;
     const top = y + DWARF.reachUp + (this.seekLift ? DWARF.lift : 0);
-    const o = this.spots.get(cellKey(x, y, z));
-    if (o !== undefined && o !== d.id) {
-      if (this.world.dig.near(x - 1, y - 1, z - 1, x + 1, top, z + 1) || this.sites.near(x - 1, y - 1, z - 1, x + 1, top, z + 1)) this.sawBusy = true;
+    if (this.taken(x, y, z, d)) {
+      // Somebody else's place. Is there work to be done from it? Then one who is at work there will be done
+      // some time, and looking further afield is no use; one who only stands there is told to look about.
+      let work = this.digFrom(x, y, z, d, this.seekLift) >= 0;
+      if (!work && !this.seekLift && this.sites.near(x - 1, y - 1, z - 1, x + 1, top, z + 1)) {
+        for (let i = 0; i < REACH.length - 3 && !work; i += 3) work = this.siteOk(x + REACH[i], y + REACH[i + 1], z + REACH[i + 2], d, x, y, z) !== 0;
+      }
+      if (work) {
+        const k = cellKey(x, y, z);
+        const o = this.byId(this.spots.get(k) ?? this.spots.get(k + 65536) ?? this.spots.get(k - 65536) ?? -1);
+        if (o && !o.task) {
+          if (o.wait > 0.3) o.wait = 0.3;
+        } else if (o) this.sawBusy = true;
+      }
       return 0;
     }
     if (this.seekLift) {
@@ -1857,10 +2573,23 @@ export class Game {
   private sourceAt(x: number, y: number, z: number): number {
     if (!this.stores.near(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1)) return 0;
     const need = this.seekNeed, d = this.seeker;
+    if (this.taken(x, y, z, d)) return 0;
     let seen: Struct | null = null;
     for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       if (!this.stores.has(x + dx, y + dy, z + dz)) continue;
-      const s = this.structAt.get(cellKey(x + dx, y + dy, z + dz));
+      const key = cellKey(x + dx, y + dy, z + dz);
+      const h = this.heaps.get(key);
+      if (h) {
+        // What lies on the floor is anybody's.
+        for (let k = 0; k < R_COUNT; k++) {
+          if (h[k] > 0 && need[k] > d.pack[k]) {
+            this.hit = key;
+            return 1;
+          }
+        }
+        continue;
+      }
+      const s = this.structAt.get(key);
       if (!s || s === seen || !s.built) continue;
       seen = s;
       if (s.kind === 'yard') {
@@ -1885,11 +2614,12 @@ export class Game {
 
   /** The goal of a dwarf with a full pack: is there a stockpile next to here that will take some of it? */
   private dropAt(x: number, y: number, z: number): number {
-    if (!this.stores.near(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1)) return 0;
+    if (!this.yardCells.near(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1)) return 0;
     const d = this.seeker;
+    if (this.taken(x, y, z, d)) return 0;
     let seen: Struct | null = null;
     for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-      if (!this.stores.has(x + dx, y + dy, z + dz)) continue;
+      if (!this.yardCells.has(x + dx, y + dy, z + dz)) continue;
       const s = this.structAt.get(cellKey(x + dx, y + dy, z + dz));
       if (!s || s === seen || !s.built || s.kind !== 'yard' || s.remove) continue;
       seen = s;
@@ -1928,10 +2658,6 @@ export class Game {
         d.res[k] = 0;
       }
     }
-    if (d.spot >= 0) {
-      if (this.spots.get(d.spot) === d.id) this.spots.delete(d.spot);
-      d.spot = -1;
-    }
     if (t && t.kind === 'lift') {
       // It lets down the one it was holding, who waits for another.
       const a = this.byId(t.who ?? -1);
@@ -1951,11 +2677,10 @@ export class Game {
       if (h && h.task && h.task.kind === 'lift' && h.task.who === d.id) {
         h.mate = -1;
         h.task = null;
-        h.path = [];
-        h.pi = 0;
         h.work = 0;
         h.wait = 0.2;
         if (h.act !== A_STUN) h.act = A_IDLE;
+        this.go(h, []);
       }
     }
     d.up = 0;
@@ -1963,10 +2688,11 @@ export class Game {
     // Something it had laid claim to is free again: the others may look once more.
     if (t && (t.cell >= 0 || t.kind === 'lift')) this.workVersion++;
     d.task = null;
-    d.path = [];
-    d.pi = 0;
     d.work = 0;
+    d.shoved = -1;
     if (d.act !== A_STUN) d.act = A_IDLE;
+    // Where it stands - or where the step it is taking ends - is where it stops.
+    this.go(d, []);
   }
 
   /**
@@ -2017,11 +2743,15 @@ export class Game {
       if (f) return f;
     }
     const busy = this.sawBusy;
-    if (jobs && this.dwarfs.length > 1 && this.world.dig.total > 0 && this.searchNodes < SEARCH_BUDGET) {
+    // A place to be lifted from lies under what is marked: it is looked for near the straight way there,
+    // and now and then all round - and not again at once, by anybody, when there was none.
+    if (jobs && this.dwarfs.length > 1 && this.world.dig.total > 0 && this.searchNodes < SEARCH_BUDGET && this.time - this.liftFail > 1.5) {
       this.seekLift = true;
-      f = this.seek(d, goal, false, 6000, 'lift', false, a, null, skip);
+      const all = d.fails % 8 === 7;
+      f = this.seek(d, goal, false, all ? 5000 : 2500, 'lift', !all, a, null, skip);
       this.seekLift = false;
       if (f) return f;
+      this.liftFail = this.time;
     }
     this.sawBusy = busy || this.sawBusy;
     if (this.sawBusy) return null;
@@ -2032,12 +2762,6 @@ export class Game {
     f = this.seek(d, goal, true, 5000, what, false, a, b, skip);
     if (f) this.viaRig = this.wantsRungs(d, f.path);
     return f;
-  }
-
-  private takeSpot(d: Dwarf, path: number[]): void {
-    if (d.spot >= 0 && this.spots.get(d.spot) === d.id) this.spots.delete(d.spot);
-    d.spot = path.length ? path[path.length - 1] : cellKey(d.x, d.y, d.z);
-    this.spots.set(d.spot, d.id);
   }
 
   /** Somebody waits to be lifted: go and do it, if there is a way there. */
@@ -2058,8 +2782,8 @@ export class Game {
     if (!f) return false;
     c.helper = d.id;
     d.task = { kind: 'lift', cell: -1, need: null, stage: 0, who: best };
-    d.path = f.path;
-    d.pi = 0;
+    // It is going to stand where the other stands: that place is the other's, and stays so.
+    this.go(d, f.path, false);
     return true;
   }
 
@@ -2070,12 +2794,18 @@ export class Game {
     }
     if (this.calls.size > 0 && this.answerCall(d)) return;
     const w = this.world;
-    if (w.dig.total > 0 || this.sites.total > 0) {
+    // What lies about is carried in, by one in three of them at most, while there is other work.
+    const jobs = w.dig.total > 0 || this.sites.total > 0;
+    if (this.litter.total > 0 && (!jobs || d.fails > 0 || this.tidying() * 3 < this.dwarfs.length) && this.tidy(d)) return;
+    if (jobs) {
       // Enough looking has been done for this step of time: next time, then.
       if (this.searchNodes >= SEARCH_BUDGET) return;
       this.seeker = d;
       // Every fourth try it looks all round, in case what is nearest as the crow flies cannot be got at.
-      const f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, d.fails % 4 === 3, true);
+      // Work that others have in hand will not be found by looking further afield: then it is done less often.
+      const wide = d.fails % 4 === 3 && (!d.sawBusy || d.fails % 12 === 11);
+      const f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
+      d.sawBusy = this.sawBusy;
       if (f && (this.viaRig || (f.token === 1 && this.wantLadder)) && d.pack[R_LADDER] <= 0) {
         // The way wants ladders, and it has none: it goes for some, and looks again.
         const n = Math.min(DWARF.ladders, this.avail(R_LADDER));
@@ -2091,9 +2821,7 @@ export class Game {
         d.lost = 0;
         const cell = this.hit;
         this.claims.set(this.claimKey(cell), d.id);
-        d.path = f.path;
-        d.pi = 0;
-        this.takeSpot(d, f.path);
+        this.go(d, f.path);
         if (f.token === 1 || f.token === 6) {
           d.task = { kind: 'dig', cell, need: null, stage: 1, lift: f.token === 6 };
           return;
@@ -2107,6 +2835,8 @@ export class Game {
           for (const [k, n] of STRUCTS[this.structAt.get(cell)!.kind].cost) need[k] = n;
         } else if (f.token === 7) {
           task.kind = 'raze';
+        } else if (f.token === 9) {
+          task.kind = 'fell';
         } else if (f.token === 3) {
           task.kind = 'feed';
           const fu = this.structAt.get(cell)!;
@@ -2138,10 +2868,8 @@ export class Game {
         }
         task.stage = missing ? 0 : 1;
         d.task = task;
-        if (missing) {
-          d.path = [];
-          d.pi = 0;
-        }
+        // With something to fetch first, it goes nowhere yet.
+        if (missing) this.go(d, []);
         return;
       }
       d.fails++;
@@ -2157,25 +2885,56 @@ export class Game {
     d.wait = Math.min(6, 1 + d.fails * 0.7) + this.rng.next();
     // With nothing to do, it does not stand in the way of work that is planned.
     const k = cellKey(d.x, d.y, d.z);
-    if (this.builds.has(k) || this.builds.has(k + 65536) || w.dig.has(d.x, d.y - 1, d.z) || this.structAt.has(k)) this.stepAside(d);
+    if ((this.builds.has(k) || this.builds.has(k + 65536) || w.dig.has(d.x, d.y - 1, d.z) || this.structAt.has(k)) && !this.stepAside(d, false)) this.clearOff(d);
   }
 
-  /** Step off to a place that is not in the way of anything, if there is one next to it. */
-  private stepAside(d: Dwarf): void {
+  /** Is something to be built where one standing in this cell stands? */
+  private inPlan(x: number, y: number, z: number): boolean {
+    const k = cellKey(x, y, z);
+    const s = this.structAt.get(k) ?? this.structAt.get(k + 65536);
+    if (s && !s.built) return true;
+    const b = this.builds.get(k) ?? this.builds.get(k + 65536);
+    return !!b && b.id >= 16;
+  }
+
+  /** Walk off to the nearest place where nothing is to be built, and that nobody has. Says whether it went. */
+  private clearOff(d: Dwarf): boolean {
+    d.offAt = this.time;
+    if (this.searchNodes >= SEARCH_BUDGET) return false;
+    const f = this.nav.find(d.x, d.y, d.z, (x, y, z) => (!this.inPlan(x, y, z) && !this.taken(x, y, z, d) && !this.world.dig.has(x, y - 1, z) ? 1 : 0), false, 800);
+    this.searchNodes += this.nav.lastNodes;
+    if (!f || f.path.length === 0) return false;
+    this.go(d, f.path);
+    return true;
+  }
+
+  /**
+   * Step off to a place next to it that nobody is in or has laid claim to - and that is not in the way of
+   * anything planned, if there is such a one. With `must`, any free place will do. Says whether it went.
+   */
+  private stepAside(d: Dwarf, must: boolean): boolean {
+    if (d.md > 0) return false;
     const nav = this.nav;
     const n = nav.steps(d.x, d.y, d.z, false);
-    let pick = -1, seenFree = 0;
+    let pick = -1, seenFree = 0, spare = -1, seenSpare = 0;
     for (let i = 0; i < n; i++) {
       const x = nav.nx[i], y = nav.ny[i], z = nav.nz[i];
+      if (this.taken(x, y, z, d) || this.inWay(d, x, y, z)) continue;
       const k = cellKey(x, y, z);
-      if (this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k)) continue;
+      if (this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k)) {
+        if (this.rng.int(++seenSpare) === 0) spare = i;
+        continue;
+      }
       if (this.rng.int(++seenFree) === 0) pick = i;
     }
-    if (pick < 0 && n > 0) pick = this.rng.int(n);
-    if (pick < 0) return;
-    d.path = [cellKey(nav.nx[pick], nav.ny[pick], nav.nz[pick])];
-    d.pi = 0;
+    if (pick < 0 && must) pick = spare;
+    if (pick < 0) return false;
+    // `steps` is used again by whatever is asked next: the place is noted first.
+    const to = cellKey(nav.nx[pick], nav.ny[pick], nav.nz[pick]);
+    if (must && d.task) this.dropTask(d);
+    this.go(d, [to]);
     this.workVersion++;
+    return true;
   }
 
   // ---- doing it ----------------------------------------------------------------------------------------
@@ -2245,10 +3004,10 @@ export class Game {
       d.wait = 0.4;
       return;
     }
-    if (!this.carve.has(t.cell) && (this.keepN.get(t.cell) ?? 0) < PATIENCE && !this.stepCut(d.x, d.y, d.z, x, y, z) && this.loosens(x, y, z)) {
+    if (!this.carve.has(t.cell) && (this.dropN.get(t.cell) ?? 0) < PATIENCE && this.loosens(x, y, z)) {
       // Rock that is still to be dug would come down with it: that goes first - unless it has been left
       // a good while and nobody could get at it. Then down it comes.
-      this.keepFor(t.cell);
+      this.keepFor(t.cell, 0, true);
       this.dropTask(d);
       d.wait = 0.4;
       return;
@@ -2288,7 +3047,7 @@ export class Game {
       w.set(x, y, z, stair);
     } else {
       const kind = YIELD[id];
-      if (kind >= 0 && (kind !== R_STONE || this.room[R_STONE])) this.give(d, kind, id === PILLAR || isBigPillar(id) ? 2 : 1);
+      if (kind >= 0) this.give(d, kind, id === PILLAR || isBigPillar(id) ? 2 : 1);
       const own = x === d.x && z === d.z && y === d.y - 1;
       w.set(x, y, z, AIR | DUG);
       // The rock it stood on is gone: down it steps with it, unless it hangs on a ladder.
@@ -2296,10 +3055,10 @@ export class Game {
         d.fx = d.x;
         d.fy = d.y;
         d.fz = d.z;
-        d.y -= 1;
+        this.putAt(d, d.x, d.y - 1, d.z);
         d.mt = 0;
         d.md = 0.25;
-        this.takeSpot(d, []);
+        this.go(d, []);
       }
     }
     this.dug++;
@@ -2308,6 +3067,20 @@ export class Game {
 
   /** Take from a stockpile or a furnace's plate what the dwarf still needs, and a little over if it is building. */
   private takeFrom(d: Dwarf, key: number, need: number[], extra: number): void {
+    const h = this.heaps.get(key);
+    if (h) {
+      for (let k = 0; k < R_COUNT; k++) {
+        let want = need[k] - d.pack[k];
+        if (want <= 0 || h[k] <= 0) continue;
+        if (k === R_STONE) want += Math.max(0, Math.min(extra, DWARF.pack - d.load - want, this.avail(k)));
+        const n = this.pickUp(key, k, want);
+        this.give(d, k, n);
+        const r = Math.min(d.res[k], n);
+        d.res[k] -= r;
+        this.reserved[k] -= r;
+      }
+      return;
+    }
     const p = this.piles.get(key);
     if (p) {
       const k = p.kind;
@@ -2351,7 +3124,7 @@ export class Game {
     const s = this.structAt.get(t.cell);
     const goal: GoalFn = (px, py, pz) =>
       Math.abs(px - x) <= 1 && Math.abs(pz - z) <= 1 && y - py >= DWARF.reachDown && y - py <= DWARF.reachUp && !(px === x && pz === z && (y === py || y === py + 1)) &&
-      (!s || this.structAt.get(cellKey(px, py, pz)) !== s)
+      (!s || this.structAt.get(cellKey(px, py, pz)) !== s) && !this.taken(px, py, pz, d)
         ? 1
         : 0;
     let f = this.nav.find(d.x, d.y, d.z, goal, false, 9000, x, y, z);
@@ -2383,9 +3156,7 @@ export class Game {
           d.wait = 2;
           return;
         }
-        d.path = f.path;
-        d.pi = 0;
-        this.takeSpot(d, f.path);
+        this.go(d, f.path);
         t.stage = 1;
         return;
       }
@@ -2412,8 +3183,7 @@ export class Game {
         d.wait = 3;
         return;
       }
-      d.path = f.path;
-      d.pi = 0;
+      this.go(d, f.path);
       return;
     }
     if (t.stage === 1) {
@@ -2422,8 +3192,14 @@ export class Game {
         return;
       }
       this.faceTo(d, x, z);
-      d.act = A_BUILD;
       d.workCell = t.cell;
+      if (t.kind === 'fell') {
+        // A stroke of the axe at a time: what is done stays done if it is called away.
+        d.act = A_FELL;
+        d.work = FELL_STROKE;
+        return;
+      }
+      d.act = A_BUILD;
       d.work =
         t.kind === 'build' ? PIECES[this.builds.get(t.cell)!.piece].work
         : t.kind === 'works' ? STRUCTS[this.structAt.get(t.cell)!.kind].work
@@ -2451,7 +3227,7 @@ export class Game {
         t.left = (t.left ?? 0) + 1;
         if (t.left > 5) {
           this.dropTask(d);
-          this.stepAside(d);
+          this.stepAside(d, false);
           d.wait = 1 + this.rng.next() * 2;
           return;
         }
@@ -2596,10 +3372,6 @@ export class Game {
         k = -1;
         for (let i = R_COUNT - 1; i >= 1; i--) if (d.pack[i] > 0 && (k < 0 || d.pack[i] > d.pack[k])) k = i;
         if (k < 0) {
-          if (this.stoneCells >= this.stoneMax) {
-            this.tipOut(d);
-            return;
-          }
           k = R_STONE;
           this.stoneCells++;
         }
@@ -2619,26 +3391,98 @@ export class Game {
     let room = false;
     for (let k = 0; k < R_COUNT; k++) if (d.pack[k] > 0 && this.room[k]) room = true;
     if (room && this.searchNodes >= SEARCH_BUDGET) return;
-    const f = room ? this.wayTo(d, this.goalDrop, 'drop', this.stores, null, 0, d.fails % 2 === 1, false) : null;
+    const f = room ? this.wayTo(d, this.goalDrop, 'drop', this.yardCells, null, 0, d.fails % 2 === 1, false) : null;
     if (f && f.path.length > 0) {
-      d.path = f.path;
-      d.pi = 0;
+      this.go(d, f.path);
       return;
     }
-    // Nowhere to put it. Stone is tipped out; what is worth keeping is kept in the pack.
-    this.tipOut(d);
-    if (d.load > 0 && this.time - this.lastFull > 45) {
+    // Nowhere to take it: it is set down where the dwarf stands, and lies there until there is.
+    this.unload(d);
+    if (this.piles.size === 0) {
+      if (!this.saidNoYard) {
+        this.saidNoYard = true;
+        this.events.push({ type: 'hint', what: 'yard' });
+      }
+    } else if (this.time - this.lastFull > 120) {
       this.lastFull = this.time;
       this.events.push({ type: 'full' });
     }
     this.dropTask(d);
-    d.fails = Math.max(d.fails, 2);
     d.haulSeen = this.storeVersion;
     d.haulAt = this.time;
-    d.wait = d.load >= DWARF.pack ? 6 : 0.2;
-    // With nowhere to go, it at least does not stand on what is to be dug or built on.
-    const k = cellKey(d.x, d.y, d.z);
-    if (this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(d.x, d.y - 1, d.z) || this.structAt.has(k)) this.stepAside(d);
+    d.wait = 0.2;
+  }
+
+  /** The goal of a dwarf tidying up: does something lie next to here that a stockpile has room for? */
+  private litterAt(x: number, y: number, z: number): number {
+    if (!this.litter.near(x - 1, y - 1, z - 1, x + 1, y + 1, z + 1)) return 0;
+    const d = this.seeker;
+    if (this.taken(x, y, z, d)) return 0;
+    for (const dy of [0, -1, 1]) {
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (!this.litter.has(x + dx, y + dy, z + dz)) continue;
+          const key = cellKey(x + dx, y + dy, z + dz);
+          const c = this.claims.get(key);
+          if (c !== undefined && c !== d.id) continue;
+          this.hit = key;
+          return 1;
+        }
+      }
+    }
+    return 0;
+  }
+
+  /** How many dwarfs are picking up what lies about. */
+  private tidying(): number {
+    let n = 0;
+    for (const d of this.dwarfs) if (d.task && d.task.kind === 'gather') n++;
+    return n;
+  }
+
+  /** Go and pick up something that lies about, if a stockpile would take it. */
+  private tidy(d: Dwarf): boolean {
+    // (What lies where nobody can get to it is not looked for by everybody in turn: one look in vain does for all, for a while.)
+    if (this.litter.total === 0 || d.load >= DWARF.pack || this.searchNodes >= SEARCH_BUDGET || this.time - d.tidyFail < 15 || this.time - this.tidyLost < 3) return false;
+    this.seeker = d;
+    const f = this.seek(d, this.goalLitter, false, 6000, 'tidy', false, this.litter);
+    if (!f) {
+      d.tidyFail = this.time;
+      this.tidyLost = this.time;
+      return false;
+    }
+    const cell = this.hit;
+    this.claims.set(cell, d.id);
+    d.task = { kind: 'gather', cell, need: null, stage: 1 };
+    this.go(d, f.path);
+    return true;
+  }
+
+  private doGather(d: Dwarf, t: Task): void {
+    const x = keyX(t.cell), y = keyY(t.cell), z = keyZ(t.cell);
+    if (!this.heaps.has(t.cell) || Math.abs(x - d.x) > 1 || Math.abs(z - d.z) > 1 || Math.abs(y - d.y) > 1) {
+      this.dropTask(d);
+      return;
+    }
+    // It stoops for it.
+    this.faceTo(d, x, z);
+    d.act = A_BUILD;
+    d.workCell = t.cell;
+    d.work = 0.6;
+    t.stage = 2;
+  }
+
+  private finishGather(d: Dwarf, t: Task): void {
+    const h = this.heaps.get(t.cell);
+    if (h) {
+      // What is worth most first; and only what there is room for in a stockpile.
+      for (let k = R_COUNT - 1; k >= 0 && d.load < DWARF.pack; k--) {
+        if (h[k] <= 0 || !this.room[k]) continue;
+        this.give(d, k, this.pickUp(t.cell, k, DWARF.pack - d.load));
+      }
+    }
+    this.dropTask(d);
+    if (d.load > 0) d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
   }
 
   /** Stand under the one who called, and hold it up for as long as it digs. */
@@ -2687,7 +3531,7 @@ export class Game {
       if (
         !this.digOk(cx, cy, cz, d) ||
         !(own ? this.underOk(d.x, d.y, d.z, d) && !this.wantLadder : this.mayDig(d.x, d.y, d.z, cx, cy, cz)) ||
-        (!this.carve.has(t.cell) && (this.keepN.get(t.cell) ?? 0) < PATIENCE && !this.stepCut(d.x, d.y, d.z, cx, cy, cz) && this.loosens(cx, cy, cz))
+        (!this.carve.has(t.cell) && (this.dropN.get(t.cell) ?? 0) < PATIENCE && this.loosens(cx, cy, cz))
       ) {
         d.act = A_IDLE;
         this.dropTask(d);
@@ -2711,11 +3555,47 @@ export class Game {
       }
       return;
     }
+    if (d.act === A_FELL) {
+      d.act = A_IDLE;
+      this.finishStroke(d, t);
+      return;
+    }
     if (d.act === A_BUILD) {
       d.act = A_IDLE;
-      this.finishSupply(d, t);
+      if (t.kind === 'gather') this.finishGather(d, t);
+      else this.finishSupply(d, t);
     }
   }
+
+  /** A stroke of the axe is done: the tree is that much nearer to coming down - or down it comes. */
+  private finishStroke(d: Dwarf, t: Task): void {
+    const done = this.fells.get(t.cell);
+    const x = keyX(t.cell), y = keyY(t.cell), z = keyZ(t.cell);
+    if (done === undefined || (this.world.get(x, y, z) & 0x7f) !== TREE) {
+      this.dropTask(d);
+      return;
+    }
+    const now = done + FELL_STROKE;
+    // (Every other stroke is heard.)
+    if (Math.round(now / FELL_STROKE) % 2 === 0) this.events.push({ type: 'chop', x, y, z });
+    if (now < TREE_CFG.time) {
+      this.fells.set(t.cell, now);
+      // On it goes, without looking up.
+      d.act = A_FELL;
+      d.work = FELL_STROKE;
+      return;
+    }
+    // Down it comes; what it gives lies where it stood.
+    this.world.set(x, y, z, AIR);
+    this.fells.delete(t.cell);
+    this.sites.set(x, y, z, false);
+    this.layDown(x, y, z, R_WOOD, TREE_CFG.wood);
+    this.felled++;
+    this.planVersion++;
+    this.events.push({ type: 'felled', x, y, z });
+    this.dropTask(d);
+  }
+
 
   /** Carry on with a step under way. True while it is still being taken. */
   private stepping(m: Mover, dt: number): boolean {
@@ -2727,68 +3607,68 @@ export class Game {
     // A step up or down is taken in the first or the last half of the move, as a foot would.
     const rise = m.y - m.fy;
     m.ry = m.x === m.fx && m.z === m.fz ? m.fy + rise * s : m.fy + rise * (rise > 0 ? Math.min(1, s * 1.8) : Math.max(0, s * 1.8 - 0.8));
+    if (m.side && s < 1) {
+      // Squeezing past another: each keeps to its own right, so that the two do not go through each other.
+      const a = Math.sin(Math.PI * s) * DWARF.aside;
+      const dx = m.x - m.fx, dz = m.z - m.fz;
+      if (dx === 0 && dz === 0) m.rx += rise > 0 ? a : -a;
+      else {
+        const l = Math.hypot(dx, dz);
+        m.rx -= (dz / l) * a;
+        m.rz += (dx / l) * a;
+      }
+    }
     if (s < 1) return true;
     m.md = 0;
+    m.side = 0;
     m.rx = m.x + 0.5;
     m.ry = m.y;
     m.rz = m.z + 0.5;
     return false;
   }
 
-  /** Begin the next step of the way, making a ladder fast first if one is wanted. */
+  /** Begin the next step of the way, making a ladder fast first if one is wanted - unless somebody is in the way. */
   private startStep(d: Dwarf): void {
     const key = d.path[d.pi];
     const tx = keyX(key), ty = keyY(key), tz = keyZ(key);
-    const nav = this.nav, w = this.world;
-    const lost = (): void => {
-      // The way is not there any more.
-      const t = d.task;
-      if (t && (t.kind === 'visit' || t.kind === 'leave')) {
-        d.path = [];
-        return;
-      }
-      this.dropTask(d);
-      d.wait = 0.3 + this.rng.next() * 0.5;
-    };
+    const nav = this.nav;
     if (!nav.canStep(d.x, d.y, d.z, tx, ty, tz)) {
-      lost();
+      // The way is not there any more.
+      this.giveUp(d);
+      return;
+    }
+    // Somebody is there: it does not walk into them.
+    const o = this.barred(d, tx, ty, tz);
+    if (o) {
+      this.bump(d, o, key);
       return;
     }
     const rung = nav.rungFor(d.x, d.y, d.z, tx, ty, tz);
     if (rung >= 0) {
       if (d.pack[R_LADDER] > 0 && !d.visitor && nav.canRig(keyX(rung), keyY(rung), keyZ(rung))) this.startRig(d, rung);
-      else lost();
+      else this.giveUp(d);
       return;
     }
-    const vertical = tx === d.x && tz === d.z;
-    d.fx = d.x;
-    d.fy = d.y;
-    d.fz = d.z;
-    d.x = tx;
-    d.y = ty;
-    d.z = tz;
     d.pi++;
-    d.mt = 0;
-    if (vertical) {
-      d.md = DWARF.rung;
-      d.act = A_CLIMB;
-    } else if (ty !== d.fy) {
-      const block = w.get(ty > d.fy ? tx : d.fx, Math.max(ty, d.fy) - 1, ty > d.fy ? tz : d.fz);
-      d.md = (block & 0x7c) === STAIRS && block < 128 ? DWARF.stairs : DWARF.step;
-      d.act = A_WALK;
-    } else {
-      const dist = tx !== d.fx && tz !== d.fz ? 1.414 : 1;
-      d.md = dist / (d.load > 0 ? DWARF.loaded : DWARF.walk);
-      d.act = A_WALK;
+    this.beginStep(d, tx, ty, tz, false);
+    // The last step of one who comes to lift another: up the other goes, as this one steps in under it.
+    const t = d.task;
+    if (t && t.kind === 'lift' && d.pi >= d.path.length) {
+      const a = this.byId(t.who ?? -1), c = this.calls.get(t.who ?? -1);
+      if (a && c && c.helper === d.id && a.x === tx && a.y === ty && a.z === tz && a.md <= 0 && a.task && a.task.lift) {
+        a.up = 1;
+        a.mate = d.id;
+        d.mate = a.id;
+      }
     }
-    if (!vertical) d.face = Math.atan2(tx - d.fx, tz - d.fz);
   }
 
   private updateDwarf(d: Dwarf, dt: number): void {
     d.ox = d.rx;
     d.oy = d.ry;
     d.oz = d.rz;
-    d.lifted += (d.up - d.lifted) * Math.min(1, dt * 7);
+    // Up on another's shoulders quickly; down again more slowly, while the one below steps out from under.
+    d.lifted += (d.up - d.lifted) * Math.min(1, dt * (d.up > d.lifted ? 7 : 4));
     if (d.sayT > 0) d.sayT -= dt;
     if (d.stun > 0) {
       d.stun -= dt;
@@ -2806,14 +3686,30 @@ export class Game {
           fell++;
         }
       }
-      d.y = y;
+      this.putAt(d, d.x, y, d.z);
       this.knock(d, fell >= 3 ? 4 : fell > 0 ? 1.2 : 2);
       return;
+    }
+    if (d.crowded) {
+      // It has ended up in a place that is somebody else's - it fell there, or was let down there. Off it
+      // gets, whatever it was about.
+      d.crowded = false;
+      if (d.pi >= d.path.length && d.up === 0 && d.mate < 0 && this.stepAside(d, true)) d.work = 0;
+    }
+    if (d.shoved >= 0) {
+      // Pushed off its place in the middle of a piece of work: back it goes, and takes it up again.
+      if (d.pi < d.path.length) {
+        this.startStep(d);
+        return;
+      }
+      d.act = d.shoved;
+      d.shoved = -1;
     }
     if (d.work > 0) {
       d.work -= dt;
       d.swing += dt;
-      if (d.work <= 0) {
+      // (Short of nought by a rounding error is nought: a stroke of half a second is fifteen steps of time.)
+      if (d.work <= 1e-9) {
         d.work = 0;
         this.finishWork(d);
       }
@@ -2824,9 +3720,12 @@ export class Game {
       return;
     }
     const t = d.task;
+    // It stands still: the place is its own, if nobody has it.
+    if (d.place < 0 && !(t && t.kind === 'lift')) this.claimPlace(d, cellKey(d.x, d.y, d.z));
     if (t) {
       if (t.kind === 'dig') this.doDig(d, t);
       else if (t.kind === 'haul') this.doHaul(d);
+      else if (t.kind === 'gather') this.doGather(d, t);
       else if (t.kind === 'lift') this.doLift(d, t);
       else if (t.kind === 'visit' || t.kind === 'leave') this.doVisit(d, t);
       else this.doSupply(d, t);
@@ -2834,6 +3733,10 @@ export class Game {
     }
     d.act = A_IDLE;
     if (d.visitor) return;
+    // Standing idle in a place that another is on the way to: it gets out of it.
+    if (d.place < 0 && this.stepAside(d, true)) return;
+    // And out of the way of whatever is to be built where it stands.
+    if (this.time - d.offAt > 1.5 && this.inPlan(d.x, d.y, d.z) && this.clearOff(d)) return;
     d.wait -= dt;
     if (d.wait > 0) return;
     // Nothing has changed since it last looked in vain: no use looking again, yet.
@@ -2846,25 +3749,128 @@ export class Game {
 
   // ---- newcomers ---------------------------------------------------------------------------------------
 
-  /** Where newcomers come from: the far end of the road. */
-  private roadEnd(): [number, number, number] | null {
-    return this.nav.nearestStand(GATE_X, GROUND, WZ - 4, 8);
+  /** Where the road leaves the land: at its west end or, with `side`, its east. Newcomers and traders come from there. */
+  private roadEnd(side: number): [number, number, number] | null {
+    const x = side ? WX - 3 : 2;
+    return this.nav.nearestStand(x, GROUND, this.world.gen.roadZ(x), 6);
   }
 
+  /**
+   * The way along the road from one of its ends to where it passes before the gate: down the middle of
+   * it, a cell at a time, so that whoever comes keeps to the road and does not cut across the fields.
+   * Where the road has been built on or dug away, a way round that stretch is found.
+   */
+  private roadIn(side: number): { from: [number, number, number]; path: number[]; at: [number, number, number] } | null {
+    const gen = this.world.gen, nav = this.nav;
+    const from = this.roadEnd(side);
+    if (!from) return null;
+    const path: number[] = [];
+    let x = from[0], y = from[1], z = from[2];
+    const dir = side ? -1 : 1;
+    const endZ = gen.roadZ(GATE_X);
+    for (let guard = 0; x !== GATE_X || z !== endZ; guard++) {
+      if (guard > 1200) return null;
+      let tx = x, tz = z;
+      const here = gen.roadZ(x);
+      if (Math.abs(z - here) > 1 || x === GATE_X) tz = z + Math.sign(here - z);
+      else {
+        tx = x + dir;
+        tz = z + Math.max(-1, Math.min(1, gen.roadZ(tx) - z));
+      }
+      if (nav.canStep(x, y, z, tx, y, tz) && nav.rungFor(x, y, z, tx, y, tz) < 0) {
+        path.push(cellKey(tx, y, tz));
+        x = tx;
+        z = tz;
+        continue;
+      }
+      // Something is in the way: round it, to where the road can be stood on again a little further on.
+      let f: Found | null = null;
+      for (let ahead = 3; ahead <= 24 && !f; ahead += 3) {
+        const ax = side ? Math.max(GATE_X, x - ahead) : Math.min(GATE_X, x + ahead);
+        const az = gen.roadZ(ax);
+        if (nav.stands(ax, GROUND, az)) f = nav.pathTo(x, y, z, ax, GROUND, az, false, 4000);
+        if (ax === GATE_X && !f) return null;
+      }
+      if (!f || f.path.length === 0) return null;
+      for (const k of f.path) path.push(k);
+      const last = f.path[f.path.length - 1];
+      x = keyX(last);
+      y = keyY(last);
+      z = keyZ(last);
+    }
+    return { from, path, at: [x, y, z] };
+  }
+
+  /** The way in from an end of the road to a place: along the road, up to the gate, and on. Null if there is none. */
+  private wayIn(side: number, x: number, y: number, z: number, tall: boolean): { from: [number, number, number]; path: number[] } | null {
+    const nav = this.nav;
+    nav.head = tall ? MARKET.head : 2;
+    let out: { from: [number, number, number]; path: number[] } | null = null;
+    const road = this.roadIn(side);
+    if (road) {
+      const f = nav.pathTo(road.at[0], road.at[1], road.at[2], x, y, z, false, 60000);
+      if (f) out = { from: road.from, path: road.path.concat(f.path) };
+    }
+    nav.head = 2;
+    return out;
+  }
+
+  /** The way out for one who is leaving: to where the road passes the gate, and along it to an end. Empty if there is none. */
+  private wayOut(m: Mover, side: number): number[] {
+    const nav = this.nav;
+    nav.head = m.tall ? MARKET.head : 2;
+    let out: number[] = [];
+    const road = this.roadIn(side);
+    if (road) {
+      const f = nav.pathTo(m.x, m.y, m.z, road.at[0], road.at[1], road.at[2], false, 60000);
+      if (f) {
+        out = f.path;
+        for (let i = road.path.length - 2; i >= 0; i--) out.push(road.path[i]);
+        out.push(cellKey(road.from[0], road.from[1], road.from[2]));
+      }
+    }
+    nav.head = 2;
+    return out;
+  }
+
+  /**
+   * The road puts out a branch to the gate: trodden earth, three cells wide, from where it passes to the
+   * sill. It does so when there is a market to come to.
+   */
+  private layBranch(): void {
+    if (this.branch) return;
+    this.branch = true;
+    const w = this.world;
+    for (let z = GATE_Z; z <= ROAD_Z - 2; z++) {
+      for (let x = GATE_X - 1; x <= GATE_X + 1; x++) {
+        const y = w.gen.heightAt(x, z);
+        if (w.get(x, y - 1, z) === GRASS) w.set(x, y - 1, z, PATH);
+        const over = w.get(x, y, z);
+        if (isVoid(over) && (over & 0x7f) === BUSH) w.set(x, y, z, AIR);
+      }
+    }
+  }
+
+  /** Somebody comes up the road, to ask at the gate whether there is room for one more. */
   private sendVisitor(): void {
-    const at = this.roadEnd();
-    if (!at) return;
-    const v = this.makeDwarf(at[0], at[1], at[2]);
+    // Its number says which way it comes from - and goes back, if it is sent away.
+    const side = this.nextId & 1;
+    const from = this.roadEnd(side);
+    if (!from) return;
+    const v = this.makeDwarf(from[0], from[1], from[2]);
     v.visitor = true;
+    const at = this.freeNear(GATE_X, GROUND, GATE_Z + 1, v, 5) ?? [GATE_X, GROUND, GATE_Z + 1];
+    const way = this.wayIn(side, at[0], at[1], at[2], false);
+    if (!way) return;
     v.task = { kind: 'visit', cell: -1, need: null, stage: 0 };
-    const f = this.nav.pathTo(v.x, v.y, v.z, GATE_X, GROUND, GATE_Z + 1, false, 40000);
-    if (!f) return;
-    v.path = f.path;
     this.visitor = v;
+    this.go(v, way.path);
   }
 
   private doVisit(v: Dwarf, t: Task): void {
     if (t.kind === 'leave') {
+      // Gone down the road.
+      this.gone(v);
       this.visitor = null;
       return;
     }
@@ -2886,7 +3892,7 @@ export class Game {
     if (accept && this.dwarfs.length < DWARF.max) {
       v.visitor = false;
       v.task = null;
-      v.path = [];
+      this.go(v, []);
       v.wait = 0.5;
       this.visitor = null;
       this.dwarfs.push(v);
@@ -2895,18 +3901,28 @@ export class Game {
     }
     this.events.push({ type: 'left', name: v.name });
     v.task = { kind: 'leave', cell: -1, need: null, stage: 0 };
-    const at = this.roadEnd();
-    const f = at ? this.nav.pathTo(v.x, v.y, v.z, at[0], at[1], at[2], false, 40000) : null;
-    v.path = f ? f.path : [];
-    v.pi = 0;
+    this.go(v, this.wayOut(v, v.id & 1), false);
+  }
+
+  /** A mover is no more: its place is free, and nobody is where it was. */
+  private gone(m: Mover): void {
+    this.unclaim(m);
+    const k = cellKey(m.x, m.y, m.z);
+    if (this.occ.get(k) === m) this.occ.delete(k);
   }
 
   // ---- traders -----------------------------------------------------------------------------------------
 
-  /** One of the valley folk sets out up the road for a free place at the market. */
+  /** One of the valley folk sets out along the road for a free place at the market. */
   private sendTrader(m: Struct): void {
-    const at = this.roadEnd();
-    if (!at) return;
+    if (this.gateShut) {
+      // Nobody comes to a shut gate.
+      if (this.time - this.lastHint > 90) {
+        this.lastHint = this.time;
+        this.events.push({ type: 'hint', what: 'gate' });
+      }
+      return;
+    }
     let spot = -1;
     for (let k = 0; k < MARKET.spots; k++) {
       const i = (this.stallTurn + k) % MARKET.spots;
@@ -2917,8 +3933,9 @@ export class Game {
     }
     if (spot < 0) return;
     const st = this.stall(m, spot);
-    const f = this.nav.pathTo(at[0], at[1], at[2], st.x, m.y, st.z, false, 60000);
-    if (!f) {
+    const side = this.nextId & 1;
+    const way = this.wayIn(side, st.x, m.y, st.z, true);
+    if (!way) {
       if (this.time - this.lastHint > 90) {
         this.lastHint = this.time;
         this.events.push({ type: 'hint', what: 'road' });
@@ -2926,21 +3943,38 @@ export class Game {
       return;
     }
     this.stallTurn = (spot + 1) % MARKET.spots;
-    this.traders.push({
-      id: this.nextId++, look: this.rng.int(1 << 30), spot, state: 0, t: 0,
+    const at = way.from;
+    const t: Trader = {
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, crowded: false,
+      look: this.rng.int(1 << 30), spot, state: 0, t: 0,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
-      face: Math.PI, path: f.path, pi: 0,
-    });
+      face: side ? -Math.PI / 2 : Math.PI / 2, path: [], pi: 0,
+    };
+    this.traders.push(t);
+    this.go(t, way.path);
   }
 
   /** Pack up and go back down the road. */
   private sendHome(t: Trader): void {
     t.state = 2;
-    const at = this.roadEnd();
-    const f = at ? this.nav.pathTo(t.x, t.y, t.z, at[0], at[1], at[2], false, 60000) : null;
-    t.path = f ? f.path : [];
-    t.pi = 0;
+    this.go(t, this.wayOut(t, t.id & 1), false);
+  }
+
+  /** The way has changed under a trader's feet, or is barred: another way to its place, or home. */
+  private reroute(t: Trader): void {
+    const m = this.market;
+    if (t.state === 0 && m) {
+      const st = this.stall(m, t.spot);
+      this.nav.head = MARKET.head;
+      const f = this.nav.pathTo(t.x, t.y, t.z, st.x, m.y, st.z, false, 60000);
+      this.nav.head = 2;
+      if (f) {
+        this.go(t, f.path);
+        return;
+      }
+    }
+    this.sendHome(t);
   }
 
   /** Move a trader on. False when it has gone. */
@@ -2971,30 +4005,18 @@ export class Game {
     }
     const key = t.path[t.pi];
     const tx = keyX(key), ty = keyY(key), tz = keyZ(key);
-    if (!this.nav.canStep(t.x, t.y, t.z, tx, ty, tz) || this.nav.rungFor(t.x, t.y, t.z, tx, ty, tz) >= 0) {
-      // The way has changed under its feet: another, or home.
-      if (t.state === 0 && m) {
-        const st = this.stall(m, t.spot);
-        const f = this.nav.pathTo(t.x, t.y, t.z, st.x, m.y, st.z, false, 60000);
-        if (f) {
-          t.path = f.path;
-          t.pi = 0;
-          return true;
-        }
-      }
-      this.sendHome(t);
-      return t.path.length > 0;
+    if (!this.canGo(t, t.x, t.y, t.z, tx, ty, tz)) {
+      this.reroute(t);
+      return t.path.length > 0 || t.state !== 2;
     }
-    t.fx = t.x;
-    t.fy = t.y;
-    t.fz = t.z;
-    t.x = tx;
-    t.y = ty;
-    t.z = tz;
+    // Somebody is there: it does not walk into them.
+    const o = this.barred(t, tx, ty, tz);
+    if (o) {
+      this.bump(t, o, key);
+      return true;
+    }
     t.pi++;
-    t.mt = 0;
-    t.md = (ty !== t.fy ? 1.3 : tx !== t.fx && tz !== t.fz ? 1.414 : 1) / MARKET.walk;
-    t.face = Math.atan2(tx - t.fx, tz - t.fz);
+    this.beginStep(t, tx, ty, tz, false);
     return true;
   }
 
@@ -3054,14 +4076,24 @@ export class Game {
     }
   }
 
-  private tipOut(d: Dwarf): void {
-    d.load -= d.pack[R_STONE];
-    d.pack[R_STONE] = 0;
+  /** What lies about that a stockpile has room for: found out anew. */
+  private sweep(): void {
+    this.takeStock();
+    for (const [key, h] of this.heaps) {
+      let on = false;
+      for (let k = 0; k < R_COUNT; k++) {
+        if (h[k] > 0 && this.room[k]) {
+          on = true;
+          break;
+        }
+      }
+      this.litter.set(keyX(key), keyY(key), keyZ(key), on);
+    }
   }
 
   /** Once a second: the furnaces, the benches, the lights, the market. */
   private services(): void {
-    this.takeStock();
+    this.sweep();
     // What is planned that wants something made; and coal for the lights: two fills for every one there
     // is, and one for every one that is planned.
     this.planned.fill(0);
@@ -3197,6 +4229,7 @@ export class Game {
   tick(dt: number): void {
     this.time += dt;
     this.searchNodes = 0;
+    this.census();
     // Hollows that have been broken into open out, a few thousand cells a step.
     if (this.revealHead < this.revealQ.length) {
       let n = 0;
@@ -3223,6 +4256,10 @@ export class Game {
           break;
         }
       }
+      // And for a trader who was let in before it was shut, and wants to go home.
+      for (const t of this.traders) {
+        if (Math.abs(t.rx - DOOR_X) < 2.2 && t.rz > GATE_Z - 3.4 && t.rz < GATE_Z + 2.6 && Math.abs(t.ry - GROUND) < 2.5) want = 1;
+      }
     }
     if (this.gateSwing !== want) this.gateSwing = want > this.gateSwing ? Math.min(1, this.gateSwing + dt * 1.5) : Math.max(0, this.gateSwing - dt * 1.1);
     this.second += dt;
@@ -3234,7 +4271,12 @@ export class Game {
     const n = this.dwarfs.length;
     this.turn++;
     for (let i = 0; i < n; i++) this.updateDwarf(this.dwarfs[(i + this.turn) % n], dt);
-    for (let i = this.traders.length - 1; i >= 0; i--) if (!this.updateTrader(this.traders[i], dt)) this.traders.splice(i, 1);
+    for (let i = this.traders.length - 1; i >= 0; i--) {
+      const t = this.traders[i];
+      if (this.updateTrader(t, dt)) continue;
+      this.gone(t);
+      this.traders.splice(i, 1);
+    }
     this.half += dt;
     if (this.half >= 0.5) {
       this.half -= 0.5;
@@ -3302,7 +4344,7 @@ export class Game {
   describe(d: Dwarf): string {
     if (d.stun > 0) return 'Dazed';
     const t = d.task;
-    if (!t) return d.load >= DWARF.pack ? 'Pack full, nowhere to put it' : 'Idle';
+    if (!t) return 'Idle';
     switch (t.kind) {
       case 'dig':
         return t.lift ? (d.up ? 'Digging from shoulders' : 'Waiting for a lift') : d.act === A_DIG ? 'Digging' : 'Going to dig';
@@ -3318,7 +4360,11 @@ export class Game {
       case 'craft':
         return t.stage === 0 ? 'Fetching materials' : `Making ${RES_NAME[RECIPES[t.recipe ?? 0].out].toLowerCase()}`;
       case 'haul':
-        return 'Carrying to the stores';
+        return this.piles.size > 0 ? 'Carrying to the stockpile' : 'Setting its load down';
+      case 'gather':
+        return 'Gathering what lies about';
+      case 'fell':
+        return d.act === A_FELL ? 'Felling a tree' : 'Going to fell a tree';
       case 'ladders':
         return 'Fetching ladders';
       case 'lift':
@@ -3332,6 +4378,11 @@ export class Game {
   resetClaims(): void {
     this.claims.clear();
     this.spots.clear();
+    this.occ.clear();
+    for (const d of this.dwarfs) {
+      d.place = -1;
+      d.bumpAt = -1;
+    }
     this.calls.clear();
     this.reserved.fill(0);
   }
@@ -3354,6 +4405,29 @@ export class Game {
     this.piles.set(key, { kind, n, closing });
     this.stores.set(keyX(key), keyY(key), keyZ(key), true);
     if (n > 0) this.total[kind] += n;
+    this.storeVersion++;
+  }
+
+  /** For reading a game back: a tree that is to be felled, and how far that has got. */
+  restoreFell(key: number, done: number): void {
+    const x = keyX(key), y = keyY(key), z = keyZ(key);
+    if (!this.treeAt(x, y, z)) return;
+    this.fells.set(key, Math.max(0, Math.min(TREE_CFG.time - FELL_STROKE, done)));
+    this.sites.set(x, y, z, true);
+  }
+
+  /** For reading a game back: what lies about on the floor in a cell. */
+  restoreHeap(key: number, n: number[]): void {
+    const h: number[] = new Array(R_COUNT).fill(0);
+    let any = false;
+    for (let k = 0; k < R_COUNT; k++) {
+      h[k] = Math.max(0, n[k] ?? 0);
+      this.total[k] += h[k];
+      if (h[k] > 0) any = true;
+    }
+    if (!any) return;
+    this.heaps.set(key, h);
+    this.stores.set(keyX(key), keyY(key), keyZ(key), true);
     this.storeVersion++;
   }
 
@@ -3380,6 +4454,7 @@ export class Game {
       this.eachBase(s, (px, pz) => {
         this.piles.set(cellKey(px, y, pz), { kind: -1, n: 0, closing: remove });
         this.stores.set(px, y, pz, true);
+        if (!remove) this.yardCells.set(px, y, pz, true);
       });
     } else if (kind === 'furnace') {
       this.total[R_IRON] += iron;

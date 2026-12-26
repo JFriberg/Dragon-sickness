@@ -7,6 +7,7 @@ export class Sound {
   private drone: GainNode | null = null;
   private wind: GainNode | null = null;
   private lastPick = 0;
+  private lastChop = 0;
   on = true;
   volume = 0.6;
 
@@ -123,6 +124,18 @@ export class Sound {
     this.tone(1500 + Math.random() * 900, 0.09, 0.07 * k, 'triangle', 0.7);
     this.burst(2600, 1.2, 0.07, 0.22 * k);
     this.burst(300, 0.8, 0.14, 0.22 * k, 'lowpass');
+  }
+
+  /** An axe in a tree: a dry knock, and the wood answering lower down. */
+  chop(near: number): void {
+    if (!this.ctx || near <= 0.02) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastChop < 0.11) return;
+    this.lastChop = now;
+    const k = near * near;
+    this.burst(900 + Math.random() * 260, 2.2, 0.06, 0.34 * k);
+    this.tone(170 + Math.random() * 40, 0.1, 0.11 * k, 'triangle', 0.6);
+    this.burst(240, 0.9, 0.12, 0.16 * k, 'lowpass');
   }
 
   /** Something set in place. */

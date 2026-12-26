@@ -12,9 +12,10 @@ const STORE = 'games';
 const SLOT = 'main';
 /**
  * Raised whenever a game written down before can no longer be read. Version 2 was another mountain; in
- * version 3 stockpiles, benches and furnaces are works of several cells, and the stores hold more kinds.
+ * version 3 stockpiles, benches and furnaces are works of several cells, and the stores hold more kinds;
+ * in version 4 the road passes the gate by, there is no camp, and things lie about on the floor.
  */
-const VERSION = 3;
+const VERSION = 4;
 
 export interface CameraState {
   mode: 'orbit' | 'king';
@@ -36,6 +37,9 @@ interface Saved {
   deepest: number;
   dug: number;
   reach?: number;
+  felled: number;
+  /** The road has put out its branch to the gate. */
+  branch: boolean;
   gateShut: boolean;
   king: { name: string; look: number; x: number; y: number; z: number; face: number };
   camera: CameraState;
@@ -43,6 +47,10 @@ interface Saved {
   marks: { i: number; d: Uint8Array }[];
   dwarfs: { name: string; look: number; x: number; y: number; z: number; pack: number[] }[];
   piles: number[][];
+  /** What lies about on the floor: a cell, then how many of each kind of thing. */
+  heaps: number[][];
+  /** Trees to be felled: the cell, and the seconds of work done on each. */
+  fells: number[][];
   builds: [number, PieceId, number][];
   carve: number[][];
   /** The works: stockpiles, benches, furnaces and the market, planned or standing. */
@@ -92,6 +100,8 @@ function snapshot(game: Game, camera: CameraState): Saved {
     deepest: game.deepest,
     dug: game.dug,
     reach: game.reach,
+    felled: game.felled,
+    branch: game.branch,
     gateShut: game.gateShut,
     king: { name: game.king.name, look: game.king.look, x: game.king.x, y: game.king.y, z: game.king.z, face: game.king.face },
     camera,
@@ -99,6 +109,8 @@ function snapshot(game: Game, camera: CameraState): Saved {
     marks,
     dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack] })),
     piles: [...game.piles].map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
+    heaps: [...game.heaps].map(([k, h]) => [k, ...h]),
+    fells: [...game.fells],
     builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
     carve: [...game.carve],
     structs: [...game.structs.values()].map((t) => ({ kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.ore, coal: t.coal, iron: t.iron, t: t.t, on: t.on, open: t.open })),
@@ -136,6 +148,8 @@ function restore(s: Saved): Game {
   game.deepest = s.deepest;
   game.dug = s.dug;
   game.reach = s.reach ?? (s.unlocked ? 10 : 0);
+  game.felled = s.felled ?? 0;
+  game.branch = s.branch === true;
   game.gateShut = s.gateShut;
   game.gateSwing = s.gateShut ? 0 : 1;
   Object.assign(game.king, s.king);
@@ -148,6 +162,8 @@ function restore(s: Saved): Game {
   // The works first: what lies in a stockpile is put back into it after.
   for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on).open = t.open;
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
+  for (const [k, ...n] of s.heaps ?? []) game.restoreHeap(k, n);
+  for (const [k, done] of s.fells ?? []) game.restoreFell(k, done);
   for (const [k, piece, id] of s.builds) game.restorePlan(k, piece, id);
   for (const [k, id] of s.carve) game.carve.set(k, id);
   for (let k = 0; k < R_COUNT; k++) game.orders[k] = s.orders[k] ?? 0;

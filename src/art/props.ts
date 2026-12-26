@@ -3,7 +3,7 @@
 // modelled once, about the middle of the floor it stands on, and turned to face each way.
 import * as THREE from 'three';
 import { ball, boulder, box, cone, cyl, dress, ico, jitter, model, taper, topTint, torus, type Geo, type Skin } from './kit';
-import { DRESSED } from './stone';
+import { DRESSED, DRESSED_TONES } from './stone';
 
 export const C = {
   wood: 0x7d5c3d,
@@ -13,8 +13,8 @@ export const C = {
   ironDark: 0x25282e,
   // Dressed stone: the one colour of everything the dwarfs build of it - blocks, stairs, pillars.
   stone: DRESSED,
-  stoneDark: 0x8c877c,
-  stoneWarm: 0x9c8f7c,
+  stoneDark: 0x4a4948,
+  stoneWarm: 0x5c5650,
   flame: 0xff7a1a,
   flameCore: 0xffd66e,
   glass: 0xffc45e,
@@ -610,7 +610,7 @@ function piles(): Geo[][] {
     for (let a = 0; a < n; a++) {
       for (let b = 0; b < n; b++) {
         const i = stoneAll.length;
-        const g = box(0.25, 0.19, 0.25, { c: [0x8f8a80, 0xa39d92, 0x7d7870][i % 3], vary: 0.12 }, 0.018);
+        const g = box(0.25, 0.19, 0.25, { c: DRESSED_TONES[i % 3], vary: 0.12 }, 0.018);
         g.rotateY((r(i, 1) - 0.5) * 0.24);
         stoneAll.push(at(g, (a - (n - 1) / 2) * 0.265, 0.096 + layer * 0.192, (b - (n - 1) / 2) * 0.265));
       }

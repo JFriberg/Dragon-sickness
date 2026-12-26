@@ -12,7 +12,7 @@ export const TORCH = 3;
 export const LANTERN = 4;
 /** A natural hollow nobody has found yet. Dark, and treated as rock by everything that looks at it. */
 export const CAVERN = 5;
-/** The camp fire. */
+/** An open fire. */
 export const FIRE = 6;
 export const TORCH_OUT = 7;
 export const LANTERN_OUT = 8;
@@ -48,7 +48,7 @@ export const PILLAR = 27;
 export const STAIRS = 28;
 /** The masonry of the main gate. Nobody digs it. */
 export const GATEWORK = 33;
-/** Trodden earth: the road and the camp. */
+/** Trodden earth: the road. */
 export const PATH = 34;
 /** Snow on the heights. */
 export const SNOW = 35;
@@ -73,7 +73,7 @@ export const R_COAL = 1;
 export const R_ORE = 2;
 export const R_IRON = 3;
 export const R_GOLD = 4;
-/** Bought of the traders: there are no trees under the mountain. */
+/** Felled out of doors, or bought of the traders: there are no trees under the mountain. */
 export const R_WOOD = 5;
 /** Things made at the workbench, kept in the stores until they are set up. */
 export const R_TORCH = 6;
@@ -177,7 +177,7 @@ export const BLOCK_NAME: Record<number, string> = {
   [TORCH]: 'Torch',
   [LANTERN]: 'Lantern',
   [CAVERN]: 'Rock',
-  [FIRE]: 'Camp fire',
+  [FIRE]: 'Fire',
   [TORCH_OUT]: 'Torch (burnt out)',
   [LANTERN_OUT]: 'Lantern (burnt out)',
   [SOIL]: 'Soil',

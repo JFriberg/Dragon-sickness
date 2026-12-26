@@ -26,6 +26,8 @@ export interface DwarfParts {
   pick: Geo;
   /** A hammer, held the same way: for building. */
   hammer: Geo;
+  /** And an axe: for felling. */
+  axe: Geo;
   /** What it carries on its back. */
   pack: Geo;
   /** The lantern at its belt, about the ring it hangs by. */
@@ -225,6 +227,18 @@ export function dwarfParts(): DwarfParts {
   haft2.rotateX(Math.PI / 2);
   const hammer = model([at(haft2, 0, -0.43, 0.12), at(box(0.09, 0.16, 0.09, iron, 0.015), 0, -0.43, 0.33)], false);
 
+  // The axe: a broad bit on one side of the haft's end, its edge ground bright.
+  const haft3 = cyl(0.02, 0.022, 0.6, 5, wood);
+  haft3.rotateX(Math.PI / 2);
+  const axe = model(
+    [
+      at(haft3, 0, -0.43, 0.18),
+      at(box(0.04, 0.16, 0.15, iron, 0.012), 0, -0.49, 0.42),
+      at(box(0.022, 0.035, 0.17, { c: 0xc2c8cf, metal: 0.9, rough: 0.28 }, 0.006), 0, -0.585, 0.42),
+    ],
+    false,
+  );
+
   const roll = cyl(0.075, 0.075, 0.36, 7, { c: 0x6a5a3c, vary: 0.08 });
   roll.rotateZ(Math.PI / 2);
   const pack = model(
@@ -265,7 +279,7 @@ export function dwarfParts(): DwarfParts {
     ground: null,
   });
 
-  parts = { body, gear, head, hats: [ironCap, clothHood, leatherCap], beards: [beardLong, beardForked, beardBroad], arm, hand, leg, pick, hammer, pack, lantern, hood };
+  parts = { body, gear, head, hats: [ironCap, clothHood, leatherCap], beards: [beardLong, beardForked, beardBroad], arm, hand, leg, pick, hammer, axe, pack, lantern, hood };
   return parts;
 }
 

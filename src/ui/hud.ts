@@ -78,8 +78,8 @@ function toolCost(t: ToolDef): string {
 
 const KEYS_HELP = `
 <b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the gate to go in<br>
-<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out of the gate to leave · <kbd>L</kbd> lantern<br>
-<b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> stone block, <kbd>3</kbd><kbd>1</kbd> workbench … · <kbd>0</kbd> back to the groups · right-click one step back<br>
+<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out of the gate, or of any tunnel that opens to the sky, to leave · <kbd>L</kbd> lantern<br>
+<b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> stone block, <kbd>3</kbd><kbd>4</kbd> stockpile … · <kbd>6</kbd> fell trees · <kbd>0</kbd> back to the groups · right-click one step back<br>
 <b>Marking</b> — drag across a face and let go, then <b>scroll</b> or <kbd>↑</kbd><kbd>↓</kbd> for how far, and click · <kbd>Enter</kbd> also sets it, and opens the gate to one who knocks<br>
 <b>Click</b> with nothing in hand: a furnace, to bank or light it · a workbench, to order from it · a trader, to trade<br>
 <kbd>G</kbd> shut or open the gate · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
@@ -127,6 +127,7 @@ export class Hud {
   private readonly tradeSay: Text;
   private readonly says: HTMLElement;
   private readonly bubbles = new Map<number, { e: HTMLElement; text: string }>();
+  private readonly meters = new Map<number, { e: HTMLElement; fill: HTMLElement; part: number }>();
   private title: HTMLElement | null = null;
   private slow = 0;
   private lastTool: ToolId | null = null;
@@ -505,6 +506,34 @@ export class Hud {
     }
   }
 
+  /** How far along a piece of work is, as a small bar over it: `part` from nought to one. */
+  bars(list: readonly { id: number; x: number; y: number; part: number }[]): void {
+    if (list.length === 0 && this.meters.size === 0) return;
+    const seen = new Set<number>();
+    for (const s of list) {
+      seen.add(s.id);
+      let b = this.meters.get(s.id);
+      if (!b) {
+        const e = el('div', 'meter'), fill = el('i');
+        e.append(fill);
+        this.says.append(e);
+        b = { e, fill, part: -1 };
+        this.meters.set(s.id, b);
+      }
+      const part = Math.round(Math.max(0, Math.min(1, s.part)) * 100);
+      if (part !== b.part) {
+        b.part = part;
+        b.fill.style.width = `${part}%`;
+      }
+      b.e.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -50%)`;
+    }
+    for (const [id, b] of this.meters) {
+      if (seen.has(id)) continue;
+      b.e.remove();
+      this.meters.delete(id);
+    }
+  }
+
   /** Open the workbench's orders, or the market's trade. */
   openBench(): void {
     this.trade.classList.add('hide');
@@ -538,7 +567,7 @@ export class Hud {
     t.id = 'title';
     const card = el('div', 'card');
     card.append(el('h1', '', 'Dragon-sickness'), el('div', 'sub', 'dig deep · build under the mountain'));
-    card.append(el('p', '', 'Five dwarfs, a fire, and a gate with nothing behind it but rock.'));
+    card.append(el('p', '', 'Five dwarfs on the road, what they could carry, and a gate with nothing behind it but rock.'));
     card.append(el('p', '', 'Mark out a tunnel and they will cut it. Leave pillars, or the roof comes down. Ten cells in, you go under the mountain yourself: as their king, on your own feet.'));
     if (stale && when === null) card.append(el('p', 'small', 'The game saved here is from an earlier version and cannot be read: the dwarfs work by other rules now. This begins a new one.'));
     const row = el('div', 'row');
@@ -582,12 +611,13 @@ export class Hud {
     if (g.dug === 0 && g.world.dig.total === 0) return 'Press <kbd>1</kbd> for <em>Dig</em>, then <kbd>1</kbd> for <em>Flat</em>, and drag across the rock inside the gate. Let go, <em>scroll</em> (or press <kbd>↑</kbd>) for depth, and click.';
     if (!g.unlocked) return `The dwarfs are cutting. <em>${Math.min(10, g.reach)} of 10</em> cells in — then you can go inside.`;
     if (!l.seenInside) return 'The way in is open. Bring the camera up close to the gate, or press <kbd>Tab</kbd>: you go in as the king.';
-    if (l.mode === 'king' && g.time < 400 && g.builds.size === 0 && g.lights.size === 0) return 'You are the king. Mark work as before; <em>walk out of the gate</em> to look from outside again.';
-    if (g.lights.size === 0 && g.builds.size === 0 && g.total[R_TORCH] > 0) return 'It is dark in there, and there are torches in the stores: <em>Place</em> <kbd>4</kbd>, <em>Torch</em> <kbd>1</kbd>, and click a wall.';
-    if (g.dug > 60 && g.structs.size <= 1) return 'A <em>Stockpile</em> inside saves the long walk out to the fire: <em>Construct</em> <kbd>3</kbd>, then <kbd>4</kbd>, on a floor four cells by four.';
+    if (l.mode === 'king' && g.time < 400 && g.builds.size === 0 && g.lights.size === 0) return 'You are the king. Mark work as before; <em>walk out of doors</em> to look from outside again.';
+    if (g.dug > 40 && g.piles.size === 0 && !built('yard')) return 'What is dug lies where it was set down. A <em>Stockpile</em> under the mountain gathers it: <em>Construct</em> <kbd>3</kbd>, then <kbd>4</kbd>, on a floor four cells by four.';
+    if (g.lights.size === 0 && g.builds.size === 0 && g.total[R_TORCH] > 0) return 'It is dark in there, and you have torches: <em>Place</em> <kbd>4</kbd>, <em>Torch</em> <kbd>1</kbd>, and click a wall.';
     if (!built('bench') && g.dug > 90) return 'A <em>Workbench</em> — <kbd>3</kbd>, then <kbd>1</kbd> — makes torches and lanterns of iron, and ladders of wood.';
     if (!built('furnace') && g.total[R_ORE] > 0) return 'There is ore in the stores. A <em>Furnace</em> — <kbd>3</kbd>, then <kbd>2</kbd> — makes iron of ore and coal.';
-    if (!g.market && g.total[R_STONE] >= 150) return 'Stone to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, on level ground out of doors — brings traders who pay gold for it, and sell wood.';
+    if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Wood comes from the trees out of doors: <em>Gather</em> <kbd>6</kbd>, then click a tree or drag across a stand of them.';
+    if (!g.market && g.total[R_STONE] >= 150) return 'Stone to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, in a hall dug for it under the mountain, 20 by 20 and 5 high — brings traders who pay gold for it, and sell wood.';
     return '';
   }
 
@@ -631,15 +661,14 @@ export class Hud {
     const step = this.nextStep(g);
     this.guideText.set(step);
     this.guide.classList.toggle('hide', !step || this.titleOpen);
-    const stuck = g.stuck, baffled = g.baffled, lacking = g.lacking;
-    this.warn.classList.toggle('hide', stuck === 0 && baffled === 0 && lacking === 0);
-    if (stuck === 0 && lacking !== 0) {
+    const baffled = g.baffled, lacking = g.lacking;
+    this.warn.classList.toggle('hide', baffled === 0 && lacking === 0);
+    if (lacking !== 0) {
       const names: string[] = [];
       for (let k = 0; k < R_COUNT; k++) if (lacking & (1 << k)) names.push(RES_NAME[k].toLowerCase());
       const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
-      this.warnText.set(`What is planned waits for ${list}: there is not enough in the stockpiles.`);
-    } else if (stuck > 0) this.warnText.set(`The stockpiles are full: ${stuck} ${stuck === 1 ? 'dwarf stands' : 'dwarfs stand'} about with a full pack. Set down another stockpile (3, then 4).`);
-    else if (baffled > 0) this.warnText.set(`${baffled} ${baffled === 1 ? 'dwarf finds' : 'dwarfs find'} no way to what is marked or planned. They reach only a cell from where they stand, and two up: give them steps, a ladder (4, then 3), or a way round.`);
+      this.warnText.set(`What is planned waits for ${list}: there is not enough of it.`);
+    } else if (baffled > 0) this.warnText.set(`${baffled} ${baffled === 1 ? 'dwarf finds' : 'dwarfs find'} no way to what is marked or planned. They reach only a cell from where they stand, and two up: give them steps, a ladder (4, then 3), or a way round.`);
     this.knock.classList.toggle('hide', !g.knocking);
     if (g.knocking && g.visitor) this.knockText.set(`<b>${g.visitor.name}</b> has come up the road and asks to join you.`);
     for (const [q, b] of this.qBtns) b.classList.toggle('on', q === l.quality);

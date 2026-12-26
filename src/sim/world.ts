@@ -74,6 +74,13 @@ export class MarkSet {
     return false;
   }
 
+  /** Is any cell of the set in the box from (x0, y0, z0) to (x1, y1, z1)? The true answer; for small boxes. */
+  any(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    if (!this.near(x0, y0, z0, x1, y1, z1)) return false;
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (this.has(x, y, z)) return true;
+    return false;
+  }
+
   /**
    * A cell of the set near (x, y, z): the nearest one in the nearest chunk that holds any - or, with `skip`,
    * in the next nearest but `skip`. Its key (x + z * 256 + y * 65536), or -1 if the set is empty.

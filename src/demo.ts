@@ -10,10 +10,32 @@ function run(g: Game, seconds: number): void {
   }
 }
 
-/** A market before the gate, west of the road, with its way in towards the road; and stone to build it of. */
-function market(g: Game): void {
-  g.stock(R_STONE, 200);
-  g.planStruct('market', GATE_X - 12, GROUND, GATE_Z + 21, 0);
+/** Rock taken out by hand, as if the dwarfs had dug it. */
+function open(g: Game, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void {
+  for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) g.world.set(x, y, z, AIR | DUG);
+}
+
+/** A stockpile at a place, standing: so that what is given out has somewhere to lie. */
+function yard(g: Game, x: number, z: number, dir: number): void {
+  const fit = g.fitStruct('yard', x, GROUND, z, dir, 4);
+  const why = g.planStruct('yard', fit.x, GROUND, fit.z, dir);
+  if (why) return;
+  for (const s of g.structs.values()) if (s.kind === 'yard' && !s.built) g.raise(s);
+}
+
+/**
+ * A hall for the market, off the east side of the great hall, on one great pillar; stone to wall it
+ * with, and the market planned in it with its way in towards the great hall.
+ */
+function market(g: Game, hz: number): void {
+  const w = g.world;
+  const x0 = GATE_X + 11, z0 = hz - 21;
+  // A way through from the great hall, wide and high enough for the tall folk and their barrows.
+  open(g, GATE_X + 9, GROUND, hz - 13, x0 - 1, GROUND + 3, hz - 10);
+  open(g, x0, GROUND, z0, x0 + 19, GROUND + 4, z0 + 19);
+  for (let y = GROUND; y <= GROUND + 4; y++) for (let q = 0; q < 4; q++) w.set(x0 + 9 + (q & 1), y, z0 + 9 + (q >> 1), PILLAR_BIG + q);
+  g.stock(R_STONE, 120);
+  g.planStruct('market', x0, GROUND, z0 + 9, 1);
 }
 
 export function demo(g: Game, name: string, seconds: number): void {
@@ -21,10 +43,37 @@ export function demo(g: Game, name: string, seconds: number): void {
   const back = GATE_Z - 3;
   if (name === 'tunnel') {
     g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: back, x1: GATE_X + 1, y1: GROUND + 2, z1: back - 13 });
-  } else if (name === 'market') {
-    market(g);
+  } else if (name === 'heaps') {
+    // A short way in, and what was dug out of it lying where it was set down: no stockpile yet.
+    g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: back, x1: GATE_X + 1, y1: GROUND + 2, z1: back - 13 });
+  } else if (name === 'fell') {
+    // The trees nearest the gate are marked to come down.
+    g.markFell({ x0: GATE_X - 30, y0: GROUND, z0: GATE_Z + 2, x1: GATE_X + 30, y1: GROUND + 9, z1: GATE_Z + 40 });
+  } else if (name === 'mouth') {
+    // A second way out of the mountain, west of the gate: for walking out of somewhere that is not the gate.
+    open(g, GATE_X - 1, GROUND, back - 6, GATE_X + 1, GROUND + 2, back);
+    open(g, GATE_X - 44, GROUND, back - 6, GATE_X - 2, GROUND + 2, back - 5);
+    // South from the end of it, until it breaks out of the mountain's foot.
+    for (let z = back - 4; z < GATE_Z + 60; z++) {
+      let out = true;
+      for (let y = GROUND; y <= GROUND + 2; y++) {
+        for (let x = GATE_X - 44; x <= GATE_X - 43; x++) {
+          if (w.gen.outdoors(x, y, z)) continue;
+          w.set(x, y, z, AIR | DUG);
+          if (y < GROUND + 2) out = false;
+        }
+      }
+      if (out) break;
+    }
+    g.unlocked = true;
+    g.reach = 12;
   } else if (name === 'stores') {
-    // The stockpile by the fire with something of everything in it, for looking at.
+    // A room with a stockpile in it and something of everything in that, for looking at.
+    open(g, GATE_X - 1, GROUND, back - 6, GATE_X + 1, GROUND + 2, back);
+    open(g, GATE_X - 4, GROUND, back - 14, GATE_X + 4, GROUND + 3, back - 7);
+    yard(g, GATE_X, back - 12, 3);
+    g.unlocked = true;
+    g.reach = 14;
     g.stock(R_STONE, 80);
     g.stock(R_COAL, 40);
     g.stock(R_ORE, 55);
@@ -50,12 +99,9 @@ export function demo(g: Game, name: string, seconds: number): void {
     w.set(x + 1, GROUND, z + 1, BLOCK);
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.
-    const open = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void => {
-      for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) w.set(x, y, z, AIR | DUG);
-    };
-    open(GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
     const hz = back - 10;
-    open(GATE_X - 8, GROUND, hz - 16, GATE_X + 8, GROUND + 4, hz);
+    open(g, GATE_X - 8, GROUND, hz - 16, GATE_X + 8, GROUND + 4, hz);
     // Two plain pillars near the way in, and two great ones further back.
     for (const px of [-4, 4]) for (let y = GROUND; y <= GROUND + 4; y++) w.set(GATE_X + px, y, hz - 4, PILLAR);
     for (const px of [-5, 4]) {
@@ -63,6 +109,8 @@ export function demo(g: Game, name: string, seconds: number): void {
     }
     g.unlocked = true;
     g.reach = 26;
+    // The stockpile stands from the start, so that there is somewhere for the stores to be.
+    yard(g, GATE_X - 6, hz - 3, 3);
     g.stock(R_ORE, 14);
     g.stock(R_COAL, 20);
     g.stock(R_IRON, 8);
@@ -77,13 +125,12 @@ export function demo(g: Game, name: string, seconds: number): void {
     // A furnace against the east wall, a bench against the west, and a stockpile by the way in.
     g.planStruct('furnace', GATE_X + 7, GROUND, hz - 8, 1);
     g.planStruct('bench', GATE_X - 8, GROUND, hz - 10, 0);
-    g.planStruct('yard', GATE_X - 6, GROUND, hz - 3, 3);
     g.order(R_LANTERN, 2);
     g.planSlope(GATE_X, hz - 17, 2, GROUND, 3, 3, -10);
     g.markDig({ x0: GATE_X + 9, y0: GROUND, z0: hz - 14, x1: GATE_X + 16, y1: GROUND + 2, z1: hz - 12 });
     if (name === 'town') {
       g.stock(R_GOLD, 2);
-      market(g);
+      market(g, hz);
     }
   }
   run(g, seconds);

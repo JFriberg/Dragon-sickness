@@ -10,9 +10,9 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE_X, GATE_Z, GROUND, STRUCTS, TICK, WY } from './sim/config';
+import { GATE_X, GATE_Z, GROUND, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
-import { DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
+import { A_FELL, DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink } from './ui/hud';
 import { Input } from './ui/input';
@@ -140,7 +140,7 @@ function remakeView(): void {
   for (const ch of game.world.chunks) if (ch) game.world.dirty.add(ch.index);
 }
 
-/** Where the camera out of doors begins: before the gate, by the fire, looking up at the face. */
+/** Where the camera out of doors begins: on the road before the gate, where the dwarfs have stopped, looking up at the face. */
 function startView(): void {
   orbit.jump(GATE_X + 0.5, GROUND, GATE_Z + 9.5, 17);
   orbit.face(0.34, 0.2);
@@ -224,6 +224,8 @@ interface Blend {
 let blend: Blend | null = null;
 /** After stepping out of the gate the camera is not drawn straight back in. */
 let snapRest = 0;
+/** It has been said, once, what happens at the mouth of a tunnel. */
+let saidMouth = false;
 const toPos = new THREE.Vector3();
 const toQuat = new THREE.Quaternion();
 const vLook = new THREE.Vector3();
@@ -268,9 +270,17 @@ function enterKing(atDoor: boolean): void {
     link.mode = 'king';
     link.seenInside = true;
   };
+  // Where he stands in plain sight - at the mouth of a way he has had dug, say - the camera flies to him.
+  const c = stage.camera.position;
+  const sx = k.x - c.x, sy = k.y + KING_EYE - c.y, sz = k.z - c.z;
+  const far = Math.hypot(sx, sy, sz);
+  const seen = !door && link.cut === null && far > 0.6 && far < 70 && !w.raycast(c.x, c.y, c.z, sx / far, sy / far, sz / far, far - 0.7);
   if (door) {
     go();
     startBlend(0.95);
+  } else if (seen) {
+    go();
+    startBlend(Math.max(0.8, Math.min(1.6, 0.6 + far / 40)));
   } else if (link.cut !== null && k.y + KING_EYE < link.cut) {
     // Down out of the cut: the roof is put back when the camera is under it.
     go();
@@ -284,8 +294,11 @@ function enterKing(atDoor: boolean): void {
   if (!noLock) input.lock(true);
 }
 
-/** Leave the king where he stands. `byDoor`: he has walked to the gate, and the camera goes on out. */
-function leaveKing(byDoor: boolean): void {
+/**
+ * Leave the king where he stands. `byDoor`: he has walked to the gate, and the camera goes on out.
+ * `byMouth`: he has walked to the end of some other way that runs out under the sky, and it goes on out of that.
+ */
+function leaveKing(byDoor: boolean, byMouth = false): void {
   if (link.mode !== 'king' || blend) return;
   const w = game.world, k = game.king;
   king.leave(k);
@@ -293,7 +306,33 @@ function leaveKing(byDoor: boolean): void {
   marker.cancel();
   hud.closePanel();
   link.mode = 'orbit';
-  if (byDoor || kingByDoor()) {
+  if (byMouth) {
+    // On out the way he was going, to the nearest ground the camera may be over; from there it looks
+    // back at the mountain, and at him standing in the mouth of his tunnel.
+    const fx = -Math.sin(king.yaw), fz = -Math.cos(king.yaw);
+    const at = orbit.nearest(w, k.x + fx * 4, k.z + fz * 4) ?? { x: DOOR_X, z: GATE_Z + 8 };
+    let ox = at.x - k.x, oz = at.z - k.z;
+    const far = Math.hypot(ox, oz);
+    if (far < 2.5) {
+      ox = fx;
+      oz = fz;
+    } else {
+      ox /= far;
+      oz /= far;
+    }
+    // A mouth high on the mountainside is looked up at.
+    const rise = k.y - GROUND;
+    orbit.face(Math.atan2(ox, oz), rise > 8 ? Math.max(-0.9, 0.2 - Math.atan2(rise, far + 12)) : 0.32);
+    orbit.jump(at.x, GROUND, at.z, 12);
+    orbit.settle(w, null);
+    setCut(null);
+    snapRest = 1.6;
+    startBlend(Math.min(2.2, 1 + far / 50));
+    if (!saidMouth) {
+      saidMouth = true;
+      hud.toast('Out of doors the king stays where he is, and the camera goes on. Tab takes you back to him.', '', 7);
+    }
+  } else if (byDoor || kingByDoor()) {
     // On out of the gate the way he was looking, and up: the land before the mountain opens out.
     let yaw = king.yaw - Math.PI;
     yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
@@ -478,7 +517,7 @@ function hear(e: GameEvent): void {
     case 'works': {
       sound.place(Math.max(0.4, nearness(e.x, e.y, e.z)));
       const said: Record<string, string> = {
-        yard: 'A stockpile is fenced and ready.',
+        yard: 'A stockpile is fenced and ready: what lies about is carried into it.',
         bench: 'The workbench is built. Click it, with nothing in hand, to order torches, lanterns and ladders.',
         furnace: 'The furnace is built. It burns by itself when it has ore and coal; click it to bank it.',
       };
@@ -498,12 +537,12 @@ function hear(e: GameEvent): void {
     case 'market':
       if (e.open) {
         sound.chime();
-        hud.toast('The market wall stands. Traders will come up the road: click one, with nothing in hand, to trade.', 'good', 10);
+        hud.toast('The market wall stands. Traders will come along the road and in by the gate: click one, with nothing in hand, to trade.', 'good', 10);
       } else hud.toast('The market is no more.', '', 4);
       break;
     case 'trader':
       // The first to come is news; after that they come and go.
-      if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come up the road with a barrow.', '', 5);
+      if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come along the road with a barrow.', '', 5);
       break;
     case 'trade':
       sound.chime();
@@ -511,8 +550,17 @@ function hear(e: GameEvent): void {
       break;
     case 'hint':
       if (e.what === 'bench') hud.toast('Torches, lanterns and ladders are made at a workbench, and there is none: Construct (3), then Workbench (1).', 'bad', 10);
-      else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Traders at a market sell wood for gold.', 'bad', 10);
-      else hud.toast('The traders find no way to the market: its way in must be open to the road.', 'bad', 10);
+      else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Fell trees for it (6), or buy it of the traders at a market.', 'bad', 10);
+      else if (e.what === 'yard') hud.toast('There is no stockpile: what is dug is set down where the dwarfs stand. A Stockpile under the mountain (3, then 4) gathers it.', '', 10);
+      else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
+      else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);
+      break;
+    case 'chop':
+      sound.chop(nearness(e.x, e.y, e.z));
+      break;
+    case 'felled':
+      sound.thud(Math.max(0.25, nearness(e.x, e.y, e.z)));
+      if (game.felled === 1) hud.toast(`A tree is down: ${TREE_CFG.wood} wood lies where it stood.`, 'good', 6);
       break;
     case 'out':
       if (game.time - lastOutSaid > 40) {
@@ -522,6 +570,7 @@ function hear(e: GameEvent): void {
       break;
     case 'full':
       sound.warn();
+      hud.toast('The stockpiles are full: what is dug is set down on the floor until there is room. Another Stockpile (3, then 4) makes some.', 'bad', 8);
       break;
     case 'depth':
       sound.chime();
@@ -605,6 +654,8 @@ function frame(now: number): void {
       king.leave(game.king);
       // He has walked to the door: there he stays, and the camera goes on out.
       if (king.atDoor) leaveKing(true);
+      // Or to the end of any other way out that has been dug: the same.
+      else if (king.atMouth) leaveKing(false, true);
     }
     if (link.mode === 'king') {
       king.pose(toPos, toQuat);
@@ -653,6 +704,7 @@ function frame(now: number): void {
   const d = stage.def;
   view.far = link.cut !== null ? d.farOut : d.farIn + (d.farOut - d.farIn) * stage.open;
   view.update(cam.position.x, cam.position.y, cam.position.z, d.meshMs);
+  actors.eye.copy(cam.position);
   actors.update(game, alpha, now / 1000, dt);
   stage.render();
   hud.update(dt);
@@ -690,6 +742,34 @@ function speak(titled: boolean, alpha: number): void {
     }
   }
   hud.sayings(list);
+
+  // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
+  const bars: { id: number; x: number; y: number; part: number }[] = [];
+  if (!titled && game.fells.size > 0) {
+    const cam = stage.camera, c = cam.position, w = game.world;
+    const wd = canvas.clientWidth, ht = canvas.clientHeight;
+    const put = (id: number, x: number, y: number, z: number, part: number): void => {
+      vSay.set(x, y, z);
+      const far = vSay.distanceTo(c);
+      if (far > 90 || far < 0.5) return;
+      // Not through the mountain.
+      if (w.raycast(c.x, c.y, c.z, (x - c.x) / far, (y - c.y) / far, (z - c.z) / far, far - 0.6)) return;
+      vSay.project(cam);
+      if (vSay.z > 1 || vSay.z < -1) return;
+      const sx = (vSay.x * 0.5 + 0.5) * wd, sy = (-vSay.y * 0.5 + 0.5) * ht;
+      if (sx < 30 || sx > wd - 30 || sy < 40 || sy > ht - 20) return;
+      bars.push({ id, x: sx, y: sy, part });
+    };
+    for (const [key, done] of game.fells) {
+      const f = game.felling(key);
+      if (done <= 0 && !(f.who && f.who.act === A_FELL)) continue;
+      const x = key & 255, z = (key >> 8) & 255, y = Math.floor(key / 65536);
+      put(key, x + 0.5, y + 2.5, z + 0.5, f.part);
+      const d = f.who;
+      if (d && d.act === A_FELL) put(-1 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.5, d.oz + (d.rz - d.oz) * alpha, f.part);
+    }
+  }
+  hud.bars(bars);
 }
 
 window.addEventListener('resize', () => stage.resize());
