@@ -6,14 +6,14 @@
 // down arrows) says how deep it is to go, is it shown in the round. The same from above and from inside.
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
-import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { GROUND, MARK_SIDE, MARKET, STRUCTS, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
+import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
+import { GATES, GATE_Z, GROUND, MARK_SIDE, MARKET, STRUCTS, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard'
+  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate'
   | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell';
 
 export interface ToolDef {
@@ -31,7 +31,7 @@ export interface ToolDef {
    * face, a pillar up from a floor, one of the works on its floor, along a wall, a stretch of ground, or a
    * flight of steps built up from a floor.
    */
-  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight';
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate';
 }
 
 export interface ToolGroup {
@@ -52,6 +52,11 @@ const PALE: [number, number, number] = [0.85, 0.85, 0.9];
 const LEAF: [number, number, number] = [0.72, 0.95, 0.42];
 
 const DEPTH = 'Scroll, or press the up and down arrows, for how far; then click.';
+
+/** What a gate costs, in words: "60 wood · 10 iron". */
+export function gateCost(level: number): string {
+  return GATES[level].cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ');
+}
 
 /** The menu: a number opens a group, a number within it takes a tool in hand. */
 export const GROUPS: ToolGroup[] = [
@@ -77,12 +82,13 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Construct',
-    hint: 'The bigger works, all of them under the mountain: a bench, a furnace, the market, a stockpile.',
+    hint: 'The bigger works. Under the mountain: a bench, a furnace, the market, a stockpile. And in the way in, a gate.',
     tools: [
       { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
       { id: 'furnace', name: 'Furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, every half minute.', struct: 'furnace', colour: GREEN, how: 'works' },
       { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high - turn it with the wheel, and click again. Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
       { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
+      { id: 'gate', name: 'Gate', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
     ],
   },
   {
@@ -455,6 +461,11 @@ export class Marker {
       return;
     }
     if (button !== 0 || this.tool === 'none') return;
+    if (this.tool === 'gate') {
+      // The gate has its place: there is nothing to point at, and a click anywhere orders it.
+      this.orderGate();
+      return;
+    }
     if (this.phase === 2) {
       this.apply();
       return;
@@ -761,6 +772,14 @@ export class Marker {
     this.boxes = out;
   }
 
+  /** Have the next gate built - or hear why not. The tool is put down again: there is one gate. */
+  private orderGate(): void {
+    const why = this.game.planGate();
+    this.onApply?.(why ? 0 : 1, 'gate', why.replace(/\.$/, ''));
+    this.cancel();
+    if (!why) this.tool = 'none';
+  }
+
   private apply(): void {
     if (!this.anchor) return;
     const g = this.game;
@@ -824,6 +843,10 @@ export class Marker {
     if (this.phase === 2 && (code === 'ArrowUp' || code === 'ArrowDown')) {
       // Up is further: deeper into the rock, further out from it, or a step higher.
       this.wheel += (code === 'ArrowUp' ? 1 : -1) * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
+      return true;
+    }
+    if (code === 'Enter' && this.tool === 'gate') {
+      this.orderGate();
       return true;
     }
     if (code === 'Enter' && this.phase === 2) {
@@ -904,6 +927,22 @@ export class Marker {
     }
     this.thing = null;
     const [r, g, b] = def.colour;
+    if (def.how === 'gate') {
+      // What it would be is shown where it would stand: the opening of the next gate, on the face of the cliff.
+      this.hover = null;
+      const gm = this.game, next = gm.nextGate;
+      if (!next || gm.gatePlan) {
+        this.label = next ? `${next.name} · being built` : 'The great gate stands';
+        this.tip = next ? 'The dwarfs are bringing what it wants · Clear (5), Cancel orders, across the gate takes it back' : 'There is none greater to build';
+        this.actors.setPreview([], 0, 0, 0);
+        return;
+      }
+      const sp = gm.gateSpan(next.level);
+      this.label = `${next.name} · ${next.w} wide × ${next.h} high · ${gateCost(next.level)}`;
+      this.tip = 'Click, or press Enter, to have it built';
+      this.actors.setPreview([onFace(0, 0, 1, sp.x0, GROUND, GATE_Z - 1, sp.x1, GROUND + sp.h - 1, GATE_Z - 1)], r, g, b, 0.26);
+      return;
+    }
     if (this.phase === 0) {
       const hit = seeing ? this.pick() : null;
       this.hover = hit;
@@ -1036,7 +1075,7 @@ export class Marker {
     const id = h.id;
     const name = BLOCK_NAME[id & 0x7f] ?? (isVoid(id) ? '' : 'Rock');
     const depth = GROUND - h.y;
-    const where = depth > 0 ? `${depth} below the gate` : depth < 0 ? `${-depth} above the gate` : 'level with the gate';
+    const where = depth > 0 ? `${depth} below the way in` : depth < 0 ? `${-depth} above the way in` : 'level with the way in';
     const mark = this.game.world.dig.has(h.x, h.y, h.z) ? ' · marked' : '';
     return `${name || 'Open'} · ${where}${mark}`;
   }

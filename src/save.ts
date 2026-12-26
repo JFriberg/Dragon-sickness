@@ -43,6 +43,9 @@ interface Saved {
   /** The road has put out its branch to the gate. */
   branch: boolean;
   gateShut: boolean;
+  /** Which gate stands - none, or the first to the third - and the one that is being built, with what has been brought for it. */
+  gateLevel?: number;
+  gatePlan?: { level: number; got: number[] } | null;
   /** The hour and the days gone; whether the dwarfs keep the gate; and whether the market was robbed last night. */
   hour: number;
   days: number;
@@ -117,6 +120,8 @@ function snapshot(game: Game, camera: CameraState): Saved {
     felled: game.felled,
     branch: game.branch,
     gateShut: game.gateShut,
+    gateLevel: game.gateLevel,
+    gatePlan: game.gatePlan ? { level: game.gatePlan.level, got: [...game.gatePlan.got] } : null,
     hour: game.hour,
     days: game.days,
     gateKept: game.gateKept,
@@ -178,6 +183,8 @@ function restore(s: Saved): Game {
   game.hour = s.hour ?? game.hour;
   game.days = s.days ?? 0;
   game.gateKept = s.gateKept === true;
+  // (A save from before gates were built has the great gate: it stood from the first, then.)
+  game.restoreGate(s.gateLevel ?? 3, s.gatePlan ?? null);
   game.robbed = s.robbed === true;
   Object.assign(game.king, s.king);
   for (const d of s.dwarfs) {

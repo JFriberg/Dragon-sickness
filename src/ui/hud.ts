@@ -3,7 +3,7 @@
 import './hud.css';
 import type { Quality } from '../render/stage';
 import { FINE, RES_KEY, RES_NAME, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { DAY, DWARF, FURNACE_CFG, GROUND, RECIPES, STRUCTS, TRADES, pieceCost } from '../sim/config';
+import { DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, STRUCTS, TRADES, pieceCost } from '../sim/config';
 import type { Game, Struct } from '../sim/game';
 import { GROUPS, type Marker, type ToolDef, type ToolId } from './marker';
 
@@ -71,19 +71,26 @@ class Text {
 /** What something costs, in words: "2 rock · 1 coal". */
 const costOf = (cost: readonly (readonly [number, number])[]): string => cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ');
 
-function toolCost(t: ToolDef, fine: boolean): string {
+function toolCost(t: ToolDef, fine: boolean, g: Game): string {
   if (t.piece) return costOf(pieceCost(t.piece, fine ? FINE : 0)) + (t.id === 'bigpillar' ? ' a quarter' : t.id === 'stairs' ? ' a step' : '');
   if (t.struct) return costOf(STRUCTS[t.struct].cost);
+  if (t.id === 'gate') {
+    // The next gate, and what it wants; or how far the one being built has got.
+    const next = g.nextGate, plan = g.gatePlan;
+    if (!next) return 'the great gate stands';
+    if (plan) return `${next.name.toLowerCase()} · ${GATES[plan.level].cost.map(([k, n]) => `${Math.min(n, plan.got[k])}/${n} ${RES_KEY[k]}`).join(' · ')}`;
+    return `${next.name.toLowerCase()} · ${costOf(next.cost)}`;
+  }
   return '';
 }
 
 const KEYS_HELP = `
-<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the gate to go in - or, if the king walked out of a tunnel of his own, up close to that<br>
-<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out of the gate, or of any tunnel that opens to the sky, to leave · <kbd>L</kbd> lantern<br>
-<b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> block, <kbd>2</kbd><kbd>4</kbd> stairs, <kbd>2</kbd><kbd>5</kbd> of rock or of stone, <kbd>3</kbd><kbd>4</kbd> stockpile … · <kbd>6</kbd> fell trees · <kbd>0</kbd> back to the groups · right-click one step back<br>
+<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the way in to go in - or, if the king walked out of a tunnel of his own, up close to that<br>
+<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out by the way in, or by any tunnel that opens to the sky, to leave · <kbd>L</kbd> lantern<br>
+<b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> block, <kbd>2</kbd><kbd>4</kbd> stairs, <kbd>2</kbd><kbd>5</kbd> of rock or of stone, <kbd>3</kbd><kbd>4</kbd> stockpile, <kbd>3</kbd><kbd>5</kbd> the next gate … · <kbd>6</kbd> fell trees · <kbd>0</kbd> back to the groups · right-click one step back<br>
 <b>Marking</b> — drag across a face and let go, then <b>scroll</b> or <kbd>↑</kbd><kbd>↓</kbd> for how far, and click · <kbd>Enter</kbd> also sets it, and welcomes one who knocks<br>
 <b>Click</b> with nothing in hand: a furnace, to bank or light it and to have it burn ore into iron or rock into stone · a workbench, to order from it · a trader, to trade<br>
-<kbd>G</kbd> shut or open the gate, with the king at it · <kbd>K</kbd> have the dwarfs keep it by night (raiders rob a market whose gate stands open) · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
+<kbd>G</kbd> shut or open the gate - once one is built - with the king at it · <kbd>K</kbd> have the dwarfs keep it by night (raiders rob a market whose gate stands open) · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
 
 export class Hud {
   private readonly res: Text[] = [];
@@ -96,6 +103,11 @@ export class Hud {
   private readonly gateText: Text;
   private readonly keepBtn: HTMLButtonElement;
   private readonly keepText: Text;
+  /** How far the gate that is being built has got. */
+  private readonly gateNote: HTMLElement;
+  private readonly gateNoteText: Text;
+  private readonly knockHead: HTMLElement;
+  private lastGate = '';
   private readonly clock: Text;
   private readonly look: HTMLElement;
   private readonly cutBox: HTMLElement;
@@ -261,7 +273,9 @@ export class Hud {
       link.press();
       link.toggleKeep();
     };
-    gate.append(this.gateBtn, this.keepBtn);
+    this.gateNote = el('span', 'note hide');
+    this.gateNoteText = new Text(this.gateNote, true);
+    gate.append(this.gateBtn, this.keepBtn, this.gateNote);
     view.append(this.camBtn, this.cutBox, menuBtn);
     right.append(view);
     root.append(top, right, low, lowLeft);
@@ -312,7 +326,8 @@ export class Hud {
     const bar = el('div', 'bar');
     this.knockBar = el('i');
     bar.append(this.knockBar);
-    this.knock.append(el('h3', '', 'A knock at the gate'), kp, row, bar);
+    this.knockHead = el('h3', '', 'A knock at the gate');
+    this.knock.append(this.knockHead, kp, row, bar);
     root.append(this.knock);
 
     this.cross = el('div', 'hide');
@@ -523,7 +538,7 @@ export class Hud {
     g.tools.forEach((t, i) => {
       const b = el('button');
       b.append(el('kbd', '', String(i + 1)), el('span', '', t.name));
-      const cost = toolCost(t, !!g.material && m.fine);
+      const cost = toolCost(t, !!g.material && m.fine, this.link.game);
       if (cost) b.append(el('small', '', cost));
       b.title = t.hint;
       b.onclick = () => {
@@ -659,7 +674,7 @@ export class Hud {
     t.id = 'title';
     const card = el('div', 'card');
     card.append(el('h1', '', 'Dragon-sickness'), el('div', 'sub', 'dig deep · build under the mountain'));
-    card.append(el('p', '', 'Five dwarfs on the road, what they could carry, and a gate with nothing behind it but rock.'));
+    card.append(el('p', '', 'Five dwarfs on the road, what they could carry, and a hole in the foot of a mountain with nothing behind it but rock.'));
     card.append(el('p', '', 'Mark out a tunnel and they will cut it. Leave pillars, or the roof comes down. Ten cells in, you go under the mountain yourself: as their king, on your own feet.'));
     if (stale && when === null) card.append(el('p', 'small', 'The game saved here is from an earlier version and cannot be read: the dwarfs work by other rules now. This begins a new one.'));
     const row = el('div', 'row');
@@ -700,15 +715,18 @@ export class Hud {
       for (const s of g.structs.values()) if (s.kind === kind) return true;
       return false;
     };
-    if (g.dug === 0 && g.world.dig.total === 0) return 'Press <kbd>1</kbd> for <em>Dig</em>, then <kbd>1</kbd> for <em>Flat</em>, and drag across the rock inside the gate. Let go, <em>scroll</em> (or press <kbd>↑</kbd>) for depth, and click.';
+    if (g.dug === 0 && g.world.dig.total === 0) return 'Press <kbd>1</kbd> for <em>Dig</em>, then <kbd>1</kbd> for <em>Flat</em>, and drag across the rock at the back of the cave mouth. Let go, <em>scroll</em> (or press <kbd>↑</kbd>) for depth, and click.';
     if (!g.unlocked) return `The dwarfs are cutting. <em>${Math.min(10, g.reach)} of 10</em> cells in — then you can go inside.`;
-    if (!l.seenInside) return 'The way in is open. Bring the camera up close to the gate, or press <kbd>Tab</kbd>: you go in as the king.';
+    if (!l.seenInside) return 'The way in is open. Bring the camera up close to it, or press <kbd>Tab</kbd>: you go in as the king.';
     if (l.mode === 'king' && g.time < 400 && g.builds.size === 0 && g.lights.size === 0) return 'You are the king. Mark work as before; <em>walk out of doors</em> to look from outside again.';
     if (g.dug > 40 && g.piles.size === 0 && !built('yard')) return 'What is dug lies where it was set down. A <em>Stockpile</em> under the mountain gathers it: <em>Construct</em> <kbd>3</kbd>, then <kbd>4</kbd>, on a floor four cells by four.';
     if (g.lights.size === 0 && g.builds.size === 0 && g.total[R_TORCH] > 0) return 'It is dark in there, and you have torches: <em>Place</em> <kbd>4</kbd>, <em>Torch</em> <kbd>1</kbd>, and click a wall.';
+    // A door for the hole: the first of the gates. It is said for a while, and then left to the player.
+    if (g.gateLevel === 0 && !g.gatePlan && g.dug > 60 && g.dug < 500) return `Nothing shuts the way in. <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>, has a <em>${GATES[1].name.toLowerCase()}</em> built of ${costOf(GATES[1].cost)} — <em>Gather</em> <kbd>6</kbd> fells trees for it.`;
     if (!built('bench') && g.dug > 90) return 'A <em>Workbench</em> — <kbd>3</kbd>, then <kbd>1</kbd> — makes torches and lanterns of iron, and ladders of wood.';
     if (!built('furnace') && g.total[R_ORE] > 0) return 'There is ore in the stores. A <em>Furnace</em> — <kbd>3</kbd>, then <kbd>2</kbd> — makes iron of ore and coal.';
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Wood comes from the trees out of doors: <em>Gather</em> <kbd>6</kbd>, then click a tree or drag across a stand of them.';
+    if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Rock to spare? The folk of the valley pay gold for it at a market - but they are twice as tall as a dwarf, and come in by nothing lower than a <em>${GATES[GATE.tall].name.toLowerCase()}</em>: <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>.`;
     if (!g.market && g.total[R_ROCK] >= 150) return 'Rock to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, in a hall dug for it under the mountain, 20 by 20 and 5 high — brings traders who pay gold for it, and sell wood.';
     return '';
   }
@@ -747,6 +765,19 @@ export class Hud {
     this.camBtn.disabled = !g.unlocked;
     this.camText.set(!g.unlocked ? `🔒 Go inside · ${Math.min(10, g.reach)}/10` : l.mode === 'orbit' ? 'Be the king <kbd>Tab</kbd>' : 'Camera <kbd>Tab</kbd>');
     this.camBtn.title = g.unlocked ? 'Change between the camera and the king, wherever he stands (Tab)' : 'Opens when the dwarfs have dug ten cells into the mountain';
+    // Until a gate is built there is none to shut, and none to keep.
+    const plan = g.gatePlan;
+    this.gateBtn.classList.toggle('hide', g.gateLevel === 0);
+    this.keepBtn.classList.toggle('hide', g.gateLevel === 0);
+    this.gateNote.classList.toggle('hide', !plan);
+    const gateKey = `${g.gateLevel}:${plan ? plan.got.join(',') : ''}`;
+    if (gateKey !== this.lastGate) {
+      this.lastGate = gateKey;
+      // What the Gate tool is called, and what it wants, has changed.
+      this.lastGroup = -2;
+      if (plan) this.gateNoteText.set(`Building the ${GATES[plan.level].name.toLowerCase()} · ${GATES[plan.level].cost.map(([k, n]) => `<b>${Math.min(n, plan.got[k])}</b>/${n} ${RES_KEY[k]}`).join(' · ')}`);
+    }
+    this.knockHead.textContent = g.gateLevel > 0 ? 'A knock at the gate' : 'A call at the cave mouth';
     this.gateText.set(g.gateShut ? 'Open the gate <kbd>G</kbd>' : 'Shut the gate <kbd>G</kbd>');
     const near = g.kingAtGate;
     this.gateBtn.classList.toggle('far', !near);

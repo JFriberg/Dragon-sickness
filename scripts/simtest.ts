@@ -1,9 +1,9 @@
 // Plays the game without a screen and checks that it does what it should: `npm run simtest`.
 import {
-  AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
-  R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
+  AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
+  R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { DAY, DWARF, FURNACE_CFG, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, RAID, ROAD_Z, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ } from '../src/sim/config';
+import { DAY, DWARF, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, RAID, ROAD_Z, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ } from '../src/sim/config';
 import { Game, KING_ID, type Dwarf, type Mover, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
@@ -107,8 +107,10 @@ check('each in a place of its own', new Set(g.dwarfs.map((d) => cellKey(d.x, d.y
 }
 check('what they brought lies beside the road', g.total[R_ROCK] === 0 && g.total[R_COAL] === 16 && g.total[R_IRON] === 6 && g.total[R_TORCH] === 4 && g.total[R_LADDER] === 2 && g.total[R_WOOD] === 8 && g.heaps.size >= 2 &&
   loose(g, R_COAL) === 16 && loose(g, R_WOOD) === 8, `${g.heaps.size} heaps`);
-check('the gateway is open', isVoid(w.get(GATE_X, GROUND, GATE_Z - 1)) && isVoid(w.get(GATE_X, GROUND + 3, GATE_Z - 2)));
-check('rock behind the gateway', SOLID[w.get(GATE_X, GROUND, GATE_Z - 3)] === 1);
+check('a hole in the foot of the cliff, two wide, two high and two deep',
+  isVoid(w.get(GATE_X - 1, GROUND, GATE_Z - 1)) && isVoid(w.get(GATE_X, GROUND + 1, GATE_Z - 2)) && SOLID[w.get(GATE_X + 1, GROUND, GATE_Z - 1)] === 1 && SOLID[w.get(GATE_X, GROUND + 2, GATE_Z - 1)] === 1 &&
+  SOLID[w.get(GATE_X - 2, GROUND, GATE_Z - 1)] === 1);
+check('rock behind it', SOLID[w.get(GATE_X, GROUND, GATE_Z - 3)] === 1 && SOLID[w.get(GATE_X - 1, GROUND + 1, GATE_Z - 3)] === 1);
 check('camera locked at the start', !g.unlocked);
 
 // ---- the road --------------------------------------------------------------------------------------------
@@ -178,11 +180,33 @@ check('camera locked at the start', !g.unlocked);
 }
 
 // ---- the gate --------------------------------------------------------------------------------------------
-check('the king stands at the door', Math.abs(g.king.x - (GATE_X + 0.5)) < 0.01 && g.king.z > GATE_Z - 1 && g.king.z < GATE_Z && g.king.name.length > 0, g.king.name);
+check('the king stands in the mouth of it, to one side', Math.abs(g.king.x - (GATE_X + 0.5)) < 0.01 && Math.abs(g.doorX - GATE_X) < 0.01 && g.king.z > GATE_Z - 1 && g.king.z < GATE_Z && g.king.name.length > 0, g.king.name);
 {
+  // There is no gate to begin with: nothing to shut, and nothing to keep.
+  g.setGate(true);
+  g.keepGate(true);
+  g.king.z = GATE_Z - 0.45;
+  check('there is no gate to begin with: nothing shuts, and nothing is kept', g.gateLevel === 0 && !g.gateShut && !g.gateKept && !g.kingAtGate && !g.workGate() && base(w.get(GATE_X, GROUND, GATE_Z - 1)) === AIR);
+  const guarded = g.markDig({ x0: GATE_X - 2, y0: GROUND - 1, z0: GATE_Z - 1, x1: GATE_X + 2, y1: GROUND + 5, z1: GATE_Z - 1 });
+  check('the rock a gate will be set in is not dug', guarded === 0 && w.dig.total === 0, `${guarded} cells marked`);
+  // The first of them is a plank door, of twenty wood. Eight they brought with them; twenty more is laid down by the road.
+  g.layDown(GATE_X + 4, GROUND, ROAD_Z + 2, R_WOOD, 20);
+  const why = g.planGate();
+  check('a plank door is planned - once', why === '' && g.gatePlan?.level === 1 && g.planGate() !== '' && g.nextGate?.level === 1, why);
+  said.clear();
+  const brought = new Set<number>();
+  const worstGate = run(g, 300, () => {
+    if (g.gatePlan) brought.add(g.gatePlan.got[R_WOOD]);
+    return g.gateLevel === 1;
+  });
+  check('the dwarfs bring the wood for it, a pack at a time, and it stands', g.gateLevel === 1 && !g.gatePlan && have(g, R_WOOD) === 8 && brought.size >= 3 && said.has('timber') && said.has('gateBuilt'),
+    `brought by ${[...brought].join(', ')}; ${have(g, R_WOOD)} wood left after ${g.time.toFixed(0)} s, worst tick ${worstGate.toFixed(1)} ms`);
+  check('it is two wide and two high, as the hole was', g.gateSpan().x1 - g.gateSpan().x0 === 1 && g.gateSpan().h === 2 && SOLID[w.get(GATE_X, GROUND + 2, GATE_Z - 1)] === 1 && SOLID[w.get(GATE_X + 1, GROUND, GATE_Z - 1)] === 1);
+  check('and the king, at it, can put his hand to it', g.kingAtGate);
+  run(g, 6, () => g.dwarfs.every((d) => d.z !== GATE_Z - 1 && d.z !== GATE_Z - 2));
   const inside = skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2));
   g.setGate(true);
-  check('the gate shuts', base(w.get(GATE_X, GROUND, GATE_Z - 1)) === GATE_SHUT && base(w.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT);
+  check('the gate shuts', base(w.get(GATE_X, GROUND, GATE_Z - 1)) === GATE_SHUT && base(w.get(GATE_X - 1, GROUND + 1, GATE_Z - 1)) === GATE_SHUT);
   check('and keeps the daylight out', inside > 20 && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2)) === 0, `${inside} before, ${skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2))} after`);
   check('a dwarf can still push through it', !!g.nav.pathTo(g.dwarfs[0].x, g.dwarfs[0].y, g.dwarfs[0].z, GATE_X, GROUND, GATE_Z - 2, false));
   run(g, 3);
@@ -946,6 +970,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const blocked = mg.checkStruct('market', GATE_X - 1, GROUND, hz + 19, 2);
   for (let y = GROUND; y < GROUND + 5; y++) mw.set(hx + 5, y, hz, AIR | DUG);
   check('a pillar may stand in it, but not where the wall goes', blocked.why.includes('pillar') && blocked.bad.length === 2, blocked.why);
+  said.clear();
   const why = mg.planStruct('market', off.x, GROUND, off.z, 2);
   const m = mg.market!;
   check('it is planned there, round the pillar that holds the roof up', why === '' && !!m, why);
@@ -957,10 +982,27 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   mg.layDown(GATE_X, GROUND, hz + 14, R_ROCK, 110);
   let worstTick = run(mg, 1500, () => m.open);
   check('the dwarfs build the wall, of rock off the floor', m.open && mg.builds.size === 0, `${mg.builds.size} blocks left after ${mg.time.toFixed(0)} s, worst tick ${worstTick.toFixed(1)} ms`);
+  // There is no gate yet - a hole in the rock, two cells high - and the folk of the valley are tall.
+  run(mg, 100);
+  check('a market planned where no gate lets the tall folk in: that is said at once, and none comes', mg.gateLevel === 0 && mg.traders.length === 0 && said.has('hint:lowgate') && !said.has('hint:road'));
+  // Nor do they come in at a plank door, two high - though the way behind it is made three high.
+  const high = (id: number, to: number): void => {
+    for (let z = GATE_Z - 3; z >= to; z--) for (let x = GATE_X - 1; x <= GATE_X + 1; x++) mw.set(x, GROUND + 2, z, id);
+  };
+  high(AIR | DUG, hz + 20);
+  mg.raiseGate(1);
+  said.clear();
+  run(mg, 320);
+  check('nor at a plank door two high, though the way behind it is three: it is said again, now and then', mg.gateLevel === 1 && mg.traders.length === 0 && said.has('hint:lowgate') && !said.has('hint:road'));
+  // The timber gate is three high: now it is the way behind it that they cannot pass, where it is low.
+  high(STONE, GATE_Z - 6);
+  mg.raiseGate(2);
+  check('the timber gate is cut three high, in the face of the cliff and a cell behind it',
+    isVoid(mw.get(GATE_X - 1, GROUND + 2, GATE_Z - 1)) && isVoid(mw.get(GATE_X, GROUND + 2, GATE_Z - 2)) && SOLID[mw.get(GATE_X, GROUND + 3, GATE_Z - 1)] === 1 && SOLID[mw.get(GATE_X + 1, GROUND, GATE_Z - 1)] === 1);
   said.clear();
   run(mg, 100);
-  check('the tall folk of the valley do not come by a way two cells high - and that is said', mg.traders.length === 0 && said.has('hint:road'));
-  for (let z = GATE_Z - 3; z >= hz + 20; z--) for (let x = GATE_X - 1; x <= GATE_X + 1; x++) mw.set(x, GROUND + 2, z, AIR | DUG);
+  check('the tall folk of the valley do not come by a way two cells high - and that is said', mg.traders.length === 0 && said.has('hint:road') && !said.has('hint:lowgate'));
+  high(AIR | DUG, GATE_Z - 6);
   // By the road they come, and by the branch: never across the fields.
   let offRoad = 0, steps = 0, overWall = 0;
   // It is kept day, until the night is what is looked at.
@@ -1143,6 +1185,51 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   g.answer(false);
   watch(160, () => g.visitor === null);
   check('one turned away goes back along the road', g.visitor === null && g.dwarfs.length === before + 1 && offRoad === 0, `${offRoad} steps off the road`);
+}
+
+// ---- the gate, built up from a plank door to the great gate ------------------------------------------------
+{
+  const gg = new Game(19);
+  const gw = gg.world;
+  const wood = (n: number): void => gg.layDown(GATE_X + 4, GROUND, ROAD_Z + 2, R_WOOD, n);
+  // The plank door first: the eight wood they brought, and twelve more.
+  wood(12);
+  gg.planGate();
+  run(gg, 300, () => gg.gateLevel === 1);
+  check('the plank door takes twenty wood', gg.gateLevel === 1 && have(gg, R_WOOD) === 0 && GATES[1].cost[0][1] === 20, `${have(gg, R_WOOD)} wood left`);
+  // The next, with nothing to build it of: it waits, and nobody is kept from other work by it.
+  check('the timber gate is planned on it', gg.planGate() === '' && gg.gatePlan?.level === 2 && gg.nextGate?.level === 2);
+  run(gg, 30);
+  check('with no wood to be had it waits, and nobody stands about over it', gg.gateLevel === 1 && gg.gatePlan?.got[R_WOOD] === 0 && gg.dwarfs.every((d) => !d.task || d.task.kind !== 'timber'));
+  check('and it is said that it waits for wood', (gg.lacking & (1 << R_WOOD)) !== 0, `lacking ${gg.lacking}`);
+  wood(50);
+  run(gg, 3);
+  check('with wood enough about, that is said no longer', (gg.lacking & (1 << R_WOOD)) === 0, `lacking ${gg.lacking}`);
+  run(gg, 300, () => (gg.gatePlan?.got[R_WOOD] ?? 0) >= 16);
+  const half = gg.gatePlan?.got[R_WOOD] ?? 0;
+  // Called off half way: what was brought for it is laid down before the gate, and nothing is lost.
+  const off = gg.cancel({ x0: GATE_X - 1, y0: GROUND, z0: GATE_Z - 1, x1: GATE_X, y1: GROUND + 1, z1: GATE_Z - 1 });
+  run(gg, 4);
+  check('called off half way, what was brought for it is laid down again: nothing is lost', off > 0 && !gg.gatePlan && half >= 16 && have(gg, R_WOOD) === 50 && gg.gateLevel === 1,
+    `${half} had been brought; ${have(gg, R_WOOD)} wood about`);
+  gg.planGate();
+  run(gg, 400, () => gg.gateLevel === 2);
+  check('the timber gate takes twice the wood, and is three high',
+    gg.gateLevel === 2 && have(gg, R_WOOD) === 10 && GATES[2].cost[0][1] === 2 * GATES[1].cost[0][1] && isVoid(gw.get(GATE_X - 1, GROUND + 2, GATE_Z - 1)) && isVoid(gw.get(GATE_X, GROUND + 2, GATE_Z - 2)) &&
+    SOLID[gw.get(GATE_X + 1, GROUND, GATE_Z - 1)] === 1 && SOLID[gw.get(GATE_X, GROUND + 3, GATE_Z - 1)] === 1, `${have(gg, R_WOOD)} wood left`);
+  // The great gate wants iron as well: the six bars they brought, and four more. It is shut while they build.
+  wood(50);
+  gg.layDown(GATE_X + 4, GROUND, ROAD_Z + 2, R_IRON, 4);
+  gg.planGate();
+  gg.setGate(true);
+  run(gg, 700, () => gg.gateLevel === 3);
+  check('the great gate takes iron as well as wood, and there is none greater', gg.gateLevel === 3 && have(gg, R_WOOD) === 0 && have(gg, R_IRON) === 0 && gg.nextGate === null && gg.planGate() !== '',
+    `${have(gg, R_WOOD)} wood and ${have(gg, R_IRON)} iron left after ${gg.time.toFixed(0)} s`);
+  check('it is three wide and four high, in a frame of carved stone',
+    isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)) && gw.get(GATE_X - 2, GROUND, GATE_Z - 1) === GATEWORK && gw.get(GATE_X + 2, GROUND + 2, GATE_Z - 1) === RUNE &&
+    gw.get(GATE_X, GROUND + 5, GATE_Z - 1) === RUNE && gw.get(GATE_X, GROUND - 1, GATE_Z - 1) === GATEWORK && Math.abs(gg.doorX - (GATE_X + 0.5)) < 0.01);
+  check('shut while it was built, it is shut when it stands: all of the new way is barred',
+    gg.gateShut && base(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT && base(gw.get(GATE_X - 1, GROUND, GATE_Z - 1)) === GATE_SHUT && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)));
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

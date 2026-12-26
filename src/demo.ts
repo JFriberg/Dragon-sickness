@@ -38,9 +38,15 @@ function market(g: Game, hz: number): void {
   g.planStruct('market', x0, GROUND, z0 + 9, 1);
 }
 
-export function demo(g: Game, name: string, seconds: number): void {
+/**
+ * `gate`: which gate stands, 0 to 3. Left out, the scenes of a mountain that has been lived in a while
+ * have the great gate, and the others are as a new game is: a hole in the rock.
+ */
+export function demo(g: Game, name: string, seconds: number, gate = -1): void {
   const w = g.world;
   const back = GATE_Z - 3;
+  if (gate < 0 && (name === 'hall' || name === 'town')) gate = 3;
+  if (gate > 0) g.raiseGate(gate);
   if (name === 'tunnel') {
     g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: back, x1: GATE_X + 1, y1: GROUND + 2, z1: back - 13 });
   } else if (name === 'heaps') {

@@ -10,13 +10,13 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE_X, GATE_Z, GROUND, MOUTH, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
+import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink } from './ui/hud';
 import { Input } from './ui/input';
-import { Marker } from './ui/marker';
+import { Marker, gateCost } from './ui/marker';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -125,8 +125,23 @@ const hud = new Hud(ui, link);
 
 function wire(): void {
   marker.onApply = (n, tool, why) => {
+    // Rock about the way in that was asked for is left standing: said, so that it is not wondered at.
+    const spared = game.gateSpared;
+    game.gateSpared = 0;
     if (n > 0) sound.click();
-    else if (why) hud.toast(why + '.', 'bad', 4);
+    if (n > 0 && tool === 'gate' && game.gatePlan) {
+      // What has been ordered, what it wants, and - if the stores cannot cover it - where the rest is to come from.
+      const def = GATES[game.gatePlan.level];
+      const short = def.cost.filter(([k, c]) => game.total[k] < c).map(([k]) => RES_NAME[k].toLowerCase());
+      hud.toast(
+        `The ${def.name.toLowerCase()} is to be built: the dwarfs bring ${gateCost(def.level)} to the way in.` +
+          (short.length ? ` There is not ${short.join(' or ')} enough yet${short.includes('wood') ? ' - Gather (6) fells trees' : ''}${short.includes('iron') ? ' - a furnace makes iron of ore and coal' : ''}.` : ''),
+        short.length ? '' : 'good', 9);
+    } else if (spared > 0 && tool !== 'cancel' && tool !== 'remove') {
+      hud.toast('The rock about the way in is left standing: the gate is set in it, and the next is cut out of it - Construct (3), then Gate (5).', n > 0 ? '' : 'bad', 8);
+    } else if (n > 0) {
+      // Nothing to say: the mark on the rock says it.
+    } else if (why) hud.toast(why + '.', 'bad', 4);
     else if (tool !== 'none') hud.toast(tool === 'cancel' ? 'Nothing there to take back.' : 'Nothing there that this can be done to.', '', 3);
   };
 }
@@ -406,6 +421,10 @@ function toggleCamera(): void {
 
 /** The king puts his hand to the gate - where he is near enough to. */
 function toggleGate(): void {
+  if (game.gateLevel === 0) {
+    hud.toast(`There is no gate to shut: the way in is a hole in the rock. Construct (3), then Gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
+    return;
+  }
   if (game.workGate()) return;
   hud.toast(
     link.mode === 'king'
@@ -416,6 +435,10 @@ function toggleGate(): void {
 
 /** Have the dwarfs keep the gate - shut at nightfall, open at daybreak - or not. */
 function toggleKeep(): void {
+  if (game.gateLevel === 0) {
+    hud.toast(`There is no gate to keep: the way in is a hole in the rock. Construct (3), then Gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
+    return;
+  }
   game.keepGate(!game.gateKept);
   hud.toast(
     game.gateKept
@@ -564,7 +587,21 @@ function hear(e: GameEvent): void {
       break;
     case 'unlock':
       sound.chime();
-      hud.toast('Ten cells in: you can go inside. Bring the camera up close to the gate, or press Tab.', 'good', 10);
+      hud.toast('Ten cells in: you can go inside. Bring the camera up close to the way in, or press Tab.', 'good', 10);
+      break;
+    case 'timber':
+      // A load of what the gate wants is set down at it.
+      sound.place(Math.max(0.3, nearness(GATE_X, GROUND, GATE_Z)));
+      break;
+    case 'gateBuilt':
+      sound.chime();
+      hud.toast(
+        e.level === 1
+          ? `The ${GATES[1].name.toLowerCase()} stands. The king shuts and opens it (G, at the door) - or the dwarfs keep it by night (K). It is too low for the folk of the valley: no trader comes in by it.`
+          : e.level === 2
+            ? `The ${GATES[2].name.toLowerCase()} stands, three cells high: the folk of the valley can come in by it with their barrows - and so can those who rob markets by night.`
+            : `The ${GATES[3].name.toLowerCase()} stands: oak bound with iron, in a frame of carved stone.`,
+        'good', 12);
       break;
     case 'gate':
       sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
@@ -626,7 +663,8 @@ function hear(e: GameEvent): void {
     case 'market':
       if (e.open) {
         sound.chime();
-        hud.toast('The market wall stands. Traders will come along the road and in by the gate: click one, with nothing in hand, to trade.', 'good', 10);
+        if (game.gateLevel >= GATE.tall) hud.toast('The market wall stands. Traders will come along the road and in by the gate: click one, with nothing in hand, to trade.', 'good', 10);
+        else hud.toast(`The market wall stands - but no trader will come to it: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Gate (5).`, 'bad', 12);
       } else hud.toast('The market is no more.', '', 4);
       break;
     case 'trader':
@@ -642,6 +680,7 @@ function hear(e: GameEvent): void {
       else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Fell trees for it (6), or buy it of the traders at a market.', 'bad', 10);
       else if (e.what === 'yard') hud.toast('There is no stockpile: what is dug is set down where the dwarfs stand. A Stockpile under the mountain (3, then 4) gathers it.', '', 10);
       else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
+      else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Gate (5).`, 'bad', 12);
       else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);
       break;
     case 'chop':
@@ -663,7 +702,7 @@ function hear(e: GameEvent): void {
       break;
     case 'depth':
       sound.chime();
-      hud.toast(`${e.depth} levels under the gate.`, 'good');
+      hud.toast(`${e.depth} levels under the way in.`, 'good');
       break;
   }
 }
@@ -884,7 +923,7 @@ function speak(titled: boolean, alpha: number): void {
 
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
   const bars: { id: number; x: number; y: number; part: number }[] = [];
-  if (!titled && game.fells.size > 0) {
+  if (!titled && (game.fells.size > 0 || game.gatePlan)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
     const put = (id: number, x: number, y: number, z: number, part: number): void => {
@@ -907,6 +946,9 @@ function speak(titled: boolean, alpha: number): void {
       const d = f.who;
       if (d && d.act === A_FELL) put(-1 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.5, d.oz + (d.rz - d.oz) * alpha, f.part);
     }
+    // And how much of what the gate being built wants has been brought: a bar before the way in.
+    const plan = game.gatePlan;
+    if (plan) put(-1000000, GATE_X - 1 + GATES[plan.level].w / 2, GROUND + 1.5, GATE_Z + 0.9, game.gateDone);
   }
   hud.bars(bars);
 }
@@ -925,7 +967,14 @@ stage.setLand(game.world.gen);
 
 function begin(): void {
   const name = params.get('demo');
-  if (name) demo(game, name, Number(params.get('run') ?? 0));
+  // ?gate=2: which gate stands; ?gateplan: the next is being built, with so much of what it wants brought (0..1).
+  const gate = params.has('gate') ? Number(params.get('gate')) : -1;
+  if (name) demo(game, name, Number(params.get('run') ?? 0), gate);
+  else if (gate > 0) game.raiseGate(gate);
+  if (params.has('gateplan') && !game.planGate() && game.gatePlan) {
+    const part = Number(params.get('gateplan'));
+    for (const [k, n] of GATES[game.gatePlan.level].cost) game.gatePlan.got[k] = Math.floor(n * part);
+  }
   if (params.has('day')) game.hour = Number(params.get('day'));
   if (params.has('yaw') || params.has('pitch')) orbit.face(Number(params.get('yaw') ?? orbit.yaw), Number(params.get('pitch') ?? orbit.pitch));
   if (params.has('dist') || params.has('x') || params.has('z')) {

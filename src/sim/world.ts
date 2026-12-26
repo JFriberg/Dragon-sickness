@@ -29,6 +29,9 @@ export class MarkSet {
   readonly count = new Uint16Array(CHUNKS);
   total = 0;
 
+  /** Cells that are never put in the set, if there are any: says whether one may be. */
+  guard: ((x: number, y: number, z: number) => boolean) | null = null;
+
   constructor(private readonly changed: ((ci: number) => void) | null = null) {}
 
   has(x: number, y: number, z: number): boolean {
@@ -42,6 +45,7 @@ export class MarkSet {
   /** Put a cell in the set, or take it out. Says whether that changed anything. */
   set(x: number, y: number, z: number, on: boolean): boolean {
     if (x < 0 || z < 0 || y < 0 || x >= WX || z >= WZ || y >= WY) return false;
+    if (on && this.guard && !this.guard(x, y, z)) return false;
     const ci = ((y >> CS_BITS) * CZ + (z >> CS_BITS)) * CX + (x >> CS_BITS);
     const li = ((y & CS_MASK) << 10) | ((z & CS_MASK) << 5) | (x & CS_MASK);
     let m = this.bits[ci];

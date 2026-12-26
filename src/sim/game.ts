@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  DAY, DWARF, FURNACE_CFG, GATE, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, START_KIT, STRUCTS, TRADES, TREE_CFG,
+  DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, START_KIT, STRUCTS, TRADES, TREE_CFG,
   WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -27,7 +27,7 @@ export const A_LIFT = 7;
 /** Felling a tree. */
 export const A_FELL = 8;
 
-export type TaskKind = 'dig' | 'build' | 'works' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate';
+export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate';
 
 export interface Task {
   kind: TaskKind;
@@ -273,6 +273,8 @@ export type GameEvent =
   | { type: 'left'; name: string }
   | { type: 'unlock' }
   | { type: 'gate'; shut: boolean; by: string }
+  | { type: 'gateBuilt'; level: number }
+  | { type: 'timber'; level: number }
   | { type: 'dusk'; market: boolean; kept: boolean }
   | { type: 'dawn'; robbed: boolean }
   | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' }
@@ -283,7 +285,7 @@ export type GameEvent =
   | { type: 'trader'; came: boolean }
   | { type: 'trade'; give: number; n: number; get: number; m: number }
   | { type: 'hail'; id: number; name: string; text: string }
-  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' }
+  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' }
   | { type: 'out'; x: number; y: number; z: number }
   | { type: 'full' }
   | { type: 'felled'; x: number; y: number; z: number }
@@ -366,8 +368,22 @@ export interface King {
 }
 
 /** Where the king stands when he is at the door: just inside it, in the middle of the way. */
+/**
+ * Where the king stands at the gate: in the middle of the widest of them - which is the middle of a cell
+ * of the narrower ones, so that he leaves the other cell of the way free for whoever comes and goes.
+ * (`Game.doorX` is the middle of the way through the gate that stands.)
+ */
 export const DOOR_X = GATE_X + 0.5;
 export const DOOR_Z = GATE_Z - 0.45;
+/** Where the dwarfs work at a gate that is being built: the rock beside the way in. */
+const SITE_X = GATE_X - 2, SITE_Y = GROUND, SITE_Z = GATE_Z - 1;
+const GATE_SITE = cellKey(SITE_X, SITE_Y, SITE_Z);
+
+/** A gate that is being built: which, and what has been brought for it so far, by kind. */
+export interface GatePlan {
+  level: number;
+  got: number[];
+}
 /** Can a dwarf take this away when told to? */
 const removable = (id: number): boolean => DIGGABLE[id] === 1 || (isVoid(id) && (isLight(id & 0x7f) || (id & 0x7f) === LADDER));
 
@@ -536,6 +552,12 @@ export class Game {
   events: GameEvent[] = [];
   /** The camera may go inside. */
   unlocked = false;
+  /** How much of a gate there is: 0 none - a hole in the cliff - and then 1 to 3, as `GATES` has them. */
+  gateLevel = 0;
+  /** The next gate, if it is being built. */
+  gatePlan: GatePlan | null = null;
+  /** When it was last said that the tall folk cannot get in at so low a gate. */
+  private lowSaid = -1000;
   /** The gate is shut: the dwarfs push through it, daylight and the king do not. */
   gateShut = false;
   /** How far the leaves stand open, 0..1: they swing to for the one who shuts them, and open for a dwarf who comes up to them. */
@@ -643,6 +665,12 @@ export class Game {
       random: () => this.rng.next(),
     });
     this.world.onChange((x, y, z, was, now) => this.changed(x, y, z, was, now));
+    // The rock the gate is set in, and that the next gate will be cut out of, is not dug.
+    this.world.dig.guard = (x, y, z) => {
+      if (!this.gateRock(x, y, z)) return true;
+      this.gateSpared++;
+      return false;
+    };
     this.goalJob = (x, y, z) => this.jobAt(x, y, z);
     this.goalSource = (x, y, z) => this.sourceAt(x, y, z);
     this.goalDrop = (x, y, z) => this.dropAt(x, y, z);
@@ -661,22 +689,18 @@ export class Game {
 
   // ---- the beginning -----------------------------------------------------------------------------------
 
-  /** The gate in the cliff, and on the road before it five dwarfs, with what they brought set down beside them. */
+  /** A hole in the foot of the cliff, and on the road before it five dwarfs, with what they brought set down beside them. */
   private settle(): void {
     const w = this.world;
     const gx = GATE_X, gz = GATE_Z - 1, y0 = GROUND;
-    // The gateway: three wide, four high, two deep - and solid rock behind it.
+    // There is no gate: that is theirs to build. What they found is a cleft two wide, two high and two
+    // deep - and solid rock behind it.
+    const first = GATES[0];
     for (let z = gz; z >= gz - 1; z--) {
-      for (let x = gx - 1; x <= gx + 1; x++) {
-        for (let y = y0; y < y0 + 4; y++) w.set(x, y, z, AIR | DUG);
-        w.set(x, y0 - 1, z, GATEWORK);
+      for (let x = gx - 1; x < gx - 1 + first.w; x++) {
+        for (let y = y0; y < y0 + first.h; y++) w.set(x, y, z, AIR | DUG);
       }
     }
-    for (let y = y0; y <= y0 + 4; y++) {
-      for (const x of [gx - 2, gx + 2]) w.set(x, y, gz, y === y0 + 2 ? RUNE : GATEWORK);
-    }
-    for (let x = gx - 2; x <= gx + 2; x++) w.set(x, y0 + 4, gz, GATEWORK);
-    for (let x = gx - 1; x <= gx + 1; x++) w.set(x, y0 + 5, gz, x === gx ? RUNE : GATEWORK);
     // No camp, no fire, no stockpile: they have come up the road and stopped where it passes the gate.
     const spots = [[-2, 0], [0, -1], [2, 0], [-1, 1], [1, 1], [3, -1]];
     for (let k = 0; k < DWARF.start; k++) {
@@ -704,10 +728,128 @@ export class Game {
     return this.hour >= DAY.light;
   }
 
+  /** The middle of the way in, across it: of the gate that stands, or of the hole there was before any. */
+  get doorX(): number {
+    return GATE_X - 1 + GATES[this.gateLevel].w / 2;
+  }
+
+  /** The cells of the way through a gate, in the face of the cliff: from x0 to x1 across, and so many high. */
+  gateSpan(level = this.gateLevel): { x0: number; x1: number; h: number } {
+    const def = GATES[level];
+    return { x0: GATE_X - 1, x1: GATE_X - 2 + def.w, h: def.h };
+  }
+
+  /** Rock that is the gate's: what it is set in, its sill, and what the next of them will be cut out of. */
+  /** How many cells of the rock about the way in have been asked for and left standing: for saying so. */
+  gateSpared = 0;
+
+  private gateRock(x: number, y: number, z: number): boolean {
+    return z === GATE_Z - 1 && x >= GATE_X - 2 && x <= GATE_X + 2 && y >= GROUND - 1 && y <= GROUND + 5 && NATURAL[this.world.get(x, y, z)] === 1;
+  }
+
+  /** The next gate there is to build, if the greatest does not stand yet. */
+  get nextGate(): (typeof GATES)[number] | null {
+    return this.gateLevel + 1 < GATES.length ? GATES[this.gateLevel + 1] : null;
+  }
+
+  /** Have the next gate built. Says what is against it, or nothing if the dwarfs are to set about it. */
+  planGate(): string {
+    const next = this.nextGate;
+    if (!next) return 'The great gate stands: there is none greater to build.';
+    if (this.gatePlan) return `The ${next.name.toLowerCase()} is being built already.`;
+    this.gatePlan = { level: next.level, got: new Array(R_COUNT).fill(0) };
+    this.sites.set(SITE_X, SITE_Y, SITE_Z, true);
+    this.planVersion++;
+    this.ordered();
+    return '';
+  }
+
+  /** The gate that was being built is not to be, after all: what was brought for it is laid down before it. */
+  cancelGate(): boolean {
+    const plan = this.gatePlan;
+    if (!plan) return false;
+    this.gatePlan = null;
+    this.sites.set(SITE_X, SITE_Y, SITE_Z, false);
+    for (let k = 0; k < R_COUNT; k++) if (plan.got[k] > 0) this.layDown(GATE_X + 3, GROUND, GATE_Z + 1, k, plan.got[k]);
+    this.planVersion++;
+    return true;
+  }
+
+  /** How much of what the gate being built costs has been brought: 0 to 1. */
+  get gateDone(): number {
+    const plan = this.gatePlan;
+    if (!plan) return 0;
+    let all = 0, got = 0;
+    for (const [k, n] of GATES[plan.level].cost) {
+      all += n;
+      got += Math.min(n, plan.got[k]);
+    }
+    return all > 0 ? got / all : 1;
+  }
+
+  /** What a dwarf could bring now for the gate that is being built - a pack of it at most - or null if nothing. */
+  private gateNeed(d: Dwarf): number[] | null {
+    const plan = this.gatePlan;
+    if (!plan) return null;
+    const need = new Array(R_COUNT).fill(0);
+    let room = DWARF.pack, any = false;
+    for (const [k, n] of GATES[plan.level].cost) {
+      const bring = Math.min(n - plan.got[k], room, d.pack[k] + this.avail(k));
+      if (bring <= 0) continue;
+      need[k] = bring;
+      room -= bring;
+      any = true;
+    }
+    return any ? need : null;
+  }
+
+  /**
+   * A gate stands, of this level: the way through is cut to its size, in the face of the cliff and a cell
+   * behind it, and the great gate is framed in carved stone. (Called from outside only to set a scene.)
+   */
+  raiseGate(level: number): void {
+    const w = this.world;
+    level = Math.max(0, Math.min(GATES.length - 1, level));
+    const shut = this.gateShut;
+    if (shut) this.bar(false);
+    this.gateLevel = level;
+    this.gatePlan = null;
+    this.sites.set(SITE_X, SITE_Y, SITE_Z, false);
+    const gz = GATE_Z - 1, y0 = GROUND;
+    const { x0, x1, h } = this.gateSpan();
+    for (let z = gz; z >= gz - 1; z--) {
+      for (let x = x0; x <= x1; x++) {
+        for (let y = y0; y < y0 + h; y++) {
+          const here = w.get(x, y, z);
+          // The rock is cut away. What the dwarfs themselves have built in the way stays: that is theirs to take down.
+          if (!isVoid(here) && (NATURAL[here] || here === RUBBLE)) w.set(x, y, z, AIR | DUG);
+        }
+        if (level >= 3 && NATURAL[w.get(x, y0 - 1, z)]) w.set(x, y0 - 1, z, GATEWORK);
+      }
+    }
+    if (level >= 3) {
+      const stone = (x: number, y: number, id: number): void => {
+        if (NATURAL[w.get(x, y, gz)]) w.set(x, y, gz, id);
+      };
+      for (let y = y0; y <= y0 + 4; y++) for (const x of [x0 - 1, x1 + 1]) stone(x, y, y === y0 + 2 ? RUNE : GATEWORK);
+      for (let x = x0 - 1; x <= x1 + 1; x++) stone(x, y0 + 4, GATEWORK);
+      for (let x = x0; x <= x1; x++) stone(x, y0 + 5, x === x0 + 1 ? RUNE : GATEWORK);
+    }
+    if (level < 1) this.gateShut = false;
+    else if (shut) this.bar(true);
+    if (level < 1) {
+      this.gateKept = false;
+      this.gateWant = -1;
+    }
+    this.gateSwing = this.gateShut ? 0 : 1;
+    this.planVersion++;
+    this.structVersion++;
+  }
+
   /** Is the king near enough to the gate to put his hand to it? */
   get kingAtGate(): boolean {
     const k = this.king;
-    return Math.abs(k.y - GROUND) < 3 && Math.hypot(k.x - DOOR_X, k.z - (GATE_Z - 0.5)) <= GATE.reach;
+    return this.gateLevel > 0 && Math.abs(k.y - GROUND) < 3 && Math.hypot(k.x - this.doorX, k.z - (GATE_Z - 0.5)) <= GATE.reach;
   }
 
   /** The king shuts the gate, or opens it - if he is at it. Says whether he was. */
@@ -720,31 +862,40 @@ export class Game {
 
   /** Have the dwarfs keep the gate, or not. Set at night with the gate open, one runs to shut it at once. */
   keepGate(on: boolean): void {
+    // There is nothing to keep where there is no gate.
+    if (this.gateLevel < 1) on = false;
     this.gateKept = on;
     this.gateWant = on && this.night && !this.gateShut ? 1 : -1;
   }
 
   /** Shut the gate, or open it. `by` is who did it, if it was not the king. */
   setGate(shut: boolean, by = ''): void {
-    if (shut === this.gateShut) return;
+    if (shut === this.gateShut || this.gateLevel < 1) return;
     this.gateShut = shut;
-    const id = (shut ? GATE_SHUT : AIR) | DUG;
-    for (let x = GATE_X - 1; x <= GATE_X + 1; x++) {
-      for (let y = GROUND; y < GROUND + 4; y++) {
-        const here = this.world.get(x, y, GATE_Z - 1);
-        // Only the open way is barred: whatever has been built in it stays as it is.
-        if (isVoid(here) && ((here & 0x7f) === AIR || (here & 0x7f) === GATE_SHUT)) this.world.set(x, y, GATE_Z - 1, id);
-      }
-    }
+    this.bar(shut);
     this.events.push({ type: 'gate', shut, by });
     // Shut on one of the valley folk who was on its way out: back to its table it goes, to wait.
     if (shut) for (const t of this.traders) if (!t.raid && t.state === 2 && t.z < GATE_Z - 1) this.turnBack(t);
   }
 
+  /** The leaves stand in the way through the gate, or they do not. */
+  private bar(shut: boolean): void {
+    const id = (shut ? GATE_SHUT : AIR) | DUG;
+    const { x0, x1, h } = this.gateSpan();
+    for (let x = x0; x <= x1; x++) {
+      for (let y = GROUND; y < GROUND + h; y++) {
+        const here = this.world.get(x, y, GATE_Z - 1);
+        // Only the open way is barred: whatever has been built in it stays as it is.
+        if (isVoid(here) && ((here & 0x7f) === AIR || (here & 0x7f) === GATE_SHUT)) this.world.set(x, y, GATE_Z - 1, id);
+      }
+    }
+  }
+
   /** Night falls: the gate is seen to, if it is kept; and if there is a market, there are those who will come for it. */
   private dusk(): void {
     const m = this.market;
-    const market = !!m && m.open;
+    // (Those who rob are of the valley too, and as tall: at a low gate there is nothing for them.)
+    const market = !!m && m.open && this.gateLevel >= GATE.tall;
     // Yesterday's robbery is slept on: they come to trade again in the morning, if nothing happens tonight.
     this.robbed = false;
     this.raidSaid = 0;
@@ -769,6 +920,10 @@ export class Game {
   private seeToGate(): void {
     const want = this.gateWant;
     if (want < 0) return;
+    if (this.gateLevel < 1) {
+      this.gateWant = -1;
+      return;
+    }
     if ((this.gateShut ? 1 : 0) === want) {
       this.gateWant = -1;
       return;
@@ -794,7 +949,7 @@ export class Game {
   /** The one who ran to the gate is there: it shuts it, or opens it. */
   private doGate(d: Dwarf, t: Task): void {
     if (this.gateWant === t.stage) {
-      this.faceTo(d, GATE_X, GATE_Z);
+      this.faceTo(d, Math.floor(this.doorX), GATE_Z);
       this.setGate(t.stage === 1, d.name);
     }
     this.gateWant = -1;
@@ -1365,6 +1520,11 @@ export class Game {
     }
     // A market wall with a piece taken out of its plan will never stand: the whole plan goes.
     if (market && this.market && !this.market.open) this.dropMarket(false);
+    // The gate that was being built, if the box takes in any of the gateway.
+    if (
+      this.gatePlan && Math.max(b.x0, b.x1) >= GATE_X - 2 && Math.min(b.x0, b.x1) <= GATE_X + 2 && Math.max(b.y0, b.y1) >= GROUND && Math.min(b.y0, b.y1) <= GROUND + 5 &&
+      Math.max(b.z0, b.z1) >= GATE_Z - 2 && Math.min(b.z0, b.z1) <= GATE_Z && this.cancelGate()
+    ) n++;
     if (n) {
       this.planVersion++;
       this.ordered();
@@ -1688,6 +1848,11 @@ export class Game {
       this.planWalls(s);
       // And the road, which has passed the gate by until now, puts out a branch to it.
       this.layBranch();
+      // Nobody of the valley gets in at a low gate, or at a hole in the rock: that is said at once.
+      if (this.gateLevel < GATE.tall) {
+        this.lowSaid = this.time;
+        this.events.push({ type: 'hint', what: 'lowgate' });
+      }
     } else this.siteCells(s, true);
     this.planVersion++;
     this.structVersion++;
@@ -3162,6 +3327,8 @@ export class Game {
       for (const [kind, n] of pieceCost(plan.piece, plan.id)) if (d.pack[kind] + this.avail(kind) < n) return 0;
       return 2;
     }
+    // The gate that is being built: there is something to bring for it, or there is not yet.
+    if (key === GATE_SITE && this.gatePlan) return this.gateNeed(d) ? 10 : 0;
     if (this.fells.has(key)) return 9;
     const l = this.lights.get(key);
     if (l && this.lightWants(l) && d.pack[R_COAL] + this.avail(R_COAL) > 0) return 4;
@@ -3483,6 +3650,10 @@ export class Game {
         } else if (f.token === 5) {
           task.kind = 'works';
           for (const [k, n] of STRUCTS[this.structAt.get(cell)!.kind].cost) need[k] = n;
+        } else if (f.token === 10) {
+          task.kind = 'timber';
+          const want = this.gateNeed(d);
+          if (want) for (let k = 0; k < R_COUNT; k++) need[k] = want[k];
         } else if (f.token === 7) {
           task.kind = 'raze';
         } else if (f.token === 9) {
@@ -3604,6 +3775,23 @@ export class Game {
   }
 
   /** From a save: which ladders are the dwarfs' own, and which of them was coming down. */
+  /** From a save: the gate there was, and the one that was being built. (The rock itself is as the save has it.) */
+  restoreGate(level: number, plan: GatePlan | null): void {
+    this.gateLevel = Math.max(0, Math.min(GATES.length - 1, level));
+    this.gatePlan = null;
+    if (plan && plan.level === this.gateLevel + 1) {
+      const got = new Array(R_COUNT).fill(0);
+      for (let k = 0; k < R_COUNT; k++) got[k] = plan.got[k] ?? 0;
+      this.gatePlan = { level: plan.level, got };
+      this.sites.set(SITE_X, SITE_Y, SITE_Z, true);
+    }
+    if (this.gateLevel < 1) {
+      this.gateShut = false;
+      this.gateKept = false;
+      this.gateSwing = 1;
+    }
+  }
+
   restoreRigged(cells: number[], unrig: number): void {
     const w = this.world;
     for (const k of cells) {
@@ -4083,6 +4271,7 @@ export class Game {
         t.kind === 'build' ? PIECES[this.builds.get(t.cell)!.piece].work
         : t.kind === 'works' ? STRUCTS[this.structAt.get(t.cell)!.kind].work
         : t.kind === 'craft' ? RECIPES[t.recipe ?? 0].work
+        : t.kind === 'timber' ? GATE.work
         : t.kind === 'raze' ? 2.5
         : 0.8;
       t.stage = 2;
@@ -4165,6 +4354,26 @@ export class Game {
       this.dropTask(d);
       this.raise(s);
       this.events.push({ type: 'works', x: s.x, y: s.y, z: s.z, kind: s.kind });
+      return;
+    } else if (t.kind === 'timber') {
+      // What it brought goes into the gate; and when all of it is there, the gate stands.
+      const plan = this.gatePlan;
+      this.dropTask(d);
+      if (!plan) return;
+      let left = 0;
+      for (const [k, n] of GATES[plan.level].cost) {
+        const give = Math.max(0, Math.min(d.pack[k], n - plan.got[k]));
+        d.pack[k] -= give;
+        d.load -= give;
+        plan.got[k] += give;
+        left += n - plan.got[k];
+      }
+      this.planVersion++;
+      if (left > 0) this.events.push({ type: 'timber', level: plan.level });
+      else {
+        this.raiseGate(plan.level);
+        this.events.push({ type: 'gateBuilt', level: plan.level });
+      }
       return;
     } else if (t.kind === 'raze') {
       const s = this.structAt.get(key);
@@ -4928,6 +5137,14 @@ export class Game {
 
   /** One of the valley folk sets out along the road for a free place at the market. */
   private sendTrader(m: Struct): void {
+    if (this.gateLevel < GATE.tall) {
+      // They are too tall for it: none sets out. It is said again now and then, not often.
+      if (this.time - this.lowSaid > 300) {
+        this.lowSaid = this.time;
+        this.events.push({ type: 'hint', what: 'lowgate' });
+      }
+      return;
+    }
     if (this.gateShut) {
       // Nobody comes to a shut gate.
       if (this.time - this.lastHint > 90) {
@@ -5024,7 +5241,8 @@ export class Game {
 
   /** Is this cell one the leaves of the gate swing in? */
   private inGate(x: number, y: number, z: number): boolean {
-    return z === GATE_Z - 1 && x >= GATE_X - 1 && x <= GATE_X + 1 && y >= GROUND && y < GROUND + 4;
+    const { x0, x1, h } = this.gateSpan();
+    return z === GATE_Z - 1 && x >= x0 && x <= x1 && y >= GROUND && y < GROUND + h;
   }
 
   // ---- those who come by night ---------------------------------------------------------------------------
@@ -5296,7 +5514,7 @@ export class Game {
         : !t ? HAIL_IDLE
         : t.kind === 'dig' ? HAIL_DIG
         : t.kind === 'haul' ? HAIL_CARRY
-        : t.kind === 'build' || t.kind === 'works' || t.kind === 'craft' ? HAIL_BUILD
+        : t.kind === 'build' || t.kind === 'works' || t.kind === 'timber' || t.kind === 'craft' ? HAIL_BUILD
         : HAIL;
       d.say = lines[this.rng.int(lines.length)].replace('{k}', k.name).replace('{n}', d.name);
       d.sayT = 4.5;
@@ -5383,6 +5601,10 @@ export class Game {
         lack |= 1 << kind;
       }
       if (paid) doable++;
+    }
+    // The gate that is being built is brought a pack at a time: it waits for whatever the stores cannot cover the rest of.
+    if (this.gatePlan) {
+      for (const [kind, n] of GATES[this.gatePlan.level].cost) if (n - this.gatePlan.got[kind] > this.total[kind]) lack |= 1 << kind;
     }
     // What is made at a workbench is not wanting while it can be made: then it is what it is made of that may be.
     if (lack && this.hasBench) {
@@ -5532,11 +5754,12 @@ export class Game {
       }
     }
     this.support.tick(this.time, dt);
-    // The gate swings: open when it is not shut, and for any dwarf of the hold who comes up to it.
+    // The gate swings: open when it is not shut, and for any dwarf of the hold who comes up to it on its
+    // way somewhere - or stands in the very doorway. One who only stands about near it does not hold it open.
     let want = this.gateShut ? 0 : 1;
     if (!want) {
       for (const d of this.dwarfs) {
-        if (Math.abs(d.rx - DOOR_X) < 2.2 && d.rz > GATE_Z - 3.4 && d.rz < GATE_Z + 2.6 && Math.abs(d.ry - GROUND) < 2.5) {
+        if (Math.abs(d.rx + 0.5 - this.doorX) < 2.2 && d.rz > GATE_Z - 3.4 && d.rz < GATE_Z + 2.6 && Math.abs(d.ry - GROUND) < 2.5 && (d.md > 0 || d.pi < d.path.length || Math.abs(d.rz - (GATE_Z - 1)) < 0.8)) {
           want = 1;
           break;
         }
@@ -5652,6 +5875,8 @@ export class Game {
       case 'build':
       case 'works':
         return t.stage === 0 ? 'Fetching materials' : 'Building';
+      case 'timber':
+        return t.stage === 0 ? 'Fetching timber for the gate' : 'Building the gate';
       case 'raze':
         return 'Taking down';
       case 'feed':

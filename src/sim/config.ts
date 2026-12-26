@@ -226,7 +226,32 @@ export const GATE = {
   reach: 6,
   /** How much faster than its walk a dwarf goes who runs to shut the gate at nightfall. */
   run: 1.5,
+  /** How long a dwarf works at a gate that is being built, with each load it brings. */
+  work: 2.5,
+  /** The least gate the tall folk of the valley can come in by: lower, and they cannot stoop through. */
+  tall: 2,
 };
+
+/** A gate: how wide and how high the way through it is, and what it costs to build. */
+export interface GateDef {
+  level: number;
+  name: string;
+  w: number;
+  h: number;
+  cost: readonly (readonly [number, number])[];
+  blurb: string;
+}
+
+/**
+ * The gates there are, each built on the one before. The first of them is no gate at all: the hole in the
+ * foot of the cliff that the dwarfs found, two cells wide and two high.
+ */
+export const GATES: readonly GateDef[] = [
+  { level: 0, name: 'Cave mouth', w: 2, h: 2, cost: [], blurb: 'A hole in the foot of the cliff. Nothing shuts it.' },
+  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes.' },
+  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows.' },
+  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone.' },
+];
 
 /** Those who come by night to rob the market. */
 export const RAID = {
