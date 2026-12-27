@@ -925,6 +925,7 @@ function frame(now: number): void {
       // Whoever is about him is walked into, not through.
       king.crowd = game.bodies(crowd);
       king.solid = game.solid;
+      king.heavy = game.kingArmed;
       king.update(dt, input, w, true, !marker.choosingDepth);
       king.leave(game.king);
       for (let i = 0; i < king.bumps.length; i += 3) game.kingBumps(king.bumps[i], king.bumps[i + 1], king.bumps[i + 2], dt);

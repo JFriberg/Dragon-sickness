@@ -304,8 +304,9 @@ export class OrbitRig {
     const sy = Math.sin(this.goalYaw), cy = Math.cos(this.goalYaw);
     // Forward is from the camera towards what it looks at, along the ground.
     let mx = (-sy * fz + cy * fx) * sp, mz = (-cy * fz - sy * fx) * sp;
-    if (input.key('KeyQ')) this.goalYaw += dt * 1.5;
-    if (input.key('KeyE')) this.goalYaw -= dt * 1.5;
+    // Q carries the camera round to the left of what it looks at, E to the right.
+    if (input.key('KeyQ')) this.goalYaw -= dt * 1.5;
+    if (input.key('KeyE')) this.goalYaw += dt * 1.5;
     const lowest = cut !== null ? 0.3 : -1.05;
     if (input.down[2]) {
       this.goalYaw -= input.dx * 0.0052;
@@ -447,6 +448,8 @@ const KING_H = 1.3;
 export const KING_EYE = 1.16;
 const WALK = 4.3;
 const RUN = 7.6;
+/** In armour he goes at this much of a walk, and does not run. */
+const HEAVY = 0.8;
 const GRAVITY = 24;
 
 /** How high the tread of a flight of stairs is at a place: it rises a cell over the cell, the way the flight climbs. */
@@ -484,6 +487,8 @@ export class KingRig {
    */
   crowd: Body[] = [];
   solid: Set<number> | null = null;
+  /** He goes armed: in plate, he walks and does not run. */
+  heavy = false;
   readonly bumps: number[] = [];
 
   /** Take up where the king stands. */
@@ -661,7 +666,8 @@ export class KingRig {
       f /= len;
       s /= len;
     }
-    const speed = input.key('ShiftLeft', 'ShiftRight') ? RUN : WALK;
+    // In plate, with a shield on his arm, he does not run.
+    const speed = this.heavy ? WALK * HEAVY : input.key('ShiftLeft', 'ShiftRight') ? RUN : WALK;
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const wx = (-sy * f + cy * s) * speed, wz = (-cy * f - sy * s) * speed;
     const k = Math.min(1, dt * (this.grounded ? 14 : 4));

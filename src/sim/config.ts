@@ -202,9 +202,10 @@ export const RECIPES: readonly Recipe[] = [
   { out: R_TORCH, name: 'Torch', cost: [[R_IRON, 1]], work: 2.2, batch: 4, at: 'bench' },
   { out: R_LANTERN, name: 'Lantern', cost: [[R_IRON, 2]], work: 3.2, batch: 2, at: 'bench' },
   { out: R_LADDER, name: 'Ladder', cost: [[R_WOOD, 2]], work: 2.6, batch: 2, at: 'bench' },
-  { out: R_ARMOUR, name: 'Suit of armour', cost: [[R_IRON, 4]], work: 10, batch: 1, at: 'smithy' },
-  { out: R_SHIELD, name: 'Great shield', cost: [[R_IRON, 2], [R_WOOD, 1]], work: 7, batch: 2, at: 'smithy' },
-  { out: R_SPEAR, name: 'Spear', cost: [[R_IRON, 1], [R_WOOD, 1]], work: 4, batch: 2, at: 'smithy' },
+  // Arms are long in the making, and are made one at a time: a spear in a minute, a shield in two, a suit of armour in five.
+  { out: R_ARMOUR, name: 'Suit of armour', cost: [[R_IRON, 5]], work: 300, batch: 1, at: 'smithy' },
+  { out: R_SHIELD, name: 'Great shield', cost: [[R_IRON, 2]], work: 120, batch: 1, at: 'smithy' },
+  { out: R_SPEAR, name: 'Spear', cost: [[R_IRON, 1], [R_WOOD, 1]], work: 60, batch: 1, at: 'smithy' },
 ];
 
 /**
@@ -215,8 +216,24 @@ export const RECIPES: readonly Recipe[] = [
 export const ARMS = {
   kinds: [R_ARMOUR, R_SHIELD, R_SPEAR] as const,
   rack: 4,
+  /** The king's rack holds his own set, and no more. */
+  kingRack: 1,
   take: 2.5,
 };
+
+/**
+ * Those who keep a work: every furnace that is lit has a dwarf of its own, who fetches what it burns,
+ * tends it, and carries off what it makes; and a bench has one for as long as there is something to make
+ * at it. How long one stays by a work that has run out of things to do before it is let go; how long it
+ * tends the fire at a time; and how often it is looked at who keeps what.
+ */
+export const KEEP = { linger: 12, tend: 2.4, every: 1 };
+
+/**
+ * What lies open in the mine - coal, iron ore, gold ore, showing in a wall that was dug - is dug by
+ * dwarfs with nothing else to do: so many cells of it are taken on at a time, and it is looked for this often.
+ */
+export const SEAMS = { batch: 6, every: 1.5, far: 60, on: true };
 
 /** The king's band, and those it fights. */
 export const WAR = {
@@ -445,7 +462,11 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'door' | 'ingate' | 'meet';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'meet';
+/** A weapon rack: the dwarfs', or the king's own. */
+export const isRack = (k: StructKind): boolean => k === 'rack' || k === 'kingrack';
+/** How many of each kind of arms a rack holds. */
+export const rackHolds = (k: StructKind): number => (k === 'kingrack' ? ARMS.kingRack : ARMS.rack);
 /** A door, or an inner gate: hung in a way through under the mountain, and shut or open. */
 export const isDoor = (k: StructKind): boolean => k === 'door' || k === 'ingate';
 
@@ -467,8 +488,9 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   kiln: { kind: 'kiln', name: 'Stone furnace', w: 2, d: 2, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Burns rock into pale stone: one in twenty seconds, four to a coal.' },
   goldforge: { kind: 'goldforge', name: 'Gold furnace', w: 4, d: 4, h: 8, cost: [[R_ROCK, 40], [R_IRON, 6]], work: 12, blurb: 'Four by four, and eight high. Melts gold ore into nuggets: one of one ore and one coal, in a minute.' },
   mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second.' },
-  smithy: { kind: 'smithy', name: "Armourer's bench", w: 3, d: 1, h: 2, cost: [[R_ROCK, 8], [R_IRON, 4]], work: 6, blurb: 'Three wide. Heavy armour, great shields and spears are made here, of iron and wood.' },
+  smithy: { kind: 'smithy', name: "Armourer's bench", w: 3, d: 1, h: 2, cost: [[R_ROCK, 8], [R_IRON, 4]], work: 6, blurb: 'Three wide. An armourer works here for as long as there is iron, something asked for, and a rack to fill: a spear in a minute, a shield in two, a suit of armour in five.' },
   rack: { kind: 'rack', name: 'Weapon rack', w: 3, d: 1, h: 2, cost: [[R_ROCK, 8]], work: 5, blurb: 'Of stone, three wide. It holds four suits of armour, four shields and four spears, ready to be taken up.' },
+  kingrack: { kind: 'kingrack', name: "King's rack", w: 2, d: 1, h: 3, cost: [[R_ROCK, 10], [R_IRON, 2]], work: 6, blurb: "Of stone, two wide and three high: the king's own armour, shield and spear, and his helm. There is one, and only there is the call to arms given." },
   door: { kind: 'door', name: 'Door', w: 1, d: 1, h: 2, cost: [[R_WOOD, 4], [R_IRON, 1]], work: 4, blurb: 'Of plank, banded with iron: hung in a way through that is one cell wide. Shut, it keeps out all but your own folk.' },
   ingate: { kind: 'ingate', name: 'Inner gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault.' },
   meet: { kind: 'meet', name: 'Gathering place', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A cask on a trestle, under a sign. Those with nothing to do come here: they talk, light a pipe, and draw a mug.' },

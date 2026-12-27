@@ -4,7 +4,7 @@
 // been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
 // who is where with what.
 import { R_COUNT, R_ROCK, R_STONE } from './sim/blocks';
-import { CHUNKS, CS, CX, CZ, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
+import { CHUNKS, CS, CX, CZ, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
 import { Game } from './sim/game';
 
 const DB = 'dragon-sickness';
@@ -110,6 +110,9 @@ interface Saved {
   hoards?: number[][];
   /** When the small folk of the woods may next come. */
   gobAt?: number;
+  /** Coal and ore the dwarfs marked of themselves, having nothing else to do; and what of it the king had them leave. */
+  seams?: number[];
+  seamsLeft?: number[];
 }
 
 /** Runs of the same byte, as (count, value) pairs; a count of 255 says the run goes on. */
@@ -173,7 +176,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     carve: [...game.carve],
     structs: [...game.structs.values()].map((t) => ({
       kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.held, coal: t.coal, iron: t.made, t: t.t, on: t.on, open: t.open,
-      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }), ...(t.kind === 'rack' ? { arms: [...t.arms] } : {}),
+      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }), ...(isRack(t.kind) ? { arms: [...t.arms] } : {}),
     })),
     orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
@@ -194,6 +197,8 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     ...(game.formed ? { unit: [game.unitAt, game.unitFace] } : {}),
     hoards: game.hoards.map((h) => [h.x, h.y, h.z, ...h.cells.flatMap((k) => [k, game.piles.get(k)?.n ?? 0])]),
     gobAt: game.gobAt,
+    ...(game.seamMarks.size > 0 ? { seams: [...game.seamMarks] } : {}),
+    ...(game.seamLeft.size > 0 ? { seamsLeft: [...game.seamLeft] } : {}),
   };
 }
 
@@ -240,7 +245,10 @@ export function restore(s: Saved): Game {
     const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
     const pack = new Array(R_COUNT).fill(0);
     for (let k = 0; k < R_COUNT; k++) pack[k] = d.pack[k] ?? 0;
-    game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack).armed = d.armed === 1;
+    const back = game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
+    back.armed = d.armed === 1;
+    // (Who is called to arms is worked out again within a second: until then, those who go armed are.)
+    back.called = back.armed && s.muster === true;
   }
   // The works first: what lies in a stockpile is put back into it after.
   for (const t of s.structs) {
@@ -280,6 +288,10 @@ export function restore(s: Saved): Game {
   game.dwarfs.forEach((d, i) => (d.hp = s.hp?.[i] ?? d.hp));
   game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
   if (s.unit) game.restoreUnit(s.unit[0], s.unit[1]);
+  // What shows of coal and ore is found again; and what the dwarfs had marked of it themselves is theirs still.
+  game.findSeams();
+  for (const k of s.seams ?? []) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.seamMarks.add(k);
+  for (const k of s.seamsLeft ?? []) game.seamLeft.add(k);
   game.resetClaims();
   game.events.length = 0;
   // Said last, so that it is heard: all that was said while the game was put together is dropped.

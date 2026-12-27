@@ -4,8 +4,8 @@ import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
-import { Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
+import { ARMS, BODY, DAY, DWARF, KEEP, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { A_BUILD, A_TEND, Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, daleMid } from '../src/sim/gen';
 import { demo } from '../src/demo';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
@@ -17,6 +17,10 @@ const CAM: CameraState = { mode: 'orbit', cut: null, orbit: [0, 0, 0, 0, 0, 0], 
 function reread(g: Game): Game {
   return restore(structuredClone(snapshot(g, CAM)));
 }
+
+// Dwarfs with nothing to do dig what shows of coal and ore. The checks below count cells and marks to the
+// one, in mountains where a seam may show: so that is off here, and on where it is itself looked at.
+SEAMS.on = false;
 
 let failed = 0;
 function check(name: string, ok: boolean, detail = ''): void {
@@ -1644,6 +1648,16 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   gold.coal = 2;
   mint.held = 1;
   const works = [kiln, iron, gold, mint];
+  // Nobody can come to them: and a furnace does not burn without a dwarf to keep it. The mint has no fire, and works.
+  run(sg, 12);
+  check('a furnace burns only while a dwarf keeps it: walled up where nobody comes, it stays cold - but the mint strikes',
+    !kiln.lit && !iron.lit && !gold.lit && kiln.made === 0 && kiln.held === 9 && iron.t === 0 && kiln.keeper < 0 && mint.made >= 10, `${kiln.made} stone, mint ${mint.made}`);
+  // (From here the fires are let burn untended, so that what goes in, what comes out and when can be counted.)
+  sg.untended = true;
+  mint.held = 1;
+  mint.t = 0;
+  sg.total[R_GOLD] -= mint.made;
+  mint.made = 0;
   const was = works.map(() => 0);
   const when: number[][] = works.map(() => []);
   const t0 = sg.time;
@@ -1829,13 +1843,18 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     `iron ${iron0} -> ${og.total[R_IRON]}, ${og.heaps.size} heaps left`);
 }
 
-// ---- arms: made at the armourer's bench, kept on racks of stone, taken up at the word -------------------------
+// ---- arms: made by an armourer, kept on racks of stone, taken up at the king's rack ---------------------------
 {
-  // A hall with the bench and three racks planned in it, iron and wood in the stores, and four sets asked for.
+  // A hall with the bench, three racks and the king's rack planned in it, iron and wood in the stores, and three sets asked for.
   const ag = new Game(21);
   demo(ag, 'arms', 0);
   const hints = { rack: 0, arms: 0 };
   let mustered = 0;
+  const smithy = [...ag.structs.values()].find((s) => s.kind === 'smithy')!;
+  // How long each piece was in the making, from the makings going on to the bench to the piece coming off it; and who was at it.
+  const took: number[][] = [[], [], []];
+  const smiths = new Set<number>();
+  let inHand = 0, since = 0, hammering = 0, others = 0;
   const play = (game: Game, seconds: number, until?: () => boolean): void => {
     const steps = Math.round(seconds / TICK);
     for (let i = 0; i < steps; i++) {
@@ -1845,84 +1864,147 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
         if (e.type === 'muster') mustered++;
       }
       game.events.length = 0;
+      if (game === ag) {
+        if (smithy.held !== inHand) {
+          if (inHand > 0 && smithy.held === 0) took[ARMS.kinds.indexOf(RECIPES[inHand - 1].out as never)].push(ag.time - since);
+          if (smithy.held > 0) since = ag.time;
+          inHand = smithy.held;
+        }
+        if (smithy.keeper >= 0) smiths.add(smithy.keeper);
+        for (const d of ag.dwarfs) {
+          if (d.task?.kind !== 'craft' || d.task.stage !== 2) continue;
+          if (d.id === smithy.keeper && d.act === A_BUILD) hammering++;
+          else if (d.id !== smithy.keeper) others++;
+        }
+      }
       apart(game);
       if (until && i % 15 === 0 && until()) return;
     }
   };
-  // Everything of a kind of arms there is: in the stores and the packs, on the racks, and on the dwarfs who go armed.
-  const all = (game: Game, i: number): number => have(game, ARMS.kinds[i]) + game.racked()[i] + game.armedCount + (game.kingArmed ? 1 : 0);
+  // Everything of a kind of arms there is: in the stores and the packs, on the racks and the king's, and on those who go armed.
+  const all = (game: Game, i: number): number => have(game, ARMS.kinds[i]) + game.racked()[i] + (game.kingRack?.arms[i] ?? 0) + game.armedCount + (game.kingArmed ? 1 : 0);
   const whole = (game: Game, n: number): boolean => [0, 1, 2].every((i) => all(game, i) === n);
-  const smithy = [...ag.structs.values()].find((s) => s.kind === 'smithy')!;
   const racks = [...ag.structs.values()].filter((s) => s.kind === 'rack');
+  const kr = [...ag.structs.values()].find((s) => s.kind === 'kingrack')!;
   check("the armourer's bench is three wide, one deep and two high, and so is a weapon rack; a rack holds four of each",
     !!smithy && racks.length === 3 && STRUCTS.smithy.w === 3 && STRUCTS.smithy.d === 1 && STRUCTS.smithy.h === 2 && STRUCTS.rack.w === 3 && STRUCTS.rack.d === 1 && STRUCTS.rack.h === 2 && ARMS.rack === 4);
+  check("the king's rack is two wide and three high, and holds his own set and no more; there is one, and a second is refused",
+    !!kr && STRUCTS.kingrack.w === 2 && STRUCTS.kingrack.d === 1 && STRUCTS.kingrack.h === 3 && rackHolds('kingrack') === 1 && ag.planStruct('kingrack', GATE_X + 7, GROUND, GATE_Z - 13 - 4, 1).includes('already') &&
+    [...ag.structs.values()].filter((s) => s.kind === 'kingrack').length === 1);
+  check('a spear is an iron and a wood and a minute; a shield two iron and two minutes; a suit of armour five iron and five minutes',
+    RECIPES.filter((r) => r.at === 'smithy').map((r) => `${r.out}:${r.cost.map((c) => c.join('x')).join('+')}:${r.work}`).join(' ') === `${R_ARMOUR}:${R_IRON}x5:300 ${R_SHIELD}:${R_IRON}x2:120 ${R_SPEAR}:${R_IRON}x1+${R_WOOD}x1:60`);
   const iron0 = have(ag, R_IRON), wood0 = have(ag, R_WOOD);
-  play(ag, 900, () => smithy.built && racks.every((r) => r.built) && ag.racked().every((n) => n === 4));
-  check('the dwarfs build them', smithy.built && racks.every((r) => r.built), `at ${ag.time.toFixed(0)} s`);
-  // The bench took four iron; four suits take sixteen, four shields eight and four wood, four spears four and four wood.
-  check('a suit of armour is made of four iron, a great shield of two iron and a wood, a spear of an iron and a wood',
-    have(ag, R_IRON) === iron0 - 4 - 28 && have(ag, R_WOOD) === wood0 - 8 && whole(ag, 4),
+  check("with no set on the king's rack, the call to arms is refused", ag.setMuster(true) !== '' && !ag.muster && !ag.kingArmed);
+  play(ag, 2600, () => smithy.built && kr.built && racks.every((r) => r.built) && ag.racked().every((n) => n === 2) && kr.arms.every((n) => n === 1));
+  check('the dwarfs build them', smithy.built && kr.built && racks.every((r) => r.built), `at ${ag.time.toFixed(0)} s`);
+  // The bench took four iron and the king's rack two; three suits take fifteen, three shields six, three spears three and three wood.
+  check('three sets are made of what three sets cost: twenty-four iron and three wood',
+    have(ag, R_IRON) === iron0 - 6 - 24 && have(ag, R_WOOD) === wood0 - 3 && whole(ag, 3),
     `iron ${iron0} -> ${have(ag, R_IRON)}, wood ${wood0} -> ${have(ag, R_WOOD)}; ${[0, 1, 2].map((i) => all(ag, i)).join('/')} made`);
-  check('what is made is carried to the racks, and stands there out of the stores',
-    ag.racked().join() === '4,4,4' && ARMS.kinds.every((k) => have(ag, k) === 0) && ARMS.kinds.every((k) => ag.orders[k] === 0), `on the racks ${ag.racked().join('/')}, in the stores ${ARMS.kinds.map((k) => ag.total[k]).join('/')}`);
-  check('that a full set stands ready is said, once', hints.arms === 1, `${hints.arms} times`);
-  check('nobody takes up arms unasked', ag.armedCount === 0 && !ag.muster);
+  const within = (times: number[], want: number): boolean => times.length === 3 && times.every((t) => t >= want - 0.5 && t <= want + 4);
+  check('each piece takes its time at the bench: five minutes, two, and one',
+    within(took[0], 300) && within(took[1], 120) && within(took[2], 60), took.map((t) => t.map((n) => n.toFixed(0)).join(' ')).join(' / '));
+  check('one armourer works the bench, and is seen hammering at it; nobody else makes arms', smiths.size >= 1 && smiths.size <= 2 && hammering > 20000 && others === 0, `${smiths.size} kept it, ${hammering} steps at the hammer, ${others} by others`);
+  check("what is made is carried to the racks - the king's first - and stands there out of the stores",
+    ag.racked().join() === '2,2,2' && kr.arms.join() === '1,1,1' && ARMS.kinds.every((k) => have(ag, k) === 0) && ARMS.kinds.every((k) => ag.orders[k] === 0), `on the racks ${ag.racked().join('/')}, the king's ${kr.arms.join('/')}, in the stores ${ARMS.kinds.map((k) => ag.total[k]).join('/')}`);
+  check("that the king's set stands ready is said, once", hints.arms === 1, `${hints.arms} times`);
+  check('nobody takes up arms unasked', ag.armedCount === 0 && !ag.muster && ag.calledCount === 0);
+  play(ag, KEEP.linger + 3);
+  check('with nothing more asked for, the armourer is let go to other work', smithy.keeper < 0 && ag.dwarfs.every((d) => d.post < 0));
+  // More is asked for than the racks have room for: he makes what there is room for, and waits - and that is said.
+  {
+    const full = new Game(22);
+    demo(full, 'armoury', 0);
+    full.setMuster(false);
+    for (const d of full.dwarfs) {
+      d.armed = false;
+      d.called = false;
+    }
+    for (const r of full.structs.values()) if (r.kind === 'rack') full.hang(r, [4, 4, 4]);
+    full.stock(R_IRON, 30);
+    full.order(R_SPEAR, 2);
+    const before = hints.rack;
+    play(full, 200);
+    check('the armourer makes nothing that no rack has room for: he waits, and that is said once',
+      full.orders[R_SPEAR] === 2 && [...full.structs.values()].every((r) => r.kind !== 'smithy' || (r.held === 0 && r.keeper < 0)) && hints.rack - before === 1, `${full.orders[R_SPEAR]} still asked for, said ${hints.rack - before} times`);
+  }
 
-  // The word is given: the king takes a set, and each dwarf goes for one - four sets, the king and five dwarfs.
+  // The word is given at the king's rack: he takes his own set off it, and the dwarfs go for theirs - two sets, two dwarfs.
+  mustered = 0;
   const refused = ag.setMuster(true);
-  play(ag, 240, () => ag.armedCount >= 3);
-  check('at the word the king goes armed, and the dwarfs after him: a set each, for as many as there are sets',
-    refused === '' && ag.dwarfs.length === 5 && ag.kingArmed && ag.armedCount === 3 && ag.racked().join() === '0,0,0' && whole(ag, 4) && mustered === 1, `${ag.armedCount} of ${ag.dwarfs.length} armed, ${ag.racked().join('/')} left on the racks`);
-  // Armed, they do no work: what is marked is cut by the two who are not.
+  play(ag, 240, () => ag.armedCount >= 2);
+  check("at the word the king takes his set off his own rack, and the dwarfs go to theirs: a set each",
+    refused === '' && ag.dwarfs.length === 5 && ag.kingArmed && kr.arms.join() === '0,0,0' && ag.armedCount === 2 && ag.calledCount === 2 && ag.racked().join() === '0,0,0' && whole(ag, 3) && mustered === 1,
+    `${ag.armedCount} of ${ag.dwarfs.length} armed, ${ag.racked().join('/')} left on the racks`);
+  // A third set is hung: one more would make three - and the king takes an even number. A fourth makes the pair.
+  ag.hang(racks[0], [1, 1, 1]);
+  play(ag, 60);
+  const odd = ag.armedCount, oddCalled = ag.calledCount;
+  ag.hang(racks[0], [2, 2, 2]);
+  play(ag, 240, () => ag.armedCount >= 4);
+  check('the king takes an even number of dwarfs: a set for a third is left on the rack until there is one for a fourth',
+    odd === 2 && oddCalled === 2 && ag.armedCount === 4 && ag.calledCount === 4 && ag.racked().join() === '0,0,0', `${odd} armed with three sets, ${ag.armedCount} with four`);
+  // Armed, they do no work: what is marked is cut by the one who is not.
   const hz = GATE_Z - 13, dug0 = ag.dug;
-  ag.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 11, y1: GROUND + 1, z1: hz - 8 });
+  ag.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 9, y1: GROUND + 1, z1: hz - 8 });
   let armedAtWork = 0;
   play(ag, 400, () => {
     for (const d of ag.dwarfs) if (d.armed && d.task) armedAtWork++;
     return ag.world.dig.total === 0;
   });
-  check('under arms they do no work: what is marked is cut by those who are not armed', ag.dug - dug0 === 16 && armedAtWork === 0 && ag.armedCount === 3 && whole(ag, 4), `${ag.dug - dug0} of 16 cells dug, an armed dwarf seen at work ${armedAtWork} times`);
+  check('under arms they do no work: what is marked is cut by those who are not armed', ag.dug - dug0 === 8 && armedAtWork === 0 && ag.armedCount === 4 && whole(ag, 5), `${ag.dug - dug0} of 8 cells dug, an armed dwarf seen at work ${armedAtWork} times`);
 
   // Written down and read back with the dwarfs under arms.
   const back = reread(ag);
   const backRacks = [...back.structs.values()].filter((s) => s.kind === 'rack');
+  play(back, 3);
   check('a game saved under arms is read back as it was: who is armed, what the racks hold, and the word given',
-    back.muster && back.kingArmed && back.armedCount === 3 && back.dwarfs.map((d) => d.armed).join() === ag.dwarfs.map((d) => d.armed).join() && backRacks.length === 3 && back.racked().join() === ag.racked().join() && whole(back, 4),
+    back.muster && back.kingArmed && back.armedCount === 4 && back.calledCount === 4 && back.dwarfs.map((d) => d.armed).join() === ag.dwarfs.map((d) => d.armed).join() && backRacks.length === 3 && !!back.kingRack &&
+    back.racked().join() === ag.racked().join() && whole(back, 5),
     `${back.armedCount} armed, racks ${back.racked().join('/')}`);
   back.setMuster(false);
   play(back, 240, () => back.armedCount === 0);
-  check('and it plays on: at ease, each brings its set back to a rack', back.armedCount === 0 && back.racked().join() === '4,4,4' && whole(back, 4), `${back.armedCount} still armed, racks ${back.racked().join('/')}`);
+  check("and it plays on: at ease, each brings its set back to a rack, and the king's stands on his own", back.armedCount === 0 && back.racked().join() === '4,4,4' && back.kingRack!.arms.join() === '1,1,1' && whole(back, 5), `${back.armedCount} still armed, racks ${back.racked().join('/')}`);
 
   // In the first game too: at ease.
   ag.setMuster(false);
   play(ag, 240, () => ag.armedCount === 0);
-  check('at ease, each brings its set back to a rack', ag.armedCount === 0 && ag.racked().join() === '4,4,4' && whole(ag, 4), `${ag.armedCount} still armed, racks ${ag.racked().join('/')}`);
+  check('at ease, each brings its set back to a rack', ag.armedCount === 0 && ag.racked().join() === '4,4,4' && kr.arms.join() === '1,1,1' && whole(ag, 5), `${ag.armedCount} still armed, racks ${ag.racked().join('/')}`);
   // The rack with most on it is taken down: what stood on it is laid on the floor, and carried to the others.
   const most = racks.slice().sort((a, b) => b.arms[0] + b.arms[1] + b.arms[2] - (a.arms[0] + a.arms[1] + a.arms[2]))[0];
   const held = most.arms.join('/');
   ag.markRemove({ x0: most.x, y0: most.y, z0: most.z, x1: most.x + most.sx - 1, y1: most.y, z1: most.z + most.sz - 1 });
   play(ag, 300, () => !ag.structs.has(most.id) && ag.racked().join() === '4,4,4');
   check('a rack taken down lays what it held on the floor, and it is carried to the racks that stand',
-    !ag.structs.has(most.id) && [...ag.structs.values()].filter((s) => s.kind === 'rack').length === 2 && ag.racked().join() === '4,4,4' && whole(ag, 4), `it held ${held}; racks now ${ag.racked().join('/')}`);
+    !ag.structs.has(most.id) && [...ag.structs.values()].filter((s) => s.kind === 'rack').length === 2 && ag.racked().join() === '4,4,4' && whole(ag, 5), `it held ${held}; racks now ${ag.racked().join('/')}`);
 
   // The arms stand unevenly: suits on one rack, shields and spears on another. A set is made up of both.
   {
     const two = [...ag.structs.values()].filter((s) => s.kind === 'rack');
     ag.hang(two[0], [2, 0, 0]);
     ag.hang(two[1], [0, 2, 2]);
-    // (What stood there before is gone with that: two sets are left, of the four.)
+    // (What stood there before is gone with that: two sets are left for the dwarfs, and the king's.)
     ag.setMuster(true);
-    play(ag, 240, () => ag.armedCount >= 1);
-    check('a set need not stand on one rack: suits on one and shields and spears on another arm the king and a dwarf',
-      ag.kingArmed && ag.armedCount === 1 && ag.racked().join() === '0,0,0' && whole(ag, 2), `${ag.armedCount} armed, racks ${two.map((r) => r.arms.join('/')).join(' and ')}`);
+    play(ag, 240, () => ag.armedCount >= 2);
+    check('a set need not stand on one rack: suits on one and shields and spears on another arm two dwarfs',
+      ag.kingArmed && ag.armedCount === 2 && ag.racked().join() === '0,0,0' && whole(ag, 3), `${ag.armedCount} armed, racks ${two.map((r) => r.arms.join('/')).join(' and ')}`);
     // And the racks are full when they come back: what has no room is set down, and none of it is lost.
     ag.hang(two[0], [4, 4, 4]);
     ag.hang(two[1], [4, 4, 3]);
     ag.setMuster(false);
     play(ag, 300, () => ag.armedCount === 0 && ag.dwarfs.every((d) => ARMS.kinds.every((k) => d.pack[k] === 0)));
     check('with the racks full, arms laid by are set down for the stores: nobody stays armed, and nothing is lost',
-      ag.armedCount === 0 && ag.racked().join() === '8,8,8' && have(ag, R_ARMOUR) === 2 && have(ag, R_SHIELD) === 2 && have(ag, R_SPEAR) === 1,
+      ag.armedCount === 0 && ag.racked().join() === '8,8,8' && kr.arms.join() === '1,1,1' && have(ag, R_ARMOUR) === 2 && have(ag, R_SHIELD) === 2 && have(ag, R_SPEAR) === 1,
       `${ag.armedCount} armed, racks ${ag.racked().join('/')}, in the stores ${ARMS.kinds.map((k) => have(ag, k)).join('/')}`);
+    // His rack is taken down while he goes armed: at ease, his set goes on one of the dwarfs' - and there is nowhere to call from.
+    ag.hang(two[0], [0, 0, 0]);
+    ag.setMuster(true);
+    ag.markRemove({ x0: kr.x, y0: kr.y, z0: kr.z, x1: kr.x + kr.sx - 1, y1: kr.y, z1: kr.z + kr.sz - 1 });
+    play(ag, 200, () => !ag.structs.has(kr.id));
+    ag.setMuster(false);
+    play(ag, 120, () => ag.armedCount === 0);
+    check("with the king's rack gone his set goes on one of theirs, and the call to arms cannot be given until he has one again",
+      !ag.structs.has(kr.id) && !ag.kingArmed && ag.kingRack === null && ag.setMuster(true) !== '' && !ag.muster, `king's rack ${ag.structs.has(kr.id) ? 'stands' : 'gone'}`);
   }
 
   // Arms with nowhere to stand: in a hall with no rack, it is said that one is wanted.
@@ -1931,7 +2013,121 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   ng.stock(R_SPEAR, 2);
   const before = hints.rack;
   play(ng, 20);
-  check('arms made with no rack to keep them on: it is said, once', hints.rack - before === 1, `${hints.rack - before} times`);
+  check('arms lying about with no rack to keep them on: it is said, once', hints.rack - before === 1, `${hints.rack - before} times`);
+}
+
+// ---- those who keep a work: a dwarf to every furnace --------------------------------------------------------
+{
+  // A hall with stores, a bench and an iron furnace standing; ore and coal in the stockpile; five dwarfs.
+  const kg = new Game(31);
+  demo(kg, 'hall', 0);
+  const furnace = [...kg.structs.values()].find((s) => s.kind === 'furnace')!;
+  for (const s of kg.structs.values()) if (!s.built) kg.raise(s);
+  kg.toggleFurnace(furnace);
+  run(kg, 20);
+  check('a furnace that is banked has no keeper', !furnace.on && furnace.keeper < 0 && kg.dwarfs.every((d) => d.post < 0));
+  // (There is work for the others in this hall: a chamber to cut, and a stair.) Then the fire is lit.
+  kg.stock(R_COAL, 80);
+  kg.toggleFurnace(furnace);
+  const ore0 = have(kg, R_ORE) + furnace.held, iron0 = have(kg, R_IRON);
+  const keepers = new Set<number>();
+  let tending = 0, fetching = 0, coldWith = 0, digging = 0, firstLit = -1, others = 0, smelted = 0, plate = furnace.made;
+  const t0 = kg.time;
+  // (It is looked at every half second. What the others dig meanwhile gives more ore: after a quarter of an
+  // hour what is planned is called off, so that there is an end of it; and all there is by then is smelted.
+  // Some of the iron goes into the lanterns and torches this hall has planned.)
+  let off = false;
+  run(kg, 90 * 60, () => {
+    if (!off && kg.time - t0 > 900) {
+      off = true;
+      kg.cancel({ x0: GATE_X - 4, y0: GROUND - 12, z0: GATE_Z - 13 - 22, x1: GATE_X + 20, y1: GROUND + 6, z1: GATE_Z - 13 - 10 });
+    }
+    if (furnace.keeper >= 0) keepers.add(furnace.keeper);
+    if (furnace.lit && firstLit < 0) firstLit = kg.time - t0;
+    if (furnace.lit && furnace.keeper < 0) coldWith++;
+    if (furnace.made > plate) smelted += furnace.made - plate;
+    plate = furnace.made;
+    for (const d of kg.dwarfs) {
+      if (d.id === furnace.keeper) {
+        if (d.act === A_TEND) tending++;
+        if (d.task?.kind === 'feed') fetching++;
+      } else {
+        if (d.task?.kind === 'dig') digging++;
+        if ((d.task?.kind === 'feed' || d.task?.kind === 'tend') && kg.structAt.get(d.task.cell) === furnace) others++;
+      }
+    }
+    return have(kg, R_ORE) + furnace.held === 0 && furnace.made === 0 && !furnace.lit && kg.time - t0 > 60;
+  });
+  check('lit, it is given a dwarf of its own at once - while the others dig - and burns within the minute', keepers.size >= 1 && firstLit >= 0 && firstLit < 45 && digging > 30, `${keepers.size} kept it; lit after ${firstLit.toFixed(0)} s; the others seen digging ${digging} times`);
+  check('its keeper fetches what it burns, and between whiles is seen tending it; nobody else feeds it', fetching > 6 && tending > 1000 && others <= 3 && coldWith === 0, `seen fetching ${fetching} times, tending ${tending}, others at it ${others}`);
+  check('all the ore is smelted, and the keeper carries the iron off to the stores', have(kg, R_ORE) + furnace.held === 0 && smelted >= ore0 && have(kg, R_IRON) <= iron0 + smelted && have(kg, R_IRON) >= iron0 + smelted - 8 && furnace.made === 0,
+    `${ore0} ore at first, ${smelted} smelted; iron ${iron0} -> ${have(kg, R_IRON)}, ${furnace.made} left on its plate, ${have(kg, R_ORE) + furnace.held} ore left after ${(kg.time - t0).toFixed(0)} s`);
+  run(kg, KEEP.linger + 4);
+  check('with nothing left to burn, its keeper is let go', furnace.keeper < 0 && kg.dwarfs.every((d) => d.post < 0));
+  // Written down while it burns and read back, it burns on: somebody keeps it again within a moment.
+  kg.stock(R_ORE, 6);
+  run(kg, 60, () => furnace.lit && furnace.t > 5);
+  const kb = reread(kg);
+  const fb = [...kb.structs.values()].find((s) => s.kind === 'furnace')!;
+  const made0 = have(kb, R_IRON) ;
+  run(kb, 200);
+  check('a game saved with a furnace burning is read back, and it is kept and burns on', fb.keeper >= 0 || have(kb, R_IRON) > made0, `iron ${made0} -> ${have(kb, R_IRON)}`);
+}
+
+// ---- what shows of coal and ore is dug by those with nothing to do ------------------------------------------
+{
+  const mg = new Game(33);
+  demo(mg, 'hall', 0);
+  const mw = mg.world;
+  for (const s of mg.structs.values()) if (!s.built) mg.raise(s);
+  for (const s of mg.structs.values()) if (SMELT[s.kind] && s.on) mg.toggleFurnace(s);
+  const hz = GATE_Z - 13;
+  // A seam of coal runs into the east wall at the height of a dwarf's feet and head, six cells deep; iron ore lies in the
+  // floor; and in the middle of the hall a lump of coal stands with a block of rock on it that nothing else holds.
+  // (The seam runs north out of the back wall.)
+  const seamX = GATE_X + 6, wallZ = hz - 17;
+  for (let i = 0; i < 6; i++) for (let dy = 0; dy < 2; dy++) mw.set(seamX, GROUND + dy, wallZ - i, COAL);
+  mw.set(GATE_X + 2, GROUND - 1, hz - 8, IRON);
+  mw.set(GATE_X, GROUND, hz - 8, COAL);
+  mw.set(GATE_X, GROUND + 1, hz - 8, STONE);
+  // What was planned in this hall is done first, so that there is nothing else to do.
+  run(mg, 1500, () => mw.dig.total === 0 && mg.dwarfs.every((d) => !d.task && d.load === 0));
+  // (What shows is found as it is when a saved game is read: by looking at what has been opened.)
+  mg.findSeams();
+  const shown0 = mg.seamsOpen;
+  const idleDug = mg.dug, marks0 = mw.dig.total;
+  run(mg, 60);
+  check('with idle digging off, what shows is left', shown0 >= 3 && mg.dug === idleDug && mw.dig.total === marks0, `${shown0} cells show`);
+  SEAMS.on = true;
+  const coal0 = have(mg, R_COAL);
+  const mine = (): number => {
+    let left = 0;
+    for (let i = 0; i < 6; i++) for (let dy = 0; dy < 2; dy++) if (mw.get(seamX, GROUND + dy, wallZ - i) === COAL) left++;
+    return left;
+  };
+  let marked = 0;
+  const fallen0 = mg.support.fallen;
+  // (Whatever else shows in the walls of this hall is dug too, the nearest first.)
+  run(mg, 3600, () => {
+    marked = Math.max(marked, mg.seamMarks.size);
+    return mine() === 0;
+  });
+  check('dwarfs with nothing else to do dig the coal that shows in a wall, and follow the seam in as it shows', mine() === 0 && have(mg, R_COAL) >= coal0 + 12 * SEAM_GIVES && marked >= 1 && marked <= SEAMS.batch,
+    `${mine()} of 12 cells left, coal ${coal0} -> ${have(mg, R_COAL)}, ${marked} marked at once at the most; ${shown0} showed at first, after ${mg.time.toFixed(0)} s`);
+  check('ore in the floor is left where it lies, and so is what cannot be taken without bringing rock down', mw.get(GATE_X + 2, GROUND - 1, hz - 8) === IRON && mw.get(GATE_X, GROUND, hz - 8) === COAL && mw.get(GATE_X, GROUND + 1, hz - 8) === STONE && mg.support.fallen === fallen0,
+    `${mg.support.fallen - fallen0} cells fell`);
+  // The king has their marks taken off: those are left alone after that.
+  for (let i = 0; i < 4; i++) mw.set(seamX, GROUND, wallZ - 6 - i, COAL);
+  mg.findSeams();
+  run(mg, 120, () => mg.seamMarks.size > 0);
+  const theirs = [...mg.seamMarks];
+  for (const k of theirs) mg.cancel({ x0: keyX(k), y0: keyY(k), z0: keyZ(k), x1: keyX(k), y1: keyY(k), z1: keyZ(k) });
+  run(mg, 90);
+  check('a mark of theirs that the king takes off is not made again', theirs.length >= 1 && theirs.every((k) => mg.seamLeft.has(k) && !mw.dig.has(keyX(k), keyY(k), keyZ(k)) && [COAL, IRON, GOLD].includes(mw.get(keyX(k), keyY(k), keyZ(k)))),
+    `${theirs.length} marked; ${mg.seamLeft.size} left alone now`);
+  const again = reread(mg);
+  check('what they have marked and what they are to leave is read back with a saved game', again.seamLeft.size === mg.seamLeft.size && again.seamsOpen >= 1 && [...mg.seamMarks].every((k) => again.seamMarks.has(k)), `${again.seamLeft.size} left alone, ${again.seamsOpen} showing`);
+  SEAMS.on = false;
 }
 
 // ---- the king's band: in a line behind him under the mountain, in a block out of doors, and how it fights ----

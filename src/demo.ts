@@ -162,10 +162,10 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     g.planStruct('furnace', GATE_X + 7, GROUND, hz - 10, 1);
     if (name === 'works') for (const s of g.structs.values()) if (!s.built) g.raise(s);
   } else if (name === 'arms' || name === 'armoury') {
-    // An armoury: a hall with the armourer's bench against its west wall and three weapon racks along the
-    // back. In `arms` they are planned, with iron and wood in the stores and a set of arms asked for four
-    // times over; in `armoury` they stand, the racks are hung with arms, there are twelve dwarfs, and
-    // they go armed.
+    // An armoury: a hall with the armourer's bench and the king's rack against its west wall, and three
+    // weapon racks along the back. In `arms` they are planned, with iron and wood in the stores and a set
+    // of arms asked for three times over; in `armoury` they stand, the racks are hung with arms, there are
+    // twelve dwarfs, and they go armed.
     open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
     const hz = back - 10;
     open(g, GATE_X - 7, GROUND, hz - 12, GATE_X + 7, GROUND + 3, hz);
@@ -183,13 +183,15 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     }
     for (const rx of [-5, 0, 5]) g.planStruct('rack', GATE_X + rx, GROUND, hz - 12, 2);
     g.planStruct('smithy', GATE_X - 7, GROUND, hz - 6, 0);
+    g.planStruct('kingrack', GATE_X - 7, GROUND, hz - 2, 0);
     if (name === 'arms') {
-      g.order(R_ARMOUR, 4);
-      g.order(R_SHIELD, 4);
-      g.order(R_SPEAR, 4);
+      g.order(R_ARMOUR, 3);
+      g.order(R_SHIELD, 3);
+      g.order(R_SPEAR, 3);
     } else {
       for (const s of g.structs.values()) if (!s.built) g.raise(s);
       const racks = [...g.structs.values()].filter((s) => s.kind === 'rack');
+      g.hang(g.kingRack!, [1, 1, 1]);
       g.hang(racks[0], [4, 4, 4]);
       g.hang(racks[1], [4, 4, 4]);
       g.hang(racks[2], [2, 3, 1]);
