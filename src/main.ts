@@ -178,10 +178,13 @@ function remakeView(): void {
   for (const ch of game.world.chunks) if (ch) game.world.dirty.add(ch.index);
 }
 
-/** Where the camera out of doors begins: on the road before the gate, where the dwarfs have stopped, looking up at the face. */
+/**
+ * Where the camera out of doors begins: over the road before the gate, where the dwarfs have stopped, looking
+ * up the valley at the face - from far enough off that the green shoulders to either side of the gate show.
+ */
 function startView(): void {
-  orbit.jump(GATE_X + 0.5, GROUND, GATE_Z + 9.5, 17);
-  orbit.face(0.34, 0.2);
+  orbit.jump(GATE_X + 0.5, GROUND, GATE_Z + 10, 21);
+  orbit.face(0.24, 0.26);
   orbit.settle(game.world, null);
 }
 

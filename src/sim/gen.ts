@@ -56,7 +56,45 @@ export const C_PATH = 3;
  */
 export const VALLEY = { floor: 10, widens: 0.28, slope: 11, high: 5.2, rough: 3.2, far: 62 };
 
-/** How high the bank of the valley stands at a place: `south` is how far beyond the road it lies. */
+/**
+ * Which making of the land this is. In the first the court before the cliff is level from end to end and
+ * the valley is only two banks beyond the road; in the second the valley comes up to the gate itself. A
+ * game that is written down keeps the land it was begun in, since what was dug in one does not fit the
+ * other. (The first can go when games written down in it can no longer be read anyway.)
+ */
+export const LAND = 2;
+
+/**
+ * The valley before the gate, as the land is made now. A level floor runs south from the gate: `floor`
+ * cells to either side of its middle at the cliff, and wider by `widens` with every cell beyond the road.
+ * To either hand the ground rises over `slope` cells: to `near` cells by the cliff, where it lies against
+ * the face as a green shoulder, and to `high` beyond the road, give or take `rough`. The road keeps its
+ * level, and passes through the sides in a hollow. By the cliff the shoulders sink again before they
+ * come to the pools the water falls into, between `poolIn` and `poolOut` cells off the gate. `far` cells
+ * out from the face the sides begin to die away into the plain, and by `end` they are gone; from `bendAt`
+ * on the valley bends a little, `bend` cells to either hand. The foot of each side wanders in and out by
+ * up to `wander` cells, so that no two of its steps run alike.
+ */
+export const DALE = { floor: 9.5, widens: 0.2, slope: 13, wander: 4.5, near: 4.8, high: 6.4, rough: 1.7, poolIn: 22.5, poolOut: 29.5, far: 64, end: 96, bendAt: 36, bend: 5 };
+
+/** The middle of the valley's floor, this far out from the cliff. */
+export function daleMid(out: number): number {
+  return GATE_X + DALE.bend * Math.sin((out - DALE.bendAt) / 22) * smoothstep(DALE.bendAt, DALE.bendAt + 24, out);
+}
+
+/** How far up the valley's side a place lies: 0 on the floor, 1 at the top of the side and beyond it. */
+export function daleSide(x: number, z: number, seed: number): number {
+  const out = z - GATE_Z;
+  const half = DALE.floor + Math.max(0, out - (ROAD_Z - GATE_Z)) * DALE.widens;
+  // (Least by the gate, where the floor must keep its width; and it never narrows the floor by more than three cells.)
+  const n = (fbm2(x / 7, z / 7, seed + 47, 2) - 0.5) * 1.5 + (fbm2(x / 19, z / 19, seed + 49, 2) - 0.5) * 1.9;
+  const wander = Math.min(3, n * DALE.wander * (0.35 + 0.65 * smoothstep(8, 22, out)));
+  const t = clamp((Math.abs(x - daleMid(out)) - half + wander) / DALE.slope, 0, 1);
+  // Nearly an even slope, eased a little at its foot and at its top: a steeper one would stand in even steps like a stair.
+  return t + (t * t * (3 - 2 * t) - t) * 0.4;
+}
+
+/** How high the bank of the valley stands at a place, in the first land: `south` is how far beyond the road it lies. */
 function valleyBank(x: number, z: number, south: number, seed: number): number {
   const out = z - GATE_Z;
   if (south <= 3 || out >= VALLEY.far + 16) return 0;
@@ -94,6 +132,8 @@ export class Gen {
   readonly flora = new Uint8Array(WX * WZ);
   /** 1 on the wooded banks of the valley before the gate. */
   readonly bank = new Uint8Array(WX * WZ);
+  /** The valley, in the land as it is made now: 0 off the plain, 1 on its floor, and 2..255 up its side - 255 at the top and beyond. */
+  readonly dale = new Uint8Array(WX * WZ);
   /** The lowest ground within five cells of each column: rock above that, less five, is near the open air. */
   private readonly shell = new Uint16Array(WX * WZ);
   /** For each column of chunks: the lowest level at which ground shows at a side, and the highest ground. */
@@ -108,7 +148,7 @@ export class Gen {
   private readonly rIron = new Float32Array(LN);
   private readonly rGold = new Float32Array(LN);
 
-  constructor(readonly seed: number) {
+  constructor(readonly seed: number, readonly land: number = LAND) {
     this.shape();
   }
 
@@ -196,15 +236,53 @@ export class Gen {
           let p = Math.max(0, hill - 0.4) * 24 * smoothstep(168, 206, z);
           p += Math.max(0, fbm2(x / 15, z / 15, s + 43, 2) - 0.55) * 5 * smoothstep(160, 180, z);
           p *= smoothstep(3, 10, rd) * smoothstep(2, 14, edge) * smoothstep(20, 34, dc);
-          // The valley before the gate: beyond the road the ground rises in a green bank to either hand,
-          // and between the two a level floor runs away south from the gate, widening as it goes.
-          const b = valleyBank(x, z, z - roadAt[x], s) * smoothstep(2, 14, edge);
-          if (b >= 1) this.bank[c] = 1;
-          p = Math.max(p, b);
+          if (this.land < 2) {
+            // The valley before the gate: beyond the road the ground rises in a green bank to either hand,
+            // and between the two a level floor runs away south from the gate, widening as it goes.
+            const b = valleyBank(x, z, z - roadAt[x], s) * smoothstep(2, 14, edge);
+            if (b >= 1) this.bank[c] = 1;
+            p = Math.max(p, b);
+          } else {
+            // The valley before the gate. Its floor is level from the gate away south, through whatever
+            // hills lie there; to either hand the ground rises - against the cliff itself, as a green
+            // shoulder on each side of the gate, and beyond the road as a wooded bank.
+            const side = daleSide(x, z, s);
+            const out = z - GATE_Z;
+            let up = DALE.near + (DALE.high - DALE.near) * smoothstep(5, 24, out) + (fbm2(x / 15, z / 15, s + 45, 2) - 0.5) * 2 * DALE.rough;
+            up *= side * smoothstep(3.2, 8.5, rd) * (1 - smoothstep(DALE.far, DALE.end, out)) * smoothstep(2, 14, edge);
+            // By the cliff the shoulders sink again towards the pools, which lie level with the gate.
+            const north = z < roadAt[x];
+            if (north) up *= 1 - smoothstep(DALE.poolIn, DALE.poolOut, Math.abs(gx));
+            p = Math.max(p * side, up);
+            this.dale[c] = side <= 0 ? 1 : 2 + Math.round(side * 253);
+            if (!north && side >= 0.85 && up >= 1) this.bank[c] = 1;
+          }
           h = GROUND + Math.round(p);
           if (rd <= 1) road[c] = 1;
         }
         height[c] = h;
+      }
+    }
+    if (this.land >= 2) {
+      // The plain nowhere rises by more than a step from one cell to the next: whoever walks can walk all
+      // of it, up any side of the valley and over any hill.
+      const N = WX * WZ;
+      for (let again = true, n = 0; again && n < 64; n++) {
+        again = false;
+        for (let i = 0; i < N * 2; i++) {
+          const c = i < N ? i : N * 2 - 1 - i;
+          if (mount[c]) continue;
+          const x = c % WX, z = (c - x) / WX;
+          let lo = 65535;
+          if (x > 0 && !mount[c - 1]) lo = Math.min(lo, height[c - 1]);
+          if (x < WX - 1 && !mount[c + 1]) lo = Math.min(lo, height[c + 1]);
+          if (z > 0 && !mount[c - WX]) lo = Math.min(lo, height[c - WX]);
+          if (z < WZ - 1 && !mount[c + WX]) lo = Math.min(lo, height[c + WX]);
+          if (height[c] > lo + 1) {
+            height[c] = lo + 1;
+            again = true;
+          }
+        }
       }
     }
     // Buttresses of rock that stand against the foot of the face, well clear of the gate: it is a wall, but
@@ -327,8 +405,17 @@ export class Gen {
         // Round the court before the gate there are always some.
         const court = Math.hypot((x - GATE_X) / 1.6, z - (GATE_Z + 14));
         if (!mount[c] && court > 14 && court < 34) want = Math.max(want, 0.42);
-        // And the banks of the valley are wooded.
-        if (this.bank[c]) want = Math.max(want, 0.62);
+        const d = this.dale[c];
+        if (d === 1) {
+          // The valley's floor is open meadow: no tree down its middle, and few at its edges.
+          want = Math.abs(x - daleMid(z - GATE_Z)) <= 4 ? 0 : Math.min(want, 0.12);
+        } else if (d > 1 && !mount[c] && (z < this.roadZ(x) || d < 218)) {
+          // Its slopes, and the shoulders against the cliff, are more thinly grown, so that the lie of the land shows.
+          if (up > 0) want = Math.min(want, 0.3);
+        } else if (this.bank[c]) {
+          // And the banks of the valley are wooded.
+          want = Math.max(want, 0.62);
+        }
         if (x === tx && z === tz && hash2(bx, bz, s + 77) < want) {
           // Pines towards the mountain and on it; broad trees out on the plain; here and there one turned gold.
           const pine = mount[c] || hash2(x, z, s + 79) < smoothstep(215, 150, z) * 0.8 + 0.1;

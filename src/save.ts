@@ -35,6 +35,8 @@ interface Saved {
   v: number;
   when: number;
   seed: number;
+  /** Which making of the land the game was begun in (see `LAND`). A game written down before there were two has none: it is the first. */
+  land?: number;
   time: number;
   nextKnock: number;
   unlocked: boolean;
@@ -143,6 +145,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     v: VERSION,
     when: Date.now(),
     seed: game.seed,
+    land: game.world.gen.land,
     time: game.time,
     nextKnock: game.nextKnock,
     unlocked: game.unlocked,
@@ -195,7 +198,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
 }
 
 export function restore(s: Saved): Game {
-  const game = new Game(s.seed, false);
+  const game = new Game(s.seed, false, s.land ?? 1);
   const w = game.world;
   for (const c of s.chunks) {
     const ch = w.materialize(c.i);

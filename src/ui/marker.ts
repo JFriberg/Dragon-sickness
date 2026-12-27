@@ -350,16 +350,27 @@ export class Marker {
       if (tr) return { x: tr.x, y: tr.y, z: tr.z, nx: 0, ny: 1, nz: 0, t: tr.t, id: w.get(tr.x, tr.y, tr.z) };
     }
     if (hit && hit.ny === 0 && (how === 'works' || how === 'pillar' || how === 'flight')) {
-      const x = hit.x + hit.nx, z = hit.z + hit.nz;
-      let y = hit.y;
-      while (y > hit.y - 8 && y > 2 && !SOLID[w.get(x, y - 1, z)]) y--;
-      if (SOLID[w.get(x, y - 1, z)]) {
+      const foot = this.footOf(hit);
+      if (foot) {
         this.wallX = hit.nx;
         this.wallZ = hit.nz;
-        return { x, y: y - 1, z, nx: 0, ny: 1, nz: 0, t: hit.t, id: w.get(x, y - 1, z) };
+        return foot;
       }
     }
+    // On a slope out of doors it is as often the side of a step that is pointed at as the top of one: the
+    // ground at its foot is meant.
+    if (hit && hit.ny === 0 && how === 'area' && w.gen.outdoors(hit.x + hit.nx, hit.y, hit.z + hit.nz)) return this.footOf(hit) ?? hit;
     return hit;
+  }
+
+  /** The ground at the foot of an upright face that is pointed at: the top of what the cell before it stands over. */
+  private footOf(hit: Hit): Hit | null {
+    const w = this.game.world;
+    const x = hit.x + hit.nx, z = hit.z + hit.nz;
+    let y = hit.y;
+    while (y > hit.y - 8 && y > 2 && !SOLID[w.get(x, y - 1, z)]) y--;
+    if (!SOLID[w.get(x, y - 1, z)]) return null;
+    return { x, y: y - 1, z, nx: 0, ny: 1, nz: 0, t: hit.t, id: w.get(x, y - 1, z) };
   }
 
   /** The tree that the cursor's ray passes through first, if it passes through one before it has gone `far`. */
@@ -555,7 +566,9 @@ export class Marker {
     if (this.tool === 'none') {
       // Nothing in hand, and looking on from above: the king is sent to the ground that is pressed on.
       if (!this.canOrder || this.input.locked) return;
-      const hit = this.pick();
+      let hit = this.pick();
+      // (On a slope the side of a step is pressed on as often as the top of one: the ground at its foot is meant.)
+      if (hit && hit.ny === 0 && this.game.world.gen.outdoors(hit.x + hit.nx, hit.y, hit.z + hit.nz)) hit = this.footOf(hit);
       if (!hit || hit.ny !== 1 || !this.game.nav.stands(hit.x, hit.y + 1, hit.z)) return;
       this.ord = { x: hit.x, y: hit.y + 1, z: hit.z, px: this.input.x, py: this.input.y, face: -1 };
       return;
@@ -777,6 +790,60 @@ export class Marker {
     if (a.nx === 0) this.cx = clamp(Math.floor(px), Math.max(0, a.x - lim), Math.min(WX - 1, a.x + lim));
     if (a.ny === 0) this.cy = clamp(Math.floor(py), Math.max(1, a.y - lim), Math.min(WY - 2, a.y + lim));
     if (a.nz === 0) this.cz = clamp(Math.floor(pz), Math.max(0, a.z - lim), Math.min(WZ - 1, a.z + lim));
+  }
+
+  /**
+   * Out of doors the ground is seldom level: the far corner of a stretch of it is the ground under the
+   * cursor - or the tree - and not a point on the level of where the drag began.
+   */
+  private dragArea(): void {
+    const a = this.anchor!;
+    const hit = this.pick();
+    if (!hit) {
+      this.dragTo();
+      return;
+    }
+    const lim = MARK_SIDE - 1;
+    this.cx = clamp(hit.x, Math.max(0, a.x - lim), Math.min(WX - 1, a.x + lim));
+    this.cz = clamp(hit.z, Math.max(0, a.z - lim), Math.min(WZ - 1, a.z + lim));
+  }
+
+  /**
+   * A stretch of ground out of doors as it lies, to show: where it is level, one thin slab; where it is
+   * not, a slab for each run of cells of one height in each row - all of it if that is not more than
+   * `most`, else its edge alone.
+   */
+  private ground(x0: number, z0: number, x1: number, z1: number, most: number): Slab[] {
+    const gen = this.game.world.gen;
+    const y0 = gen.heightAt(x0, z0);
+    let level = true;
+    for (let z = z0; z <= z1 && level; z++) for (let x = x0; x <= x1; x++) if (gen.heightAt(x, z) !== y0) {
+      level = false;
+      break;
+    }
+    if (level) return [onFace(0, 1, 0, x0, y0 - 1, z0, x1, y0 - 1, z1)];
+    const rows = (edge: boolean): Slab[] | null => {
+      const out: Slab[] = [];
+      for (let z = z0; z <= z1; z++) {
+        if (edge && z !== z0 && z !== z1) {
+          // Of a row between the first and the last, its two ends.
+          out.push(onFace(0, 1, 0, x0, gen.heightAt(x0, z) - 1, z, x0, gen.heightAt(x0, z) - 1, z));
+          if (x1 > x0) out.push(onFace(0, 1, 0, x1, gen.heightAt(x1, z) - 1, z, x1, gen.heightAt(x1, z) - 1, z));
+        } else {
+          let from = x0, y = gen.heightAt(x0, z);
+          for (let x = x0 + 1; x <= x1 + 1; x++) {
+            const h = x <= x1 ? gen.heightAt(x, z) : -1;
+            if (h === y) continue;
+            out.push(onFace(0, 1, 0, from, y - 1, z, x - 1, y - 1, z));
+            from = x;
+            y = h;
+          }
+        }
+        if (out.length > most) return null;
+      }
+      return out;
+    };
+    return rows(false) ?? rows(true) ?? [onFace(0, 1, 0, x0, y0 - 1, z0, x1, y0 - 1, z1)];
   }
 
   /**
@@ -1093,9 +1160,12 @@ export class Marker {
     const n = band + 1, w = Math.ceil(n / 2), back = n - w, mid = (w - 1) >> 1;
     const shapes: Slab[] = [];
     const strong: [number, number, number, number] = [1, 0.86, 0.4, 0.5];
+    const gen = g.world.gen, open = gen.outdoors(o.x, o.y, o.z);
     const cell = (off: number, row: number, tint?: [number, number, number, number]): void => {
       const x = o.x + rx * off - fx * row, z = o.z + rz * off - fz * row;
-      const s = onFace(0, 1, 0, x, o.y - 1, z, x, o.y - 1, z);
+      // (Out of doors each place lies on its own ground: a block on a slope stands in steps.)
+      const fy = open && Math.abs(gen.heightAt(x, z) - o.y) <= 3 ? gen.heightAt(x, z) : o.y;
+      const s = onFace(0, 1, 0, x, fy - 1, z, x, fy - 1, z);
       s.x += 0.06;
       s.z += 0.06;
       s.sx -= 0.12;
@@ -1286,7 +1356,7 @@ export class Marker {
           this.ray();
           if (Math.hypot(this.input.x - this.px, this.input.y - this.py) > 6 || this.dir.angleTo(this.pdir) > 0.012) this.dragged = true;
         }
-        if (this.dragged) this.dragTo();
+        if (this.dragged) this.dragArea();
       } else if (def.how !== 'pillar') {
         // (A pillar is set one at a click: nothing is dragged out with one in hand.)
         this.dragTo();
@@ -1300,9 +1370,9 @@ export class Marker {
       const z0 = Math.min(a.z, this.cz), z1 = Math.max(a.z, this.cz);
       const flat = this.tool === 'bigpillar' ? onFace(0, 1, 0, this.cx, a.y, this.cz, this.cx + 1, a.y, this.cz + 1) : onFace(a.nx, a.ny, a.nz, x0, y0, z0, x1, y1, z1);
       if (def.how === 'area') {
-        // The stretch of ground, faintly, and every tree on it that would be marked.
-        const shapes: Slab[] = [{ ...flat, tint: [r, g, b, 0.14] }];
-        for (const t of this.trees(x0, z0, x1, z1)) shapes.push(t);
+        // Every tree on the stretch of ground that would be marked, and the ground itself, faintly, as it lies.
+        const shapes: Slab[] = this.trees(x0, z0, x1, z1);
+        for (const t of this.ground(x0, z0, x1, z1, 500 - shapes.length)) shapes.push({ ...t, tint: [r, g, b, 0.14] });
         this.actors.setPreview(shapes, r, g, b, 0.22);
         return;
       }

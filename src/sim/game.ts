@@ -878,8 +878,8 @@ export class Game {
   private cutLeft = 0;
   private readonly goalCut: GoalFn;
 
-  constructor(readonly seed: number, fresh = true) {
-    this.world = new World(seed);
+  constructor(readonly seed: number, fresh = true, land?: number) {
+    this.world = new World(seed, land);
     this.nav = new Nav(this.world);
     this.probe = new Nav(this.world);
     this.rng = new RNG(seed ^ 0x5bd1e995);

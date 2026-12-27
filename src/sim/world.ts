@@ -5,7 +5,7 @@
 // thousand levels of rock under the gate, that is nearly all of them.
 import { AIR, CAVERN, DARK, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE, WORKS, WORKS_LIT } from './blocks';
 import { CHUNKS, CS, CS3, CS_BITS, CS_MASK, CX, CY, CZ, WX, WY, WZ } from './config';
-import { Gen, K_ROCK, K_SKY } from './gen';
+import { Gen, K_ROCK, K_SKY, LAND } from './gen';
 
 /**
  * Light is three strengths packed in the sixteen bits of a cell: daylight (0..31), warm light from fire,
@@ -208,8 +208,8 @@ export class World {
   private rq = new Int32Array(1 << 14);
   private rqN = 0;
 
-  constructor(readonly seed: number) {
-    this.gen = new Gen(seed);
+  constructor(readonly seed: number, land: number = LAND) {
+    this.gen = new Gen(seed, land);
     for (let cy = 0; cy < CY; cy++) {
       for (let cz = 0; cz < CZ; cz++) {
         for (let cx = 0; cx < CX; cx++) {

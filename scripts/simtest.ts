@@ -6,7 +6,7 @@ import {
 } from '../src/sim/blocks';
 import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
-import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
+import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, daleMid } from '../src/sim/gen';
 import { demo } from '../src/demo';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
 import { restore, snapshot, type CameraState } from '../src/save';
@@ -159,6 +159,68 @@ check('camera locked at the start', !g.unlocked);
   check('it can be walked from end to end', !!a && !!b && !!g.nav.pathTo(a[0], a[1], a[2], b[0], b[1], b[2], false, 120000));
 }
 
+// ---- the valley before the gate ----------------------------------------------------------------------------
+for (const seed of [g.seed, 3, 987654321]) {
+  const gen = seed === g.seed ? w.gen : new Gen(seed);
+  const up = (x: number, z: number): number => gen.heightAt(x, z) - GROUND;
+  const plain = (x: number, z: number): boolean => gen.mount[z * WX + x] === 0;
+  // The highest the plain stands in a patch of it.
+  const top = (x0: number, x1: number, z0: number, z1: number): number => {
+    let hi = 0;
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) if (plain(x, z)) hi = Math.max(hi, up(x, z));
+    return hi;
+  };
+  let floor = 0, want = 0, trees = 0;
+  for (let z = GATE_Z; z <= GATE_Z + 80; z++) {
+    const mid = Math.round(daleMid(z - GATE_Z));
+    for (let dx = -6; dx <= 6; dx++) {
+      want++;
+      if (up(mid + dx, z) === 0) floor++;
+      if (Math.abs(dx) <= 3 && gen.flora[z * WX + mid + dx] >= 1 && gen.flora[z * WX + mid + dx] <= 15) trees++;
+    }
+  }
+  check(`seed ${seed}: a level floor runs south from the gate, through whatever hills lie there, and no tree stands down its middle`, floor === want && trees === 0, `${floor} of ${want} cells level, ${trees} trees`);
+  const west = top(GATE_X - 22, GATE_X - 13, GATE_Z, GATE_Z + 3), east = top(GATE_X + 13, GATE_X + 22, GATE_Z, GATE_Z + 3);
+  check(`seed ${seed}: to either hand of the gate the ground rises against the cliff, in a green shoulder`, west >= 3 && west <= 8 && east >= 3 && east <= 8 && top(GATE_X - 7, GATE_X + 7, GATE_Z, ROAD_Z + 3) === 0,
+    `${west} cells high to the west and ${east} to the east; level for seven cells to either side of the gate`);
+  const bw = top(GATE_X - 34, GATE_X - 24, GATE_Z + 26, GATE_Z + 36), be = top(GATE_X + 24, GATE_X + 34, GATE_Z + 26, GATE_Z + 36);
+  check(`seed ${seed}: and beyond the road in a bank on each side, higher than the shoulders`, bw >= 5 && be >= 5 && bw <= 12 && be <= 12, `${bw} and ${be} cells high`);
+  // The pools the water falls into lie level with the gate.
+  let wet = 0;
+  for (const f of FALLS) for (let z = GATE_Z; z <= GATE_Z + 12; z++) for (let x = Math.floor(f.x + f.w / 2 - 5); x <= Math.ceil(f.x + f.w / 2 + 5); x++) if (plain(x, z) && up(x, z) !== 0) wet++;
+  check(`seed ${seed}: the pools under the falls lie level with the gate`, wet === 0, `${wet} cells of raised ground in them`);
+  let steep = 0;
+  for (let z = 1; z < WZ - 1; z++) for (let x = 1; x < WX - 1; x++) {
+    if (!plain(x, z)) continue;
+    if (plain(x + 1, z) && Math.abs(up(x + 1, z) - up(x, z)) > 1) steep++;
+    if (plain(x, z + 1) && Math.abs(up(x, z + 1) - up(x, z)) > 1) steep++;
+  }
+  check(`seed ${seed}: nowhere on the plain is a step higher than one cell`, steep === 0, `${steep} steps too high`);
+}
+{
+  // Whoever walks can get up either side of it: from before the gate to the top of each bank, and of each shoulder.
+  const gen = w.gen;
+  const at = (x: number, z: number): [number, number, number] | null => g.nav.nearestStand(x, gen.heightAt(x, z), z, 4);
+  const from = at(GATE_X, GATE_Z + 4)!;
+  const ends = [at(GATE_X - 30, GATE_Z + 30), at(GATE_X + 30, GATE_Z + 30), at(GATE_X - 18, GATE_Z + 1), at(GATE_X + 18, GATE_Z + 1)];
+  check('each side of the valley can be walked up, from before the gate', ends.every((e) => !!e && e[1] > GROUND + 1 && !!g.nav.pathTo(from[0], from[1], from[2], e[0], e[1], e[2], false, 60000)),
+    ends.map((e) => (e ? e[1] - GROUND : -1)).join(' '));
+  // The land as it was first made: a level court from end to end of the cliff. A game written down in it keeps it.
+  const first = new Gen(g.seed, 1);
+  let court = 0;
+  for (let x = GATE_X - 22; x <= GATE_X + 22; x++) if (first.mount[(GATE_Z + 2) * WX + x] === 0 && first.heightAt(x, GATE_Z + 2) !== GROUND) court++;
+  const og = new Game(g.seed, true, 1);
+  const snap = structuredClone(snapshot(og, CAM)) as { land?: number };
+  const kept = snap.land;
+  delete snap.land;
+  const back = restore(snap as Parameters<typeof restore>[0]);
+  let same = 0;
+  for (let i = 0; i < WX * WZ; i++) if (back.world.gen.height[i] === first.height[i]) same++;
+  check('a game written down before the valley came up to the gate keeps the land it was begun in', LAND === 2 && w.gen.land === 2 && court === 0 && kept === 1 && back.world.gen.land === 1 && same === WX * WZ && reread(g).world.gen.land === 2,
+    `land ${back.world.gen.land} read back, ${same} of ${WX * WZ} columns as they were; a new game is of land ${reread(g).world.gen.land}`);
+  void DALE;
+}
+
 // ---- the mountain ----------------------------------------------------------------------------------------
 {
   const gen = w.gen;
@@ -167,11 +229,12 @@ check('camera locked at the start', !g.unlocked);
   check('the face round the gate is sheer', lowest >= FACE_HIGH, `at least ${lowest} high for ${FACE_HALF - 1} cells either side`);
   let flat = 0, cells = 0;
   for (let x = GATE_X - FACE_HALF + 1; x <= GATE_X + FACE_HALF - 1; x++) {
-    if (Math.abs(x - GATE_X) > 12) continue;
+    // (Eight cells to either side of the gate: beyond that the shoulders of the valley begin to rise.)
+    if (Math.abs(x - GATE_X) > 8) continue;
     cells++;
     if (gen.heightAt(x, GATE_Z) === GROUND) flat++;
   }
-  check('and the ground before it is level', flat === cells, `${flat} of ${cells}`);
+  check('and the ground before the gate is level', flat === cells, `${flat} of ${cells}`);
   check('one clear peak', gen.heightAt(PEAK_X, PEAK_Z) - GROUND >= PEAK_TOP - 4, `${gen.heightAt(PEAK_X, PEAK_Z) - GROUND} over the gate`);
   for (let i = 0; i < WX * WZ; i++) {
     if (gen.flora[i]) plants++;
@@ -391,7 +454,7 @@ check('it is built of six rock', kiln.built && kiln.sx === 2 && kiln.sz === 2 &&
   run(g, 120, () => isVoid(w.get(bx, GROUND + 2, bz)));
   check('and taken down, it gives its stone back', isVoid(w.get(bx, GROUND + 2, bz)) && have(g, R_STONE) === stone0, `stone ${have(g, R_STONE)}`);
   // A flight of steps built in the open, of stone: three steps, each on masonry, and it can be walked.
-  const fx = GATE_X - 16, fz = GATE_Z + 4;
+  const fx = GATE_X - 8, fz = GATE_Z + 4;
   let fy = GROUND + 12;
   while (fy > GROUND - 4 && !SOLID[w.get(fx, fy - 1, fz)]) fy--;
   let level = true;

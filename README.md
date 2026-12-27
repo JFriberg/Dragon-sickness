@@ -129,7 +129,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   heaped from then on. See [The hoard](#what-to-know).
 - **Gathering place** is set down by one click on a floor under the mountain.
 - **Fell trees** is in hand as soon as `6` is pressed. Click a tree, by its stem or its crown,
-  or drag across the ground for every tree that stands there. There is no depth to it.
+  or drag across the ground for every tree that stands there - up a slope as well as on the
+  level: the stretch is shown on the ground as it lies. There is no depth to it.
   **Cancel orders**, pointed at a marked tree, lets it off.
 - A **Ladder** marked on a wall is planned from there down to the floor: one that hangs in the
   air takes nobody anywhere. Drag up the wall for a longer one.
@@ -349,8 +350,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   mountain; 2 wood). A dwarf that has had nothing to do for a few seconds walks to the nearest
   one and stands about there with the others: they talk, light a pipe, draw a mug, and now and
   then one of them says something. Work takes them away at once. Several may stand.
-- **The valley.** Before the way in the ground lies in a shallow valley between two banks, with
-  the road along the bottom of it, so that the mountain's door is looked up to.
+- **The valley.** The way in lies at the head of a green valley. A level floor of meadow runs
+  south from it; to either hand the ground rises - against the cliff itself as a green
+  shoulder on each side of the way in, and beyond the road as a wooded bank - and the road
+  passes through in a hollow. No step of it is higher than a dwarf can climb. The game opens
+  looking up the valley at the cliff.
 
 ## What is here, and what is to come
 
@@ -451,7 +455,9 @@ that way are not saved by themselves.
 A game saved by an earlier iteration cannot be read: the seams lie twice as big and there is a
 valley before the way in, so it is another mountain. The title screen says so, and begins a new
 one. A game of this iteration saved before there were hoards is read as it was, and the coin
-that lay in its stockpiles lies beside them.
+that lay in its stockpiles lies beside them. One saved before the valley came up to the way in
+itself keeps the land it was begun in - a level court before the cliff, and banks only beyond
+the road (`LAND` in `src/sim/gen.ts`); a new game gets the valley.
 
 ## Publishing
 
