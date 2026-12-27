@@ -14,7 +14,7 @@ import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack'
-  | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
+  | 'torch' | 'lantern' | 'ladder' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
 
 export interface ToolDef {
   id: ToolId;
@@ -99,11 +99,12 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Place',
-    hint: 'What is made at the workbench: lights, and ladders.',
+    hint: 'What is made at the workbench: lights, and ladders. And somewhere for those with nothing to do.',
     tools: [
       { id: 'torch', name: 'Torch', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: WARM, how: 'cell' },
       { id: 'lantern', name: 'Lantern', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: WARM, how: 'cell' },
       { id: 'ladder', name: 'Ladder', hint: 'Click a wall, or drag up it: each ladder takes a dwarf one cell higher.', piece: 'ladder', colour: WARM, how: 'wall' },
+      { id: 'meet', name: 'Gathering place', hint: 'Click a floor under the mountain, turn it with the wheel, and click again: a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
     ],
   },
   {
@@ -700,7 +701,7 @@ export class Marker {
         const g = this.game;
         this.eachFront((x, y, z) => {
           const b = g.world.get(x, y, z) & 0x7f;
-          if (g.structAt.has(cellKey(x, y, z)) || b === TORCH || b === TORCH_OUT || b === LANTERN || b === LANTERN_OUT || b === LADDER) this.frontOnly = true;
+          if (g.structAt.has(cellKey(x, y, z)) || g.hoardAt(cellKey(x, y, z)) || b === TORCH || b === TORCH_OUT || b === LANTERN || b === LANTERN_OUT || b === LADDER) this.frontOnly = true;
         });
       }
       if (this.frontOnly) {
@@ -1368,6 +1369,11 @@ export class Marker {
       if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
       if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'} · click to ${s.on ? 'open' : 'shut'} it`;
       if (s.kind === 'smithy') return "Armourer's bench · click to say what is to be made";
+      if (s.kind === 'meet') {
+        const n = this.game.gatheredAt(s);
+        if (this.game.meetRoom(s) === 0) return 'Gathering place · no room to stand about it: it wants open floor beside it';
+        return `Gathering place · ${n === 0 ? 'nobody here: all have work' : n === 1 ? 'one stands about here' : `${n} stand about here`}`;
+      }
       if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} of armour, ${s.arms[1]} ${s.arms[1] === 1 ? 'shield' : 'shields'}, ${s.arms[2]} ${s.arms[2] === 1 ? 'spear' : 'spears'} · click to see to it`;
       return 'Stockpile';
     }

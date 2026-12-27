@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, DAY, isDoor, DWARF, FACES, GOBLIN, HOARD, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TRADES,
+  ARMS, BODY, DAY, isDoor, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TRADES,
   TREE_CFG, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -173,6 +173,16 @@ export interface Dwarf extends Mover {
   rank: number;
   slot: number;
   rackFail: number;
+  /**
+   * At the gathering place: what it is at there (0 nothing - it is not there; 1 talk, 2 a pipe, 3 a mug),
+   * and for how long yet. How long it has had nothing to do; when it last looked for a way there; and
+   * whether it is on its way.
+   */
+  rest: number;
+  restT: number;
+  idleT: number;
+  meetT: number;
+  meetGo: boolean;
 }
 
 /** One of the folk from the valley, come to trade: twice a dwarf's height, with a barrow. */
@@ -429,6 +439,31 @@ const HAIL_DIG = ['This rock will not stand long, my king.', 'Good stone here, s
 const HAIL_CARRY = ['Heavy, my king, but it gets where it is going.', 'For your stores, sire.', 'Make way for a full pack, my king!'];
 const HAIL_BUILD = ['It will stand a thousand years, my king.', 'Square and true, sire.', 'Every stone in its place, King {k}.'];
 const HAIL_IDLE = ['Give the word, my king, and we dig.', 'Point me at a wall, sire.', 'My pick is idle, King {k}. Say where.'];
+// What they say to each other, standing about the cask with nothing to do.
+const CHAT = [
+  'They say the deep rock sings, if you listen for it.',
+  'My pick wants a new haft.',
+  'Good ale. It could be colder.',
+  'Have you seen the size of that seam?',
+  'My back remembers every cell of that tunnel.',
+  'A hall is no hall without pillars.',
+  'I dreamt of gold again.',
+  'Who has my good mug?',
+  'The valley folk walk as if the roof were sky.',
+  'Hard rock today. My arms say so.',
+  'Coal dust keeps a beard dark, my mother said.',
+  'One more, and then back to it.',
+  'A quiet shift.',
+  'The king has an eye for a straight wall.',
+  'Stone keeps its word. Folk, less so.',
+  'Pass the pouch, will you?',
+  'That lantern smokes worse than you do.',
+  'I heard knocking, down under the third level.',
+  'Do not start on the goblins again.',
+  'A door is only as good as whoever shuts it.',
+  'Mine was the first pick through, mind.',
+  'You call that a beard?',
+];
 // What one says who has to slip past him in a narrow place.
 const PARDON = ['By your leave, my king.', 'Your pardon, sire.', 'Begging your pardon, my king: coming by.', 'Mind your toes, sire.', 'If I may pass, my king.'];
 /** What a dwarf says when the king walks into it; and what one of the tall folk says. */
@@ -1210,6 +1245,7 @@ export class Game {
       tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
       up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000,
+      rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
       hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1,
     };
   }
@@ -6212,6 +6248,14 @@ export class Game {
       return;
     }
     if (d.pi < d.path.length) {
+      // On its way to stand about with the others: work that has come up since comes first.
+      if (d.meetGo && !d.task && d.seen !== this.workVersion) {
+        this.findWork(d);
+        if (d.task) {
+          d.meetGo = false;
+          return;
+        }
+      }
       this.startStep(d);
       return;
     }
@@ -6219,6 +6263,9 @@ export class Game {
     // It stands still: the place is its own, if nobody has it.
     if (d.place < 0 && !(t && t.kind === 'lift')) this.claimPlace(d, cellKey(d.x, d.y, d.z));
     if (t) {
+      d.idleT = 0;
+      d.rest = 0;
+      d.meetGo = false;
       if (t.kind === 'dig') this.doDig(d, t);
       else if (t.kind === 'haul') this.doHaul(d);
       else if (t.kind === 'gather') this.doGather(d, t);
@@ -6231,7 +6278,13 @@ export class Game {
     d.act = A_IDLE;
     if (d.visitor) return;
     // One who goes armed follows the king, and stands in the block beside him.
-    if (d.armed && this.band(d, dt)) return;
+    if (d.armed) {
+      d.rest = 0;
+      d.meetGo = false;
+      if (this.band(d, dt)) return;
+    }
+    d.idleT += dt;
+    if (d.rest > 0) this.resting(d, dt);
     // Standing idle in a place that another is on the way to - or that the king has walked into: it gets out of it.
     if ((d.place < 0 || cellKey(d.x, d.y, d.z) === this.kingKey) && this.stepAside(d, true)) return;
     // And out of the way of whatever is to be built where it stands.
@@ -6241,12 +6294,206 @@ export class Game {
     // Nothing has changed since it last looked in vain: no use looking again, yet.
     if (d.seen === this.workVersion && this.time - d.seenAt < 20) {
       d.wait = 0.5;
+      // Nothing to do for a while now: off to where the others with nothing to do are, if there is such a place.
+      if (d.idleT > MEET.after && this.toMeet(d)) return;
       // It has nothing to do: then not on the ladder, the stair or the narrow way it stopped in, where everybody has to get by it.
       if (this.time - d.clearAt > 1.5) this.standClear(d);
       return;
     }
     this.findWork(d);
     if (!d.task && d.pi >= d.path.length && d.seen === this.workVersion && this.time - d.clearAt > 1.5) this.standClear(d);
+  }
+
+  // ---- the gathering place ------------------------------------------------------------------------------
+  //
+  // Where a cask stands on its trestle, those with nothing to do gather: they stand about it and talk,
+  // light a pipe or draw a mug - until there is work again.
+
+  /** The places about the casks where one may stand, and which cask each is by: found afresh when the works change, and every other second. */
+  private meetCells = new Set<number>();
+  private meetOf = new Map<number, Struct>();
+  private meetSeen = -1;
+  private meetAt = -1000;
+  private chatAt = 0;
+
+  /**
+   * May one stand about here: not on a ladder or a stair, in a doorway, on a store, where something is to
+   * be built or dug - nor in a way one cell wide, where it would be in the way of all who come through?
+   */
+  private meetOk(x: number, y: number, z: number): boolean {
+    const k = cellKey(x, y, z), w = this.world;
+    if (this.structAt.has(k) || this.piles.has(k) || this.inGate(x, y, z) || w.dig.has(x, y - 1, z) || this.inPlan(x, y, z)) return false;
+    const below = w.get(x, y - 1, z);
+    if (CLIMB[w.get(x, y, z)] || CLIMB[below] || isStairs(below)) return false;
+    return this.nav.steps(x, y, z, false) > 2;
+  }
+
+  private meetSpots(): Set<number> {
+    if (this.meetSeen === this.structVersion && this.time - this.meetAt < 2) return this.meetCells;
+    this.meetSeen = this.structVersion;
+    this.meetAt = this.time;
+    const out = this.meetCells, of = this.meetOf, nav = this.nav;
+    out.clear();
+    of.clear();
+    for (const s of this.structs.values()) {
+      if (s.kind !== 'meet' || !s.built || s.remove) continue;
+      // Out from the places beside it, as far as a few steps go.
+      let ring: number[] = [];
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if ((dx || dz) && nav.stands(s.x + dx, s.y, s.z + dz)) ring.push(cellKey(s.x + dx, s.y, s.z + dz));
+        }
+      }
+      const seen = new Set<number>(ring);
+      for (let depth = 1; depth <= MEET.near && ring.length; depth++) {
+        const next: number[] = [];
+        for (const k of ring) {
+          const x = keyX(k), y = keyY(k), z = keyZ(k);
+          if (!of.has(k) && this.meetOk(x, y, z)) {
+            out.add(k);
+            of.set(k, s);
+          }
+          if (depth === MEET.near) continue;
+          const n = nav.steps(x, y, z, false);
+          for (let i = 0; i < n; i++) {
+            const c = cellKey(nav.nx[i], nav.ny[i], nav.nz[i]);
+            if (seen.has(c)) continue;
+            seen.add(c);
+            next.push(c);
+          }
+        }
+        ring = next;
+      }
+    }
+    return out;
+  }
+
+  /** How many have had nothing to do for half a minute. */
+  get idlers(): number {
+    let n = 0;
+    for (const d of this.dwarfs) if (!d.task && !d.visitor && !d.armed && d.idleT > 30) n++;
+    return n;
+  }
+
+  /** How many places there are to stand about this cask: none, where it has no open floor beside it. */
+  meetRoom(s: Struct): number {
+    this.meetSpots();
+    let n = 0;
+    for (const o of this.meetOf.values()) if (o === s) n++;
+    return n;
+  }
+
+  /** How many stand about the casks with nothing to do: about all of them, or about this one. */
+  get gathered(): number {
+    let n = 0;
+    for (const d of this.dwarfs) if (d.rest > 0) n++;
+    return n;
+  }
+
+  gatheredAt(s: Struct): number {
+    let n = 0;
+    for (const d of this.dwarfs) if (d.rest > 0 && this.meetOf.get(cellKey(d.x, d.y, d.z)) === s) n++;
+    return n;
+  }
+
+  /**
+   * It has had nothing to do for a while: off it goes to the nearest gathering place, if there is one it
+   * can get to, and there it stays. True if it is there, or is on its way.
+   */
+  private toMeet(d: Dwarf): boolean {
+    if (d.md > 0 || d.visitor || d.armed || d.up !== 0 || d.mate >= 0) return false;
+    const spots = this.meetSpots();
+    if (spots.size === 0) return false;
+    if (spots.has(cellKey(d.x, d.y, d.z))) {
+      d.meetGo = false;
+      if (d.rest === 0) this.atEase(d, 0);
+      return true;
+    }
+    if (this.time - d.meetT < 6 || this.searchNodes >= SEARCH_BUDGET) return false;
+    d.meetT = this.time;
+    // The search leans towards the nearest of them.
+    let best: Struct | null = null, bd = Infinity;
+    for (const s of this.structs.values()) {
+      if (s.kind !== 'meet' || !s.built || s.remove) continue;
+      const dd = Math.abs(s.x - d.x) + Math.abs(s.z - d.z) + Math.abs(s.y - d.y) * 2;
+      if (dd < bd) {
+        bd = dd;
+        best = s;
+      }
+    }
+    if (!best) return false;
+    const f = this.nav.find(d.x, d.y, d.z, (x, y, z) => (spots.has(cellKey(x, y, z)) && !this.taken(x, y, z, d) && !this.inWay(d, x, y, z) ? 1 : 0), false, 5000, best.x, best.y, best.z);
+    this.searchNodes += this.nav.lastNodes;
+    if (!f || f.path.length === 0) {
+      // No way there, or no room: it does not look again for a good while.
+      d.meetT = this.time + 14;
+      return false;
+    }
+    this.go(d, f.path);
+    d.meetGo = true;
+    return true;
+  }
+
+  /** Take up something to be at there - not what it was at before - and turn to the cask, or to one of the others. */
+  private atEase(d: Dwarf, was: number): void {
+    let r = 1 + this.rng.int(3);
+    if (r === was) r = 1 + (r % 3);
+    d.rest = r;
+    d.restT = MEET.spell[0] + this.rng.next() * (MEET.spell[1] - MEET.spell[0]);
+    const s = this.meetOf.get(cellKey(d.x, d.y, d.z));
+    let tx = s ? s.x + 0.5 : d.rx, tz = s ? s.z + 0.5 : d.rz;
+    if (this.rng.next() < 0.6) {
+      let near = 2.6;
+      for (const o of this.dwarfs) {
+        if (o === d || o.rest === 0 || Math.abs(o.ry - d.ry) > 1.2) continue;
+        const dd = Math.hypot(o.rx - d.rx, o.rz - d.rz);
+        if (dd < near) {
+          near = dd;
+          tx = o.rx;
+          tz = o.rz;
+        }
+      }
+    }
+    if (Math.abs(tx - d.rx) + Math.abs(tz - d.rz) > 0.05) d.face = Math.atan2(tx - d.rx, tz - d.rz);
+  }
+
+  /** Standing about there: after a while, it turns to something else. Gone from there, it is at nothing. */
+  private resting(d: Dwarf, dt: number): void {
+    if (!this.meetCells.has(cellKey(d.x, d.y, d.z))) {
+      d.rest = 0;
+      return;
+    }
+    d.restT -= dt;
+    if (d.restT <= 0) this.atEase(d, d.rest);
+  }
+
+  /** Now and then one of those who stand about together says something to the rest. */
+  private chat(): void {
+    if (this.time < this.chatAt || this.meetCells.size === 0) return;
+    let pick: Dwarf | null = null, n = 0;
+    for (const d of this.dwarfs) {
+      if (d.rest === 0 || d.sayT > 0) continue;
+      let near = false;
+      for (const o of this.dwarfs) {
+        if (o !== d && o.rest > 0 && Math.hypot(o.rx - d.rx, o.rz - d.rz) < 3.3 && Math.abs(o.ry - d.ry) < 1.2) {
+          near = true;
+          break;
+        }
+      }
+      if (near && this.rng.int(++n) === 0) pick = d;
+    }
+    if (!pick) {
+      this.chatAt = this.time + 1;
+      return;
+    }
+    this.chatAt = this.time + MEET.talk[0] + this.rng.next() * (MEET.talk[1] - MEET.talk[0]);
+    pick.say = CHAT[this.rng.int(CHAT.length)];
+    pick.sayT = 3.8;
+    // (One who speaks is talking: the pipe comes out of its mouth, the mug down from it.)
+    if (pick.rest !== 1) {
+      pick.rest = 1;
+      pick.restT = Math.max(pick.restT, 5);
+    }
   }
 
   // ---- the king's arms, and those who follow him --------------------------------------------------------
@@ -8159,6 +8406,7 @@ export class Game {
       if (this.kingDown <= 0 && this.kingHp < WAR.hp) this.kingHp = Math.min(WAR.hp, this.kingHp + WAR.mend);
     }
     this.tendHoards();
+    this.chat();
     // The small folk of the woods smell gold: where there is more than a little of it, and the way in
     // stands open, they come for it.
     if (this.gobLeft === 0 && this.time >= this.gobAt && this.coinsOpen > GOBLIN.gold && this.wayOpen && !this.traders.some((t) => t.gob)) {

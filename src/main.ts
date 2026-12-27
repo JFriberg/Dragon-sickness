@@ -727,6 +727,7 @@ function hear(e: GameEvent): void {
         mint: 'The mint is built. It strikes each nugget of gold into four hundred coins, by itself; click it to stop it.',
         smithy: "The armourer's bench is built. Click it, with nothing in hand, to order suits of armour, great shields and spears.",
         rack: 'A weapon rack stands. What arms there are will be carried to it; click it to have the dwarfs take them up.',
+        meet: 'The gathering place stands: a cask, under a sign. Dwarfs with nothing to do come to it - to talk, smoke and drink - and leave it when there is work.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;

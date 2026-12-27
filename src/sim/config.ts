@@ -445,7 +445,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'door' | 'ingate';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'door' | 'ingate' | 'meet';
 /** A door, or an inner gate: hung in a way through under the mountain, and shut or open. */
 export const isDoor = (k: StructKind): boolean => k === 'door' || k === 'ingate';
 
@@ -471,7 +471,20 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   rack: { kind: 'rack', name: 'Weapon rack', w: 3, d: 1, h: 2, cost: [[R_ROCK, 8]], work: 5, blurb: 'Of stone, three wide. It holds four suits of armour, four shields and four spears, ready to be taken up.' },
   door: { kind: 'door', name: 'Door', w: 1, d: 1, h: 2, cost: [[R_WOOD, 4], [R_IRON, 1]], work: 4, blurb: 'Of plank, banded with iron: hung in a way through that is one cell wide. Shut, it keeps out all but your own folk.' },
   ingate: { kind: 'ingate', name: 'Inner gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault.' },
+  meet: { kind: 'meet', name: 'Gathering place', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A cask on a trestle, under a sign. Those with nothing to do come here: they talk, light a pipe, and draw a mug.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
+};
+
+/** Where those with nothing to do gather. */
+export const MEET = {
+  /** Seconds a dwarf has had nothing to do before it sets off there. */
+  after: 6,
+  /** How many steps from the cask they stand about. */
+  near: 3,
+  /** Seconds one keeps at what it is at there - talk, a pipe, a mug - before it turns to something else. */
+  spell: [9, 18] as readonly [number, number],
+  /** Seconds between one of them saying something. */
+  talk: [5, 9] as readonly [number, number],
 };
 
 /**

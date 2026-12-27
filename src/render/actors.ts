@@ -8,6 +8,7 @@ import { GEM_TINT, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
 import { JAMB, doorLib } from '../art/door';
+import { BOWL, MUG_HOLD, meetLib } from '../art/meet';
 import { box, merge } from '../art/kit';
 import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
@@ -285,6 +286,10 @@ export class ActorsView {
   private readonly rackSuits: Batch;
   private readonly rackShields: Batch;
   private readonly rackSpears: Batch;
+  // What one has who stands about the cask: a mug in its fist, or a pipe in its teeth and the smoke of it.
+  private readonly mug: Batch;
+  private readonly pipe: Batch;
+  private readonly puff: Batch;
   private readonly figures: Batch[];
   // The folk of the valley, their barrows and their tables.
   private readonly vBody: Batch;
@@ -409,9 +414,13 @@ export class ActorsView {
     this.rackSuits = new Batch(al.rackSuit, 8, mat, g);
     this.rackShields = new Batch(al.shield, 8, mat, g);
     this.rackSpears = new Batch(al.spear, 8, mat, g);
+    const ml = meetLib();
+    this.mug = new Batch(ml.mug, 36, mat, g);
+    this.pipe = new Batch(ml.pipe, 36, mat, g);
+    this.puff = new Batch(ml.puff, 108, mat, g);
     this.figures = [
       this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.leg, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
-      this.helm, this.cuirass, this.armPlate, this.legPlate, this.shield, this.spear, this.kingHelm,
+      this.helm, this.cuirass, this.armPlate, this.legPlate, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff,
     ];
     const v = villagerParts();
     this.vBody = new Batch(v.body, 8, mat, g);
@@ -470,6 +479,7 @@ export class ActorsView {
       plain('yard', lib.yard);
       plain('smithy', al.smithy);
       plain('rack', al.rack);
+      plain('meet', ml.cask);
       // The iron furnace and the stone furnace have the same bins before them: the coal in them is one model.
       const coal = fg.coal.map(mk);
       const forge = lib.forge.map(mk), kiln = wl.kiln.map(mk), gold = wl.goldForge.map(mk), mint = mk(wl.mint);
@@ -667,18 +677,19 @@ export class ActorsView {
    * `wall` is how far it is into its place in the wall of shields (0 not at all, 1 set), `tier` which rank
    * of it (1 the front, 2 behind), and `jab` how far it is through a thrust of its spear (0 to 1; 0 none).
    * `crown` is for the king: his helm is his own.
+   * `rest` is what it is at where the idle gather: 0 nothing, 1 talk, 2 a pipe, 3 a mug.
    */
   private drawFigure(
     id: number, look: number, px: number, py: number, pz: number, face: number, act: number, swing: number,
     ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number, lifted = 0,
-    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false,
+    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false, rest = 0,
   ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = dwarfLook(look);
     let legA = 0, armL = 0.06, armR = 0.06, lean = 0, roll = 0;
     let headYaw = 0, headPitch = 0, beardA = 0, lampA = 0;
     let tool = 0;
-    let rollL = 0, rollR = 0;
+    let rollL = 0, rollR = 0, yawR = 0;
     // How it has what it carries: 0 not at all, 1 before it in both hands, 2 on a shoulder, 3 set down behind it while it works.
     const C = carry >= 0 ? CARRIES[carry] : null;
     let held = 0;
@@ -752,6 +763,33 @@ export class ActorsView {
           tool = holds;
           armR = -0.35 + breath * 0.03;
         }
+        if (rest > 0 && held === 0 && !armed && lifted < 0.5) {
+          tool = 0;
+          if (rest === 1) {
+            // Talking: a hand that says as much as the mouth does, and a nod now and then.
+            armR = -0.6 + Math.sin(time * 2.1 + id * 1.3) * 0.32 + Math.sin(time * 5.3 + id) * 0.07;
+            yawR = -0.25;
+            headYaw = Math.sin(time * 0.8 + id) * 0.2;
+            headPitch = Math.sin(time * 2.6 + id * 0.7) * 0.07;
+          } else if (rest === 2) {
+            // A pipe in its teeth and a thumb in its belt: now and then a hand goes up to the bowl.
+            armL = -0.28;
+            const c = (time * 0.1 + id * 0.37) % 1;
+            const up = c < 0.22 ? Math.sin((c / 0.22) * Math.PI) : 0;
+            armR = 0.08 - up * 1.72;
+            yawR = -0.5 * up;
+            headYaw *= 0.35;
+            headPitch = 0.02;
+          } else {
+            // A mug in its fist: held before it, and every so often lifted, tipped and lowered.
+            const c = (time * 0.15 + id * 0.41) % 1;
+            const sip = c < 0.34 ? Math.min(1, Math.sin((c / 0.34) * Math.PI) * 1.6) : 0;
+            armR = MUG_HOLD - 1.22 * sip;
+            yawR = -0.62 * sip;
+            headYaw *= 1 - sip;
+            headPitch = headPitch * (1 - sip) - 0.14 * sip;
+          }
+        }
       }
       if (armed && held === 0 && tool === 0 && lifted < 0.5 && (act === A_WALK || act <= 0)) {
         // Its hands are free: the shield on the arm at +x - a figure that faces +z has its left there - and the
@@ -805,9 +843,9 @@ export class ActorsView {
     this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
     this.part(this.arm, -JOINT.shoulderX, SY, 0, armL, cloth, 1, 0, rollL);
-    this.part(this.arm, JOINT.shoulderX, SY, 0, armR, cloth, 1, 0, rollR);
+    this.part(this.arm, JOINT.shoulderX, SY, 0, armR, cloth, 1, yawR, rollR);
     this.part(this.hand, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
-    this.part(this.hand, JOINT.shoulderX, SY, 0, armR, WHITE, 1, 0, rollR);
+    this.part(this.hand, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
     this.part(this.leg, -JOINT.hipX, JOINT.hipY, 0, legA);
     this.part(this.leg, JOINT.hipX, JOINT.hipY, 0, -legA);
     if (armed) {
@@ -820,6 +858,18 @@ export class ActorsView {
     if (tool === 1 && !stun) this.part(this.pick, JOINT.shoulderX, SY, 0, armR);
     else if (tool === 2 && !stun) this.part(this.hammer, JOINT.shoulderX, SY, 0, armR);
     else if (tool === 3 && !stun) this.part(this.axe, JOINT.shoulderX, SY, 0, armR);
+    if (rest === 3 && !stun) this.part(this.mug, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
+    else if (rest === 2 && !stun) {
+      this.part(this.pipe, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+      // Its smoke: three puffs, one after another, that rise from the bowl, swell, and thin away.
+      const ch = Math.cos(headYaw), sh = Math.sin(headYaw);
+      const bx = BOWL.x * ch + BOWL.z * sh, bz = -BOWL.x * sh + BOWL.z * ch;
+      for (let k = 0; k < 3; k++) {
+        const t = (time * 0.36 + id * 0.61 + k / 3) % 1;
+        const s = (0.45 + t * 1.25) * (t > 0.7 ? (1 - t) / 0.3 : 1) * (t < 0.08 ? t / 0.08 : 1);
+        this.part(this.puff, bx + Math.sin(t * 5 + k * 2.1 + id) * 0.035 * t, NY + BOWL.y + 0.03 + t * 0.5, bz + 0.02 + t * 0.06, 0, WHITE, Math.max(0.01, s));
+      }
+    }
     // The bag on its back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand behind it.
     this.part(this.pack, 0, 0, 0, 0);
     if (tool !== 1 && !stun) this.part(this.pickBack, 0, 0, 0, 0);
@@ -884,6 +934,7 @@ export class ActorsView {
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
       loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, d.rank === 2 ? 2 : 1, since >= 0 && since < 0.5 ? since / 0.5 : 0,
+      false, d.md <= 0 && !d.task ? d.rest : 0,
     );
   }
 

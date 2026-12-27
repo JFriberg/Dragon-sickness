@@ -282,6 +282,30 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       for (const s of g.structs.values()) if (!s.built) g.raise(s);
       for (const s of g.structs.values()) if (s.kind === 'door') g.toggleDoor(s, false);
     }
+  } else if (name === 'meet' || name === 'meetplan') {
+    // A hall on four pillars, lit, and a dozen dwarfs with nothing to do: a gathering place is planned in
+    // it, with the wood for it lying by. In `meet` it stands already.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 7, GROUND, hz - 12, GATE_X + 7, GROUND + 3, hz);
+    for (const px of [-4, 4]) for (const pz of [-3, -9]) for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz + pz, PILLAR);
+    g.unlocked = true;
+    g.reach = 24;
+    // (The stores stand against the east wall, out of the way of the cask.)
+    yard(g, GATE_X + 4, hz - 7, 3);
+    g.stock(R_WOOD, 10);
+    g.stock(R_COAL, 30);
+    g.stock(R_LANTERN, 8);
+    for (const [lx, lz] of [[-7, -3], [7, -3], [-7, -9], [7, -9], [-2, -12], [2, -12], [0, 0]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    while (g.dwarfs.length < 12) {
+      const i = g.dwarfs.length;
+      g.addDwarf(GATE_X - 5 + (i % 6) * 2, GROUND, hz - 1 - ((i / 6) | 0) * 2);
+    }
+    g.resetClaims();
+    g.planStruct('meet', GATE_X, GROUND, hz - 6, 2);
+    if (name === 'meet') for (const s of g.structs.values()) if (!s.built && s.kind === 'meet') g.raise(s);
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.
     open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);

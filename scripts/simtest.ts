@@ -4,7 +4,7 @@ import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
@@ -2130,6 +2130,67 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   go(240, () => doors().length === 1);
   check('a door is taken down as any of the works is: the way through is open again', n === 1 && doors().length === 1 && vw.get(dr.x, dr.y, dr.z) === (AIR | DUG) && vw.get(dr.x, dr.y + 1, dr.z) === (AIR | DUG) && !vg.structAt.has(cellKey(dr.x, dr.y, dr.z)),
     `${doors().length} doors; ${vw.get(dr.x, dr.y, dr.z)}`);
+}
+
+{
+  // ---- the gathering place: where those with nothing to do go, to talk, smoke and drink ----------------------
+  const mg = new Game(31);
+  demo(mg, 'meetplan', 0);
+  const hz = GATE_Z - 13;
+  const cask = (g: Game = mg): Struct | undefined => [...g.structs.values()].find((s) => s.kind === 'meet');
+  const lines = new Set<string>();
+  const ways = new Set<number>();
+  let worstGap = 9;
+  const go = (seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      mg.tick(TICK);
+      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type);
+      mg.events.length = 0;
+      apart(mg);
+      for (const d of mg.dwarfs) {
+        if (d.rest > 0) {
+          ways.add(d.rest);
+          if (d.sayT > 0 && d.say) lines.add(d.say);
+        }
+      }
+      if (until && i % 15 === 0 && until()) return;
+    }
+  };
+  check('a gathering place is one of the works: a cell of floor under the mountain, and two of wood',
+    STRUCTS.meet.w === 1 && STRUCTS.meet.d === 1 && STRUCTS.meet.cost.length === 1 && STRUCTS.meet.cost[0][0] === R_WOOD && STRUCTS.meet.cost[0][1] === 2
+      && mg.checkStruct('meet', GATE_X, GROUND, ROAD_Z, 2).why !== '' && mg.checkStruct('meet', GATE_X - 3, GROUND, hz - 6, 2).why === '' && !!cask() && !cask()!.built,
+    `out of doors: "${mg.checkStruct('meet', GATE_X, GROUND, ROAD_Z, 2).why}"`);
+  // Before it stands, those with nothing to do stay where they are.
+  const c0 = cask()!;
+  go(90, () => !!cask()?.built);
+  check('the dwarfs build it, of wood from the stores', !!cask()?.built, `${mg.time.toFixed(0)} s`);
+  go(120, () => mg.gathered >= 10 && mg.sites.total === 0);
+  const round = mg.dwarfs.filter((d) => d.rest > 0);
+  const far = Math.max(...round.map((d) => Math.max(Math.abs(d.x - c0.x), Math.abs(d.z - c0.z))));
+  check('those with nothing to do go to it, and stand about it', mg.gathered >= 10 && far <= MEET.near + 1 && !round.some((d) => d.x === c0.x && d.z === c0.z),
+    `${mg.gathered} of ${mg.dwarfs.length} there after ${mg.time.toFixed(0)} s, the furthest ${far} cells from the cask`);
+  go(60);
+  check('there they talk, smoke a pipe and drink - each in turn - and say things to each other', ways.has(1) && ways.has(2) && ways.has(3) && lines.size >= 4,
+    `ways ${[...ways].sort().join(',')}; ${lines.size} things said, such as "${[...lines][0]}"`);
+  for (const d of mg.dwarfs) if (d.rest > 0) for (const o of mg.dwarfs) if (o !== d && o.rest > 0) worstGap = Math.min(worstGap, Math.hypot(o.rx - d.rx, o.rz - d.rz));
+  check('each has a place of its own there', worstGap >= 0.9, `${worstGap.toFixed(2)} of a cell between the nearest two`);
+  // Work: they leave their mugs and go to it; and come back when it is done.
+  const n0 = mg.gathered;
+  mg.markDig({ x0: GATE_X - 3, y0: GROUND, z0: hz - 15, x1: GATE_X + 3, y1: GROUND + 1, z1: hz - 13 });
+  go(30, () => mg.gathered <= n0 - 6);
+  const left = n0 - mg.gathered, busy = mg.dwarfs.filter((d) => d.task).length;
+  check('when there is work they leave it, and go to the work', left >= 6 && busy >= 6, `${left} left it within ${(30).toFixed(0)} s, ${busy} at work`);
+  go(400, () => mg.world.dig.total === 0 && mg.litter.total === 0 && mg.gathered >= 10);
+  check('and when the work is done they come back to it', mg.world.dig.total === 0 && mg.gathered >= 10, `${mg.world.dig.total} left to dig, ${mg.gathered} back at the cask`);
+  // Those who go armed do not stand about with a mug.
+  const saved = reread(mg);
+  check('a saved game has its gathering place still', !!cask(saved)?.built && cask(saved)!.x === c0.x && cask(saved)!.z === c0.z);
+  // Taken down, nobody stands about any more.
+  const n = mg.markRemove({ x0: c0.x, y0: c0.y, z0: c0.z, x1: c0.x, y1: c0.y + 1, z1: c0.z });
+  go(120, () => !cask());
+  go(20);
+  check('taken down, it is gone, its wood lies by, and nobody stands about', n === 1 && !cask() && mg.gathered === 0 && !mg.dwarfs.some((d) => d.rest > 0), `${mg.gathered} still about`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);
