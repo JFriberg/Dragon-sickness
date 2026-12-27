@@ -14,9 +14,11 @@ const SLOT = 'main';
  * Raised whenever a game written down before can no longer be read. Version 2 was another mountain; in
  * version 3 stockpiles, benches and furnaces are works of several cells, and the stores hold more kinds;
  * in version 4 the road passes the gate by, there is no camp, and things lie about on the floor; in
- * version 5 rock and stone are two things, what is built comes of either, and a furnace burns both.
+ * version 5 rock and stone are two things, what is built comes of either, and a furnace burns both; in
+ * version 6 the seams lie twice as big and there is a valley before the gate - another mountain, so
+ * what was dug in the old one does not fit it.
  */
-const VERSION = 5;
+const VERSION = 6;
 
 export interface CameraState {
   mode: 'orbit' | 'king';

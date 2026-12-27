@@ -12,7 +12,7 @@ import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } f
 import { RES_NAME } from './sim/blocks';
 import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
-import { A_FELL, DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
+import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink } from './ui/hud';
 import { Input } from './ui/input';
@@ -271,6 +271,7 @@ function sayAway(text: string): void {
 }
 const toPos = new THREE.Vector3();
 const toQuat = new THREE.Quaternion();
+const crowd: Body[] = [];
 const vLook = new THREE.Vector3();
 
 function startBlend(dur: number, then: (() => void) | null = null): void {
@@ -729,6 +730,9 @@ function hear(e: GameEvent): void {
     case 'chop':
       sound.chop(nearness(e.x, e.y, e.z));
       break;
+    case 'swing':
+      sound.pick(0.8);
+      break;
     case 'felled':
       sound.thud(Math.max(0.25, nearness(e.x, e.y, e.z)));
       if (game.felled === 1) hud.toast(`A tree is down: ${TREE_CFG.wood} wood lies where it stood.`, 'good', 6);
@@ -822,8 +826,12 @@ function frame(now: number): void {
   }
   if (!titled && link.mode === 'king') {
     if (!blend) {
+      // Whoever is about him is walked into, not through.
+      king.crowd = game.bodies(crowd);
+      king.solid = game.solid;
       king.update(dt, input, w, true, !marker.choosingDepth);
       king.leave(game.king);
+      for (let i = 0; i < king.bumps.length; i += 3) game.kingBumps(king.bumps[i], king.bumps[i + 1], king.bumps[i + 2], dt);
       // He has walked to the door: there he stays, and the camera goes on out.
       if (king.atDoor) leaveKing(true);
       // Or to the end of any other way out that has been dug: the same.

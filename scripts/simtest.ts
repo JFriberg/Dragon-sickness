@@ -4,9 +4,9 @@ import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, DAY, DWARF, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SMELT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, DAY, DWARF, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
-import { FACE_HALF, FACE_HIGH, GOLD_FROM, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
+import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
 import { restore, snapshot, type CameraState } from '../src/save';
@@ -36,7 +36,8 @@ function apart(g: Game): void {
   const k = g.king;
   for (let i = 0; i < all.length; i++) {
     const a = all[i] as Dwarf;
-    if (!(a.stun > 0) && Math.abs(a.ry - k.y) < 1.5) {
+    // (One the king is walking into is as near him as he has walked: that is his doing.)
+    if (!(a.stun > 0) && !(a.pushT > 0) && Math.abs(a.ry - k.y) < 1.5) {
       const d = Math.hypot(a.rx - k.x - g.kingLx, a.rz - k.z - g.kingLz);
       if (a.pass === KING_ID) pastKing = Math.min(pastKing, d);
       else if (d < nearKing) {
@@ -51,6 +52,10 @@ function apart(g: Game): void {
         if (o === a || o.pass === a.id || a.pass === o.id || Math.abs(o.ry - a.ry) > 1.5) continue;
         for (const f of [0.5, 0.75, 1]) {
           const d = Math.hypot(a.rx + (t.wx - a.rx) * f - o.rx, a.rz + (t.wz - a.rz) * f - o.rz);
+          if (d < 0.45 && process.env.NEAR) {
+            const od = o as Dwarf;
+            console.log(`BARROW ${d.toFixed(2)} f ${f} at ${g.time.toFixed(2)} seed ${g.seed}: ${od.name}#${od.id} at ${od.x},${od.y},${od.z} from ${od.fx},${od.fz} md ${od.md.toFixed(2)}/${od.mt.toFixed(2)} task ${od.task?.kind} act ${od.act} pass ${od.pass} wait ${od.wait.toFixed(2)} pushT ${od.pushT.toFixed(2)} | trader#${a.id} state ${t.state} at ${a.x},${a.y},${a.z} from ${a.fx},${a.fz} md ${a.md.toFixed(2)}/${a.mt.toFixed(2)} r ${a.rx.toFixed(2)},${a.rz.toFixed(2)} wheel ${t.wx.toFixed(2)},${t.wz.toFixed(2)} b ${[t.b1, t.b2, t.b3, t.b4, t.b5].map((k) => k < 0 ? '-' : `${k & 255},${(k >> 8) & 255}`).join(' ')} pass ${a.pass} bump ${(a as unknown as { bumpT?: number }).bumpT}`);
+          }
           if (d < nearBarrow) {
             nearBarrow = d;
             nearBarrowAt = `${(o as Dwarf).name ?? 'a trader'} at ${o.rx.toFixed(2)},${o.ry.toFixed(2)},${o.rz.toFixed(2)}, ${g.time.toFixed(1)} s into seed ${g.seed}`;
@@ -105,6 +110,11 @@ function run(g: Game, seconds: number, until?: () => boolean): number {
 }
 /** Everything of a kind there is: in the stockpiles, on the floor, in the packs. */
 const have = (g: Game, kind: number): number => g.total[kind] + g.dwarfs.reduce((a, d) => a + d.pack[kind], 0);
+/**
+ * How many cells' worth of what is dug there is, in a game that began with what the dwarfs came with: a
+ * cell of coal or of ore gives more than one.
+ */
+const dugWorth = (g: Game): number => have(g, R_ROCK) + (have(g, R_COAL) - (START_KIT.find(([k]) => k === R_COAL)?.[1] ?? 0)) / SEAM_GIVES + have(g, R_ORE) / SEAM_GIVES + have(g, R_GOLD_ORE);
 /** How much of a kind lies about on the floor. */
 const loose = (g: Game, kind: number): number => [...g.heaps.values()].reduce((a, h) => a + h[kind], 0);
 
@@ -924,7 +934,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // (What they came with lies out by the road, where there is no way to from here: three heaps that stay.)
   const worstTick = run(c.game, 900, () => cw.dig.total === 0 && c.game.heaps.size === 3 && c.game.dwarfs.every((d) => !d.task && d.load === 0));
   const yardBuilt = [...c.game.structs.values()].every((s) => s.built);
-  check('thirty dwarfs dig a hall and carry all of it into a stockpile', cw.dig.total === 0 && yardBuilt && c.game.heaps.size === 3 && have(c.game, R_ROCK) === cells - 4 && c.game.dwarfs.every((d) => d.load === 0),
+  check('thirty dwarfs dig a hall and carry all of it into a stockpile', cw.dig.total === 0 && yardBuilt && c.game.heaps.size === 3 && dugWorth(c.game) === cells - 4 && c.game.dwarfs.every((d) => d.load === 0),
     `${cw.dig.total} of ${cells} left and ${c.game.heaps.size - 3} heaps after ${c.game.time.toFixed(0)} s, worst tick ${worstTick.toFixed(1)} ms`);
   check('all thirty have a place of their own at the end of it', new Set(c.game.dwarfs.map((d) => cellKey(d.x, d.y, d.z))).size === 30);
   check('and nobody was cut off or left in the rock', c.game.dwarfs.every((d) => c.game.nav.fits(d.x, d.y, d.z)) && c.game.support.fallen === 0, `${c.game.support.fallen} cells fell`);
@@ -1581,6 +1591,134 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const before = hints.rack;
   play(ng, 20);
   check('arms made with no rack to keep them on: it is said, once', hints.rack - before === 1, `${hints.rack - before} times`);
+}
+
+{
+  // ---- what a seam gives, how big it lies, the king's own pick, and walking into people -----------------
+  const c = cave(31, 3);
+  const cg = c.game, cw = cg.world;
+  // Three cells of the cave's wall: one of coal, one of ore, one of rock.
+  cw.set(c.x + 4, c.y, c.z + 1, COAL);
+  cw.set(c.x + 4, c.y, c.z, IRON);
+  cw.set(c.x + 4, c.y, c.z - 1, STONE);
+  const had = [have(cg, R_COAL), have(cg, R_ORE), have(cg, R_ROCK)];
+  cg.markDig({ x0: c.x + 4, y0: c.y, z0: c.z - 1, x1: c.x + 4, y1: c.y, z1: c.z + 1 });
+  run(cg, 240, () => cw.dig.total === 0);
+  const got = [have(cg, R_COAL) - had[0], have(cg, R_ORE) - had[1], have(cg, R_ROCK) - had[2]];
+  check('a cell of coal gives two coal, a cell of iron ore two ore, and a cell of rock one', cw.dig.total === 0 && got.join() === `${SEAM_GIVES},${SEAM_GIVES},1` && SEAM_GIVES === 2, got.join('/'));
+
+  // The seams lie twice as big as they did: in a block of the mountain there is more of them than there was.
+  {
+    const gen = new Gen(7);
+    const out = new Uint8Array(32 * 32 * 32);
+    let coal = 0, iron = 0, gold = 0, all = 0;
+    const cy = Math.floor((GROUND - 110) / 32);
+    for (let cz = 0; cz < 3; cz++) for (let cx = 2; cx < 6; cx++) {
+      gen.fill(cx, cy, cz, out);
+      for (let i = 0; i < out.length; i++) {
+        all++;
+        if (out[i] === COAL) coal++;
+        else if (out[i] === IRON) iron++;
+        else if (out[i] === GOLD) gold++;
+      }
+    }
+    // (By the measure of the noise alone - as it was - 30.5, 44.9 and 4.0 in a thousand, in this block.)
+    const pm = (n: number): number => (n / all) * 1000;
+    check('the seams lie bigger than the noise alone would make them: more coal, ore and gold in a block of rock', pm(coal) >= 38 && pm(iron) >= 56 && pm(gold) >= 4.5,
+      `${pm(coal).toFixed(1)}, ${pm(iron).toFixed(1)} and ${pm(gold).toFixed(1)} in a thousand; 30.5, 44.9 and 4.0 as it was`);
+    // The seams the first tunnel is sure to find are twice the find too.
+    const g0 = new Game(1);
+    let sure = 0;
+    for (let dy = -4; dy <= 4; dy++) for (let dz = -6; dz <= 6; dz++) for (let dx = -6; dx <= 6; dx++) if (g0.world.get(GATE_X - 8 + dx, GROUND + 2 + dy, GATE_Z - 16 + dz) === COAL) sure++;
+    check('and the coal the first tunnel finds is twice the find it was', sure >= 150, `${sure} cells of coal (some 85, as it was)`);
+  }
+
+  // The king's own pick: a block at a time, within his reach.
+  const k = cg.king;
+  k.x = c.x + 0.5;
+  k.y = c.y;
+  k.z = c.z - 3 + 0.5;
+  const wall = [c.x, c.y + 1, c.z - 4] as const;
+  const far = cg.kingDig(c.x, c.y, c.z - 6), high = cg.kingDig(c.x, c.y + 3, c.z - 4), air = cg.kingDig(c.x, c.y, c.z - 2);
+  const rock0 = loose(cg, R_ROCK);
+  const begun = cg.kingDig(wall[0], wall[1], wall[2]);
+  const takes = cg.kingDigOf;
+  run(cg, 0.5);
+  const midway = cg.kingDigAt >= 0 && SOLID[cw.get(wall[0], wall[1], wall[2])] === 1;
+  run(cg, 12, () => cg.kingDigAt < 0);
+  check('the king digs a block himself: one within his reach, in a few seconds, and what was in it lies at his feet',
+    begun === '' && midway && isVoid(cw.get(wall[0], wall[1], wall[2])) && loose(cg, R_ROCK) === rock0 + 1 && !!cg.heaps.get(cellKey(c.x, c.y, c.z - 3)) && said.has('swing') && takes > 1.5 && takes < 4,
+    `${begun || 'begun'}, ${takes.toFixed(1)} s, ${loose(cg, R_ROCK) - rock0} rock on the floor`);
+  check('not one out of his reach, nor too high for him, nor where there is nothing', far !== '' && high !== '' && air !== '', `${far} / ${high} / ${air}`);
+  // He walks off in the middle of one: it is left as it was.
+  cg.kingDig(c.x + 1, c.y, c.z - 4);
+  run(cg, 0.4);
+  k.z = c.z + 0.5;
+  run(cg, 6);
+  check('he walks off from a block he has begun on, and it stands', cg.kingDigAt < 0 && SOLID[cw.get(c.x + 1, c.y, c.z - 4)] === 1);
+  // And the rock about the way in is not his to dig either.
+  {
+    const g0 = new Game(3);
+    g0.king.x = GATE_X + 0.5;
+    g0.king.y = GROUND;
+    g0.king.z = GATE_Z - 0.5;
+    const why = g0.kingDig(GATE_X + 1, GROUND, GATE_Z - 1);
+    check('the rock the gate is to be set in is left standing by the king too', why.includes('gate'), why);
+  }
+
+  // Walking into a dwarf: it leans out of his way, says it is sorry, and steps aside if he keeps on.
+  const d = cg.dwarfs[0];
+  run(cg, 30, () => cg.dwarfs.every((e) => !e.task && e.md <= 0));
+  setAt(d, c.x, c.y, c.z);
+  d.rx = d.x + 0.5;
+  d.rz = d.z + 0.5;
+  cg.resetClaims();
+  k.x = c.x + 0.5;
+  k.y = c.y;
+  k.z = c.z + 0.5 + 0.57;
+  said.delete('hail');
+  let leant = 0, words = '';
+  for (let i = 0; i < 12; i++) {
+    cg.kingBumps(d.id, 0, -1, TICK);
+    run(cg, TICK);
+    leant = Math.min(leant, d.lz);
+    if (d.say) words = d.say;
+  }
+  check('a dwarf the king walks into leans out of his way, and says it is sorry', leant < -0.1 && said.has('hail') && words.length > 3 && d.x === c.x && d.z === c.z, `leans ${(-leant).toFixed(2)}: "${words}"`);
+  for (let i = 0; i < 40 && d.x === c.x && d.z === c.z; i++) {
+    cg.kingBumps(d.id, 0, -1, TICK);
+    run(cg, TICK);
+  }
+  run(cg, 1);
+  check('if he keeps on, it steps out of his way - to the side, not on ahead of him', (d.x !== c.x || d.z !== c.z) && d.z >= c.z - 1 && !(d.x === c.x && d.z === c.z - 1), `to ${d.x - c.x},${d.z - c.z}`);
+  run(cg, 2);
+  check('and it stands straight again when he lets up', Math.abs(d.lx) + Math.abs(d.lz) < 0.02 && d.pushed === 0);
+  // One with nowhere to step to flattens itself against the wall, and is slipped past.
+  {
+    const n = cave(32, 0);
+    const ng = n.game, nw = ng.world;
+    // A passage one cell wide, shut at both ends, with one dwarf in it and the king beside it.
+    for (let x = n.x - 2; x <= n.x + 2; x++) for (let y = n.y; y < n.y + 2; y++) nw.set(x, y, n.z, AIR | DUG);
+    ng.dwarfs.length = 1;
+    const e = ng.dwarfs[0];
+    setAt(e, n.x + 2, n.y, n.z);
+    e.rx = e.x + 0.5;
+    e.rz = e.z + 0.5;
+    ng.resetClaims();
+    ng.king.x = n.x + 1 + 0.93;
+    ng.king.y = n.y;
+    ng.king.z = n.z + 0.5;
+    const thin = (): boolean => ng.bodies([]).some((b) => b.id === e.id && b.kind === 1);
+    const before = ng.bodies([]).find((b) => b.id === e.id);
+    for (let i = 0; i < Math.round((BODY.thin + 0.2) / TICK); i++) {
+      ng.kingBumps(e.id, 1, 0, TICK);
+      run(ng, TICK);
+    }
+    check('a dwarf with nowhere to step to flattens itself against the wall, and the king slips past', !!before && before.kind === 0 && thin() && e.x === n.x + 2, `${before?.kind} then ${thin() ? 1 : 0}`);
+    ng.king.x = n.x - 1.5;
+    run(ng, BODY.thinFor + 0.5);
+    check('and it is in his way again a moment after', !thin());
+  }
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

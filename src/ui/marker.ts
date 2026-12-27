@@ -13,7 +13,7 @@ import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack'
+  | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack'
   | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell';
 
 export interface ToolDef {
@@ -31,7 +31,7 @@ export interface ToolDef {
    * face, a pillar up from a floor, one of the works on its floor, along a wall, a stretch of ground, or a
    * flight of steps built up from a floor.
    */
-  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate';
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate' | 'hand';
 }
 
 export interface ToolGroup {
@@ -63,11 +63,12 @@ export function gateCost(level: number): string {
 export const GROUPS: ToolGroup[] = [
   {
     name: 'Dig',
-    hint: 'Cut into the rock: on the level, or a flight of steps up or down.',
+    hint: 'Cut into the rock: on the level, or a flight of steps up or down. Or the king takes his own pick to it.',
     tools: [
       { id: 'dig', name: 'Flat', hint: `Drag across rock and let go. ${DEPTH}`, colour: AMBER, how: 'in' },
       { id: 'up', name: 'Up stairs', hint: 'Drag across a wall (or a floor) and let go. Scroll up for more steps climbing; then click.', colour: LILAC, how: 'steps' },
       { id: 'down', name: 'Down stairs', hint: 'Drag across a wall or a floor and let go. Scroll down for more steps going down; then click.', colour: LILAC, how: 'steps' },
+      { id: 'hand', name: "King's pick", hint: 'As the king: point at a block within his reach - one cell from where he stands, up to two above his feet - and click. He digs it himself, one block at a time; hold the button to go on to the next.', colour: WARM, how: 'hand' },
     ],
   },
   {
@@ -474,6 +475,10 @@ export class Marker {
       return;
     }
     if (button !== 0 || this.tool === 'none') return;
+    if (this.tool === 'hand') {
+      this.strike(true);
+      return;
+    }
     if (this.tool === 'gate') {
       // The gate has its place: there is nothing to point at, and a click anywhere orders it.
       this.orderGate();
@@ -529,6 +534,22 @@ export class Marker {
       if (this.toWall) this.runDir = this.wallX !== 0 ? (this.wallX > 0 ? 1 : 0) : this.wallZ > 0 ? 3 : 2;
     }
     this.phase = 1;
+  }
+
+  /**
+   * The king's own pick is put to the block pointed at. `say`: why not, if not - a press says it; a
+   * button held down, going from block to block, does not.
+   */
+  private strike(say: boolean): void {
+    const g = this.game;
+    if (!g.kingIn) {
+      if (say) this.onApply?.(0, 'hand', 'Only the king digs with his own pick: be him first (Tab), under the mountain');
+      return;
+    }
+    const hit = this.pick();
+    if (!hit) return;
+    const why = g.kingDig(hit.x, hit.y, hit.z);
+    if (why && say) this.onApply?.(0, 'hand', why);
   }
 
   /** May the tool in hand begin on this face? */
@@ -954,6 +975,42 @@ export class Marker {
       this.label = `${next.name} · ${next.w} wide × ${next.h} high · ${gateCost(next.level)}`;
       this.tip = 'Click, or press Enter, to have it built';
       this.actors.setPreview([onFace(0, 0, 1, sp.x0, GROUND, GATE_Z - 1, sp.x1, GROUND + sp.h - 1, GATE_Z - 1)], r, g, b, 0.26);
+      return;
+    }
+    if (def.how === 'hand') {
+      // The block his pick would bite on, flat on its face: grey where he cannot get at it, and brighter as he goes at it.
+      const gm = this.game;
+      const hit = seeing ? this.pick() : null;
+      this.hover = hit;
+      this.label = '';
+      this.tip = '';
+      if (gm.kingDigAt >= 0) {
+        const k = gm.kingDigAt;
+        const x = k & 255, z = (k >> 8) & 255, y = k >> 16;
+        const done = Math.min(1, gm.kingDigT / gm.kingDigOf);
+        this.label = `The king digs · ${Math.round(done * 100)}%`;
+        this.tip = 'Hold the button to go on to the next block · walk away to leave it';
+        const shapes: Slab[] = [];
+        if (hit && hit.x === x && hit.y === y && hit.z === z) shapes.push(onFace(hit.nx, hit.ny, hit.nz, x, y, z, x, y, z));
+        else shapes.push({ x: x - 0.01, y: y - 0.01, z: z - 0.01, sx: 1.02, sy: 1.02, sz: 1.02 });
+        this.actors.setPreview(shapes, r, g, b, 0.16 + 0.3 * done);
+        return;
+      }
+      if (!hit) {
+        this.actors.setPreview([], 0, 0, 0);
+        return;
+      }
+      const why = gm.kingIn ? gm.kingDigWhy(hit.x, hit.y, hit.z) : 'Only the king digs with his own pick: be him first (Tab)';
+      if (why) {
+        this.label = `King's pick · ${why}`;
+        this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], 0.5, 0.5, 0.5, 0.12);
+        return;
+      }
+      this.label = "King's pick";
+      this.tip = 'Click to dig this block yourself';
+      this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], r, g, b, 0.3);
+      // The button held down: on to the next, as each is done.
+      if (this.input.down[0]) this.strike(false);
       return;
     }
     if (this.phase === 0) {

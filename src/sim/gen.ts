@@ -48,6 +48,25 @@ export const C_GRASS = 1;
 export const C_SNOW = 2;
 export const C_PATH = 3;
 
+/**
+ * The valley before the gate. Its floor is level: `floor` cells to either side of the line south from the
+ * gate where the road passes, and wider further out. Beyond the road, to either side of that floor, the
+ * ground rises over `slope` cells into a bank `high` cells high, more or less; `far` cells out from the
+ * face the banks die away into the plain.
+ */
+export const VALLEY = { floor: 10, widens: 0.28, slope: 11, high: 5.2, rough: 3.2, far: 62 };
+
+/** How high the bank of the valley stands at a place: `south` is how far beyond the road it lies. */
+function valleyBank(x: number, z: number, south: number, seed: number): number {
+  const out = z - GATE_Z;
+  if (south <= 3 || out >= VALLEY.far + 16) return 0;
+  const floor = VALLEY.floor + Math.max(0, out - 9) * VALLEY.widens;
+  const side = smoothstep(floor, floor + VALLEY.slope, Math.abs(x - GATE_X));
+  if (side <= 0) return 0;
+  const tall = VALLEY.high + (fbm2(x / 17, z / 17, seed + 45, 2) - 0.5) * 2 * VALLEY.rough;
+  return tall * side * smoothstep(3, 11, south) * (1 - smoothstep(VALLEY.far - 14, VALLEY.far + 16, out));
+}
+
 /** How far the mountain's foot reaches in a direction (0 looks from the peak at the gate), as a share of the plain measure. */
 function reachAt(th: number, arms: readonly (readonly [number, number, number])[]): number {
   let r = 1;
@@ -73,6 +92,8 @@ export class Gen {
   readonly drop = new Uint8Array(WX * WZ);
   /** What grows on each column: 0 nothing, 1..15 a tree (kind and size), 16.. a bush, flowers or a stone. */
   readonly flora = new Uint8Array(WX * WZ);
+  /** 1 on the wooded banks of the valley before the gate. */
+  readonly bank = new Uint8Array(WX * WZ);
   /** The lowest ground within five cells of each column: rock above that, less five, is near the open air. */
   private readonly shell = new Uint16Array(WX * WZ);
   /** For each column of chunks: the lowest level at which ground shows at a side, and the highest ground. */
@@ -175,6 +196,11 @@ export class Gen {
           let p = Math.max(0, hill - 0.4) * 24 * smoothstep(168, 206, z);
           p += Math.max(0, fbm2(x / 15, z / 15, s + 43, 2) - 0.55) * 5 * smoothstep(160, 180, z);
           p *= smoothstep(3, 10, rd) * smoothstep(2, 14, edge) * smoothstep(20, 34, dc);
+          // The valley before the gate: beyond the road the ground rises in a green bank to either hand,
+          // and between the two a level floor runs away south from the gate, widening as it goes.
+          const b = valleyBank(x, z, z - roadAt[x], s) * smoothstep(2, 14, edge);
+          if (b >= 1) this.bank[c] = 1;
+          p = Math.max(p, b);
           h = GROUND + Math.round(p);
           if (rd <= 1) road[c] = 1;
         }
@@ -301,6 +327,8 @@ export class Gen {
         // Round the court before the gate there are always some.
         const court = Math.hypot((x - GATE_X) / 1.6, z - (GATE_Z + 14));
         if (!mount[c] && court > 14 && court < 34) want = Math.max(want, 0.42);
+        // And the banks of the valley are wooded.
+        if (this.bank[c]) want = Math.max(want, 0.62);
         if (x === tx && z === tz && hash2(bx, bz, s + 77) < want) {
           // Pines towards the mountain and on it; broad trees out on the plain; here and there one turned gold.
           const pine = mount[c] || hash2(x, z, s + 79) < smoothstep(215, 150, z) * 0.8 + 0.1;
@@ -362,6 +390,7 @@ export class Gen {
     const wantCave = y0 < GROUND - 40 && top >= MAGMA_TOP + 4;
     const wantGold = y0 < GROUND - GOLD_FROM;
     const cave = this.fCave, coal = this.fCoal, iron = this.fIron, gold = this.fGold;
+    const W = SEAM.wide;
     for (let lz = 0, i = 0; lz < LN; lz++) {
       const gz = z0 + lz * LAT;
       for (let ly = 0; ly < LN; ly++) {
@@ -369,9 +398,11 @@ export class Gen {
         for (let lx = 0; lx < LN; lx++, i++) {
           const gx = x0 + lx * LAT;
           if (wantCave) cave[i] = fbm3(gx / 34, gy / 19, gz / 34, s + 101, 2);
-          coal[i] = fbm3(gx / 11, gy / 7, gz / 11, s + 201, 2);
-          iron[i] = fbm3(gx / 13, gy / 9, gz / 13, s + 301, 2);
-          if (wantGold) gold[i] = fbm3(gx / 10, gy / 8, gz / 10, s + 401, 2);
+          // Each seam lies wider than the measure of its noise alone would make it (see SEAM) - and here
+          // and there, where the lode runs rich, wider still.
+          coal[i] = fbm3(gx / (11 * W), gy / (7 * W), gz / (11 * W), s + 201, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 211);
+          iron[i] = fbm3(gx / (13 * W), gy / (9 * W), gz / (13 * W), s + 301, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 311);
+          if (wantGold) gold[i] = fbm3(gx / (10 * W), gy / (8 * W), gz / (10 * W), s + 401, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 411);
         }
       }
     }
@@ -473,8 +504,8 @@ export class Gen {
     for (const [sx, sy, sz, id, size] of STARTERS) {
       if (sy + 4 < y0 || sy - 4 >= y0 + CS) continue;
       for (let dy = -3; dy <= 3; dy++) {
-        for (let dz = -4; dz <= 4; dz++) {
-          for (let dx = -4; dx <= 4; dx++) {
+        for (let dz = -5; dz <= 5; dz++) {
+          for (let dx = -5; dx <= 5; dx++) {
             const x = sx + dx, y = sy + dy, z = sz + dz;
             if (x < x0 || y < y0 || z < z0 || x >= x0 + CS || y >= y0 + CS || z >= z0 + CS) continue;
             if (dx * dx + dy * dy * 2 + dz * dz > size) continue;
@@ -490,13 +521,27 @@ export class Gen {
 /** How many levels below the gate the first gold lies. */
 export const GOLD_FROM = 40;
 
+/**
+ * How big the seams lie. Each is twice the find it would be by the measure of its noise alone: the noise
+ * is drawn out `wide` times each way - which makes every seam the same shape and twice as much - and
+ * `more` is added to it, so that a tunnel comes on one about as often as it would have. Here and there,
+ * in a tenth of the rock or so, the lode runs rich: there `rich` is added besides, and a seam is four
+ * times the find, or more.
+ */
+export const SEAM = { wide: 1.26, more: 0.006, rich: 0.05, lodeAt: 0.72 };
+
+/** How rich the lode runs at a place, 0..1: nought nearly everywhere, and one in a tenth of the rock or so. */
+export function lode(x: number, y: number, z: number, seed: number): number {
+  return smoothstep(SEAM.lodeAt, SEAM.lodeAt + 0.03, fbm3(x / 52, y / 36, z / 52, seed, 1));
+}
+
 /** Seams that are sure to be there: where the middle of each is, what it is of, and how big it is. */
 const STARTERS: readonly (readonly [number, number, number, number, number])[] = [
-  [GATE_X - 8, GROUND + 2, GATE_Z - 16, COAL, 10.5],
-  [GATE_X + 9, GROUND + 1, GATE_Z - 24, IRON, 10.5],
-  [GATE_X + 5, GROUND - GOLD_FROM - 5, GATE_Z - 30, GOLD, 2.6],
-  [GATE_X - 11, GROUND - GOLD_FROM - 9, GATE_Z - 44, GOLD, 2.6],
-  [GATE_X + 18, GROUND - GOLD_FROM - 14, GATE_Z - 22, GOLD, 3.2],
+  [GATE_X - 8, GROUND + 2, GATE_Z - 16, COAL, 16.7],
+  [GATE_X + 9, GROUND + 1, GATE_Z - 24, IRON, 16.7],
+  [GATE_X + 5, GROUND - GOLD_FROM - 5, GATE_Z - 30, GOLD, 4.1],
+  [GATE_X - 11, GROUND - GOLD_FROM - 9, GATE_Z - 44, GOLD, 4.1],
+  [GATE_X + 18, GROUND - GOLD_FROM - 14, GATE_Z - 22, GOLD, 5.1],
 ];
 
 /** Depths, below the gate, at which the great caverns lie. */

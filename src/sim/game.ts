@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, SMELT, START_KIT, STRUCTS, TRADES,
+  ARMS, BODY, DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TRADES,
   TREE_CFG, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -79,6 +79,14 @@ export interface Mover {
   lx: number;
   lz: number;
   turn: number;
+  /**
+   * The king walks into it: how much longer it leans out of his way, how long he has pushed at it without
+   * letting up, when it last said it was sorry, and until when it flattens itself against the wall for him.
+   */
+  pushT: number;
+  pushed: number;
+  sorryAt: number;
+  thinT: number;
   /** The cell its feet are in - or are going into. */
   x: number;
   y: number;
@@ -216,6 +224,20 @@ export interface Trader extends Mover {
 /** The king's number, where he is counted among those who stand in the way. */
 export const KING_ID = -7;
 
+/**
+ * One who can be walked into: where it stands, how wide it is, and what comes of walking into it - 0 it
+ * is pushed a little and says it is sorry, 1 it has flattened itself against the wall and is slipped
+ * past, 2 it does the pushing.
+ */
+export interface Body {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  r: number;
+  kind: 0 | 1 | 2;
+}
+
 export interface BuildPlan {
   piece: PieceId;
   /** The block that goes there. */
@@ -328,6 +350,8 @@ export type GameEvent =
   | { type: 'full' }
   | { type: 'felled'; x: number; y: number; z: number }
   | { type: 'chop'; x: number; y: number; z: number }
+  /** A blow of the king's own pick. */
+  | { type: 'swing'; x: number; y: number; z: number }
   | { type: 'depth'; depth: number };
 
 const NAMES = [
@@ -363,6 +387,9 @@ const HAIL_BUILD = ['It will stand a thousand years, my king.', 'Square and true
 const HAIL_IDLE = ['Give the word, my king, and we dig.', 'Point me at a wall, sire.', 'My pick is idle, King {k}. Say where.'];
 // What one says who has to slip past him in a narrow place.
 const PARDON = ['By your leave, my king.', 'Your pardon, sire.', 'Begging your pardon, my king: coming by.', 'Mind your toes, sire.', 'If I may pass, my king.'];
+/** What a dwarf says when the king walks into it; and what one of the tall folk says. */
+const SORRY = ['Sorry, my king!', 'Forgive me, sire - I am in your way.', 'Your pardon, my king. I will shift.', 'Oh! My king. Beg pardon.', 'Out of the king\'s way, you lump - sorry, sire.', 'I did not see you, my king. Sorry!', 'A thousand pardons, sire.'];
+const SORRY_TALL = ['Beg pardon, your majesty.', 'Oh - sorry, little king. I did not see you down there.', 'Mind yourself, your majesty. My fault.', 'Pardon me, sire.', 'Sorry, sorry - after you, your majesty.'];
 const HAIL_FIRST = ['I am {n}, my king. My pick is yours.', '{n}, sire, at your service and your hall\'s.', 'King {k}! {n}, come to dig for you.'];
 
 /**
@@ -595,7 +622,7 @@ export class Game {
   readonly traffic = { swap: 0, round: 0, ring: 0, yielded: 0, gaveUp: 0, cleared: 0, metered: 0 };
   /** The king, as one who stands in the way: he is gone round, and nobody asks him to move. */
   private readonly kingM: Mover = {
-    id: KING_ID, tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+    id: KING_ID, tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
     x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0, mt: 0, md: 0, rx: 0, ry: 0, rz: 0, ox: 0, oy: 0, oz: 0, face: 0, path: [], pi: 0,
   };
   private kingKey = -1;
@@ -809,6 +836,69 @@ export class Game {
   gateSpan(level = this.gateLevel): { x0: number; x1: number; h: number } {
     const def = GATES[level];
     return { x0: GATE_X - 1, x1: GATE_X - 2 + def.w, h: def.h };
+  }
+
+  // ---- the king's own pick -----------------------------------------------------------------------------
+
+  /** The cell the king has his own pick in, or -1; how long he has been at it, and how long it takes. */
+  kingDigAt = -1;
+  kingDigT = 0;
+  kingDigOf = 1;
+  private kingBlow = 0;
+
+  /** Why the king cannot put his own pick to a cell - or nothing, if he can. */
+  kingDigWhy(x: number, y: number, z: number): string {
+    const w = this.world;
+    if (!w.inWorld(x, y, z)) return 'There is nothing there';
+    const id = w.get(x, y, z);
+    if (!SOLID[id] || !DIGGABLE[id]) return isVoid(id) ? 'There is nothing there to dig' : 'His pick will not bite on that';
+    const k = this.king;
+    const kx = Math.floor(k.x), ky = Math.floor(k.y + 0.01), kz = Math.floor(k.z);
+    if (Math.abs(x - kx) > 1 || Math.abs(z - kz) > 1 || y - ky < DWARF.reachDown || y - ky > DWARF.reachUp) return 'Out of his reach: he digs one cell from where he stands, and up to two above his feet';
+    if (this.gateRock(x, y, z)) return 'That rock is the gate\'s: it is left standing';
+    const key = cellKey(x, y, z);
+    if (this.structAt.has(key) || this.structAt.has(key + 65536)) return 'Something stands there: take that down first';
+    return '';
+  }
+
+  /** The king sets his own pick to a cell. Says why not, or nothing if he has begun. */
+  kingDig(x: number, y: number, z: number): string {
+    const why = this.kingDigWhy(x, y, z);
+    if (why) return why;
+    const key = cellKey(x, y, z);
+    if (this.kingDigAt === key) return '';
+    const id = this.world.get(x, y, z);
+    this.kingDigAt = key;
+    this.kingDigT = 0;
+    this.kingDigOf = Math.max(0.5, (HARD[id] || 1.2) * (1 + (GROUND - y) / 2500) * KING_DIG.slow);
+    this.kingBlow = 0;
+    return '';
+  }
+
+  /** He lets it be. */
+  kingDigStop(): void {
+    this.kingDigAt = -1;
+  }
+
+  /** A step of time at the cell the king is digging: when he has done, it is dug, and what was in it lies at his feet. */
+  private kingDigs(dt: number): void {
+    const key = this.kingDigAt;
+    const x = keyX(key), y = keyY(key), z = keyZ(key);
+    // He has walked off from it, or it has gone: he is at it no more.
+    if (this.kingDigWhy(x, y, z)) {
+      this.kingDigAt = -1;
+      return;
+    }
+    this.kingDigT += dt;
+    this.kingBlow -= dt;
+    if (this.kingBlow <= 0) {
+      this.kingBlow = KING_DIG.blowEvery;
+      this.events.push({ type: 'swing', x, y, z });
+    }
+    if (this.kingDigT < this.kingDigOf) return;
+    this.kingDigAt = -1;
+    this.digCell(null, key);
+    this.ordered();
   }
 
   /** Rock that is the gate's: what it is set in, its sill, and what the next of them will be cut out of. */
@@ -1052,7 +1142,7 @@ export class Game {
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
       face: 0, path: [], pi: 0, task: null, act: A_IDLE, work: 0, workCell: -1,
       pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
-      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
       up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000,
     };
@@ -2640,8 +2730,16 @@ export class Game {
     // What a barrow is over comes before what is only on its trader's way: of two who meet head on, each
     // keeps the cell its own barrow stands in, and the other goes round that as it does round the trader.
     for (const t of this.traders) this.reserve(t, false);
+    const solid = this.solid;
+    solid.clear();
     for (const t of this.traders) {
       this.reserveAhead(t);
+      // A table that stands, and the barrow beside it, are not walked through - by the king either.
+      if (!t.raid && !t.bare && (t.state === 1 || ((t.state === 3 || t.state === 4) && !this.wrecks.has(t.spot)))) {
+        if (t.b1 >= 0) solid.add(t.b1);
+        if (t.b2 >= 0) solid.add(t.b2);
+        if (t.b3 >= 0) solid.add(t.b3);
+      }
       if (t.state === 1 || t.state === 3 || t.state === 4) {
         if (t.b1 >= 0) busy.add(t.b1);
         if (t.b2 >= 0) busy.add(t.b2);
@@ -2696,8 +2794,8 @@ export class Game {
         if (t.state === 3) b5 = cellKey(st.x - dx * 2, m.y, st.z - dz * 2);
       }
     } else {
-      if (t.pi < t.path.length) b1 = t.path[t.pi];
-      if (t.pi + 1 < t.path.length) b2 = t.path[t.pi + 1];
+      b1 = this.wayCell(t, t.pi);
+      b2 = this.wayCell(t, t.pi + 1);
     }
     t.b1 = b1;
     t.b2 = b2;
@@ -2707,6 +2805,35 @@ export class Game {
     // On the way, the first of them is where the barrow is; the second is only where it is going.
     for (const b of [b1, b3, b4, b5]) if (b >= 0 && !occ.has(b)) occ.set(b, t);
     if (ahead || t.state === 1 || t.state === 3 || t.state === 4) this.reserveAhead(t);
+  }
+
+  /**
+   * A cell of the way one of the tall folk is taking - and past the end of that way, straight on, where
+   * its barrow goes before it as it comes to a stop. Or -1, where there is rock or nothing.
+   */
+  private wayCell(t: Trader, i: number): number {
+    const n = t.path.length;
+    if (i < n) return t.path[i];
+    let lx = t.x, ly = t.y, lz = t.z, px = t.fx, pz = t.fz;
+    if (n > 0) {
+      const l = t.path[n - 1];
+      lx = keyX(l);
+      ly = keyY(l);
+      lz = keyZ(l);
+      if (n > 1) {
+        px = keyX(t.path[n - 2]);
+        pz = keyZ(t.path[n - 2]);
+      } else if (t.pi < n) {
+        px = t.x;
+        pz = t.z;
+      }
+    }
+    const dx = Math.sign(lx - px), dz = Math.sign(lz - pz);
+    if (dx === 0 && dz === 0) return -1;
+    const s = i - n + 1;
+    const x = lx + dx * s, z = lz + dz * s;
+    if (x < 0 || z < 0 || x >= WX || z >= WZ || SOLID[this.world.get(x, ly, z)]) return -1;
+    return cellKey(x, ly, z);
   }
 
   /** The second of the cells before one who wheels a barrow: where it is going next, if nobody has that already. */
@@ -2727,6 +2854,135 @@ export class Game {
       if (t.b5 >= 0) out.push(t.b5);
     }
     return out;
+  }
+
+  /**
+   * Whoever is near enough to the king to be walked into, for the one who walks him - and the cells that
+   * are taken up by something that does not give at all: a trader's table, and its barrow beside it.
+   */
+  bodies(out: Body[]): Body[] {
+    out.length = 0;
+    const k = this.king, now = this.time;
+    const near = (m: Mover): boolean => Math.abs(m.rx - k.x) < 3 && Math.abs(m.rz - k.z) < 3 && m.ry - k.y < 1.3 && k.y - m.ry < (m.tall ? 2.4 : 1.3);
+    for (const d of this.dwarfs) if (near(d)) out.push({ id: d.id, x: d.rx, y: d.ry, z: d.rz, r: BODY.dwarf, kind: now < d.thinT ? 1 : 0 });
+    const v = this.visitor;
+    if (v && near(v)) out.push({ id: v.id, x: v.rx, y: v.ry, z: v.rz, r: BODY.dwarf, kind: now < v.thinT ? 1 : 0 });
+    for (const t of this.traders) {
+      if (!near(t)) continue;
+      // One who lies on the floor is stepped over.
+      if (t.state === 3) continue;
+      out.push({ id: t.id, x: t.rx, y: t.ry, z: t.rz, r: t.raid ? BODY.raider : BODY.tall, kind: t.raid ? 2 : now < t.thinT ? 1 : 0 });
+    }
+    return out;
+  }
+
+  /** The cells a table and a barrow stand in, at the market: there is no walking through those. */
+  readonly solid = new Set<number>();
+
+  /**
+   * The king has walked into somebody: (nx, nz) is the way he pushes, and `dt` how long he has. It is
+   * pushed aside a little, and says it is sorry. If he keeps on, it gets out of his way if it has
+   * anywhere to go - and if it has not, it flattens itself against the wall and lets him by.
+   */
+  kingBumps(id: number, nx: number, nz: number, dt: number): void {
+    const m = this.moverOf(id);
+    if (!m || m === this.kingM) return;
+    // (One who robs is not pushed: it is he who is.)
+    if (m.tall && (m as Trader).raid) return;
+    m.pushT = 0.3;
+    m.pushed += dt;
+    if (m.pass === -1) {
+      m.sx = nx * BODY.lean;
+      m.sz = nz * BODY.lean;
+    }
+    const now = this.time;
+    if (now - m.sorryAt > BODY.sorryEvery && now - this.lastPardon > 1.2) {
+      m.sorryAt = now;
+      this.lastPardon = now;
+      if (m.tall) {
+        const t = m as Trader;
+        t.say = SORRY_TALL[this.rng.int(SORRY_TALL.length)];
+        t.sayT = 3;
+      } else {
+        const d = m as Dwarf;
+        d.say = SORRY[this.rng.int(SORRY.length)];
+        d.sayT = 3;
+        this.events.push({ type: 'hail', id: d.id, name: d.name, text: d.say });
+      }
+    }
+    if (m.pushed > BODY.room && !m.tall && m.md <= 0 && m.pi >= m.path.length && this.movable(m) && this.makeRoom(m as Dwarf, nx, nz)) {
+      m.pushed = 0;
+      return;
+    }
+    if (m.pushed > BODY.thin) m.thinT = now + BODY.thinFor;
+  }
+
+  /**
+   * A dwarf the king pushes at steps out of his way: to the side of the way he is going rather than on
+   * ahead of him, and never back into him. False if there is nowhere to step to.
+   */
+  private makeRoom(d: Dwarf, nx: number, nz: number): boolean {
+    const nav = this.nav;
+    const n = nav.steps(d.x, d.y, d.z, false);
+    let best = -1, bestS = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const x = nav.nx[i], y = nav.ny[i], z = nav.nz[i];
+      const dx = x - d.x, dz = z - d.z;
+      if ((dx === 0 && dz === 0) || this.taken(x, y, z, d) || this.inWay(d, x, y, z)) continue;
+      const along = (dx * nx + dz * nz) / Math.hypot(dx, dz);
+      if (along < -0.3) continue;
+      const s = -along - (y !== d.y ? 0.2 : 0) + this.rng.next() * 0.05;
+      if (s > bestS) {
+        bestS = s;
+        best = i;
+      }
+    }
+    if (best < 0) return false;
+    const to = cellKey(nav.nx[best], nav.ny[best], nav.nz[best]);
+    if (d.task) this.dropTask(d);
+    this.go(d, [to]);
+    d.wait = 0.8;
+    this.workVersion++;
+    return true;
+  }
+
+  /**
+   * One who robs does not go round the king, or wait for him: it walks on, and he is pushed out of its
+   * way - to the side, if the rock gives him room there. (As the king, it is the one who plays who is
+   * pushed, where he walks; this is for the king left standing.)
+   */
+  private shoveKing(): void {
+    const k = this.king;
+    for (const t of this.traders) {
+      if (!t.raid) continue;
+      const dx = k.x - t.rx, dz = k.z - t.rz;
+      const d = Math.hypot(dx, dz);
+      const r = BODY.raider + 0.27;
+      if (d >= r || Math.abs(t.ry - k.y) > 1.3) continue;
+      // Out along the line between them; and where that is rock, to one side of the way it is going or the other.
+      const fx = Math.sin(t.face), fz = Math.cos(t.face);
+      const tries: [number, number][] = d > 0.02 ? [[dx / d, dz / d], [fz, -fx], [-fz, fx]] : [[fz, -fx], [-fz, fx]];
+      for (const [ux, uz] of tries) {
+        const x = t.rx + ux * r, z = t.rz + uz * r;
+        if (!this.kingFits(x, k.y, z)) continue;
+        k.x = x;
+        k.z = z;
+        break;
+      }
+    }
+  }
+
+  /** Is there room for the king to stand with his feet at a place: nothing in the way of him, and a floor under him? */
+  kingFits(x: number, y: number, z: number): boolean {
+    const w = this.world;
+    const cy = Math.floor(y + 0.02);
+    const r = 0.27;
+    for (const [ox, oz] of [[-r, -r], [r, -r], [-r, r], [r, r]] as const) {
+      const cx = Math.floor(x + ox), cz = Math.floor(z + oz);
+      if (!w.inWorld(cx, cy, cz) || !PASS[w.get(cx, cy, cz)] || !PASS[w.get(cx, cy + 1, cz)]) return false;
+      if (this.solid.has(cellKey(cx, cy, cz))) return false;
+    }
+    return !PASS[w.get(Math.floor(x), cy - 1, Math.floor(z))] || CLIMB[w.get(Math.floor(x), cy, Math.floor(z))] === 1;
   }
 
   /** Whoever has a number: a dwarf, the one at the gate, one of the tall folk - or the king. */
@@ -2770,12 +3026,14 @@ export class Game {
   /** Who bars the way into a cell, if anybody. One on the rungs just over or under it does too: a dwarf is two cells high. */
   private inWay(m: Mover, x: number, y: number, z: number): Mover | null {
     const k = cellKey(x, y, z), occ = this.occ;
+    // (One who robs walks on where the king stands: it is he who gets out of its way.)
+    const king = m.tall && (m as Trader).raid ? this.kingM : null;
     let o = occ.get(k);
-    if (o && o !== m && !this.paired(o, m) && !this.passing(o, m)) return o;
+    if (o && o !== m && o !== king && !this.paired(o, m) && !this.passing(o, m)) return o;
     o = occ.get(k + 65536);
-    if (o && o !== m && !this.paired(o, m) && !this.passing(o, m)) return o;
+    if (o && o !== m && o !== king && !this.paired(o, m) && !this.passing(o, m)) return o;
     o = occ.get(k - 65536);
-    if (o && o !== m && !this.paired(o, m) && !this.passing(o, m)) return o;
+    if (o && o !== m && o !== king && !this.paired(o, m) && !this.passing(o, m)) return o;
     return null;
   }
 
@@ -3412,8 +3670,17 @@ export class Game {
       }
       return;
     }
-    // One with nothing to do gets out of the way of a barrow.
+    // One with nothing to do gets out of the way of a barrow - and so does one at work, for one of the
+    // valley folk: it steps off, lets the barrow by, and goes back to what it was at.
     if (m.tall && idle && this.stepAside(o as Dwarf, false, m)) return;
+    if (m.tall && !(m as Trader).raid && !king && !going && !o.tall && this.movable(o) && !(o as Dwarf).visitor) {
+      const d = o as Dwarf;
+      if (this.stepAside(d, false, m, true) || this.stepAside(d, true, m)) {
+        d.wait = Math.max(d.wait, 1.2);
+        this.traffic.yielded++;
+        return;
+      }
+    }
     // One way round is tried. If that is barred too, there is no going back and forth between the two.
     if ((m.bumpN & 2) === 0) {
       m.bumpN |= 2;
@@ -4403,7 +4670,7 @@ export class Game {
    * Step off to a place next to it that nobody is in or has laid claim to - and that is not in the way of
    * anything planned, if there is such a one. With `must`, any free place will do. Says whether it went.
    */
-  private stepAside(d: Dwarf, must: boolean, from: Mover | null = null): boolean {
+  private stepAside(d: Dwarf, must: boolean, from: Mover | null = null, drop = must): boolean {
     if (d.md > 0) return false;
     const nav = this.nav;
     const n = nav.steps(d.x, d.y, d.z, false);
@@ -4425,7 +4692,7 @@ export class Game {
     if (pick < 0) return false;
     // `steps` is used again by whatever is asked next: the place is noted first.
     const to = cellKey(nav.nx[pick], nav.ny[pick], nav.nz[pick]);
-    if (must && d.task) this.dropTask(d);
+    if (drop && d.task) this.dropTask(d);
     this.go(d, [to]);
     this.workVersion++;
     return true;
@@ -4749,18 +5016,20 @@ export class Game {
     d.work = Math.max(0.3, (isVoid(id) ? 0.5 : HARD[id]) * (1 + (GROUND - y) / 2500));
   }
 
-  private digCell(d: Dwarf, key: number): void {
+  private digCell(d: Dwarf | null, key: number): void {
     const w = this.world;
     const x = keyX(key), y = keyY(key), z = keyZ(key);
     const id = w.real(x, y, z);
     w.dig.set(x, y, z, false);
     this.removals.delete(key);
-    if (this.claims.get(key) === d.id) this.claims.delete(key);
+    // (Dug by the king himself, it is nobody's any more: whoever was coming for it finds it gone.)
+    if (!d || this.claims.get(key) === d.id) this.claims.delete(key);
     if ((id & 0x7f) === CAVERN) {
       this.openCavern(x, y, z);
       return;
     }
     if (isVoid(id)) {
+      if (!d) return;
       // What was hung or made fast there comes down whole, and goes back to the stores.
       const b = id & 0x7f;
       if (b === TORCH || b === TORCH_OUT) this.give(d, R_TORCH, 1);
@@ -4783,11 +5052,20 @@ export class Game {
       w.set(x, y, z, stair);
     } else {
       const kind = YIELD[id];
-      if (kind >= 0) this.give(d, kind, plain(id) === PILLAR || isBigPillar(id) ? 2 : 1);
-      const own = x === d.x && z === d.z && y === d.y - 1;
+      // A cell of coal or of ore gives more than one; so does a pillar, which took two to build.
+      const n = kind === R_COAL || kind === R_ORE ? SEAM_GIVES : plain(id) === PILLAR || isBigPillar(id) ? 2 : 1;
+      if (kind >= 0) {
+        if (d) this.give(d, kind, n);
+        else {
+          // What the king digs he lets lie at his feet: the dwarfs carry it off.
+          const k = this.king;
+          this.layDown(Math.floor(k.x), Math.floor(k.y + 0.01), Math.floor(k.z), kind, n);
+        }
+      }
+      const own = !!d && x === d.x && z === d.z && y === d.y - 1;
       w.set(x, y, z, AIR | DUG);
       // The rock it stood on is gone: down it steps with it, unless it hangs on a ladder.
-      if (own && !CLIMB[w.get(d.x, d.y, d.z)] && this.nav.floor(x, y, z)) {
+      if (d && own && !CLIMB[w.get(d.x, d.y, d.z)] && this.nav.floor(x, y, z)) {
         d.fx = d.x;
         d.fy = d.y;
         d.fz = d.z;
@@ -5420,6 +5698,14 @@ export class Game {
         m.sx = m.sz = 0;
       }
     }
+    // Pushed at by the king: when he lets up, back it comes.
+    if (m.pushT > 0) {
+      m.pushT -= dt;
+      if (m.pushT <= 0) {
+        m.pushed = 0;
+        if (m.pass === -1) m.sx = m.sz = 0;
+      }
+    }
     // Aside a little at a time, and back.
     const ease = Math.min(1, dt * 10);
     m.lx += (m.sx - m.lx) * ease;
@@ -5843,7 +6129,7 @@ export class Game {
     if (!this.nav.fits(st.x, m.y, st.z)) return;
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look, spot, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
@@ -5909,7 +6195,7 @@ export class Game {
     this.stallTurn = (spot + 1) % MARKET.spots;
     const at = way.from;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
@@ -5993,7 +6279,7 @@ export class Game {
     if (!way || this.endTaken(way.from, way.path)) return false;
     const from = way.from;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot: i, state: 5, raid: true, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
       x: from[0], y: from[1], z: from[2], fx: from[0], fy: from[1], fz: from[2], mt: 0, md: 0,
@@ -6427,9 +6713,22 @@ export class Game {
     // (Nor into where another's barrow stands, whichever of the two has laid claim to that cell: of two who
     // meet head on, each has the other's barrow before it, and goes round it.)
     let o = this.barred(t, tx, ty, tz) ?? (t.bare ? null : this.barrowAt(t, key));
-    for (let a = 1; a <= 2 && !o && !t.bare && t.pi + a < t.path.length; a++) {
-      const k = t.path[t.pi + a];
-      o = this.inWay(t, keyX(k), keyY(k), keyZ(k)) ?? (a === 1 ? this.barrowAt(t, k) : null);
+    for (let a = 1; a <= 2 && !o && !t.bare; a++) {
+      const k = this.wayCell(t, t.pi + a);
+      if (k < 0) break;
+      const on = t.pi + a < t.path.length;
+      o = this.inWay(t, keyX(k), keyY(k), keyZ(k)) ?? (a === 1 && on ? this.barrowAt(t, k) : null);
+      if (o && !on) {
+        // Past the end of its way only its barrow goes. A dwarf steps out from under that, and is waited
+        // for; nothing else is - not one who cannot move, nor a stall that stands there.
+        const d = o as Dwarf;
+        if (o.tall || o === this.kingM) o = null;
+        else if (d.md > 0) return true;
+        else if (this.movable(d) && (this.stepAside(d, false, t, true) || this.stepAside(d, true, t))) {
+          d.wait = Math.max(d.wait, 1.2);
+          return true;
+        } else o = null;
+      }
     }
     if (o) {
       this.bump(t, o, key);
@@ -6732,6 +7031,7 @@ export class Game {
       }
     }
     this.support.tick(this.time, dt);
+    if (this.kingDigAt >= 0) this.kingDigs(dt);
     // The gate swings: open when it is not shut, and for any dwarf of the hold who comes up to it on its
     // way somewhere - or stands in the very doorway. One who only stands about near it does not hold it open.
     let want = this.gateShut ? 0 : 1;
@@ -6773,6 +7073,7 @@ export class Game {
     }
     // Left standing where the one who plays left him, the king leans out of the way of whoever has to slip past.
     let leanX = 0, leanZ = 0;
+    if (!this.kingIn) this.shoveKing();
     if (!this.kingIn) {
       const by = this.dwarfs.find((d) => d.pass === KING_ID) ?? this.traders.find((t) => t.pass === KING_ID);
       if (by) {

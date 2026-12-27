@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { CLIMB, GATE_SHUT, PASS, SOLID, isStairs, stairDir } from '../sim/blocks';
 import { GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
-import { DOOR_X, DOOR_Z, type King } from '../sim/game';
+import { DOOR_X, DOOR_Z, type Body, type King } from '../sim/game';
 import type { World } from '../sim/world';
 import type { Input } from '../ui/input';
 
@@ -478,6 +478,13 @@ export class KingRig {
   /** How far he has walked, and how fast he goes (0..1): for his stride, and for whoever draws him. */
   stride = 0;
   pace = 0;
+  /**
+   * Who is about him, to be walked into; the cells taken up by what does not give at all - a trader's
+   * table, a barrow; and whom he has walked into this frame: for each, its number and the way he pushed.
+   */
+  crowd: Body[] = [];
+  solid: Set<number> | null = null;
+  readonly bumps: number[] = [];
 
   /** Take up where the king stands. */
   take(k: King, world: World): void {
@@ -507,12 +514,15 @@ export class KingRig {
   private blocked(world: World, x: number, y: number, z: number): boolean {
     const y0 = Math.floor(y + 0.02), y1 = Math.floor(y + KING_H);
     const x0 = Math.floor(x - KING_R), x1 = Math.floor(x + KING_R), z0 = Math.floor(z - KING_R), z1 = Math.floor(z + KING_R);
+    const solid = this.solid && this.solid.size > 0 ? this.solid : null;
     for (let cy = y0; cy <= y1; cy++) {
       if (cy >= WY) continue;
       if (cy < 0) return true;
       for (let cz = z0; cz <= z1; cz++) {
         for (let cx = x0; cx <= x1; cx++) {
           if (cx < 0 || cz < 0 || cx >= WX || cz >= WZ) return true;
+          // A table, or a barrow: not walked through, and not climbed on.
+          if (solid && (solid.has(cx + (cz << 8) + cy * 65536) || solid.has(cx + (cz << 8) + (cy - 1) * 65536))) return true;
           const id = world.get(cx, cy, cz);
           // He keeps under the mountain: out of doors, the one who plays is not a dwarf.
           if (cy >= world.gen.heightAt(cx, cz)) {
@@ -531,6 +541,52 @@ export class KingRig {
       }
     }
     return false;
+  }
+
+  /**
+   * He has walked into somebody. A dwarf, or one of the valley folk, stops him: he does not go through
+   * them, and they are told that he pushed - which way - if he was making for them. One who robs stops
+   * for nobody: it is the king who is pushed, out to arm's length of it and round to its side.
+   */
+  private jostle(world: World, wx: number, wz: number): void {
+    const p = this.pos;
+    for (const b of this.crowd) {
+      // (One who has flattened itself against the wall for him is slipped past.)
+      if (b.kind === 1) continue;
+      if (b.y - p.y > 1.3 || p.y - b.y > (b.r > 0.33 ? 2.4 : 1.3)) continue;
+      const dx = p.x - b.x, dz = p.z - b.z;
+      const d = Math.hypot(dx, dz), r = KING_R + b.r;
+      if (d >= r) continue;
+      let ux = Math.sin(this.yaw), uz = Math.cos(this.yaw);
+      if (d > 0.01) {
+        ux = dx / d;
+        uz = dz / d;
+      }
+      // Out to where they no more than touch, if the rock gives him room; else as far that way as it does.
+      const tx = b.x + ux * r, tz = b.z + uz * r;
+      if (!this.blocked(world, tx, p.y, tz)) {
+        p.x = tx;
+        p.z = tz;
+      } else if (!this.blocked(world, tx, p.y, p.z)) p.x = tx;
+      else if (!this.blocked(world, p.x, p.y, tz)) p.z = tz;
+      else if (b.kind === 2) {
+        // Shoved by one who robs, and a wall at his back: round to whichever side of it there is room on.
+        for (const s of [1, -1]) {
+          const sx = b.x - uz * r * s, sz = b.z + ux * r * s;
+          if (this.blocked(world, sx, p.y, sz)) continue;
+          p.x = sx;
+          p.z = sz;
+          break;
+        }
+      }
+      // What he was going at it with is lost.
+      const into = -(this.vel.x * ux + this.vel.y * uz);
+      if (into > 0) {
+        this.vel.x += ux * into;
+        this.vel.y += uz * into;
+      }
+      if (b.kind === 0 && -(wx * ux + wz * uz) > 0.4) this.bumps.push(b.id, -ux, -uz);
+    }
   }
 
   /** The floor under the middle of him, if there is one within a short step up or down; else null. */
@@ -617,6 +673,7 @@ export class KingRig {
       this.vy = Math.max(-30, this.vy - GRAVITY * dt);
     }
 
+    this.bumps.length = 0;
     // In small steps, one way at a time, so that he slides along a wall instead of sticking to it.
     const travel = Math.max(Math.hypot(this.vel.x, this.vel.y), Math.abs(this.vy)) * dt;
     const steps = Math.max(1, Math.ceil(travel / 0.12));
@@ -646,6 +703,7 @@ export class KingRig {
           else this.vel.y = 0;
         }
       }
+      if (this.crowd.length > 0) this.jostle(world, wx, wz);
       if (ladder) {
         const ny = p.y + this.vy * h;
         this.sky = false;

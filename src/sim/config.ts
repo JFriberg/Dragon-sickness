@@ -157,6 +157,23 @@ export const START_KIT: readonly [number, number][] = [
 ];
 
 /** Felling a tree: how long it takes one dwarf, and the wood it gives. */
+/** What a cell of coal or of iron ore gives when it is dug: this many, where a cell of rock gives one. */
+export const SEAM_GIVES = 2;
+
+/**
+ * The king's own pick. He digs a cell at a time, within the reach a dwarf has - one cell from where he
+ * stands, and two up - and is `slow` times as long about it as a dwarf is; a blow of the pick this often.
+ */
+export const KING_DIG = { slow: 1.3, blowEvery: 0.48 };
+
+/**
+ * Walking into people. How wide a dwarf, one of the tall folk, and one who robs is taken to be (the king
+ * is KING_R wide); how far one who is pushed leans out of his way; how long he pushes before it gets out
+ * of the way, and before - if it has nowhere to go - it flattens itself against the wall to let him by,
+ * and for how long it does; and how often one says it is sorry.
+ */
+export const BODY = { dwarf: 0.3, tall: 0.36, raider: 0.52, lean: 0.24, room: 0.45, thin: 1.1, thinFor: 1.6, sorryEvery: 5 };
+
 export const TREE_CFG = {
   time: 60,
   wood: 10,
