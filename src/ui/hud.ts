@@ -165,6 +165,9 @@ export class Hud {
   private readonly rackHold: Text;
   private readonly rackSay: Text;
   private readonly rackBtns: HTMLButtonElement[] = [];
+  private rackTitle!: HTMLElement;
+  private rackAbout!: HTMLElement;
+  private rackLine!: HTMLElement;
   private readonly armsBox: HTMLElement;
   private readonly trade: HTMLElement;
   private readonly tradeRows: HTMLButtonElement[][] = [];
@@ -195,6 +198,8 @@ export class Hud {
   private lastTool: ToolId | null = null;
   private lastGroup = -2;
   private lastFine = false;
+  /** Under arms the tools give way to the shields: whether that was so when they were last drawn, and how the shields stood. */
+  private lastArms = -1;
 
   constructor(private readonly root: HTMLElement, private readonly link: HudLink) {
     // What the dwarfs say goes under everything else that is written.
@@ -415,7 +420,9 @@ export class Hud {
     // The weapon racks: what they hold, and whether the dwarfs go armed.
     this.rack = el('div', 'p panel hide');
     this.rack.id = 'rack';
-    this.rack.append(this.panelHead('The weapon racks', 'What is made at the armourer\'s bench is carried here. When the king goes armed he takes a suit of armour, a shield and a spear for himself, and as many dwarfs as there are sets left take theirs. Those under arms do no work: they follow the king.'));
+    this.rack.append(this.panelHead('The weapon racks', ''));
+    this.rackTitle = this.rack.querySelector('h3')!;
+    this.rackAbout = this.rack.querySelector('p.about')!;
     const rHold = el('div', 'say hold');
     this.rackHold = new Text(rHold, true);
     this.rack.append(rHold);
@@ -425,8 +432,8 @@ export class Hud {
       what.append(el('b', '', 'The king and his dwarfs'), el('small', '', 'under arms, or at ease'));
       const btns = el('span', 'btns');
       for (const on of [true, false]) {
-        const b = el('button', '', on ? 'Go armed' : 'At ease');
-        b.title = on ? 'The king takes a suit of armour, a shield and a spear, and each dwarf there is a set for goes to a rack for its own' : 'The king lays his arms by, and each dwarf under arms carries its own back to a rack';
+        const b = el('button', '', on ? 'Call to arms' : 'At ease');
+        b.title = on ? 'The king takes his armour, his shield and his spear from this rack, and an even number of dwarfs - as many as there are sets for - go to the weapon racks for theirs' : 'The king lays his arms by here, and each dwarf under arms carries its own back to a rack';
         b.onclick = () => {
           link.press();
           const why = link.game.setMuster(on);
@@ -438,6 +445,7 @@ export class Hud {
       }
       line.append(what, btns);
       this.rack.append(line);
+      this.rackLine = line;
     }
     const rSay = el('div', 'have');
     this.rackSay = new Text(rSay, true);
@@ -596,6 +604,21 @@ export class Hud {
     rows.replaceChildren();
     this.toolBtns.clear();
     const m = this.link.marker;
+    const game = this.link.game;
+    if (game.kingArmed) {
+      // Under arms there is no work to mark: in place of the tools, the shields.
+      const up = game.wall;
+      const b = el('button', up ? 'shield on' : 'shield');
+      b.append(el('kbd', '', '1'), el('span', '', up ? 'Shields up' : 'Shields down'), el('small', '', up ? 'a wall · slow · safe from the front' : 'on the march · quick · half as safe'));
+      b.title = 'Shields up, or down (1, or V). Up, they stand and go as a wall: slowly, each rank thrusting in its turn, and a blow from in front does next to nothing. Down, they march.';
+      b.onclick = () => {
+        this.link.press();
+        const why = game.setWall(!game.wall);
+        if (why) this.toast(why, 'bad', 5);
+      };
+      rows.append(b);
+      return;
+    }
     if (group < 0) {
       GROUPS.forEach((g, i) => {
         const b = el('button');
@@ -729,6 +752,11 @@ export class Hud {
   openRack(s: Struct): void {
     this.closePanel();
     this.rackOf = s;
+    const kings = s.kind === 'kingrack';
+    this.rackTitle.textContent = kings ? "The king's rack" : 'The weapon racks';
+    this.rackAbout.textContent = kings
+      ? "The king's own armour, shield and spear stand here: the dwarfs bring them first of all that is made. Here, and nowhere else, the call to arms is given. He takes an even number of dwarfs with him - as many as there are sets for on the weapon racks. Under arms they do no work: they follow the king."
+      : "What is made at the armourer's bench is carried here: armour, shields and spears for the dwarfs who are called to arms. The call is given at the king's rack.";
     this.rackHold.set('');
     this.rackSay.set('');
     this.rack.classList.remove('hide');
@@ -849,6 +877,7 @@ export class Hud {
     if (!built('goldforge') && g.total[R_GOLD_ORE] > 0) return 'There is gold ore in the stores. A <em>Gold furnace</em> — <kbd>3</kbd>, then <kbd>7</kbd>, in a room four cells by four and eight high — melts it into nuggets.';
     if (!built('smithy') && g.has('furnace') && g.total[R_IRON] >= 14 && g.dwarfs.length >= 8) return 'Iron to spare? An <em>Armourer\'s bench</em> — <kbd>7</kbd>, then <kbd>1</kbd> — makes heavy armour, great shields and spears of it.';
     if (!built('rack') && g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0) return 'Arms are made, and lie in the stores. A <em>Weapon rack</em> — <kbd>7</kbd>, then <kbd>2</kbd> — keeps them, and from it the dwarfs take them up.';
+    if (built('rack') && !built('kingrack') && !g.muster) return "The dwarfs' arms have a rack. The king's own want a <em>King's rack</em> — <kbd>7</kbd>, then <kbd>3</kbd>: there, and nowhere else, the call to arms is given.";
     if (!built('mint') && g.total[R_NUGGET] > 0) return 'There are nuggets of gold in the stores. A <em>Mint</em> — <kbd>3</kbd>, then <kbd>8</kbd> — strikes each of them into 400 coins.';
     if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate')) return 'The hoard lies open to whoever gets in. A <em>Door</em> — <kbd>8</kbd>, then <kbd>2</kbd> — shuts a way one cell wide and two high; an <em>Inner gate</em> — <kbd>3</kbd> — one two wide and three high. Shut, they stop all but your own folk.';
     if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return 'Dwarfs with nothing to do stand where they are. A <em>Gathering place</em> — <kbd>4</kbd>, then <kbd>4</kbd>, on a floor under the mountain — gives them somewhere to go: a cask to stand about, to talk, smoke and drink.';
@@ -868,16 +897,19 @@ export class Hud {
     this.label.classList.toggle('hide', !big && !small);
     this.cross.classList.toggle('hide', !l.locked);
     this.look.classList.toggle('hide', !(l.mode === 'king' && !l.locked && l.canLock && !this.titleOpen && !this.panelOpen));
-    if (m.group !== this.lastGroup || m.fine !== this.lastFine) {
+    const arms = g.kingArmed ? (g.wall ? 2 : 1) : 0;
+    if (m.group !== this.lastGroup || m.fine !== this.lastFine || arms !== this.lastArms) {
       this.lastGroup = m.group;
       this.lastFine = m.fine;
+      this.lastArms = arms;
       this.lastTool = null;
       this.drawTools(m.group);
     }
     if (m.tool !== this.lastTool) {
       this.lastTool = m.tool;
       for (const [id, b] of this.toolBtns) b.classList.toggle('on', id === m.tool);
-      this.hint.set(m.def?.hint ?? (m.group >= 0 ? GROUPS[m.group].hint + ' Press a number to take a tool in hand.' : 'Press a number to open a group of tools. With nothing in hand, click a furnace, a workbench or a trader.'));
+      if (arms > 0) this.hint.set("Under arms nothing is marked or built. Out of doors, click the ground to send the king and his band; hold and pull to say which way they face. They stand down at the king's rack.");
+      else this.hint.set(m.def?.hint ?? (m.group >= 0 ? GROUPS[m.group].hint + ' Press a number to take a tool in hand.' : 'Press a number to open a group of tools. With nothing in hand, click a furnace, a workbench or a trader.'));
     }
     if (g.knocking) this.knockBar.style.width = `${Math.max(0, (g.knockTime / DWARF.knockWait) * 100)}%`;
 
@@ -889,7 +921,7 @@ export class Hud {
     const racked = g.racked();
     ARMSK.forEach((k, i) => this.res[k]?.set(String(g.total[k] + racked[i])));
     const anyArms = racked[0] + racked[1] + racked[2] + g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0;
-    this.armsBox.classList.toggle('hide', !anyArms && !g.has('smithy') && !g.has('rack') && g.armedCount === 0);
+    this.armsBox.classList.toggle('hide', !anyArms && !g.has('smithy') && !g.has('rack') && !g.has('kingrack') && g.armedCount === 0);
     // Ore and nuggets of gold are not spoken of until there are some.
     if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
     this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
@@ -966,27 +998,45 @@ export class Hud {
       if (!s || g.structs.get(s.id) !== s || !s.built || s.remove) this.closePanel();
       else {
         const res = (k: number, n: number, of: number): string => `<span class="res${n === 0 ? ' none' : ''}"><i style="background:${RES_COLOUR[k]}"></i><b>${n}</b>${of > 0 ? `/${of}` : ''} ${SHORT[k]}</span>`;
+        const kings = s.kind === 'kingrack';
         let racks = 0;
         for (const r of g.structs.values()) if (r.kind === 'rack' && r.built) racks++;
         this.rackHold.set(
-          `<div class="row"><em>On this rack</em>${ARMSK.map((k, i) => res(k, s.arms[i], ARMS.rack)).join('')}</div>` +
-            (racks > 1 ? `<div class="row"><em>On all ${racks} racks</em>${ARMSK.map((k, i) => res(k, racked[i], ARMS.rack * racks)).join('')}</div>` : '') +
+          (kings
+            ? `<div class="row"><em>The king's own</em>${ARMSK.map((k, i) => res(k, s.arms[i], ARMS.kingRack)).join('')}</div>` +
+              (racks > 0 ? `<div class="row"><em>On the ${racks === 1 ? 'weapon rack' : `${racks} weapon racks`}</em>${ARMSK.map((k, i) => res(k, racked[i], ARMS.rack * racks)).join('')}</div>` : '')
+            : `<div class="row"><em>On this rack</em>${ARMSK.map((k, i) => res(k, s.arms[i], ARMS.rack)).join('')}</div>` +
+              (racks > 1 ? `<div class="row"><em>On all ${racks} racks</em>${ARMSK.map((k, i) => res(k, racked[i], ARMS.rack * racks)).join('')}</div>` : '')) +
             `<div class="row"><em>In the stores</em>${ARMSK.map((k) => res(k, g.total[k], 0)).join('')}</div>`,
         );
+        // The call is given at the king's rack, and nowhere else - unless that is gone, and they are to stand down.
+        const kr = g.kingRack;
+        this.rackLine.classList.toggle('hide', !kings && !(g.muster && !kr));
+        this.rackBtns[0].classList.toggle('hide', !kings);
         this.rackBtns[0].classList.toggle('on', g.muster);
         this.rackBtns[1].classList.toggle('on', !g.muster);
+        this.rackBtns[0].disabled = !g.muster && !g.kingSet;
         const armed = g.armedCount, folk = g.dwarfs.filter((d) => !d.visitor).length;
         const sets = Math.min(racked[0], racked[1], racked[2]);
         const setsSaid = sets === 0 ? 'no full set stands' : sets === 1 ? 'one full set stands' : `${sets} full sets stand`;
+        // He takes an even number with him: the front rank of the block is one longer than the rear, with him in it.
+        const would = Math.min(sets, folk) & ~1;
+        const lacks = ['armour', 'a shield', 'a spear'].filter((_, i) => !kr || kr.arms[i] < 1);
         this.rackSay.set(
           `<span class="who">${
             g.muster
               ? armed >= folk
                 ? '<b class="lit">Under arms.</b> Every dwarf has its armour, its shield and its spear.'
-                : `<b class="lit">Under arms.</b> ${armed} of ${folk} dwarfs are armed; ${setsSaid} on the racks${sets === 0 ? ': the rest wait for more to be made' : ''}.`
+                : `<b class="lit">Under arms.</b> ${armed} ${armed === 1 ? 'dwarf goes' : 'dwarfs go'} armed with the king; ${setsSaid} on the racks.`
               : armed > 0
                 ? `At ease: ${armed} ${armed === 1 ? 'dwarf is' : 'dwarfs are'} bringing ${armed === 1 ? 'its' : 'their'} arms back to the racks.`
-                : `At ease: nobody is armed, and ${setsSaid} on the racks.`
+                : !kr
+                  ? `At ease: nobody is armed, and ${setsSaid} on the racks. There is no king's rack: the call to arms is given at one — <em>Arms</em> <kbd>7</kbd>, then <kbd>3</kbd>.`
+                  : lacks.length > 0
+                    ? `At ease. The king's rack wants ${lacks.length === 3 ? 'armour, a shield and a spear' : lacks.join(' and ')} before the call can be given: the armourer makes them, and they are brought here first.`
+                    : kings
+                      ? `At ease. The king's set stands ready, and ${setsSaid} on the weapon racks: ${would === 0 ? 'he would go alone' : `${would} dwarfs would go with him`}.`
+                      : `At ease: nobody is armed, and ${setsSaid} on the racks. The call to arms is given at the king's rack.`
           }</span>`,
         );
       }

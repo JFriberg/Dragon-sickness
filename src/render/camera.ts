@@ -450,6 +450,8 @@ const WALK = 4.3;
 const RUN = 7.6;
 /** In armour he goes at this much of a walk, and does not run. */
 const HEAVY = 0.8;
+/** With his shield up, behind it: cells a second. */
+const WALL_PACE = 1.1;
 const GRAVITY = 24;
 
 /** How high the tread of a flight of stairs is at a place: it rises a cell over the cell, the way the flight climbs. */
@@ -489,6 +491,8 @@ export class KingRig {
   solid: Set<number> | null = null;
   /** He goes armed: in plate, he walks and does not run. */
   heavy = false;
+  /** His shield is up: he goes as a wall goes, a step at a time. */
+  walled = false;
   readonly bumps: number[] = [];
 
   /** Take up where the king stands. */
@@ -667,7 +671,7 @@ export class KingRig {
       s /= len;
     }
     // In plate, with a shield on his arm, he does not run.
-    const speed = this.heavy ? WALK * HEAVY : input.key('ShiftLeft', 'ShiftRight') ? RUN : WALK;
+    const speed = this.walled ? WALL_PACE : this.heavy ? WALK * HEAVY : input.key('ShiftLeft', 'ShiftRight') ? RUN : WALK;
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const wx = (-sy * f + cy * s) * speed, wz = (-cy * f - sy * s) * speed;
     const k = Math.min(1, dt * (this.grounded ? 14 : 4));

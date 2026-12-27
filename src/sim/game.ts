@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -84,6 +84,23 @@ export interface Mover {
   lx: number;
   lz: number;
   turn: number;
+  /**
+   * Where in its cell it stands, or is making for, off the middle of it - and where in the cell it is
+   * leaving it set out from. Out of doors a way runs straight, at whatever angle, and not from the middle
+   * of one cell to the middle of the next.
+   */
+  ex: number;
+  ez: number;
+  efx: number;
+  efz: number;
+  /** Where in each cell of its way the way runs - two numbers a cell - and the way that belongs to. */
+  via: number[] | null;
+  viaOf: number[] | null;
+  /** Where in the cell it is about to step into it may make for: worked out when it was seen that nobody bars it. The cell, when, and where. */
+  noKey: number;
+  noT: number;
+  nox: number;
+  noz: number;
   /**
    * The king walks into it: how much longer it leans out of his way, how long he has pushed at it without
    * letting up, when it last said it was sorry, and until when it flattens itself against the wall for him.
@@ -188,6 +205,15 @@ export interface Dwarf extends Mover {
   benchFail: number;
   /** The work it keeps - a furnace, or the armourer's bench - by number, or -1. */
   post: number;
+  /**
+   * One of the king's block, out of doors: it goes where its place in the block is, as near to its
+   * neighbours as they stand there, and not from cell to cell. `off`: how far to one side of the king its
+   * place is, in places.
+   */
+  free: boolean;
+  off: number;
+  /** How long it has been kept from its place in the block. */
+  lagT: number;
   /** It is one of those the king has called to go armed. */
   called: boolean;
   /**
@@ -403,7 +429,12 @@ export type GameEvent =
   | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' | 'forced' }
   | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' | 'shield' }
   /** The king is sent somewhere, with those who follow him; a spear goes home; and somebody is struck down: one of the band (0), one who came to rob (1), one of the small folk of the woods (2). */
-  | { type: 'order'; x: number; y: number; z: number; face: number }
+  | { type: 'order'; x: number; y: number; z: number; px: number; pz: number; ang: number }
+  | { type: 'wall'; on: boolean }
+  /** The armourer's hammer comes down. */
+  | { type: 'hammer'; x: number; y: number; z: number }
+  | { type: 'drill'; rank: number; x: number; y: number; z: number }
+  | { type: 'kingin' }
   | { type: 'thrust'; x: number; y: number; z: number }
   /** A hoard is begun, or done away with. */
   | { type: 'hoard'; x: number; y: number; z: number; on: boolean }
@@ -644,6 +675,21 @@ interface Call {
   helper: number;
 }
 
+/** How near a point comes to a stretch of a line, on the flat. */
+function segPoint(ax: number, az: number, bx: number, bz: number, px: number, pz: number): number {
+  const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+  const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / l2)) : 0;
+  return Math.hypot(ax + dx * t - px, az + dz * t - pz);
+}
+
+/** How near two stretches of line come to each other, on the flat: nought where they cross. */
+function segSeg(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, dx: number, dz: number): number {
+  const o = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number): number => (qx - px) * (rz - pz) - (qz - pz) * (rx - px);
+  const o1 = o(ax, az, bx, bz, cx, cz), o2 = o(ax, az, bx, bz, dx, dz), o3 = o(cx, cz, dx, dz, ax, az), o4 = o(cx, cz, dx, dz, bx, bz);
+  if (o1 * o2 < 0 && o3 * o4 < 0) return 0;
+  return Math.min(segPoint(ax, az, bx, bz, cx, cz), segPoint(ax, az, bx, bz, dx, dz), segPoint(cx, cz, dx, dz, ax, az), segPoint(cx, cz, dx, dz, bx, bz));
+}
+
 export class Game {
   readonly world: World;
   readonly nav: Nav;
@@ -729,7 +775,7 @@ export class Game {
   readonly traffic = { swap: 0, round: 0, ring: 0, yielded: 0, gaveUp: 0, cleared: 0, metered: 0 };
   /** The king, as one who stands in the way: he is gone round, and nobody asks him to move. */
   private readonly kingM: Mover = {
-    id: KING_ID, tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+    id: KING_ID, tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
     x: 0, y: 0, z: 0, fx: 0, fy: 0, fz: 0, mt: 0, md: 0, rx: 0, ry: 0, rz: 0, ox: 0, oy: 0, oz: 0, face: 0, path: [], pi: 0,
   };
   private kingKey = -1;
@@ -1300,11 +1346,11 @@ export class Game {
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
       face: 0, path: [], pi: 0, task: null, act: A_IDLE, work: 0, workCell: -1,
       pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
-      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+      tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
       up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000, benchFail: -1000,
       rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
-      hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false,
+      hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false, free: false, off: 0, lagT: 0,
     };
   }
 
@@ -2947,7 +2993,7 @@ export class Game {
     this.structVersion++;
     this.workVersion++;
     this.tendRacks();
-    if (on) this.formUp();
+    this.ranks();
     this.events.push({ type: 'muster', on });
     return '';
   }
@@ -3101,7 +3147,7 @@ export class Game {
       d.rank = 0;
       d.slot = -1;
       have--;
-      if (this.formed) this.formUp();
+      this.ranks();
     }
     // Too few: the nearest to a rack with something on it, of those who keep no furnace and no bench - and then of those who do.
     while (have < want) {
@@ -3633,6 +3679,8 @@ export class Game {
       const k = cellKey(m.x, m.y, m.z);
       const o = occ.get(k);
       if (!o) occ.set(k, m);
+      // (Two of the block, out of doors, stand nearer than a cell apart: the cell is the block's.)
+      else if (!m.tall && (m as Dwarf).free && !o.tall && (o as Dwarf).free) return;
       else if (!this.paired(o, m)) {
         // Two in one place: one of them fell there, or was put there. The one with no claim to it moves off.
         const loser = m.tall ? o : o.tall ? m : this.spots.get(k) === m.id ? o : m;
@@ -4018,7 +4066,111 @@ export class Game {
 
   /** Who keeps a mover from stepping into a cell just now, if anybody. */
   private barred(m: Mover, tx: number, ty: number, tz: number): Mover | null {
-    return this.inWay(m, tx, ty, tz) ?? this.crossing(m, tx, ty, tz) ?? this.leaving(m, tx, ty, tz);
+    return this.inWay(m, tx, ty, tz) ?? this.crossing(m, tx, ty, tz) ?? this.leaving(m, tx, ty, tz) ?? this.crowding(m, tx, ty, tz);
+  }
+
+  /**
+   * Out of doors, where ways run straight and not from the middle of one cell to the middle of the next,
+   * a cell to oneself is not room enough: one may be at the edge of its cell, and another at the edge of
+   * the next. So where a step goes is chosen here. It goes where the way runs, if the line it is walked
+   * along keeps clear of the lines everybody near is walking along; else to the middle of the cell, if
+   * that does; else it is barred, by whoever is too near, until they have gone by. Under the mountain,
+   * with everybody in the middle of a cell, there is nothing to choose.
+   */
+  private crowding(m: Mover, tx: number, ty: number, tz: number): Mover | null {
+    m.noKey = -1;
+    if (tx === m.x && tz === m.z) return null;
+    const key = cellKey(tx, ty, tz);
+    let ox = 0, oz = 0;
+    const via = m.via;
+    if (via && m.viaOf === m.path) {
+      const p = m.path;
+      const i = p[m.pi] === key ? m.pi : m.pi > 0 && p[m.pi - 1] === key ? m.pi - 1 : -1;
+      if (i >= 0 && 2 * i + 1 < via.length) {
+        ox = via[2 * i];
+        oz = via[2 * i + 1];
+      }
+    }
+    const off = m.ex !== 0 || m.ez !== 0;
+    const gen = this.world.gen;
+    if (!off && ox === 0 && oz === 0 && !gen.outdoors(tx, ty, tz) && !gen.outdoors(m.x, m.y, m.z)) return null;
+    const px = m.x + 0.5 + m.ex, pz = m.z + 0.5 + m.ez;
+    if (ox !== 0 || oz !== 0) {
+      if (!this.nearLine(m, px, pz, tx + 0.5 + ox, tz + 0.5 + oz, tx, ty, tz, true, true)) {
+        m.noKey = key;
+        m.noT = this.time;
+        m.nox = ox;
+        m.noz = oz;
+        return null;
+      }
+    }
+    const who = this.nearLine(m, px, pz, tx + 0.5, tz + 0.5, tx, ty, tz, off, false);
+    if (who) return who;
+    m.noKey = key;
+    m.noT = this.time;
+    m.nox = m.noz = 0;
+    return null;
+  }
+
+  /**
+   * Whoever is too near the line a mover would walk, from where it stands to a place in the cell beside
+   * it - going by the line they are walking themselves, or the place they stand in. `off`: its line does
+   * not run from the middle of a cell to the middle of a cell. `choice`: it is a place off the middle of
+   * the cell that is being tried, which need not be taken: then the king counts, and one with a barrow,
+   * whom nobody is kept waiting by otherwise.
+   */
+  private nearLine(m: Mover, px: number, pz: number, qx: number, qz: number, tx: number, ty: number, tz: number, off: boolean, choice: boolean): Mover | null {
+    const occ = this.occ, km = this.kingM;
+    const lim = STRAIGHT.apart;
+    for (let pass = 0; pass < 2; pass++) {
+      const cx = pass === 0 ? tx : m.x, cy = pass === 0 ? ty : m.y, cz = pass === 0 ? tz : m.z;
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          // (The cells round the one it leaves that are round the one it goes to as well have been looked at.)
+          if (pass === 1 && Math.abs(cx + dx - tx) <= 1 && Math.abs(cz + dz - tz) <= 1) continue;
+          const k = cellKey(cx + dx, cy, cz + dz);
+          for (let dy = -1; dy <= 1; dy++) {
+            const o = occ.get(k + dy * 65536);
+            if (!o || o === m) continue;
+            if (o === km) {
+              if (choice && segPoint(px, pz, qx, qz, this.king.x, this.king.z) < lim) return o;
+              continue;
+            }
+            if (o.tall && !(o as Trader).raid && !(o as Trader).bare) {
+              if (choice) return o;
+              continue;
+            }
+            if (!o.tall && (o as Dwarf).free) {
+              if (choice && segPoint(px, pz, qx, qz, o.rx, o.rz) < lim) return o;
+              continue;
+            }
+            const theirs = o.ex !== 0 || o.ez !== 0 || (o.md > 0 && (o.efx !== 0 || o.efz !== 0));
+            if (!off && !theirs) continue;
+            const ex = o.x + 0.5 + o.ex, ez = o.z + 0.5 + o.ez;
+            const d = o.md > 0 ? segSeg(px, pz, qx, qz, o.rx - o.lx, o.rz - o.lz, ex, ez) : segPoint(px, pz, qx, qz, ex, ez);
+            if (d < lim) return o;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** One who has been left standing off the middle of its cell moves to the middle of it, when the way there is clear. */
+  private recentre(m: Mover): void {
+    const px = m.x + 0.5 + m.ex, pz = m.z + 0.5 + m.ez;
+    if (this.nearLine(m, px, pz, m.x + 0.5, m.z + 0.5, m.x, m.y, m.z, true, false)) return;
+    const far = Math.hypot(m.ex, m.ez);
+    m.fx = m.x;
+    m.fy = m.y;
+    m.fz = m.z;
+    m.efx = m.ex;
+    m.efz = m.ez;
+    m.ex = m.ez = 0;
+    m.mt = 0;
+    m.md = Math.max(0.08, far / DWARF.walk);
+    m.side = 0;
+    m.stepT = this.time;
   }
 
   /** Has somebody else laid claim to a cell, to stop in - or to the one just over or under it? */
@@ -4056,7 +4208,163 @@ export class Game {
     m.barT = -1;
     if (claim) this.claimPlace(m, path.length ? path[path.length - 1] : cellKey(m.x, m.y, m.z));
     else this.unclaim(m);
+    // Out of doors it goes straight, and not by the middles of the cells.
+    // (One with a barrow keeps to the road and the middle of it, and so does one who comes along the road to knock.)
+    const roams = m.tall ? (m as Trader).raid || (m as Trader).bare : !(m as Dwarf).visitor;
+    m.via = STRAIGHT.on && roams ? this.straighten(m, path, m.x + 0.5 + m.ex, m.z + 0.5 + m.ez, 0, 0) : null;
+    m.viaOf = m.via ? path : null;
     if (m.tall) this.reserve(m as Trader);
+  }
+
+  /** The step from a place into a cell beside it or across the corner from it, as a way out of doors may take it: the level it comes out at, or -1. */
+  private lineStep(x: number, y: number, z: number, tx: number, tz: number): number {
+    this.searchNodes++;
+    const ty = this.nav.stepTo(x, y, z, tx, tz);
+    return ty >= 0 && this.world.gen.outdoors(tx, ty, tz) ? ty : -1;
+  }
+
+  /**
+   * Can a place be walked to in a straight line, out of doors: from a point in one cell to a point in
+   * another? The line is taken a cell at a time along the way it mostly runs, and across a corner only
+   * where a step across it can be taken - else round by the cell the line itself goes through. With
+   * `out`, the cells it goes through are written there, and to `via` where in each of them it runs.
+   */
+  private lineTo(ax: number, az: number, cx: number, cy: number, cz: number, to: number, tox: number, toz: number, out: number[] | null, via: number[] | null): boolean {
+    const bx = keyX(to), by = keyY(to), bz = keyZ(to);
+    const ex = bx + 0.5 + tox, ez = bz + 0.5 + toz;
+    const dx = ex - ax, dz = ez - az;
+    const alongX = Math.abs(dx) >= Math.abs(dz);
+    // (Major: the way it mostly runs. Minor: across that.)
+    const aM = alongX ? ax : az, am = alongX ? az : ax, dM = alongX ? dx : dz, dm = alongX ? dz : dx;
+    const cM = alongX ? cx : cz, bM = alongX ? bx : bz, bm = alongX ? bz : bx;
+    const n = Math.abs(bM - cM);
+    if (n === 0) return false;
+    const sM = bM > cM ? 1 : -1;
+    const lim = STRAIGHT.off;
+    const clamp = (v: number): number => (v > lim ? lim : v < -lim ? -lim : v);
+    let x = cx, y = cy, z = cz;
+    for (let s = 1; s <= n; s++) {
+      const M = cM + sM * s;
+      const last = s === n;
+      const pM = last ? aM + dM : M + 0.5;
+      const pm = last ? am + dm : am + ((pM - aM) / dM) * dm;
+      const m = last ? bm : Math.floor(pm);
+      const oM = alongX ? x : z, om = alongX ? z : x;
+      if (Math.abs(m - om) > 1) return false;
+      const tx = alongX ? M : m, tz = alongX ? m : M;
+      const offM = clamp(pM - (M + 0.5)), offm = clamp(pm - (m + 0.5));
+      let ty = this.lineStep(x, y, z, tx, tz);
+      if (ty < 0 && m !== om) {
+        // Not across the corner: round it, by the cell the line goes through - or, failing that, by the other.
+        // (Where the line crosses from one row into the next: before it leaves the cell it is in, or after.)
+        const edge = Math.max(om, m);
+        const at = aM + ((edge - am) / dm) * dM;
+        const wall = Math.max(oM, M);
+        const first = sM > 0 ? at < wall : at > wall;
+        for (let turn = 0; turn < 2 && ty < 0; turn++) {
+          const minorFirst = turn === 0 ? first : !first;
+          // The cell beside: in the next row and this column, or in this row and the next column.
+          const sMaj = minorFirst ? oM : M, sMin = minorFirst ? m : om;
+          const sx = alongX ? sMaj : sMin, sz = alongX ? sMin : sMaj;
+          const y1 = this.lineStep(x, y, z, sx, sz);
+          if (y1 < 0) continue;
+          const y2 = this.lineStep(sx, y1, sz, tx, tz);
+          if (y2 < 0) continue;
+          ty = y2;
+          if (out && via) {
+            // Where the line is nearest the middle of that cell: where it comes in at its edge.
+            let vM: number, vm: number;
+            if (minorFirst) {
+              vM = clamp(at - (oM + 0.5));
+              vm = m > om ? -lim : lim;
+            } else {
+              vM = sM > 0 ? -lim : lim;
+              vm = clamp(am + ((wall - aM) / dM) * dm - (om + 0.5));
+            }
+            out.push(cellKey(sx, y1, sz));
+            via.push(alongX ? vM : vm, alongX ? vm : vM);
+          }
+        }
+      }
+      if (ty < 0) return false;
+      if (out && via) {
+        out.push(cellKey(tx, ty, tz));
+        via.push(alongX ? offM : offm, alongX ? offm : offM);
+      }
+      x = tx;
+      y = ty;
+      z = tz;
+    }
+    return x === bx && y === by && z === bz;
+  }
+
+  /**
+   * Out of doors a way is walked straight: from each turn of it to the furthest place on it that can be
+   * walked to in a line. The cells of the way are changed for those the lines go through; what is given
+   * back is where in each of them the line runs, two numbers a cell, off its middle - or null where the
+   * way is under the mountain and stays as it is. It sets out from a point in the cell the mover is in,
+   * and ends at a point in the last cell of the way.
+   */
+  private straighten(m: Mover, path: number[], ax: number, az: number, endX: number, endZ: number): number[] | null {
+    const n = path.length;
+    if (n === 0) return null;
+    const gen = this.world.gen;
+    let any = gen.outdoors(m.x, m.y, m.z);
+    for (let i = 0; i < n && !any; i++) any = gen.outdoors(keyX(path[i]), keyY(path[i]), keyZ(path[i]));
+    if (!any) return null;
+    const nav = this.nav;
+    nav.head = this.headOf(m);
+    const out: number[] = [], via: number[] = [];
+    let cx = m.x, cy = m.y, cz = m.z, i = -1;
+    const open = (k: number): boolean => gen.outdoors(keyX(k), keyY(k), keyZ(k));
+    while (i < n - 1) {
+      let j = i + 1;
+      if (gen.outdoors(cx, cy, cz) && open(path[j])) {
+        // As far along the way as is out of doors - and not further at once than a line is worth trying.
+        let e = j;
+        while (e + 1 < n && e - i < STRAIGHT.reach && open(path[e + 1])) e++;
+        const tryTo = (c: number): boolean => this.lineTo(ax, az, cx, cy, cz, path[c], c === n - 1 ? endX : 0, c === n - 1 ? endZ : 0, null, null);
+        if (e > j) {
+          // Twice as far each time, until it cannot be done; then between the last that could and the first that could not.
+          let good = j, bad = -1;
+          for (let span = 2; ; span *= 2) {
+            const c = Math.min(i + span, e);
+            if (tryTo(c)) {
+              good = c;
+              if (c === e) break;
+            } else {
+              bad = c;
+              break;
+            }
+          }
+          while (bad - good > 1) {
+            const mid = (good + bad) >> 1;
+            if (tryTo(mid)) good = mid;
+            else bad = mid;
+          }
+          j = good;
+        }
+      }
+      const endHere = j === n - 1;
+      if (j === i + 1 || !this.lineTo(ax, az, cx, cy, cz, path[j], endHere ? endX : 0, endHere ? endZ : 0, out, via)) {
+        // One step, as the way had it.
+        j = i + 1;
+        const last = j === n - 1 && open(path[j]);
+        out.push(path[j]);
+        via.push(last ? endX : 0, last ? endZ : 0);
+      }
+      i = j;
+      const k = path[j];
+      cx = keyX(k);
+      cy = keyY(k);
+      cz = keyZ(k);
+      ax = cx + 0.5 + via[via.length - 2];
+      az = cz + 0.5 + via[via.length - 1];
+    }
+    nav.head = 2;
+    path.length = 0;
+    for (const k of out) path.push(k);
+    return via;
   }
 
   /** Put a mover in a cell at once - it has fallen there, or been set there. */
@@ -4066,6 +4374,7 @@ export class Game {
     m.x = x;
     m.y = y;
     m.z = z;
+    m.ex = m.ez = m.efx = m.efz = 0;
     const to = cellKey(x, y, z);
     if (!this.occ.has(to)) this.occ.set(to, m);
   }
@@ -4095,7 +4404,7 @@ export class Game {
       return s !== 1 && s !== 3 && s !== 4 && s !== 6 && s !== 8;
     }
     const d = o as Dwarf;
-    if (d.stun > 0 || d.up > 0 || d.mate >= 0 || d.act === A_RIG || this.calls.has(d.id)) return false;
+    if (d.free || d.stun > 0 || d.up > 0 || d.mate >= 0 || d.act === A_RIG || this.calls.has(d.id)) return false;
     return !(d.visitor && this.knocking);
   }
 
@@ -4116,9 +4425,21 @@ export class Game {
     const from = cellKey(m.x, m.y, m.z);
     if (this.occ.get(from) === m) this.occ.delete(from);
     const vertical = tx === m.x && tz === m.z;
+    // Where in the cell it makes for: on a way that runs straight, out of doors, that need not be the
+    // middle of it - but it is, where somebody near would be too near.
+    let ox = 0, oz = 0;
+    if (!squeeze && !vertical && m.noKey === cellKey(tx, ty, tz) && m.noT === this.time) {
+      ox = m.nox;
+      oz = m.noz;
+    }
+    m.noKey = -1;
     m.fx = m.x;
     m.fy = m.y;
     m.fz = m.z;
+    m.efx = m.ex;
+    m.efz = m.ez;
+    m.ex = ox;
+    m.ez = oz;
     m.x = tx;
     m.y = ty;
     m.z = tz;
@@ -4129,7 +4450,12 @@ export class Game {
     m.bumpAt = -1;
     m.bumpN = 0;
     m.barT = -1;
-    const flat = tx !== m.fx && tz !== m.fz ? 1.414 : 1;
+    // How far it is: between the middles of two cells, one or across a corner - and off them, as far as it is.
+    const off = ox !== 0 || oz !== 0 || m.efx !== 0 || m.efz !== 0;
+    const gx = tx + ox - m.fx - m.efx, gz = tz + oz - m.fz - m.efz;
+    const flat = off ? Math.max(0.12, Math.hypot(gx, gz)) : tx !== m.fx && tz !== m.fz ? 1.414 : 1;
+    // (A step up or down that is a short one across takes less time than a whole one.)
+    const rise = off ? Math.max(0.5, Math.min(1.2, flat)) : 1;
     if (m.tall) {
       // With a barrow to see over: evenly down a flight of stairs, and slowly over a block.
       const t = m as Trader;
@@ -4138,7 +4464,7 @@ export class Game {
         const block = this.world.get(ty > m.fy ? tx : m.fx, Math.max(ty, m.fy) - 1, ty > m.fy ? tz : m.fz);
         t.ramp = isStairs(block);
       }
-      m.md = (ty === m.fy ? flat : t.ramp ? MARKET.onStairs : MARKET.onStep) / (t.raid || t.bare ? RAID.walk : MARKET.walk);
+      m.md = (ty === m.fy ? flat : (t.ramp ? MARKET.onStairs : MARKET.onStep) * rise) / (t.raid || t.bare ? RAID.walk : MARKET.walk);
     } else {
       const d = m as Dwarf;
       // One who runs to shut the gate runs, whatever it carries.
@@ -4148,7 +4474,7 @@ export class Game {
         d.act = A_CLIMB;
       } else if (ty !== m.fy) {
         const block = this.world.get(ty > m.fy ? tx : m.fx, Math.max(ty, m.fy) - 1, ty > m.fy ? tz : m.fz);
-        d.md = (isStairs(block) ? DWARF.stairs : DWARF.step) / (run ? GATE.run : 1);
+        d.md = ((isStairs(block) ? DWARF.stairs : DWARF.step) * rise) / (run ? GATE.run : 1);
         d.act = A_WALK;
       } else {
         d.md = flat / (run ? DWARF.walk * GATE.run : d.load > 0 ? DWARF.loaded : DWARF.walk);
@@ -4156,7 +4482,7 @@ export class Game {
       }
     }
     if (squeeze) m.md *= DWARF.squeeze;
-    if (!vertical) m.face = Math.atan2(tx - m.fx, tz - m.fz);
+    if (!vertical) m.face = off && flat > 0.2 ? Math.atan2(gx, gz) : Math.atan2(tx - m.fx, tz - m.fz);
   }
 
   /**
@@ -4165,6 +4491,8 @@ export class Game {
    */
   private exchange(a: Mover, b: Mover): boolean {
     if (a.md > 0 || !this.movable(b)) return false;
+    // (Each from the middle of its cell: one left standing off it moves there first.)
+    if (a.ex !== 0 || a.ez !== 0 || b.ex !== 0 || b.ez !== 0) return false;
     // Not with the same one again, straight away: once is passing, twice is dancing.
     if ((a.swapId === b.id && this.time - a.swapT < DWARF.again) || (b.swapId === a.id && this.time - b.swapT < DWARF.again)) return false;
     const ax = a.x, ay = a.y, az = a.z, bx = b.x, by = b.y, bz = b.z;
@@ -4313,6 +4641,8 @@ export class Game {
    */
   private slipPast(m: Mover, o: Mover): boolean {
     if (m.md > 0 || m.pi >= m.path.length) return false;
+    // (From the middle of the way: one left standing off it moves there first.)
+    if (m.ex !== 0 || m.ez !== 0 || o.ex !== 0 || o.ez !== 0) return false;
     // Two of the tall folk take up the way between them: neither begins on it while it is still coming back
     // to the middle of its way from slipping past the last one, who is not far off yet.
     if (m.tall && o.tall && (Math.abs(m.lx) + Math.abs(m.lz) > 0.03 || Math.abs(o.lx) + Math.abs(o.lz) > 0.03)) return false;
@@ -4324,6 +4654,8 @@ export class Game {
     if (o !== this.kingM && o.pi < o.path.length) {
       const next = o.path[o.pi];
       for (let i = m.pi; i < m.path.length && i < m.pi + 4; i++) if (m.path[i] === next) return false;
+      // (Nor one who goes the same way along a line of its own beside this one's, as they do out of doors.)
+      if ((keyX(next) - o.x) * dx + (keyZ(next) - o.z) * dz > 0) return false;
     }
     // Somewhere to come out at: the first cell of its way that the other is not in has to be free.
     const theirs = this.cellsOf(o, this.cellsB);
@@ -4453,7 +4785,7 @@ export class Game {
     // and when all have stepped, no two of them are in each other.
     for (let i = 0; i < n; i++) {
       const a = ring[i];
-      if (a.pass !== -1 || !this.movable(a)) return false;
+      if (a.pass !== -1 || !this.movable(a) || a.ex !== 0 || a.ez !== 0) return false;
       const t = (a as Dwarf).task;
       if (t && t.kind === 'lift') return false;
       const k = a.path[a.pi];
@@ -4554,7 +4886,8 @@ export class Game {
     const mine = cellKey(m.x, m.y, m.z), theirs = cellKey(o.x, o.y, o.z);
     const direct = theirs === key;
     const going = o.pi < o.path.length;
-    const king = o === this.kingM;
+    // (One of the block, out of doors, is as the king is: it keeps its place, and is gone round.)
+    const king = o === this.kingM || (!o.tall && (o as Dwarf).free);
     // One behind a barrow is three cells long, and the king is the king: there is no changing places with either.
     const long = m.tall || o.tall || king;
     // How long it stands before it thinks again: not all of a line at the same moment.
@@ -6106,11 +6439,13 @@ export class Game {
    */
   private standClear(d: Dwarf): boolean {
     d.clearAt = this.time;
-    if (d.md > 0 || d.visitor || this.searchNodes >= SEARCH_BUDGET || !this.narrow(d.x, d.y, d.z)) return false;
+    // (Nor does it stand about in the gateway, where a gate hangs: its leaves would be held open for it.)
+    const gateway = this.holdsGate(d.x, d.y, d.z);
+    if (d.md > 0 || d.visitor || this.searchNodes >= SEARCH_BUDGET || !(gateway || this.narrow(d.x, d.y, d.z))) return false;
     const w = this.world;
     const f = this.nav.find(
       d.x, d.y, d.z,
-      (x, y, z) => (!this.taken(x, y, z, d) && !this.inPlan(x, y, z) && !w.dig.has(x, y - 1, z) && !this.inWay(d, x, y, z) && this.roomy(x, y, z) ? 1 : 0),
+      (x, y, z) => (!this.taken(x, y, z, d) && !this.inPlan(x, y, z) && !w.dig.has(x, y - 1, z) && !this.inWay(d, x, y, z) && this.roomy(x, y, z) && !this.holdsGate(x, y, z) ? 1 : 0),
       false, 700,
     );
     this.searchNodes += this.nav.lastNodes;
@@ -6136,7 +6471,7 @@ export class Game {
       // Out of the way of whoever it makes room for: not on along the way that one is going - unless there is nowhere else.
       let on = false;
       if (from) for (let j = from.pi; j < from.path.length && j < from.pi + 4 && !on; j++) on = from.path[j] === k;
-      if (on || this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k)) {
+      if (on || this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k) || this.holdsGate(x, y, z)) {
         if (this.rng.int(++seenSpare) === 0) spare = i;
         continue;
       }
@@ -6998,7 +7333,7 @@ export class Game {
         d.rank = 0;
         d.slot = -1;
         // One more in the block, or one fewer: it closes up.
-        if (this.formed) this.formUp();
+        this.ranks();
         this.events.push({ type: 'armed', x, y, z, on });
         this.structVersion++;
         this.workVersion++;
@@ -7441,15 +7776,16 @@ export class Game {
       else if (m.lx !== 0 || m.lz !== 0) want = Math.max(-1, Math.min(1, (Math.sin(m.face) * m.lz - Math.cos(m.face) * m.lx) / DWARF.aside));
     }
     m.turn += (want * 1.35 - m.turn) * Math.min(1, dt * 10);
+    if (m.md <= 0 && (m.ex !== 0 || m.ez !== 0) && this.time - m.stepT > STRAIGHT.stand) this.recentre(m);
     if (m.md <= 0) {
-      m.rx = m.x + 0.5 + m.lx;
-      m.rz = m.z + 0.5 + m.lz;
+      m.rx = m.x + 0.5 + m.ex + m.lx;
+      m.rz = m.z + 0.5 + m.ez + m.lz;
       return false;
     }
     m.mt += dt;
     const s = Math.min(1, m.mt / m.md);
-    m.rx = m.fx + 0.5 + (m.x - m.fx) * s + m.lx;
-    m.rz = m.fz + 0.5 + (m.z - m.fz) * s + m.lz;
+    m.rx = m.fx + 0.5 + m.efx + (m.x + m.ex - m.fx - m.efx) * s + m.lx;
+    m.rz = m.fz + 0.5 + m.efz + (m.z + m.ez - m.fz - m.efz) * s + m.lz;
     // A step up or down is taken in the first or the last half of the move, as a foot would - but evenly, by one who wheels a barrow down a flight of stairs.
     const rise = m.y - m.fy;
     m.ry = m.fy + rise * ((m.x === m.fx && m.z === m.fz) || (m.tall && (m as Trader).ramp) ? s : foot(rise, s));
@@ -7467,9 +7803,9 @@ export class Game {
     if (s < 1) return true;
     m.md = 0;
     m.side = 0;
-    m.rx = m.x + 0.5 + m.lx;
+    m.rx = m.x + 0.5 + m.ex + m.lx;
     m.ry = m.y;
-    m.rz = m.z + 0.5 + m.lz;
+    m.rz = m.z + 0.5 + m.ez + m.lz;
     return false;
   }
 
@@ -7480,7 +7816,8 @@ export class Game {
   private wheel(t: Trader): void {
     let left: number = MARKET.reach;
     // From where the trader is: along what is left of the step it is taking, then along the way.
-    let ax = t.fx + 0.5, ay = t.fy, az = t.fz + 0.5, bx = t.x + 0.5, by = t.y, bz = t.z + 0.5;
+    let ax = t.fx + 0.5 + t.efx, ay = t.fy, az = t.fz + 0.5 + t.efz, bx = t.x + 0.5 + t.ex, by = t.y, bz = t.z + 0.5 + t.ez;
+    const via = t.via && t.viaOf === t.path ? t.via : null;
     let u = t.md > 0 ? Math.min(1, t.mt / t.md) : 1;
     let ramp = t.ramp;
     let dirX = Math.sin(t.face), dirZ = Math.cos(t.face);
@@ -7506,13 +7843,14 @@ export class Game {
       wy = by;
       wz = bz;
       if (i >= t.path.length) break;
-      const k = t.path[i++];
+      const k = t.path[i];
       ax = bx;
       ay = by;
       az = bz;
-      bx = keyX(k) + 0.5;
+      bx = keyX(k) + 0.5 + (via && 2 * i + 1 < via.length ? via[2 * i] : 0);
       by = keyY(k);
-      bz = keyZ(k) + 0.5;
+      bz = keyZ(k) + 0.5 + (via && 2 * i + 1 < via.length ? via[2 * i + 1] : 0);
+      i++;
       u = 0;
       ramp = false;
       if (by !== ay) {
@@ -7579,6 +7917,14 @@ export class Game {
       if (d.stun <= 0) d.act = A_IDLE;
       return;
     }
+    // One of the block, out of doors: it keeps its place by the king.
+    if (d.free) {
+      if (this.formed && d.armed) {
+        this.freeMove(d, dt);
+        return;
+      }
+      this.ground(d);
+    }
     if (this.stepping(d, dt)) return;
     // Nothing underfoot any more: down it goes, to the first floor or the first ladder.
     if (!this.nav.stands(d.x, d.y, d.z)) {
@@ -7592,6 +7938,12 @@ export class Game {
       }
       this.putAt(d, d.x, y, d.z);
       this.knock(d, fell >= 3 ? 4 : fell > 0 ? 1.2 : 2);
+      return;
+    }
+    // Out under the sky, where the block stands: from here on it is one of it.
+    if (this.formed && d.armed && !d.visitor && d.z >= GATE_Z && this.world.gen.outdoors(d.x, d.y, d.z)) {
+      this.setFree(d);
+      this.freeMove(d, dt);
       return;
     }
     if (d.crowded) {
@@ -7618,6 +7970,10 @@ export class Game {
     if (d.work > 0) {
       d.work -= dt;
       d.swing += dt;
+      // The armourer at its bench: each time the hammer comes down, it is heard.
+      if (d.post >= 0 && d.act === A_BUILD && d.task && d.task.kind === 'craft' && Math.floor(d.swing / KEEP.stroke + 0.5) !== Math.floor((d.swing - dt) / KEEP.stroke + 0.5)) {
+        this.events.push({ type: 'hammer', x: d.x, y: d.y, z: d.z });
+      }
       // (Short of nought by a rounding error is nought: a stroke of half a second is fifteen steps of time.)
       if (d.work <= 1e-9) {
         d.work = 0;
@@ -7889,16 +8245,37 @@ export class Game {
   /** When he last thrust with his spear. */
   kingThrust = -1000;
   private kingStrikeT = 0;
-  /** The way he goes on foot when he is sent somewhere, and how far along it he is. */
+  /** The way he goes on foot when he is sent somewhere - the cells of it, and where in each of them it runs - and how far along it he is. */
   private kingWay: number[] = [];
+  private kingVia: number[] | null = null;
+  /** He has been out under the sky on this way of his. */
+  private kingCame = false;
   private kingWi = 0;
   private kingStuck = 0;
   /** Where he has stood of late, newest first. */
   private trail: number[] = [];
-  /** The block: the place of the king in it (a cell, or -1), which way it faces, and whether they stand in it. */
+  /**
+   * The block. Where the king was last sent: the cell (or -1), and the place in it. Which way the block
+   * faces now, and which way it was told to face where it is going (not a number: the way it gets there)
+   * - as an angle, nought being south, away from the mountain, and a quarter turn on from that east.
+   * And whether they are out of doors, where they stand in it.
+   */
   unitAt = -1;
-  unitFace = 2;
+  unitX = 0;
+  unitZ = 0;
+  unitAng = 0;
+  unitAim = NaN;
   formed = false;
+  /** How many go armed in the block, when its places were last given out; and how far it is from the king to the further end of it. */
+  private ranked = -1;
+  private halfWide = 1;
+  /**
+   * The drill of the spears, with the shields up and somebody within reach of them: seconds into it (-1
+   * while nobody is), and the beat of it last seen to. Front rank out, front rank back, rear rank out,
+   * rear rank back.
+   */
+  drillT = -1;
+  private drillBeat = -1;
   /** How many there are about who have come to rob, and are on their feet. */
   foes = 0;
 
@@ -7931,15 +8308,23 @@ export class Game {
   }
 
   /**
-   * The king is sent somewhere on foot, by the one who looks on from above. `face`: which way the block
-   * is to face when it stands there, 0..3 - or -1 for the way he goes. Says why not, if he does not go.
+   * The king is sent somewhere on foot, by the one who looks on from above: to a cell, and to the place in
+   * it that was pointed at (`px`, `pz`), if one was. `ang`: which way the block is to face when it stands
+   * there - not a number for the way it gets there. Says why not, if he does not go.
    */
-  kingGo(x: number, y: number, z: number, face = -1): string {
+  kingGo(x: number, y: number, z: number, ang = NaN, px = NaN, pz = NaN): string {
     if (this.kingIn) return 'in';
     if (this.kingDown > 0) return 'The king is down. He will be on his feet again in a moment.';
-    const km = this.kingM, nav = this.nav;
+    const km = this.kingM, nav = this.nav, k = this.king;
     const to = nav.stands(x, y, z) ? ([x, y, z] as [number, number, number]) : nav.nearestStand(x, y, z, 2);
     if (!to) return 'There is nowhere to stand there.';
+    // Out of doors he goes to the very place: not to the middle of the cell it is in.
+    const lim = STRAIGHT.off;
+    let ox = 0, oz = 0;
+    if (px === px && pz === pz && Math.floor(px) === to[0] && Math.floor(pz) === to[2] && this.world.gen.outdoors(to[0], to[1], to[2])) {
+      ox = Math.max(-lim, Math.min(lim, px - to[0] - 0.5));
+      oz = Math.max(-lim, Math.min(lim, pz - to[2] - 0.5));
+    }
     const here = to[0] === km.x && to[1] === km.y && to[2] === km.z;
     let path: number[] = [];
     if (!here) {
@@ -7951,89 +8336,115 @@ export class Game {
       if (!f) {
         f = nav.pathTo(km.x, km.y, km.z, to[0], to[1], to[2], false, 90000);
         if (!f) return 'The king finds no way there.';
-        for (const k of f.path) {
-          if ((this.world.get(keyX(k), keyY(k), keyZ(k)) & 0x7f) !== GATE_SHUT) continue;
-          return this.inGate(keyX(k), keyY(k), keyZ(k)) ? 'The gate is shut: the king cannot go through it. Open it first (G).' : 'A door on his way is shut: the king cannot go through it. Open it first (click it).';
+        for (const c of f.path) {
+          if ((this.world.get(keyX(c), keyY(c), keyZ(c)) & 0x7f) !== GATE_SHUT) continue;
+          return this.inGate(keyX(c), keyY(c), keyZ(c)) ? 'The gate is shut: the king cannot go through it. Open it first (G).' : 'A door on his way is shut: the king cannot go through it. Open it first (click it).';
         }
       }
       path = f.path;
-    }
-    if (face < 0) {
-      // The way he goes - if he goes any distance at all.
-      const dx = to[0] - km.x, dz = to[2] - km.z;
-      if (Math.abs(dx) + Math.abs(dz) >= 2) face = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : dz > 0 ? 2 : 0;
-      else face = this.unitFace;
-    }
+    } else path = [cellKey(to[0], to[1], to[2])];
+    // Straight over open ground, from where he stands.
+    const via = STRAIGHT.on ? this.straighten(km, path, k.x, k.z, ox, oz) : null;
     this.kingWay = path;
+    this.kingVia = via;
     this.kingWi = 0;
     this.kingStuck = 0;
-    this.unitFace = face & 3;
+    this.unitAim = ang;
     this.unitAt = cellKey(to[0], to[1], to[2]);
-    this.formUp();
-    // Whoever of them is on its way to where it stood before thinks again at its next step.
+    this.unitX = to[0] + 0.5 + ox;
+    this.unitZ = to[2] + 0.5 + oz;
+    // Whoever of them is on its way to where he stood before thinks again at its next step.
     for (const d of this.dwarfs) {
       if (!d.armed) continue;
       if (d.path.length > d.pi) d.path.length = d.pi;
       d.wait = 0;
+      d.lagT = 0;
     }
-    this.events.push({ type: 'order', x: to[0], y: to[1], z: to[2], face: this.unitFace });
+    this.events.push({ type: 'order', x: to[0], y: to[1], z: to[2], px: this.unitX, pz: this.unitZ, ang });
     return '';
   }
 
   /** Home with him: to his door, where the one who plays can be him again. */
   kingHome(): string {
-    return this.kingGo(Math.floor(this.doorX), GROUND, GATE_Z - 1, 2);
+    return this.kingGo(Math.floor(this.doorX), GROUND, GATE_Z - 1);
   }
 
-  /** The places of the block: the king's, and one for each who goes armed - side by side, two deep. */
-  private formUp(): void {
+  /** Shields up, or down: up, they stand and go as a wall, slowly; down, they march. Says why not, if not. */
+  setWall(on: boolean): string {
+    if (!this.muster || !this.kingArmed) return 'There is nobody under arms.';
+    if (this.wall === on) return '';
+    this.wall = on;
+    this.drillT = -1;
+    this.events.push({ type: 'wall', on });
+    this.structVersion++;
+    return '';
+  }
+
+  /**
+   * The places of the block: the king's, in the middle of the front rank, and one for each who goes armed.
+   * The front rank is one longer than the rear, the king counted in it; and each of the rear rank stands
+   * behind the gap between two of the front, so that its shield comes over the place where theirs meet.
+   */
+  private ranks(): void {
     const band = this.bandOf();
+    this.ranked = band.length;
     for (const d of band) {
       d.rank = 0;
-      d.slot = -1;
+      d.off = 0;
     }
-    this.formed = false;
-    const at = this.unitAt;
-    if (at < 0 || !this.muster) return;
-    const ax = keyX(at), ay = keyY(at), az = keyZ(at);
-    const gen = this.world.gen;
-    if (az < GATE_Z || !gen.outdoors(ax, ay, az)) return;
-    this.formed = true;
-    const [fx, fz] = FACES[this.unitFace];
-    const rx = -fz, rz = fx;
-    const n = band.length + 1, w = Math.ceil(n / 2), back = n - w, mid = (w - 1) >> 1;
-    const used = new Set<number>([at]);
-    const place = (off: number, row: number): number => {
-      const x = ax + rx * off - fx * row, z = az + rz * off - fz * row;
-      for (const dy of [0, 1, -1, 2, -2]) {
-        const k = cellKey(x, ay + dy, z);
-        if (used.has(k) || !this.nav.stands(x, ay + dy, z)) continue;
-        used.add(k);
-        return k;
+    if (!this.muster) return;
+    const n = band.length;
+    const front = Math.ceil(n / 2), rear = n - front;
+    // Places in the front rank, counted from one end; and which of them is the king's.
+    const places = front + 1, mine = (places - 1) >> 1;
+    const fronts: number[] = [], rears: number[] = [];
+    for (let i = 0; i < places; i++) if (i !== mine) fronts.push(i - mine);
+    for (let i = 0; i < places - 1; i++) rears.push(i + 0.5 - mine);
+    // From the king outwards, a side at a time.
+    const near = (a: number, b: number): number => Math.abs(a) - Math.abs(b) || a - b;
+    fronts.sort(near);
+    rears.sort(near);
+    for (let i = 0; i < n; i++) {
+      const d = band[i];
+      if (i < front) {
+        d.rank = 1;
+        d.off = fronts[i];
+      } else {
+        d.rank = 2;
+        d.off = rears[i - front] ?? rears[rears.length - 1] ?? 0;
       }
-      const s = this.nav.nearestStand(x, ay, z, 2);
-      const k = s ? cellKey(s[0], s[1], s[2]) : -1;
-      if (k < 0 || used.has(k)) return -1;
-      used.add(k);
-      return k;
-    };
-    let i = 0;
-    for (let c = 0; c < w && i < band.length; c++) {
-      if (c === mid) continue;
-      const d = band[i++];
-      d.rank = 1;
-      d.slot = place(c - mid, 0);
+      d.lagT = 0;
     }
-    for (let c = 0; c < back && i < band.length; c++) {
-      const d = band[i++];
-      d.rank = 2;
-      d.slot = place(c - mid, 1);
-    }
+    let wide = 0;
+    for (const d of band) wide = Math.max(wide, Math.abs(d.off));
+    this.halfWide = wide * WAR.space;
+    void rear;
   }
+
+  /** Where one of the block has its place: beside the king, or behind the gap between two beside him. */
+  placeOf(d: Dwarf, out: { x: number; z: number }): void {
+    const k = this.king, a = this.unitAng;
+    const fx = Math.sin(a), fz = Math.cos(a);
+    const side = d.off * WAR.space, back = d.rank === 2 ? WAR.depth : 0;
+    out.x = k.x + fz * side - fx * back;
+    out.z = k.z - fx * side - fz * back;
+  }
+  private readonly at = { x: 0, z: 0 };
 
   /** The king goes where he was sent, a step of time at a time; and where he stands armed, he fights. */
   private kingWalk(dt: number): void {
-    const k = this.king;
+    const k = this.king, km = this.kingM, occ = this.occ;
+    // Out of doors they stand in the block; under the mountain, in a line behind him.
+    const out = this.muster && this.kingArmed && this.kingAbroad;
+    if (out !== this.formed) {
+      this.formed = out;
+      if (out) {
+        this.ranks();
+        // Facing the way he came out, until he is sent somewhere.
+        if (this.unitAim !== this.unitAim && this.kingWi >= this.kingWay.length) this.unitAng = Math.atan2(-Math.sin(k.face), -Math.cos(k.face));
+      } else this.unform();
+    }
+    if (this.formed && this.ranked !== this.bandOf().length) this.ranks();
     if (this.kingDown > 0) {
       this.kingDown -= dt;
       this.kingWay.length = 0;
@@ -8041,49 +8452,65 @@ export class Game {
       if (this.kingDown <= 0) this.kingHp = WAR.hp * 0.5;
       return;
     }
-    if (this.kingArmed && this.foes > 0) {
-      const t = this.foeNear(k.x, k.y, k.z, WAR.reach);
-      if (t) {
-        this.kingStrikeT -= dt;
-        if (this.kingStrikeT <= 0) {
-          this.kingStrikeT = WAR.every * (0.85 + this.rng.next() * 0.3);
-          this.kingThrust = this.time;
-          this.wound(t, WAR.hit, KING_ID);
-          this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
+    const walled = this.formed && this.wall;
+    if (walled) this.drill(dt);
+    else {
+      this.drillT = -1;
+      if (this.kingArmed && this.foes > 0) {
+        const t = this.foeNear(k.x, k.y, k.z, WAR.reach);
+        if (t) {
+          this.kingStrikeT -= dt;
+          if (this.kingStrikeT <= 0) {
+            this.kingStrikeT = WAR.every * (0.85 + this.rng.next() * 0.3);
+            this.kingThrust = this.time;
+            this.wound(t, WAR.hit, KING_ID);
+            this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
+          }
         }
       }
     }
     if (this.kingIn) {
       // The one who plays walks him now: his own way is forgotten, and they follow in a line.
       this.kingWay.length = 0;
-      if (this.formed && !this.kingAbroad) this.unform();
+      this.kingCame = false;
       return;
     }
-    const face = (to: number): void => {
+    // Out under the sky on his own feet: where he next comes in under the mountain, the one who plays is him again.
+    if (this.kingAbroad && this.kingWi < this.kingWay.length) this.kingCame = true;
+    const turn = (to: number, rate: number): void => {
       let d = to - k.face;
       d = Math.atan2(Math.sin(d), Math.cos(d));
-      k.face += d * Math.min(1, dt * 9);
+      k.face += d * Math.min(1, dt * rate);
+    };
+    /** The block comes round to face a way, as fast as it can wheel: how far it has still to come. */
+    const wheel = (to: number): number => {
+      let d = to - this.unitAng;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      // (No faster than those at the ends of it can keep up with.)
+      const keep = (this.wall ? WAR.wallKeep : WAR.keep) * 0.85 / Math.max(1, this.halfWide);
+      const most = Math.min(this.wall ? WAR.wheel : WAR.turn, keep) * dt;
+      this.unitAng += Math.max(-most, Math.min(most, d));
+      return Math.abs(d) - most;
     };
     if (this.kingWi >= this.kingWay.length) {
       k.pace += (0 - k.pace) * Math.min(1, dt * 8);
       if (this.formed) {
-        const [fx, fz] = FACES[this.unitFace];
-        face(Math.atan2(-fx, -fz));
+        if (this.unitAim === this.unitAim) wheel(this.unitAim);
+        turn(this.unitAng + Math.PI, 9);
       }
       return;
     }
-    const key = this.kingWay[this.kingWi];
+    const i = this.kingWi, key = this.kingWay[i], via = this.kingVia;
     const cx = keyX(key), cy = keyY(key), cz = keyZ(key);
-    const tx = cx + 0.5, tz = cz + 0.5;
-    const km = this.kingM;
+    const tx = cx + 0.5 + (via && 2 * i + 1 < via.length ? via[2 * i] : 0), tz = cz + 0.5 + (via && 2 * i + 1 < via.length ? via[2 * i + 1] : 0);
     if (cx !== km.x || cz !== km.z || cy !== km.y) {
       // Into the next cell of his way: not through a shut gate, and not into anybody who stands there.
       if ((this.world.get(cx, cy, cz) & 0x7f) === GATE_SHUT || !this.nav.stands(cx, cy, cz)) {
         this.kingWay.length = 0;
         return;
       }
-      const o = this.occ.get(key) ?? this.occ.get(key + 65536) ?? this.occ.get(key - 65536);
-      if (o && o !== km) {
+      const o = occ.get(key) ?? occ.get(key + 65536) ?? occ.get(key - 65536);
+      if (o && o !== km && !(!o.tall && (o as Dwarf).free)) {
         k.pace += (0 - k.pace) * Math.min(1, dt * 8);
         this.kingStuck += dt;
         if (!o.tall && o.md <= 0 && this.movable(o)) this.stepAside(o as Dwarf, true, km);
@@ -8093,13 +8520,32 @@ export class Game {
     }
     this.kingStuck = 0;
     const dx = tx - k.x, dz = tz - k.z, l = Math.hypot(dx, dz);
-    const step = WAR.kingWalk * dt;
-    if (l > 1e-4) face(Math.atan2(-dx, -dz));
+    let pace = walled ? WAR.wallWalk : this.kingArmed ? WAR.kingWalk * WAR.heavy : WAR.kingWalk;
+    if (this.formed) {
+      // The block faces the way it goes - and with the shields up it comes round first, and then goes.
+      const last = i === this.kingWay.length - 1;
+      const short = last && l < 0.6;
+      const left = short ? 0 : wheel(Math.atan2(dx, dz));
+      if (walled && left > WAR.square) pace = 0;
+      // And he does not outwalk those who have to keep their places by him.
+      let lag = 0;
+      const at = this.at;
+      for (const d of this.dwarfs) {
+        if (!d.free || d.stun > 0 || d.lagT > WAR.lost) continue;
+        this.placeOf(d, at);
+        lag = Math.max(lag, Math.hypot(at.x - d.rx, at.z - d.rz));
+      }
+      if (lag > WAR.lag) pace *= Math.max(0, 1 - (lag - WAR.lag) / WAR.lagMore);
+      turn(walled ? this.unitAng + Math.PI : Math.atan2(-dx, -dz), 9);
+    } else if (l > 1e-4) turn(Math.atan2(-dx, -dz), 9);
+    const step = pace * dt;
+    let there = false;
     if (l <= step) {
       k.x = tx;
       k.z = tz;
       k.y = cy;
       this.kingWi++;
+      there = true;
     } else {
       k.x += (dx / l) * step;
       k.z += (dz / l) * step;
@@ -8107,39 +8553,260 @@ export class Game {
       k.y += Math.sign(dy) * Math.min(Math.abs(dy), 4 * dt);
     }
     k.stride += step;
-    k.pace += (1 - k.pace) * Math.min(1, dt * 8);
+    k.pace += ((pace > 0 ? 1 : 0) - k.pace) * Math.min(1, dt * 8);
+    // In under the mountain, from out of doors: there the one who plays is him again, and he goes no further of himself.
+    if (there && this.kingCame && cz < GATE_Z && !this.world.gen.outdoors(cx, cy, cz)) {
+      this.kingCame = false;
+      this.kingWay.length = 0;
+      this.events.push({ type: 'kingin' });
+      return;
+    }
     if (this.kingWi >= this.kingWay.length) {
       k.y = cy;
-      // Under the mountain again: no block there, but a line.
-      if (this.formed && !this.kingAbroad) this.unform();
+      if (this.unitAim !== this.unitAim) this.unitAim = this.unitAng;
     }
   }
 
+  /** The block breaks up: each of them takes a cell of its own again, and they follow the king in a line. */
   private unform(): void {
     this.formed = false;
     this.unitAt = -1;
+    this.drillT = -1;
+    const occ = this.occ;
+    const free = this.dwarfs.filter((d) => d.free);
+    for (const d of free) {
+      const c = cellKey(d.x, d.y, d.z);
+      if (occ.get(c) === d) occ.delete(c);
+    }
+    for (const d of free) this.ground(d);
     for (const d of this.dwarfs) {
       d.rank = 0;
+      d.off = 0;
       d.slot = -1;
     }
   }
 
+  /** One of the block is of it no longer: it takes the nearest cell that nobody is in, and walks to the middle of it. */
+  private ground(d: Dwarf): void {
+    d.free = false;
+    d.lagT = 0;
+    const cell = this.nav.stands(d.x, d.y, d.z) ? this.freeNear(d.x, d.y, d.z, d, 5) : this.nav.nearestStand(d.x, d.y, d.z, 3);
+    const fx = Math.floor(d.rx), fz = Math.floor(d.rz);
+    d.fx = fx;
+    d.fy = d.y;
+    d.fz = fz;
+    d.efx = d.rx - fx - 0.5;
+    d.efz = d.rz - fz - 0.5;
+    if (cell) {
+      d.x = cell[0];
+      d.y = cell[1];
+      d.z = cell[2];
+    }
+    d.ex = d.ez = 0;
+    const c = cellKey(d.x, d.y, d.z);
+    if (!this.occ.has(c)) this.occ.set(c, d);
+    else if (this.occ.get(c) !== d) d.crowded = true;
+    d.path = [];
+    d.pi = 0;
+    d.via = null;
+    this.claimPlace(d, c);
+    d.mt = 0;
+    d.md = Math.max(0.1, Math.hypot(d.x + 0.5 - d.rx, d.z + 0.5 - d.rz) / DWARF.walk);
+    d.side = 0;
+    d.stepT = this.time;
+    d.act = A_WALK;
+    d.face = d.md > 0.12 ? Math.atan2(d.x + 0.5 - d.rx, d.z + 0.5 - d.rz) : d.face;
+  }
+
+  /** One who goes armed comes out of doors, where the block stands: from here on it goes where its place is, and not from cell to cell. */
+  private setFree(d: Dwarf): void {
+    d.path = [];
+    d.pi = 0;
+    d.via = null;
+    this.unclaim(d);
+    d.free = true;
+    d.lagT = 0;
+    d.ex = d.ez = d.efx = d.efz = 0;
+    d.lx = d.lz = d.sx = d.sz = 0;
+    d.pass = -1;
+    d.act = A_IDLE;
+  }
+
   /**
-   * One who goes armed follows the king: to its place in the block, or into the line behind him. And it
-   * thrusts at whoever comes within reach of its spear. False if they are not to go armed at all.
+   * One of the block moves a little way over the ground. Into another cell only where it can stand
+   * there, a step up or down at the most - and where nobody who is not of the block is. Says whether it moved.
+   */
+  private freeStep(d: Dwarf, mx: number, mz: number): boolean {
+    const nx = d.rx + mx, nz = d.rz + mz;
+    const cx = Math.floor(nx), cz = Math.floor(nz);
+    if (cx === d.x && cz === d.z) {
+      d.rx = nx;
+      d.rz = nz;
+      return true;
+    }
+    const nav = this.nav, occ = this.occ;
+    for (let j = 0; j < 3; j++) {
+      const y = d.y + (j === 0 ? 0 : j === 1 ? 1 : -1);
+      if (!nav.stands(cx, y, cz)) continue;
+      const c = cellKey(cx, y, cz);
+      const o = occ.get(c) ?? occ.get(c + 65536) ?? occ.get(c - 65536);
+      if (o && o !== d && o !== this.kingM && !(!o.tall && (o as Dwarf).free)) {
+        // Somebody of the mountain is in the way: they are asked to move. (One who has come to rob is not asked.)
+        if (!o.tall && o.md <= 0 && this.movable(o)) this.stepAside(o as Dwarf, true, d);
+        return false;
+      }
+      const old = cellKey(d.x, d.y, d.z);
+      if (occ.get(old) === d) occ.delete(old);
+      d.x = cx;
+      d.y = y;
+      d.z = cz;
+      if (!occ.has(c)) occ.set(c, d);
+      d.rx = nx;
+      d.rz = nz;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * One of the block, out of doors: it makes for its place by the king, and keeps it as he goes. Where
+   * something stands between it and its place - a tree, a rock - it goes round by the cells.
+   */
+  private freeMove(d: Dwarf, dt: number): void {
+    const at = this.at, k = this.king;
+    this.placeOf(d, at);
+    let gx = at.x, gz = at.z;
+    const lag = Math.hypot(gx - d.rx, gz - d.rz);
+    // Round whatever is in the way: by a way of cells, a cell at a time.
+    if (d.pi < d.path.length) {
+      const c = d.path[d.pi];
+      const px = keyX(c) + 0.5, pz = keyZ(c) + 0.5;
+      if (Math.hypot(px - d.rx, pz - d.rz) < 0.2 || lag < 1.2) {
+        d.pi++;
+        if (lag < 1.2) d.pi = d.path.length;
+      } else {
+        gx = px;
+        gz = pz;
+      }
+    }
+    const dx = gx - d.rx, dz = gz - d.rz, far = Math.hypot(dx, dz);
+    const most = (this.wall ? WAR.wallKeep : WAR.keep) * dt;
+    const step = Math.min(far, most);
+    let mx = far > 1e-6 ? (dx / far) * step : 0, mz = far > 1e-6 ? (dz / far) * step : 0;
+    if (lag > 0.25) {
+      // On the way to its place: not through the others, nor through the king.
+      const shove = (ox: number, oz: number): void => {
+        const ex = d.rx - ox, ez = d.rz - oz, l = Math.hypot(ex, ez);
+        if (l >= WAR.elbow || l < 1e-4) return;
+        const push = Math.min(most, (WAR.elbow - l) * 0.5);
+        mx += (ex / l) * push;
+        mz += (ez / l) * push;
+      };
+      for (const o of this.dwarfs) if (o !== d && o.free && Math.abs(o.ry - d.ry) < 1.5) shove(o.rx, o.rz);
+      shove(k.x, k.z);
+    }
+    const ox = d.rx, oz = d.rz;
+    const moved = (mx !== 0 || mz !== 0) && (this.freeStep(d, mx, mz) || (mx !== 0 && this.freeStep(d, mx, 0)) || (mz !== 0 && this.freeStep(d, 0, mz)));
+    const went = Math.hypot(d.rx - ox, d.rz - oz);
+    // Kept from its place: after a while it looks for a way round.
+    if (lag > 0.7 && went < most * 0.3) {
+      d.lagT += dt;
+      if (d.lagT > WAR.stuck && d.pi >= d.path.length && this.searchNodes < SEARCH_BUDGET) {
+        const to = this.nav.nearestStand(Math.floor(at.x), d.y, Math.floor(at.z), 2);
+        const f = to ? this.nav.pathTo(d.x, d.y, d.z, to[0], to[1], to[2], false, 6000) : null;
+        this.searchNodes += this.nav.lastNodes;
+        if (f && f.path.length > 0) {
+          d.path = f.path;
+          d.pi = 0;
+        }
+        d.lagT = f && f.path.length > 0 ? WAR.stuck * 0.5 : WAR.lost + 1;
+      }
+    } else if (lag < 0.7) d.lagT = 0;
+    d.act = moved && went > 0.004 ? A_WALK : A_IDLE;
+    // Up and down with the ground.
+    const rise = d.y - d.ry;
+    d.ry += Math.sign(rise) * Math.min(Math.abs(rise), 5 * dt);
+    // Facing as the block faces, in its place; and the way it goes, on the way to it.
+    const want = this.wall || lag < 0.35 ? this.unitAng : Math.atan2(d.rx - ox, d.rz - oz);
+    if (this.wall || lag < 0.35 || went > 0.004) {
+      let t = want - d.face;
+      t = Math.atan2(Math.sin(t), Math.cos(t));
+      d.face += t * Math.min(1, dt * 10);
+    }
+    // Marching, each thrusts at whoever comes within reach of it. (With the shields up they do it together.)
+    if (!this.wall && this.foes > 0) {
+      const t = this.foeNear(d.rx, d.ry, d.rz, WAR.reach);
+      if (t) {
+        d.face = Math.atan2(t.rx - d.rx, t.rz - d.rz);
+        d.strikeT -= dt;
+        if (d.strikeT <= 0) {
+          d.strikeT = WAR.every * (0.85 + this.rng.next() * 0.3);
+          d.thrust = this.time;
+          this.wound(t, WAR.hit, d.id);
+          this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
+        }
+      }
+    }
+  }
+
+  /**
+   * The drill of the spears: the shields are up, and somebody has come within reach. The front rank
+   * thrusts, and draws back; then the rear rank thrusts, over their shoulders, and draws back; and so on,
+   * for as long as there is anybody to thrust at. Each spear goes home in whoever is nearest it.
+   */
+  private drill(dt: number): void {
+    const k = this.king;
+    // The spears stand out before the wall: what is behind it they do not reach.
+    const fx = Math.sin(this.unitAng), fz = Math.cos(this.unitAng);
+    let any = false;
+    if (this.foes > 0) {
+      any = this.foeNear(k.x, k.y, k.z, WAR.reach, fx, fz) !== null;
+      for (const d of this.dwarfs) {
+        if (any) break;
+        if (d.free && d.stun <= 0 && d.rank > 0) any = this.foeNear(d.rx, d.ry, d.rz, WAR.reach, fx, fz) !== null;
+      }
+    }
+    // (A thrust begun is finished: it stops between two of them.)
+    if (!any && (this.drillT < 0 || Math.floor(this.drillT / WAR.beat) % 2 === 0 || this.drillT % WAR.beat + dt >= WAR.beat)) {
+      this.drillT = -1;
+      this.drillBeat = -1;
+      return;
+    }
+    this.drillT = this.drillT < 0 ? 0 : this.drillT + dt;
+    const beat = Math.floor(this.drillT / WAR.beat);
+    if (beat === this.drillBeat) return;
+    this.drillBeat = beat;
+    const phase = beat & 3, rank = phase < 2 ? 1 : 2;
+    if (phase === 0 || phase === 2) {
+      // Out they go, all of that rank together.
+      if (rank === 1) this.kingThrust = this.time;
+      for (const d of this.dwarfs) if (d.free && d.stun <= 0 && d.rank === rank) d.thrust = this.time;
+      this.events.push({ type: 'drill', rank, x: Math.floor(k.x), y: Math.floor(k.y), z: Math.floor(k.z) });
+      return;
+    }
+    // At the full reach of them: whoever is there has it.
+    const stab = (x: number, y: number, z: number, by: number): void => {
+      const t = this.foeNear(x, y, z, WAR.reach, fx, fz);
+      if (!t) return;
+      this.wound(t, WAR.hit, by);
+      this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
+    };
+    if (rank === 1) stab(k.x, k.y, k.z, KING_ID);
+    for (const d of this.dwarfs) if (d.free && d.stun <= 0 && d.rank === rank) stab(d.rx, d.ry, d.rz, d.id);
+  }
+
+  /**
+   * One who goes armed, and is not out of doors in the block: it follows the king in a line, each where
+   * he stood a moment ago. And it thrusts at whoever comes within reach of its spear. False if they are
+   * not to go armed at all.
    */
   private band(d: Dwarf, dt: number): boolean {
     if (!this.muster) return false;
     const here = cellKey(d.x, d.y, d.z);
-    const inPlace = this.formed && d.slot === here;
-    if (inPlace) {
-      const [fx, fz] = FACES[this.unitFace];
-      d.face = Math.atan2(fx, fz);
-    }
     if (this.foes > 0) {
       const t = this.foeNear(d.rx, d.ry, d.rz, WAR.reach);
       if (t) {
-        if (!inPlace) d.face = Math.atan2(t.rx - d.rx, t.rz - d.rz);
+        d.face = Math.atan2(t.rx - d.rx, t.rz - d.rz);
         d.strikeT -= dt;
         if (d.strikeT <= 0) {
           d.strikeT = WAR.every * (0.85 + this.rng.next() * 0.3);
@@ -8150,24 +8817,29 @@ export class Game {
         return true;
       }
     }
-    if (inPlace) return true;
     d.wait -= dt;
     if (d.wait > 0) return true;
     d.wait = 0.2 + (d.id % 3) * 0.06;
-    let goal = this.formed ? d.slot : -1, near = false;
+    let goal = -1, near = false;
     const km = this.kingM;
-    if (goal < 0) {
-      // In a line behind him, each where he stood a moment ago - or, where he has not stood anywhere yet, near him.
-      const i = this.bandOf().indexOf(d), tr = this.trail;
-      if (i + 1 < tr.length && tr[0] === this.kingKey) goal = tr[i + 1];
-      else {
-        near = true;
-        goal = this.kingKey;
-        if (Math.abs(d.x - km.x) + Math.abs(d.z - km.z) <= 2 + (i >> 1) && Math.abs(d.y - km.y) <= 2) goal = here;
-      }
+    // In a line behind him, each where he stood a moment ago - or, where he has not stood anywhere yet, near him.
+    const i = this.bandOf().indexOf(d), tr = this.trail;
+    if (i + 1 < tr.length && tr[0] === this.kingKey) goal = tr[i + 1];
+    else {
+      near = true;
+      goal = this.kingKey;
+      if (Math.abs(d.x - km.x) + Math.abs(d.z - km.z) <= 2 + (i >> 1) && Math.abs(d.y - km.y) <= 2) goal = here;
+    }
+    if (this.formed) {
+      // The block stands out of doors: it makes for its place in it, and from the door on it goes as one of it.
+      const at = this.at;
+      this.placeOf(d, at);
+      const to = this.nav.nearestStand(Math.floor(at.x), km.y, Math.floor(at.z), 2);
+      goal = to ? cellKey(to[0], to[1], to[2]) : this.kingKey;
+      near = true;
     }
     if (goal === here || goal < 0) {
-      if (!this.formed) d.face = Math.atan2(km.rx - d.rx, km.rz - d.rz);
+      d.face = Math.atan2(km.rx - d.rx, km.rz - d.rz);
       return true;
     }
     const f = this.nav.pathTo(d.x, d.y, d.z, keyX(goal), keyY(goal), keyZ(goal), near, 12000);
@@ -8176,12 +8848,14 @@ export class Game {
     return true;
   }
 
-  /** The nearest of those who have come to rob, on its feet and within so far of a place. */
-  private foeNear(x: number, y: number, z: number, r: number): Trader | null {
+  /** The nearest of those who have come to rob, on its feet and within so far of a place - and, of a wall of shields, before it. */
+  private foeNear(x: number, y: number, z: number, r: number, fx = 0, fz = 0): Trader | null {
     let best: Trader | null = null, bestD = r;
     for (const t of this.traders) {
       if (!t.raid || t.dead > 0 || Math.abs(t.ry - y) > 1.6) continue;
       const d = Math.hypot(t.rx - x, t.rz - z);
+      // (Given a way that is faced: only what is before it, or beside it - not what is behind.)
+      if ((fx !== 0 || fz !== 0) && d > 0.5 && ((t.rx - x) * fx + (t.rz - z) * fz) / d < WAR.arc) continue;
       if (d <= bestD) {
         bestD = d;
         best = t;
@@ -8226,7 +8900,8 @@ export class Game {
     const king = m === this.kingM;
     const fx = king ? -Math.sin(this.king.face) : Math.sin(m.face), fz = king ? -Math.cos(this.king.face) : Math.cos(m.face);
     const dx = ax - m.rx, dz = az - m.rz, l = Math.hypot(dx, dz) || 1;
-    const armour = (dx * fx + dz * fz) / l >= WAR.frontCos ? WAR.front : WAR.side;
+    // Behind a shield that is up, from in front; else what the armour keeps out by itself.
+    const armour = this.wall && (dx * fx + dz * fz) / l >= WAR.frontCos ? WAR.front : WAR.side;
     const got = dmg * (1 - armour / 100);
     if (king) {
       this.kingHp -= got;
@@ -8250,7 +8925,7 @@ export class Game {
 
   /** What a blow of so much does to one of the band, from in front and from the side: for the checks. */
   blowOn(dmg: number, front: boolean): number {
-    return dmg * (1 - (front ? WAR.front : WAR.side) / 100);
+    return dmg * (1 - (front && this.wall ? WAR.front : WAR.side) / 100);
   }
 
   /** One of the band - or the king - who stands in this one's way: near it, and between it and the gate. */
@@ -8429,11 +9104,29 @@ export class Game {
   }
 
   /** For reading a game back: the block as it stood out of doors. */
-  restoreUnit(at: number, face: number): void {
+  restoreUnit(at: number, face: number, x = NaN, z = NaN, ang = NaN, wall = false): void {
     this.census();
     this.unitAt = at;
-    this.unitFace = Math.max(0, Math.min(3, face | 0));
-    this.formUp();
+    // (A game saved before the block could face any way it liked has one of four: into the mountain, east, out, west.)
+    const [fx, fz] = FACES[Math.max(0, Math.min(3, face | 0))];
+    this.unitAng = ang === ang ? ang : Math.atan2(fx, fz);
+    this.unitAim = this.unitAng;
+    if (at >= 0) {
+      this.unitX = x === x ? x : keyX(at) + 0.5;
+      this.unitZ = z === z ? z : keyZ(at) + 0.5;
+    }
+    this.wall = wall && this.muster;
+    this.formed = this.muster && this.kingArmed && this.kingAbroad;
+    this.ranks();
+    if (!this.formed) for (const d of this.dwarfs) if (d.free) this.ground(d);
+  }
+
+  /** For reading a game back: one of the block where it stood, out of doors. */
+  restoreFree(d: Dwarf, x: number, z: number): void {
+    if (Math.floor(x) !== d.x || Math.floor(z) !== d.z) return;
+    d.free = true;
+    d.rx = d.ox = x;
+    d.rz = d.oz = z;
   }
 
   /** For reading a game back: a hoard, with what lies in each place of it. */
@@ -8534,7 +9227,7 @@ export class Game {
     const f = nav.pathTo(from[0], from[1], from[2], at[0], at[1], at[2], false, 60000);
     if (!f) return false;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home: cellKey(from[0], from[1], from[2]), hp: WAR.goblin.hp, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: true, loot: 0, dead: 0,
       state: 5, raid: true, late: false, bare: true, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
@@ -8657,6 +9350,8 @@ export class Game {
           // (Once a second: is the way open now, and a place by the gold free?)
           t.hit = 0;
           if (this.wayOpen && this.gobIn(t)) return true;
+          // Others are at the gold, and it waits its turn: that is not hanging about before a way that is shut.
+          if (this.wayOpen && this.traders.some((o) => o !== t && o.gob && o.dead <= 0 && (o.state === 7 || o.state === 8))) t.t = Math.max(t.t, 3);
         }
         if (t.t <= 0) this.raidOut(t);
         return true;
@@ -8939,7 +9634,7 @@ export class Game {
     if (!this.nav.fits(st.x, m.y, st.z)) return;
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look, spot, deal, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
@@ -9005,7 +9700,7 @@ export class Game {
     this.stallTurn = (spot + 1) % MARKET.spots;
     const at = way.from;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
@@ -9058,7 +9753,7 @@ export class Game {
     if (this.endTaken(way.from, way.path)) return false;
     const at = way.from;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot: -1, deal: PEDLAR.deals[(this.day - 1) % PEDLAR.deals.length], lone: true, away: 1 - side, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
@@ -9099,6 +9794,14 @@ export class Game {
   private inGate(x: number, y: number, z: number): boolean {
     const { x0, x1, h } = this.gateSpan();
     return z === GATE_Z - 1 && x >= x0 && x <= x1 && y >= GROUND && y < GROUND + h;
+  }
+
+  /**
+   * Would one who stands here hold the leaves of the gate open for itself: in the gateway, or right behind
+   * it where they swing? (As `tick` has it, for one standing in the middle of its cell.)
+   */
+  private holdsGate(x: number, y: number, z: number): boolean {
+    return this.gateLevel > 0 && (z === GATE_Z - 1 || z === GATE_Z - 2) && Math.abs(x + 1 - this.doorX) < 2.2 && Math.abs(y - GROUND) < 2.5;
   }
 
   // ---- those who come by night ---------------------------------------------------------------------------
@@ -9143,7 +9846,7 @@ export class Game {
     }
     const lurk = this.raidMode === 2 && home >= 0;
     const t: Trader = {
-      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
+      id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home, hp: WAR.raider.hp, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: lurk ? 10 : 5, raid: true, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 1 + i * 0.4, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
       x: from[0], y: from[1], z: from[2], fx: from[0], fy: from[1], fz: from[2], mt: 0, md: 0,
@@ -9187,7 +9890,7 @@ export class Game {
     // By the gate, or not at all: they know of no other way in.
     if (!f || !f.path.some((k) => this.inGate(keyX(k), keyY(k), keyZ(k)))) return false;
     t.state = 7;
-    t.sx = t.sz = 0;
+    // (If it leans aside to slip past another, it leans so until it is clear of that one: see `stepping`.)
     this.go(t, f.path);
     this.sayRaid('in', 2);
     return true;
@@ -9196,7 +9899,6 @@ export class Game {
   /** Off again, the way it came: back into the woods - or down the road, if it came by that. */
   private raidOut(t: Trader): void {
     t.state = 9;
-    t.sx = t.sz = 0;
     if (t.home >= 0) {
       this.nav.head = this.headOf(t);
       const f = this.nav.pathTo(t.x, t.y, t.z, keyX(t.home), keyY(t.home), keyZ(t.home), false, 60000);

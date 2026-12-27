@@ -149,8 +149,8 @@ wire();
 
 /** The king is sent somewhere on foot, by a click with nothing in hand. */
 function wireOrders(): void {
-  marker.onOrder = (x, y, z, face) => {
-    const why = game.kingGo(x, y, z, face);
+  marker.onOrder = (x, y, z, ang, gx, gz) => {
+    const why = game.kingGo(x, y, z, ang, gx, gz);
     if (why) {
       if (why !== 'in') hud.toast(why, 'bad', 5);
       return;
@@ -269,6 +269,8 @@ interface Blend {
 let blend: Blend | null = null;
 /** After stepping out of the gate the camera is not drawn straight back in. */
 let snapRest = 0;
+/** The king has walked in under the mountain on his own feet: the camera is to go in after him. */
+let walkedIn = false;
 /** It has been said, once, what happens at the mouth of a tunnel. */
 let saidMouth = false;
 /**
@@ -324,18 +326,21 @@ function kingByDoor(): boolean {
   return Math.hypot(k.x - DOOR_X, k.z - DOOR_Z) < 3.5 && Math.abs(k.y - GROUND) < 1.5;
 }
 
-/** Become the king. `atDoor`: the camera has come to the gate from outside, and he stands there to meet it. */
-function enterKing(atDoor: boolean): void {
+/**
+ * Become the king. `atDoor`: the camera has come to the gate from outside, and he stands there to meet it.
+ * `walked`: he has walked in under the mountain on his own feet, and the camera goes to him where he is.
+ */
+function enterKing(atDoor: boolean, walked = false): void {
   if (!game.unlocked || link.mode === 'king' || blend) return;
   const w = game.world, k = game.king;
-  if (game.kingAbroad && !kingByDoor()) {
+  if (!walked && game.kingAbroad && !kingByDoor()) {
     // He is out on the land before the mountain: he is the king again where he comes in, not where he stands.
     if (atDoor) return;
     const why = game.kingGoal === cellKey(Math.floor(game.doorX), GROUND, GATE_Z - 1) ? '' : game.kingHome();
-    sayAway(why && why !== 'in' ? why : 'The king is out of doors: he is walking back to the way in. Be him there (Tab).');
+    sayAway(why && why !== 'in' ? why : 'The king is out of doors: he walks back to the way in, and there you are him again.');
     return;
   }
-  if (mouth) {
+  if (mouth && !walked) {
     // He waits in the mouth of his own tunnel: the way back to him is there.
     if (atDoor) {
       sayAway('The king is not at the gate. He waits in the mouth of the tunnel he walked out of: bring the camera up close to it.');
@@ -348,7 +353,7 @@ function enterKing(atDoor: boolean): void {
   }
   marker.cancel();
   hud.closePanel();
-  const door = atDoor || (link.cut === null && kingByDoor());
+  const door = !walked && (atDoor || (link.cut === null && kingByDoor()));
   const go = (): void => {
     if (door) {
       k.x = DOOR_X;
@@ -369,6 +374,10 @@ function enterKing(atDoor: boolean): void {
   if (door) {
     go();
     startBlend(0.95);
+  } else if (walked && link.cut === null) {
+    // In after him, the way he went.
+    go();
+    startBlend(Math.max(0.9, Math.min(1.6, 0.6 + far / 40)));
   } else if (seen) {
     go();
     startBlend(Math.max(0.8, Math.min(1.6, 0.6 + far / 40)));
@@ -524,7 +533,7 @@ function useThing(): boolean {
   if (!s.built) return false;
   if (SMELT[s.kind]) hud.openFurnace(s);
   else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
-  else if (s.kind === 'rack') hud.openRack(s);
+  else if (s.kind === 'rack' || s.kind === 'kingrack') hud.openRack(s);
   else if (isDoor(s.kind)) {
     // A door is worked where it hangs: no panel, and the mouse stays as it is.
     game.toggleDoor(s);
@@ -595,6 +604,15 @@ input.onKey = (raw, e) => {
       break;
     case 'KeyL':
       link.setLamp(!link.lamp);
+      break;
+    case 'Digit1':
+    case 'Numpad1':
+    case 'KeyV':
+      // Under arms: the shields, up or down.
+      if (game.kingArmed) {
+        const why = game.setWall(!game.wall);
+        if (why) hud.toast(why, 'bad', 5);
+      }
       break;
     default:
       break;
@@ -764,6 +782,22 @@ function hear(e: GameEvent): void {
     case 'thrust':
       sound.stab(Math.max(0.2, nearness(e.x, e.y, e.z)));
       break;
+    case 'drill':
+      sound.heave(Math.max(0.25, nearness(e.x, e.y, e.z)), e.rank === 2);
+      break;
+    case 'hammer':
+      sound.hammer(nearness(e.x, e.y, e.z));
+      break;
+    case 'wall':
+      sound.wall(e.on);
+      hud.toast(
+        e.on ? 'Shields up: they stand and go as a wall. It is slow - but a blow from in front does next to nothing, and the ranks thrust in their turn at whoever comes within reach of the spears.'
+          : 'Shields down: they march. Quick on their feet, and half as safe.', '', 7);
+      break;
+    case 'kingin':
+      // He has walked in under the mountain: the one who plays is him again.
+      walkedIn = true;
+      break;
     case 'fell':
       sound.thud(Math.max(0.3, nearness(e.x, e.y, e.z)));
       if (e.who === 0) hud.toast(e.king ? 'The king is down! He will be on his feet again in a moment - if they leave him be.' : 'A dwarf of the block is down. It will be on its feet again in a moment.', 'bad', 6);
@@ -813,8 +847,8 @@ function hear(e: GameEvent): void {
       else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
       else if (e.what === 'coins') hud.toast('Coins are not kept in a stockpile any more: they lie beside it. Begin a hoard for them - Hold (8), then Hoard (1).', '', 12);
       else if (e.what === 'hoard') hud.toast('Coins lie on the floor where they were set down, and there is no hoard to heap them in: Hold (8), then Hoard (1) - on a floor under the mountain.', '', 11);
-      else if (e.what === 'rack') hud.toast('Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2).', '', 10);
-      else if (e.what === 'arms') hud.toast('A full set of arms stands on a rack: armour, shield and spear. Click the rack to have the dwarfs go armed.', 'good', 10);
+      else if (e.what === 'rack') hud.toast("Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2) for the dwarfs' - and King's rack (3) for his own.", '', 10);
+      else if (e.what === 'arms') hud.toast("The king's armour, shield and spear stand on his rack. Click the king's rack to call to arms.", 'good', 10);
       else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
       else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
       else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);
@@ -862,6 +896,19 @@ function frame(now: number): void {
 
   // The dwarfs greet their king when he is among them: when the one who plays is.
   game.kingIn = !titled && link.mode === 'king';
+  // Under arms there is no work to mark: whatever tool was in hand is put down.
+  if (marker.armed !== game.kingArmed) {
+    marker.armed = game.kingArmed;
+    if (marker.armed) marker.openGroup(-1);
+  }
+  // He has walked in at the gate on his own feet: in after him.
+  if (walkedIn) {
+    if (titled || link.mode === 'king' || game.kingAbroad || game.kingWalking) walkedIn = false;
+    else if (!blend) {
+      walkedIn = false;
+      enterKing(false, true);
+    }
+  }
   // From above, with the mountain whole: the king goes where the ground is clicked - if he is out of doors, or at his door.
   marker.canOrder = !titled && link.mode === 'orbit' && !blend && link.cut === null && (game.kingAbroad || kingByDoor() || mouth !== null || game.kingWalking);
   if (!titled) {
@@ -926,6 +973,7 @@ function frame(now: number): void {
       king.crowd = game.bodies(crowd);
       king.solid = game.solid;
       king.heavy = game.kingArmed;
+      king.walled = game.kingArmed && game.wall;
       king.update(dt, input, w, true, !marker.choosingDepth);
       king.leave(game.king);
       for (let i = 0; i < king.bumps.length; i += 3) game.kingBumps(king.bumps[i], king.bumps[i + 1], king.bumps[i + 2], dt);

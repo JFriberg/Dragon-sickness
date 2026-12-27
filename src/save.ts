@@ -60,7 +60,7 @@ interface Saved {
   chunks: { i: number; d: Uint8Array }[];
   marks: { i: number; d: Uint8Array }[];
   /** (`armed`: 1 for one who goes armed.) */
-  dwarfs: { name: string; look: number; x: number; y: number; z: number; pack: number[]; armed?: number }[];
+  dwarfs: { name: string; look: number; x: number; y: number; z: number; pack: number[]; armed?: number; at?: number[] }[];
   piles: number[][];
   /** What lies about on the floor: a cell, then how many of each kind of thing. */
   heaps: number[][];
@@ -138,6 +138,16 @@ function unpack(src: Uint8Array, out: Uint8Array): void {
   }
 }
 
+/** Which of the four ways an angle is nearest: into the mountain, east, out from it, west. */
+function quarter(a: number): number {
+  const q = Math.round(a / (Math.PI / 2));
+  return q === 0 ? 2 : q === 1 ? 1 : q === -1 ? 3 : 0;
+}
+
+function round3(v: number): number {
+  return Math.round(v * 1000) / 1000;
+}
+
 export function snapshot(game: Game, camera: CameraState): Saved {
   const w = game.world;
   const chunks: Saved['chunks'] = [];
@@ -168,7 +178,8 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     camera,
     chunks,
     marks,
-    dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack], ...(d.armed ? { armed: 1 } : {}) })),
+    // (`at`: where one of the block stands, out of doors - which is not the middle of a cell.)
+    dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack], ...(d.armed ? { armed: 1 } : {}), ...(d.free ? { at: [round3(d.rx), round3(d.rz)] } : {}) })),
     piles: [...game.piles].filter(([, p]) => !p.gold).map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
     heaps: [...game.heaps].map(([k, h]) => [k, ...h]),
     fells: [...game.fells],
@@ -194,7 +205,9 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     kingArmed: game.kingArmed,
     kingHp: game.kingHp,
     hp: game.dwarfs.map((d) => Math.round(d.hp * 10) / 10),
-    ...(game.formed ? { unit: [game.unitAt, game.unitFace] } : {}),
+    // The block: the cell the king was sent to, which of four ways it faced (as games saved before it could
+    // face any way had it), the place in that cell, the way it faces, and whether the shields are up.
+    ...(game.formed || game.wall ? { unit: [game.formed ? game.unitAt : -1, quarter(game.unitAng), game.unitX, game.unitZ, game.unitAng, game.wall ? 1 : 0] } : {}),
     hoards: game.hoards.map((h) => [h.x, h.y, h.z, ...h.cells.flatMap((k) => [k, game.piles.get(k)?.n ?? 0])]),
     gobAt: game.gobAt,
     ...(game.seamMarks.size > 0 ? { seams: [...game.seamMarks] } : {}),
@@ -249,6 +262,7 @@ export function restore(s: Saved): Game {
     back.armed = d.armed === 1;
     // (Who is called to arms is worked out again within a second: until then, those who go armed are.)
     back.called = back.armed && s.muster === true;
+    if (d.at && back.armed) game.restoreFree(back, d.at[0], d.at[1]);
   }
   // The works first: what lies in a stockpile is put back into it after.
   for (const t of s.structs) {
@@ -287,7 +301,7 @@ export function restore(s: Saved): Game {
   game.kingHp = s.kingHp ?? game.kingHp;
   game.dwarfs.forEach((d, i) => (d.hp = s.hp?.[i] ?? d.hp));
   game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
-  if (s.unit) game.restoreUnit(s.unit[0], s.unit[1]);
+  if (s.unit) game.restoreUnit(s.unit[0], s.unit[1], s.unit[2] ?? NaN, s.unit[3] ?? NaN, s.unit[4] ?? NaN, s.unit[5] === 1);
   // What shows of coal and ore is found again; and what the dwarfs had marked of it themselves is theirs still.
   game.findSeams();
   for (const k of s.seams ?? []) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.seamMarks.add(k);

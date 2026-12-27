@@ -7,13 +7,13 @@
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
+import { FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack'
+  | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
   | 'torch' | 'lantern' | 'ladder' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
 
 export interface ToolDef {
@@ -127,7 +127,8 @@ export const GROUPS: ToolGroup[] = [
     hint: 'Heavy armour, great shields and spears: a bench to make them at, and racks of stone to keep them on. From the racks the dwarfs take them up.',
     tools: [
       { id: 'smithy', name: "Armourer's bench", hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. Suits of armour, great shields and spears are made at it, of iron and wood.', struct: 'smithy', colour: STEEL, how: 'works' },
-      { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. It keeps four suits of armour, four shields and four spears; click it to have the dwarfs take them up.', struct: 'rack', colour: STEEL, how: 'works' },
+      { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. It keeps four suits of armour, four shields and four spears; for the dwarfs who are called to arms.', struct: 'rack', colour: STEEL, how: 'works' },
+      { id: 'kingrack', name: "King's rack", hint: "Click a floor under the mountain - it wants two cells along a wall, three high - turn it with the wheel, and click again. It keeps the king's own armour, shield and spear, and there is only ever one. Here, and nowhere else, the call to arms is given: click it.", struct: 'kingrack', colour: STEEL, how: 'works' },
     ],
   },
   {
@@ -185,6 +186,8 @@ const slabOf = (b: Box): Slab => ({ x: b.x0, y: b.y0, z: b.z0, sx: b.x1 - b.x0 +
 
 export class Marker {
   tool: ToolId = 'none';
+  /** The king goes armed: there is no work to mark, so no tool is taken in hand and no group is opened. */
+  armed = false;
   /** The group of tools that is open; -1 for none. */
   group = -1;
   /** 0 nothing begun, 1 dragging the outline, 2 choosing the depth (or, of one of the works, which way it faces). */
@@ -241,11 +244,12 @@ export class Marker {
    * With nothing in hand, from above: the king is being sent somewhere on foot. The ground the button went
    * down on, where on the screen, and which way the block is to face there (-1 until it has been pulled).
    */
-  private ord: { x: number; y: number; z: number; px: number; py: number; face: number } | null = null;
+  /** The king is being sent somewhere: the cell, the very place on the ground, where the cursor went down, and the way to face (not a number until the cursor is pulled). */
+  private ord: { x: number; y: number; z: number; gx: number; gz: number; px: number; py: number; ang: number } | null = null;
   /** May he be sent by a click just now? Said by whoever knows where the camera and the king are. */
   canOrder = false;
   /** He is sent: to this ground, the block to face this way there (0..3, or -1 for the way he goes). */
-  onOrder: ((x: number, y: number, z: number, face: number) => void) | null = null;
+  onOrder: ((x: number, y: number, z: number, ang: number, gx: number, gz: number) => void) | null = null;
   private readonly pdir = new THREE.Vector3();
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
@@ -274,6 +278,7 @@ export class Marker {
 
   /** Take a tool in hand - or, if it is in hand already, put it down. Its group is opened with it. */
   setTool(id: ToolId): void {
+    if (this.armed) return;
     this.cancel();
     this.tool = this.tool === id ? 'none' : id;
     this.turn = 0;
@@ -282,6 +287,7 @@ export class Marker {
   }
 
   openGroup(i: number): void {
+    if (this.armed && i >= 0) return;
     this.cancel();
     this.tool = 'none';
     this.group = i >= 0 && i < GROUPS.length ? i : -1;
@@ -567,10 +573,20 @@ export class Marker {
       // Nothing in hand, and looking on from above: the king is sent to the ground that is pressed on.
       if (!this.canOrder || this.input.locked) return;
       let hit = this.pick();
+      // The very place that is pressed on - where it is the top of the ground, and not the side of a step.
+      let gx = NaN, gz = NaN;
+      if (hit && hit.ny === 1) {
+        gx = this.origin.x + this.dir.x * hit.t;
+        gz = this.origin.z + this.dir.z * hit.t;
+      }
       // (On a slope the side of a step is pressed on as often as the top of one: the ground at its foot is meant.)
       if (hit && hit.ny === 0 && this.game.world.gen.outdoors(hit.x + hit.nx, hit.y, hit.z + hit.nz)) hit = this.footOf(hit);
       if (!hit || hit.ny !== 1 || !this.game.nav.stands(hit.x, hit.y + 1, hit.z)) return;
-      this.ord = { x: hit.x, y: hit.y + 1, z: hit.z, px: this.input.x, py: this.input.y, face: -1 };
+      if (!(Math.floor(gx) === hit.x && Math.floor(gz) === hit.z)) {
+        gx = hit.x + 0.5;
+        gz = hit.z + 0.5;
+      }
+      this.ord = { x: hit.x, y: hit.y + 1, z: hit.z, gx, gz, px: this.input.x, py: this.input.y, ang: NaN };
       return;
     }
     if (this.tool === 'hand') {
@@ -696,7 +712,7 @@ export class Marker {
     if (button === 0 && this.ord) {
       const o = this.ord;
       this.ord = null;
-      this.onOrder?.(o.x, o.y, o.z, o.face);
+      this.onOrder?.(o.x, o.y, o.z, o.ang, o.gx, o.gz);
       return;
     }
     if (button !== 0 || this.phase !== 1 || !this.anchor) return;
@@ -1078,7 +1094,7 @@ export class Marker {
       return true;
     }
     const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
-    if (!m) return false;
+    if (!m || this.armed) return false;
     const k = Number(m[1]) - 1;
     if (this.group < 0) {
       if (k >= GROUPS.length) return false;
@@ -1140,54 +1156,54 @@ export class Marker {
     }
     const g = this.game;
     if (Math.hypot(this.input.x - o.px, this.input.y - o.py) > 14) {
-      // The way the cursor has been pulled, over the ground.
+      // The way the cursor has been pulled, over the ground: whichever way that is.
       this.ray();
       const d = this.dir, c = this.origin;
       if (Math.abs(d.y) > 1e-4) {
         const t = (o.y - c.y) / d.y;
-        const dx = c.x + d.x * t - (o.x + 0.5), dz = c.z + d.z * t - (o.z + 0.5);
-        if (t > 0 && Math.hypot(dx, dz) > 0.6) o.face = Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : dz > 0 ? 2 : 0;
+        const dx = c.x + d.x * t - o.gx, dz = c.z + d.z * t - o.gz;
+        if (t > 0 && Math.hypot(dx, dz) > 0.6) o.ang = Math.atan2(dx, dz);
       }
     }
-    let face = o.face;
-    if (face < 0) {
-      const k = g.king, dx = o.x + 0.5 - k.x, dz = o.z + 0.5 - k.z;
-      face = Math.abs(dx) + Math.abs(dz) < 2 ? g.unitFace : Math.abs(dx) > Math.abs(dz) ? (dx > 0 ? 1 : 3) : dz > 0 ? 2 : 0;
+    let ang = o.ang;
+    if (ang !== ang) {
+      // Not said: the way he goes to get there - or, where he is there already, the way they face now.
+      const k = g.king, dx = o.gx - k.x, dz = o.gz - k.z;
+      ang = Math.hypot(dx, dz) < 1.5 ? g.unitAng : Math.atan2(dx, dz);
     }
-    const [fx, fz] = FACES[face];
-    const rx = -fz, rz = fx;
+    const fx = Math.sin(ang), fz = Math.cos(ang);
     const band = g.muster ? g.bandOf().length : 0;
-    const n = band + 1, w = Math.ceil(n / 2), back = n - w, mid = (w - 1) >> 1;
+    const front = Math.ceil(band / 2), rear = band - front, places = front + 1, mine = (places - 1) >> 1;
     const shapes: Slab[] = [];
     const strong: [number, number, number, number] = [1, 0.86, 0.4, 0.5];
     const gen = g.world.gen, open = gen.outdoors(o.x, o.y, o.z);
-    const cell = (off: number, row: number, tint?: [number, number, number, number]): void => {
-      const x = o.x + rx * off - fx * row, z = o.z + rz * off - fz * row;
+    /** A mark on the ground at a place: so far to the side of the king's, and so far behind it. */
+    const dot = (side: number, back: number, size: number, tint?: [number, number, number, number]): void => {
+      const x = o.gx + fz * side - fx * back, z = o.gz - fx * side - fz * back;
       // (Out of doors each place lies on its own ground: a block on a slope stands in steps.)
-      const fy = open && Math.abs(gen.heightAt(x, z) - o.y) <= 3 ? gen.heightAt(x, z) : o.y;
-      const s = onFace(0, 1, 0, x, fy - 1, z, x, fy - 1, z);
-      s.x += 0.06;
-      s.z += 0.06;
-      s.sx -= 0.12;
-      s.sz -= 0.12;
-      if (tint) s.tint = tint;
-      shapes.push(s);
+      const cx = Math.floor(x), cz = Math.floor(z);
+      const fy = open && Math.abs(gen.heightAt(cx, cz) - o.y) <= 3 ? gen.heightAt(cx, cz) : o.y;
+      const sl: Slab = { x: x - size / 2, y: fy + OFF, z: z - size / 2, sx: size, sy: THIN, sz: size };
+      if (tint) sl.tint = tint;
+      shapes.push(sl);
     };
-    for (let c = 0; c < w; c++) cell(c - mid, 0, c === mid ? strong : undefined);
-    for (let c = 0; c < back; c++) cell(c - mid, 1);
-    // The arrow: a shaft, and a head of three steps, on the ground before the king's place.
-    const y = o.y + OFF, cx = o.x + 0.5, cz = o.z + 0.5;
-    const bar = (from: number, to: number, half: number): void => {
-      const x0 = cx + fx * from - Math.abs(rx) * half, x1 = cx + fx * to + Math.abs(rx) * half;
-      const z0 = cz + fz * from - Math.abs(rz) * half, z1 = cz + fz * to + Math.abs(rz) * half;
-      shapes.push({ x: Math.min(x0, x1), y, z: Math.min(z0, z1), sx: Math.abs(x1 - x0), sy: THIN, sz: Math.abs(z1 - z0), tint: strong });
-    };
-    bar(0.62, 1.3, 0.08);
-    bar(1.3, 1.5, 0.36);
-    bar(1.5, 1.7, 0.24);
-    bar(1.7, 1.9, 0.12);
-    this.label = band > 0 ? `The king and ${band} under arms · ${w} abreast, ${back > 0 ? 'two deep' : 'one deep'}` : 'The king goes there';
-    this.tip = o.face < 0 ? 'Let go to send him · pull the cursor to say which way to face' : 'Let go to send him · right button takes it back';
+    for (let i = 0; i < places; i++) dot((i - mine) * WAR.space, 0, 0.5, i === mine ? strong : undefined);
+    for (let i = 0; i < rear; i++) {
+      // (From the king outwards, a side at a time: as they stand.)
+      const gaps: number[] = [];
+      for (let j = 0; j < places - 1; j++) gaps.push(j + 0.5 - mine);
+      gaps.sort((p, q) => Math.abs(p) - Math.abs(q) || p - q);
+      dot(gaps[i] * WAR.space, WAR.depth, 0.44);
+    }
+    // The arrow: a row of marks on the ground before the king's place, and a head to it.
+    for (let a = 0.7; a < 1.55; a += 0.2) dot(0, -a, 0.12, strong);
+    dot(0, -1.8, 0.16, strong);
+    dot(0.17, -1.62, 0.14, strong);
+    dot(-0.17, -1.62, 0.14, strong);
+    dot(0.33, -1.45, 0.12, strong);
+    dot(-0.33, -1.45, 0.12, strong);
+    this.label = band > 0 ? `The king and ${band} under arms · ${places} abreast${rear > 0 ? `, ${rear} behind` : ''}` : 'The king goes there';
+    this.tip = o.ang !== o.ang ? 'Let go to send him · pull the cursor to say which way to face' : 'Let go to send him · right button takes it back';
     this.actors.setPreview(shapes, 0.62, 0.8, 1.0, 0.24);
   }
 
@@ -1445,6 +1461,13 @@ export class Marker {
         return `Gathering place · ${n === 0 ? 'nobody here: all have work' : n === 1 ? 'one stands about here' : `${n} stand about here`}`;
       }
       if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} of armour, ${s.arms[1]} ${s.arms[1] === 1 ? 'shield' : 'shields'}, ${s.arms[2]} ${s.arms[2] === 1 ? 'spear' : 'spears'} · click to see to it`;
+      if (s.kind === 'kingrack') {
+        const g = this.game;
+        if (g.muster) return "King's rack · the king is under arms · click to stand down";
+        const lacks = ['armour', 'shield', 'spear'].filter((_, i) => s.arms[i] < 1);
+        const said = lacks.length === 3 ? 'armour, shield and spear' : lacks.join(' and ');
+        return lacks.length === 0 ? "King's rack · his armour, shield and spear stand ready · click to call to arms" : `King's rack · wants his ${said} · click to see to it`;
+      }
       return 'Stockpile';
     }
     const h = this.hover;

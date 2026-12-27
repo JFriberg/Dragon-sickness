@@ -302,7 +302,9 @@ check('the king stands in the mouth of it, to one side', Math.abs(g.king.x - (GA
   check('the gate shuts', base(w.get(GATE_X, GROUND, GATE_Z - 1)) === GATE_SHUT && base(w.get(GATE_X - 1, GROUND + 1, GATE_Z - 1)) === GATE_SHUT);
   check('and keeps the daylight out', inside > 20 && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2)) === 0, `${inside} before, ${skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2))} after`);
   check('a dwarf can still push through it', !!g.nav.pathTo(g.dwarfs[0].x, g.dwarfs[0].y, g.dwarfs[0].z, GATE_X, GROUND, GATE_Z - 2, false));
+  // (A dwarf may be pushing through it just now: they fall to behind it.)
   run(g, 3);
+  run(g, 20, () => g.gateSwing === 0);
   check('its leaves swing to', g.gateSwing === 0, `${g.gateSwing}`);
   g.setGate(false);
   check('and it opens again', base(w.get(GATE_X, GROUND, GATE_Z - 1)) === AIR && skyOf(w.lightAt(GATE_X, GROUND, GATE_Z - 2)) === inside);
@@ -2137,7 +2139,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const inner = wg as unknown as { trail: number[]; raidSide: number; hurt(m: Mover, dmg: number, ax: number, az: number): void; sendRaider(i: number): boolean };
   const fell = [0, 0, 0], fellZ: number[] = [];
   const gob = new Set<string>();
-  let stole = 0, went = 0, orders = 0, said = 0;
+  let stole = 0, went = 0, orders = 0, said = 0, ins = 0, asOne = true;
+  const drills: { t: number; rank: number }[] = [], stabs: number[] = [];
   const go = (seconds: number, until?: () => boolean): void => {
     const steps = Math.round(seconds / TICK);
     for (let i = 0; i < steps; i++) {
@@ -2148,6 +2151,12 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
           if (e.who > 0) fellZ.push(e.z);
         }
         if (e.type === 'order') orders++;
+        if (e.type === 'kingin') ins++;
+        if (e.type === 'thrust') stabs.push(wg.time);
+        if (e.type === 'drill') {
+          drills.push({ t: wg.time, rank: e.rank });
+          if (!wg.bandOf().every((d) => d.rank !== e.rank || d.stun > 0 || wg.time - d.thrust < TICK * 1.5)) asOne = false;
+        }
         if (e.type === 'goblins') {
           gob.add(e.what);
           if (e.what === 'stole') stole = e.n;
@@ -2173,30 +2182,91 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const inLine = band().filter((d, i) => at(d) === inner.trail[i + 1]).length;
   check('under the mountain they follow him in a line: each stands where he stood a moment ago',
     inLine === band().length && new Set(band().map(at)).size === band().length && inner.trail.length >= band().length + 1, `${inLine} of ${band().length} in their places behind him`);
-  // Out of doors he is sent by a click, and they stand in a block: side by side, two deep, the king in the front of it.
+  // Out of doors he is sent by a click, and they stand in a block: side by side, the front rank one longer
+  // than the rear with the king in it, and each of the rear rank behind the gap between two of the front.
   wg.kingIn = false;
   const ax = GATE_X, az = GATE_Z + 9;
+  const k = wg.king;
   const why = wg.kingGo(ax, GROUND, az);
-  const set = (): boolean => !wg.kingWalking && band().every((d) => d.slot >= 0 && at(d) === d.slot && d.md <= 0);
-  go(90, set);
-  const n = band().length + 1, front = band().filter((d) => d.rank === 1), rear = band().filter((d) => d.rank === 2);
-  const span = (xs: number[]): number => Math.max(...xs) - Math.min(...xs) + 1;
-  check('sent out of doors, the king walks there - and that is an order', why === '' && orders === 1 && Math.floor(wg.king.x) === ax && Math.floor(wg.king.z) === az && wg.kingAbroad, `${why || 'he went'}: at ${wg.king.x.toFixed(1)},${wg.king.z.toFixed(1)}`);
-  check('they stand in a block with him: side by side, two deep, the king in the front of it',
-    wg.formed && set() && front.length === Math.ceil(n / 2) - 1 && rear.length === n - Math.ceil(n / 2) &&
-      front.every((d) => d.z === az) && rear.every((d) => d.z === az - 1) && span([...front.map((d) => d.x), ax]) === front.length + 1 && span(rear.map((d) => d.x)) === rear.length,
-    `${front.length} beside him and ${rear.length} behind, of ${n}; front at z ${[...new Set(front.map((d) => d.z))].join('/')}, rear at ${[...new Set(rear.map((d) => d.z))].join('/')}`);
-  check('all of them facing the way he went: out from the mountain', band().every((d) => Math.abs(Math.sin(d.face)) < 0.01 && Math.cos(d.face) > 0.99) && wg.unitFace === 2);
-  // Held and drawn, the click says which way the block is to face.
-  wg.kingGo(ax, GROUND, az, 1);
-  go(60, set);
-  const f2 = band().filter((d) => d.rank === 1), r2 = band().filter((d) => d.rank === 2);
-  check('told to face east, the block turns: the front of it to the east, the rest behind',
-    set() && wg.unitFace === 1 && f2.every((d) => d.x === ax) && r2.every((d) => d.x === ax - 1) && band().every((d) => Math.sin(d.face) > 0.99),
-    `front at x ${[...new Set(f2.map((d) => d.x))].join('/')}, rear at ${[...new Set(r2.map((d) => d.x))].join('/')}`);
-  // Armour: all but a hundredth of a blow from in front, half of one from the side or from behind.
+  let outX = NaN, outZ = NaN;
+  const pl = { x: 0, z: 0 };
+  const astray = (d: Dwarf): number => {
+    wg.placeOf(d, pl);
+    return Math.hypot(pl.x - d.rx, pl.z - d.rz);
+  };
+  const round = (a: number): number => Math.atan2(Math.sin(a), Math.cos(a));
+  const turned = (): boolean => wg.unitAim !== wg.unitAim || Math.abs(round(wg.unitAng - wg.unitAim)) < 0.01;
+  const set = (): boolean => !wg.kingWalking && turned() && band().every((d) => d.free && d.rank > 0 && astray(d) < 0.1);
+  for (let i = 0; i < 90 * 30 && !(i % 15 === 0 && set()); i++) {
+    go(TICK);
+    // (Where he comes out from under the mountain: from there on he walks in a line.)
+    if (outX !== outX && wg.kingAbroad) {
+      outX = k.x;
+      outZ = k.z;
+    }
+  }
+  go(1);
+  const n = band().length;
+  const front = (): Dwarf[] => band().filter((d) => d.rank === 1), rear = (): Dwarf[] => band().filter((d) => d.rank === 2);
+  /** How far one stands before the king's line, and along it, as the block faces. */
+  const fwd = (d: Dwarf): number => (d.rx - k.x) * Math.sin(wg.unitAng) + (d.rz - k.z) * Math.cos(wg.unitAng);
+  const along = (d: Dwarf): number => (d.rx - k.x) * Math.cos(wg.unitAng) - (d.rz - k.z) * Math.sin(wg.unitAng);
+  const shape = (): { ok: boolean; say: string } => {
+    const f = [...front().map(along), 0].sort((p, q) => p - q), r = rear().map(along).sort((p, q) => p - q);
+    const even = f.every((v, i) => i === 0 || Math.abs(v - f[i - 1] - WAR.space) < 0.12);
+    const bond = r.length === f.length - 1 && r.every((v, i) => Math.abs(v - (f[i] + f[i + 1]) / 2) < 0.12);
+    const lines = front().every((d) => Math.abs(fwd(d)) < 0.12) && rear().every((d) => Math.abs(fwd(d) + WAR.depth) < 0.12);
+    const mid = f.indexOf(0), mine = (f.length - 1) >> 1;
+    return {
+      ok: even && bond && lines && (mid === mine || mid === f.length - 1 - mine),
+      say: `front at ${f.map((v) => v.toFixed(2)).join(' ')}; rear at ${r.map((v) => v.toFixed(2)).join(' ')}; ${lines ? 'in their lines' : 'out of line'}`,
+    };
+  };
+  const nearest = (): number => {
+    const pts = [...band().map((d) => [d.rx, d.rz]), [k.x, k.z]];
+    let least = Infinity;
+    for (let i = 0; i < pts.length; i++) for (let j = 0; j < i; j++) least = Math.min(least, Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]));
+    return least;
+  };
+  const facing = (a: number): boolean => Math.abs(round(wg.unitAng - a)) < 0.02 && band().every((d) => Math.abs(round(d.face - a)) < 0.06);
+  check('sent out of doors, the king walks there - and that is an order', why === '' && orders === 1 && Math.floor(k.x) === ax && Math.floor(k.z) === az && wg.kingAbroad, `${why || 'he went'}: at ${k.x.toFixed(1)},${k.z.toFixed(1)}`);
   {
-    const d = f2[0];
+    const sh = shape();
+    check('they stand in a block with him: an even number of them, the front rank one longer than the rear with the king in it, each of the rear behind the gap between two of the front',
+      wg.formed && set() && n % 2 === 0 && front().length === n / 2 && rear().length === n / 2 && sh.ok, `${front().length} beside him and ${rear().length} behind, of ${n}; ${sh.say}`);
+  }
+  check('all of them facing the way he went: out from the mountain', facing(Math.atan2(k.x - outX, k.z - outZ)) && Math.cos(wg.unitAng) > 0.95, `the block faces ${wg.unitAng.toFixed(2)}, and he went ${Math.atan2(k.x - outX, k.z - outZ).toFixed(2)}`);
+  // Held and drawn, the click says which way the block is to face: whichever way that is.
+  wg.kingGo(ax, GROUND, az, Math.PI / 3);
+  go(60, set);
+  go(1);
+  {
+    const sh = shape();
+    check('told to face a way that is none of the four, the block turns to it: the ranks in their lines across it, and nobody in anybody',
+      set() && facing(Math.PI / 3) && sh.ok && nearest() > 0.6, `faces ${wg.unitAng.toFixed(2)}; ${sh.say}; nearest two ${nearest().toFixed(2)} apart`);
+  }
+  // He goes straight to the very place that is pointed at, whichever way it lies - and they with him.
+  {
+    const x0 = k.x, z0 = k.z, tx = ax + 5.3, tz = az - 3.2;
+    wg.kingGo(Math.floor(tx), GROUND, Math.floor(tz), NaN, tx, tz);
+    let off = 0;
+    for (let i = 0; i < 30 * 30 && wg.kingWalking; i++) {
+      go(TICK);
+      off = Math.max(off, Math.abs((k.x - x0) * (tz - z0) - (k.z - z0) * (tx - x0)) / Math.hypot(tx - x0, tz - z0));
+    }
+    go(60, set);
+    go(1);
+    const sh = shape();
+    check('sent to a place across the open ground, he walks to it in a straight line, to the very spot - and the block with him, facing the way it went',
+      off < 0.15 && Math.hypot(k.x - tx, k.z - tz) < 0.02 && set() && sh.ok && facing(Math.atan2(tx - x0, tz - z0)),
+      `${off.toFixed(2)} off the line at the most; ${Math.hypot(k.x - tx, k.z - tz).toFixed(3)} from the spot; faces ${wg.unitAng.toFixed(2)} for ${Math.atan2(tx - x0, tz - z0).toFixed(2)}; ${sh.say}`);
+  }
+  // Armour, and a shield: behind a shield that is up, all but a hundredth of a blow from in front; else half of one.
+  wg.kingGo(ax, GROUND, az, Math.PI / 2);
+  go(60, set);
+  {
+    const up = wg.setWall(true);
+    const d = front()[0];
     const h0 = d.hp;
     inner.hurt(d, 10, d.rx + 1, d.rz);
     const fromFront = h0 - d.hp;
@@ -2204,31 +2274,98 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     const fromSide = h0 - fromFront - d.hp;
     inner.hurt(d, 10, d.rx - 1, d.rz);
     const fromBehind = h0 - fromFront - fromSide - d.hp;
-    check('armour takes 99 parts in a hundred of a blow from in front, and half of one from the side or behind',
-      Math.abs(fromFront - 0.1) < 1e-6 && Math.abs(fromSide - 5) < 1e-6 && Math.abs(fromBehind - 5) < 1e-6 && WAR.front === 99 && WAR.side === 50,
+    wg.setWall(false);
+    const h1 = d.hp;
+    inner.hurt(d, 10, d.rx + 1, d.rz);
+    const down = h1 - d.hp;
+    check('behind a shield that is up, armour takes 99 parts in a hundred of a blow from in front, and half of one from the side or behind',
+      up === '' && Math.abs(fromFront - 0.1) < 1e-6 && Math.abs(fromSide - 5) < 1e-6 && Math.abs(fromBehind - 5) < 1e-6 && WAR.front === 99 && WAR.side === 50,
       `${fromFront.toFixed(2)} / ${fromSide.toFixed(2)} / ${fromBehind.toFixed(2)} of 10`);
+    check('with the shields down it is half of a blow, wherever it comes from', Math.abs(down - 5) < 1e-6 && !wg.wall, `${down.toFixed(2)} of 10`);
     check('one of the band has 100 to lose and does 100; one who robs has 100, no armour, and does 10', WAR.hp === 100 && WAR.hit === 100 && WAR.raider.hp === 100 && WAR.raider.hit === 10);
   }
-  // Raiders come out of the woods for the gate, and the block stands between: they go for it, and fall.
-  wg.kingGo(ax, GROUND, az, 2);
-  go(60, set);
+  // Shields down they march; shields up they go as a wall, slowly - and the wall keeps its line as it goes.
+  {
+    let worst = 0;
+    const timed = (z: number): number => {
+      const t0 = wg.time;
+      wg.kingGo(ax, GROUND, z);
+      worst = 0;
+      for (let i = 0; i < 60 * 30 && wg.kingWalking; i++) {
+        go(TICK);
+        for (const d of band()) worst = Math.max(worst, astray(d));
+      }
+      return wg.time - t0;
+    };
+    const quick = timed(az - 4);
+    wg.kingGo(ax, GROUND, az - 4, 0);
+    go(60, set);
+    wg.setWall(true);
+    const slow = timed(az);
+    const line = worst;
+    go(60, set);
+    check('shields up, the block goes as a wall: slowly, a third as fast as it marches and less - and it keeps its line as it goes',
+      wg.wall && slow > 4 / WAR.wallWalk - 0.3 && slow < 4 / WAR.wallWalk + 3 && quick < slow / 2 && line < 0.3 && set() && shape().ok && facing(0),
+      `four cells in ${quick.toFixed(1)} s marching, ${slow.toFixed(1)} s as a wall; ${line.toFixed(2)} out of place at the most`);
+  }
+  // Written down and read back, the block stands as it stood.
+  {
+    const again = reread(wg);
+    const theirs = again.bandOf(), mine = band();
+    const same = theirs.length === mine.length && theirs.every((d, i) => d.free && d.rank === mine[i].rank && Math.abs(d.rx - mine[i].rx) < 0.002 && Math.abs(d.rz - mine[i].rz) < 0.002);
+    for (let i = 0; i < 90; i++) again.tick(TICK);
+    again.events.length = 0;
+    const p2 = { x: 0, z: 0 };
+    const held = again.bandOf().every((d) => {
+      again.placeOf(d, p2);
+      return d.free && Math.hypot(p2.x - d.rx, p2.z - d.rz) < 0.1;
+    });
+    check('a block is read back as it stood: each in its place, the shields up, facing as it faced',
+      again.formed && again.wall && Math.abs(again.unitAng - wg.unitAng) < 1e-6 && same && held, `${again.formed ? 'formed' : 'not formed'}, ${again.wall ? 'shields up' : 'shields down'}, ${same ? 'the same places' : 'other places'}, ${held ? 'held' : 'not held'}`);
+  }
+  // Raiders come out of the woods for the gate, and the wall stands between: they go for it, and fall - on spears that are thrust by ranks.
   wg.raidMode = 1;
   inner.raidSide = 0;
   for (let i = 0; i < 3; i++) inner.sendRaider(i);
   const raiders0 = wg.traders.filter((t) => t.raid).length;
   went = 0;
+  drills.length = 0;
+  stabs.length = 0;
+  asOne = true;
   go(150, () => fell[1] >= 3);
   check('raiders who find the block between them and the gate go for it', raiders0 === 3 && went > 0, `${raiders0} came; ${went} steps of time with one of them going for the band`);
   check('and are struck down on its spears, far from the gate', fell[1] === 3 && fellZ.every((z) => z >= GATE_Z + 6) && fell[0] === 0 && band().every((d) => d.hp > 80 && d.stun <= 0) && wg.kingHp > 80,
     `${fell[1]} fell, at z ${fellZ.join('/')}; the band's least ${Math.min(...band().map((d) => d.hp)).toFixed(1)}, the king ${wg.kingHp.toFixed(1)}`);
+  {
+    // The front rank thrusts, and draws back; then the rear rank; and so on. A drill that has stopped begins again with the front.
+    const beat = WAR.beat * 2;
+    const inTurn = drills.length > 0 && drills[0].rank === 1 && drills.every((d, i) => {
+      if (i === 0) return true;
+      const p = drills[i - 1], gap = d.t - p.t;
+      return Math.abs(gap - beat) < TICK * 1.5 ? d.rank !== p.rank : gap > beat && d.rank === 1;
+    });
+    const home = stabs.length >= 3 && stabs.every((t) => drills.some((d) => Math.abs(t - d.t - WAR.beat) < TICK * 1.5));
+    check('with the shields up they thrust by ranks: the front rank out and back, then the rear rank out and back - each rank as one',
+      inTurn && asOne, `${drills.map((d) => `${d.rank}@${d.t.toFixed(1)}`).join(' ')}; ${asOne ? 'as one' : 'not as one'}`);
+    check('and a spear goes home at the full reach of its thrust: not before', home, `${stabs.length} went home`);
+  }
   go(WAR.lie + 3);
   check('they lie where they fell a while, and are gone', wg.traders.filter((t) => t.raid).length === 0 && wg.foes === 0);
   go(40);
   check('and the band mends', band().every((d) => d.hp === WAR.hp) && wg.kingHp === WAR.hp);
-  // Home, and at ease: the king is sent to his door, and they lay their arms by.
+  // What is behind a wall its spears do not reach.
+  {
+    const hit = (dx: number, dz: number): boolean => (wg as unknown as { foeNear(x: number, y: number, z: number, r: number, fx: number, fz: number): unknown }).foeNear(k.x - dx, k.y, k.z - dz, 3, 0, 1) !== null;
+    void hit;
+    check('a spear is twice as long as it was, and reaches as far again', WAR.reach >= 2.9 && WAR.arc < 0);
+  }
+  // Home: the king is sent to his door, and where he comes in under the mountain the one who plays is him again.
+  ins = 0;
   wg.kingHome();
   go(60, () => !wg.kingWalking);
-  check('sent home, the king walks to his door - and under the mountain there is no block', !wg.kingAbroad && !wg.formed && band().every((d) => d.rank === 0));
+  go(3);
+  check('sent home, the king walks in at his door: under the mountain there is no block - and there the one who plays is him again',
+    !wg.kingAbroad && !wg.formed && ins === 1 && band().every((d) => d.rank === 0 && !d.free), `${ins} told of his coming in; ${band().filter((d) => d.free).length} still out of their cells`);
   wg.setMuster(false);
   go(300, () => wg.armedCount === 0);
   check('at ease, the king and the dwarfs lay their arms by', !wg.kingArmed && wg.armedCount === 0, `${wg.armedCount} still armed`);

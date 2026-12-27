@@ -919,17 +919,9 @@ export class ActorsView {
     const py = d.oy + (d.ry - d.oy) * alpha;
     const holds = !d.task ? 0 : d.task.kind === 'dig' ? 1 : d.task.kind === 'fell' ? 3 : 0;
     const kind = d.task ? d.task.kind : '';
-    // In its place in the block, out of doors: it closes up with the others into a wall of shields.
-    const set = d.armed && d.rank > 0 && game.formed && d.md <= 0 && d.stun <= 0 && d.slot === cellKey(d.x, d.y, d.z);
+    // In its place in the block, out of doors, with the shields up: one of a wall of them.
+    const set = d.armed && d.rank > 0 && game.formed && game.wall && d.free && d.stun <= 0;
     const wall = this.walled(d.id, set ? 1 : 0, dt);
-    if (wall > 0 && game.unitAt >= 0) {
-      const [fx, fz] = FACES[game.unitFace];
-      const ax = keyX(game.unitAt) + 0.5, az = keyZ(game.unitAt) + 0.5;
-      const off = (px - ax) * -fz + (pz - az) * fx;
-      const shift = -off * (1 - WALL.close) * wall, fwd = d.rank === 2 ? WALL.step * wall : 0;
-      px += -fz * shift + fx * fwd;
-      pz += fx * shift + fz * fwd;
-    }
     const since = game.time - d.thrust;
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,

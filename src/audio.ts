@@ -261,6 +261,32 @@ export class Sound {
     this.tone(210, 0.12, 0.1 * near, 'triangle', 0.6);
   }
 
+  /** The shields go up, edge to edge - or come down: iron on iron along the whole line, and their feet set in the ground. */
+  wall(up: boolean): void {
+    for (let i = 0; i < 5; i++) {
+      this.tone((up ? 520 : 380) + Math.random() * 260, 0.09, 0.05, 'square', 0.75, i * 0.045 + Math.random() * 0.02);
+      this.burst(2400 + Math.random() * 900, 2.2, 0.06, 0.09);
+    }
+    this.tone(up ? 95 : 130, 0.2, 0.14, 'triangle', 0.6, up ? 0.2 : 0);
+  }
+
+  /** A rank thrusts as one: a short shout, low, and the rush of the spears. The rear rank's is the lower. */
+  heave(near: number, rear: boolean): void {
+    if (near <= 0.02) return;
+    this.tone(rear ? 150 : 175, 0.16, 0.1 * near, 'sawtooth', 0.82);
+    this.tone(rear ? 225 : 262, 0.12, 0.05 * near, 'sawtooth', 0.85, 0.01);
+    this.burst(1500, 1, 0.09, 0.1 * near);
+  }
+
+  /** The armourer's hammer on hot iron: a bright ring, and the anvil under it. */
+  hammer(near: number): void {
+    if (near <= 0.02) return;
+    this.tone(1480 + Math.random() * 160, 0.2, 0.07 * near, 'triangle', 0.92);
+    this.tone(2210 + Math.random() * 240, 0.12, 0.035 * near, 'sine', 0.95, 0.005);
+    this.tone(190, 0.09, 0.08 * near, 'triangle', 0.6);
+    this.burst(3600, 3, 0.04, 0.07 * near);
+  }
+
   /** The dwarfs are called to arms: a horn, low, and its fifth over it. */
   horn(): void {
     this.tone(110, 1.5, 0.16, 'sawtooth', 1);

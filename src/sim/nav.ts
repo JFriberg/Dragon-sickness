@@ -279,6 +279,13 @@ export class Nav {
     return m;
   }
 
+  /** The step from a place into the cell beside it, or across the corner from it: the level it comes out at, or -1 if there is none. */
+  stepTo(x: number, y: number, z: number, tx: number, tz: number): number {
+    const n = this.steps(x, y, z, false);
+    for (let i = 0; i < n; i++) if (this.nx[i] === tx && this.nz[i] === tz) return this.ny[i];
+    return -1;
+  }
+
   /** Is the step from one place to the next still there to be taken - with a new ladder, if need be? */
   canStep(x: number, y: number, z: number, tx: number, ty: number, tz: number): boolean {
     const n = this.steps(x, y, z, true);
