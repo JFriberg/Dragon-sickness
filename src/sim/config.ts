@@ -218,6 +218,57 @@ export const ARMS = {
   take: 2.5,
 };
 
+/** The king's band, and those it fights. */
+export const WAR = {
+  hp: 100,
+  /** Armour takes so many parts in a hundred off a blow: one that comes from in front, and one from the side or behind. */
+  front: 99,
+  side: 50,
+  /** In front is within so wide a turn of the way it faces: the cosine of it. */
+  frontCos: 0.5,
+  /** A thrust of a spear: what it does, how often, and how far it reaches. */
+  hit: 100,
+  every: 1.1,
+  reach: 2.15,
+  /** Those who come to rob: a blow of a cudgel, and how far it reaches. */
+  raider: { hp: 100, hit: 10, every: 1 },
+  goblin: { hp: 40, hit: 5, every: 0.8 },
+  foeReach: 1.55,
+  /** They go for one of the band who is this near, and between them and the gate. */
+  see: 7,
+  /** Seconds one of the band lies where it was struck down; and one of the others, before it is gone. */
+  down: 9,
+  lie: 7,
+  /** What each of the band gets back each second, when nobody is about to fight. */
+  mend: 4,
+  /** How many of the places the king stood in last are kept, for those who follow him in a line. */
+  trail: 44,
+  /** Cells a second the king walks when he is sent somewhere. */
+  kingWalk: 3,
+};
+/**
+ * The hoard: coins are heaped on the floor, so many to a place; when every place of a hoard is full it
+ * takes the floor beside it too. From so many coins on, it is a great hoard.
+ */
+export const HOARD = { cell: 500, great: 100000 };
+/** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
+export const GOBLIN = {
+  n: 10,
+  gold: 100,
+  /** What each of them carries off, and seconds it takes to stuff its sack. */
+  take: 25,
+  grab: 2.5,
+  /** Seconds they hang about before a way in that is shut. */
+  linger: 14,
+  /** Seconds between one and the next out of the woods; and before the same band, or another, comes again. */
+  gap: 0.9,
+  every: 1500,
+  first: 90,
+  wood: { dx: 25, dz: 31 },
+};
+/** The four ways the block can face: into the mountain, east, out from it, west. */
+export const FACES: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
 export const MARKET = {
   /** A trader comes up the road this often, while there is a place free. */
   every: 60,

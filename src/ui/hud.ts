@@ -415,21 +415,22 @@ export class Hud {
     // The weapon racks: what they hold, and whether the dwarfs go armed.
     this.rack = el('div', 'p panel hide');
     this.rack.id = 'rack';
-    this.rack.append(this.panelHead('The weapon racks', 'What is made at the armourer\'s bench is carried here. When the dwarfs go armed, each takes a suit of armour, a shield and a spear from a rack, and keeps them by it at its work.'));
+    this.rack.append(this.panelHead('The weapon racks', 'What is made at the armourer\'s bench is carried here. When the king goes armed he takes a suit of armour, a shield and a spear for himself, and as many dwarfs as there are sets left take theirs. Those under arms do no work: they follow the king.'));
     const rHold = el('div', 'say hold');
     this.rackHold = new Text(rHold, true);
     this.rack.append(rHold);
     {
       const line = el('div', 'line');
       const what = el('div', 'what');
-      what.append(el('b', '', 'The dwarfs'), el('small', '', 'under arms, or at ease'));
+      what.append(el('b', '', 'The king and his dwarfs'), el('small', '', 'under arms, or at ease'));
       const btns = el('span', 'btns');
       for (const on of [true, false]) {
         const b = el('button', '', on ? 'Go armed' : 'At ease');
-        b.title = on ? 'Each dwarf goes to a rack for a suit of armour, a shield and a spear' : 'Each dwarf under arms carries them back to a rack';
+        b.title = on ? 'The king takes a suit of armour, a shield and a spear, and each dwarf there is a set for goes to a rack for its own' : 'The king lays his arms by, and each dwarf under arms carries its own back to a rack';
         b.onclick = () => {
           link.press();
-          link.game.setMuster(on);
+          const why = link.game.setMuster(on);
+          if (why) this.toast(why, 'bad', 7);
           this.slow = 0;
         };
         this.rackBtns.push(b);
@@ -687,14 +688,14 @@ export class Hud {
   }
 
   /** How far along a piece of work is, as a small bar over it: `part` from nought to one. */
-  bars(list: readonly { id: number; x: number; y: number; part: number }[]): void {
+  bars(list: readonly { id: number; x: number; y: number; part: number; kind?: string }[]): void {
     if (list.length === 0 && this.meters.size === 0) return;
     const seen = new Set<number>();
     for (const s of list) {
       seen.add(s.id);
       let b = this.meters.get(s.id);
       if (!b) {
-        const e = el('div', 'meter'), fill = el('i');
+        const e = el('div', s.kind ? `meter ${s.kind}` : 'meter'), fill = el('i');
         e.append(fill);
         this.says.append(e);
         b = { e, fill, part: -1 };

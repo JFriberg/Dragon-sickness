@@ -142,6 +142,10 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 
 /* How far a piece of work has got: a small bar over the thing, and over whoever is at it. */
 .meter { position: absolute; left: 0; top: 0; width: 46px; height: 7px; padding: 1px; background: rgba(16, 13, 10, 0.78); border: 1px solid rgba(255, 244, 214, 0.55); border-radius: 4px; box-shadow: 0 1px 5px rgba(0, 0, 0, 0.5); will-change: transform; }
+.meter.hp { width: 34px; height: 6px; }
+.meter.hp i { background: linear-gradient(#b9e3ff, #5c9fd6); transition: width 0.12s linear; }
+.meter.foe { width: 34px; height: 6px; }
+.meter.foe i { background: linear-gradient(#ff9a7a, #c9402c); transition: width 0.12s linear; }
 .meter i { display: block; height: 100%; width: 0; background: linear-gradient(#e6f08a, #9fc24a); border-radius: 2px; transition: width 0.25s linear; }
 
 /* How far the gate that is being built has got: beside the hour. */

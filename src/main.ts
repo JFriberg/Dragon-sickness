@@ -10,7 +10,7 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADES, TREE_CFG, WY } from './sim/config';
+import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADES, TREE_CFG, WAR, WY, cellKey } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -147,6 +147,28 @@ function wire(): void {
 }
 wire();
 
+/** The king is sent somewhere on foot, by a click with nothing in hand. */
+function wireOrders(): void {
+  marker.onOrder = (x, y, z, face) => {
+    const why = game.kingGo(x, y, z, face);
+    if (why) {
+      if (why !== 'in') hud.toast(why, 'bad', 5);
+      return;
+    }
+    sound.click();
+    mouth = null;
+    const band = game.muster ? game.bandOf().length : 0;
+    if (band > 0 && !saidBlock) {
+      saidBlock = true;
+      hud.toast('The king goes, and those under arms with him: where he stops out of doors they close up into a block, two deep, shields before them. Press, pull and let go to say which way it faces.', '', 11);
+    } else if (!saidOrder && band === 0) {
+      saidOrder = true;
+      hud.toast('Out of doors the king goes where you click, with nothing in hand. Click the way in to bring him home.', '', 8);
+    }
+  };
+}
+wireOrders();
+
 function remakeView(): void {
   stage.scene.remove(view.group);
   view.dispose();
@@ -177,6 +199,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   link.game = g;
   link.marker = marker;
   wire();
+  wireOrders();
   for (const ch of g.world.chunks) if (ch) g.world.dirty.add(ch.index);
   blend = null;
   input.lock(false);
@@ -253,6 +276,8 @@ let saidMouth = false;
 let mouth: { x: number; z: number } | null = null;
 /** When it was last said that he is not where the camera looks for him. */
 let saidAway = -100;
+/** It has been said, once, how the king is sent about out of doors; and how the block is turned. */
+let saidOrder = false, saidBlock = false;
 
 /** Is the camera up close to the mouth the king stands in? `inAt`: close enough to go in of itself. */
 function byMouth(inAt: boolean): boolean {
@@ -300,6 +325,13 @@ function kingByDoor(): boolean {
 function enterKing(atDoor: boolean): void {
   if (!game.unlocked || link.mode === 'king' || blend) return;
   const w = game.world, k = game.king;
+  if (game.kingAbroad && !kingByDoor()) {
+    // He is out on the land before the mountain: he is the king again where he comes in, not where he stands.
+    if (atDoor) return;
+    const why = game.kingGoal === cellKey(Math.floor(game.doorX), GROUND, GATE_Z - 1) ? '' : game.kingHome();
+    sayAway(why && why !== 'in' ? why : 'The king is out of doors: he is walking back to the way in. Be him there (Tab).');
+    return;
+  }
   if (mouth) {
     // He waits in the mouth of his own tunnel: the way back to him is there.
     if (atDoor) {
@@ -658,6 +690,7 @@ function hear(e: GameEvent): void {
       // Under the mountain a blow carries; at the gate it is heard from the hall behind it.
       const near = Math.max(e.what === 'gate' ? 0.3 : 0.12, nearness(e.x, e.y, e.z));
       if (e.what === 'gate') sound.bang(near);
+      else if (e.what === 'shield') sound.clang(Math.max(0.2, nearness(e.x, e.y, e.z)));
       else if (e.what === 'head') sound.bonk(near);
       else if (e.what === 'wood') sound.chop(near);
       else sound.crash(near);
@@ -703,7 +736,35 @@ function hear(e: GameEvent): void {
       break;
     case 'muster':
       if (e.on) sound.horn();
-      hud.toast(e.on ? 'The dwarfs go armed: each takes a suit of armour, a shield and a spear from the racks.' : 'At ease: the dwarfs carry their arms back to the racks.', '', 6);
+      hud.toast(
+        e.on ? 'The king goes armed, and his dwarfs with him: each there is a set for takes armour, shield and spear from the racks. Under arms they do no work - they follow the king.'
+          : 'At ease: the king lays his arms by, and the dwarfs carry theirs back to the racks and go to their work.', '', 9);
+      break;
+    case 'thrust':
+      sound.stab(Math.max(0.2, nearness(e.x, e.y, e.z)));
+      break;
+    case 'fell':
+      sound.thud(Math.max(0.3, nearness(e.x, e.y, e.z)));
+      if (e.who === 0) hud.toast(e.king ? 'The king is down! He will be on his feet again in a moment - if they leave him be.' : 'A dwarf of the block is down. It will be on its feet again in a moment.', 'bad', 6);
+      else if (game.foes === 0) hud.toast(e.who === 2 ? 'The last of the goblins lies on the ground.' : 'The last of the raiders lies on the ground.', 'good', 6);
+      break;
+    case 'goblins':
+      if (e.what === 'come') {
+        sound.warn();
+        sound.chitter();
+        hud.toast(`Goblins! ${e.n} of them are coming out of the woods: they have smelt the gold, and the way in stands open.`, 'bad', 10);
+      } else if (e.what === 'shut') hud.toast('The goblins find the way in shut against them.', '', 6);
+      else if (e.what === 'in') {
+        sound.chitter();
+        hud.toast('The goblins are in, and running for the gold!', 'bad', 8);
+      } else if (e.what === 'stole') hud.toast(`The goblins are off into the woods with ${e.n} coins.`, 'bad', 9);
+      else hud.toast('The goblins are gone, and have taken nothing.', 'good', 7);
+      break;
+    case 'hoard':
+      if (e.on) {
+        sound.chime();
+        hud.toast('A hoard is begun: the dwarfs heap the coins there, and when the place is full the heap spreads over the floor round it.', 'good', 8);
+      } else hud.toast('The hoard is no more: its coins lie loose where they were heaped.', '', 5);
       break;
     case 'market':
       if (e.open) {
@@ -728,6 +789,8 @@ function hear(e: GameEvent): void {
       else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Fell trees for it (6), or buy it of the traders at a market.', 'bad', 10);
       else if (e.what === 'yard') hud.toast('There is no stockpile: what is dug is set down where the dwarfs stand. A Stockpile under the mountain (3, then 4) gathers it.', '', 10);
       else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
+      else if (e.what === 'coins') hud.toast('Coins are not kept in a stockpile any more: they lie beside it. Begin a hoard for them - Hold (8), then Hoard (1).', '', 12);
+      else if (e.what === 'hoard') hud.toast('Coins lie on the floor where they were set down, and there is no hoard to heap them in: Hold (8), then Hoard (1) - on a floor under the mountain.', '', 11);
       else if (e.what === 'rack') hud.toast('Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2).', '', 10);
       else if (e.what === 'arms') hud.toast('A full set of arms stands on a rack: armour, shield and spear. Click the rack to have the dwarfs go armed.', 'good', 10);
       else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
@@ -777,6 +840,8 @@ function frame(now: number): void {
 
   // The dwarfs greet their king when he is among them: when the one who plays is.
   game.kingIn = !titled && link.mode === 'king';
+  // From above, with the mountain whole: the king goes where the ground is clicked - if he is out of doors, or at his door.
+  marker.canOrder = !titled && link.mode === 'orbit' && !blend && link.cut === null && (game.kingAbroad || kingByDoor() || mouth !== null || game.kingWalking);
   if (!titled) {
     acc += dt * link.speed;
     let n = 0;
@@ -822,7 +887,9 @@ function frame(now: number): void {
         const t = orbit.target;
         const near = Math.abs(t.x - DOOR_X) < 2.8 && t.z < GATE_Z + 3.4;
         const facing = Math.cos(orbit.yaw) > 0.35 && cam.position.z > GATE_Z + 0.5;
-        if ((near && facing && orbit.dist < 6.2) || orbit.pushing > 0.28) enterKing(true);
+        // (Not while he is out on the land with his dwarfs: there the camera may come as close to the gate as it likes.)
+        const home = !game.kingAbroad || kingByDoor();
+        if (home && ((near && facing && orbit.dist < 6.2) || orbit.pushing > 0.28)) enterKing(true);
         // Or up close to the mouth of the tunnel he walked out of, where he waits.
         else if (mouth && byMouth(true)) enterKing(false);
       }
@@ -991,11 +1058,12 @@ function speak(titled: boolean, alpha: number): void {
   hud.sayings(list);
 
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
-  const bars: { id: number; x: number; y: number; part: number }[] = [];
-  if (!titled && (game.fells.size > 0 || game.gatePlan)) {
+  const bars: { id: number; x: number; y: number; part: number; kind?: string }[] = [];
+  const fight = game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
+  if (!titled && (game.fells.size > 0 || game.gatePlan || fight)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
-    const put = (id: number, x: number, y: number, z: number, part: number): void => {
+    const put = (id: number, x: number, y: number, z: number, part: number, kind?: string): void => {
       vSay.set(x, y, z);
       const far = vSay.distanceTo(c);
       if (far > 90 || far < 0.5) return;
@@ -1005,8 +1073,22 @@ function speak(titled: boolean, alpha: number): void {
       if (vSay.z > 1 || vSay.z < -1) return;
       const sx = (vSay.x * 0.5 + 0.5) * wd, sy = (-vSay.y * 0.5 + 0.5) * ht;
       if (sx < 30 || sx > wd - 30 || sy < 40 || sy > ht - 20) return;
-      bars.push({ id, x: sx, y: sy, part });
+      bars.push({ id, x: sx, y: sy, part, kind });
     };
+    if (fight) {
+      // Whoever has been hurt: how much is left in it.
+      for (const d of game.dwarfs) {
+        if (!d.armed || d.hp >= WAR.hp) continue;
+        put(-2000000 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.62, d.oz + (d.rz - d.oz) * alpha, d.hp / WAR.hp, 'hp');
+      }
+      if (game.kingHp < WAR.hp && link.mode !== 'king') put(-2999999, game.king.x, game.king.y + 1.7, game.king.z, game.kingHp / WAR.hp, 'hp');
+      for (const t of game.traders) {
+        if (!t.raid || t.dead > 0) continue;
+        const full = t.gob ? WAR.goblin.hp : WAR.raider.hp;
+        if (t.hp >= full) continue;
+        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 1.15 : 2.6), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
+      }
+    }
     for (const [key, done] of game.fells) {
       const f = game.felling(key);
       if (done <= 0 && !(f.who && f.who.act === A_FELL)) continue;

@@ -4,7 +4,7 @@
 // It walks, steps up or down one cell at a time - jumping up onto a block needs no more room than the block
 // has over it - and climbs ladders. Where there is no way it can put up ladders of its own, if it carries
 // any: so a search can be asked for ways that need ladders as well as ways that do not.
-import { AIR, BUSH, CLIMB, PASS, SOLID, STAIR_DX, STAIR_DZ, isStairs, stairDir } from './blocks';
+import { AIR, BUSH, CLIMB, GATE_SHUT, PASS, SOLID, STAIR_DX, STAIR_DZ, isStairs, stairDir } from './blocks';
 import { COST, WX, WY, WZ } from './config';
 import type { World } from './world';
 
@@ -62,11 +62,19 @@ export class Nav {
 
   // ---- what a place is ---------------------------------------------------------------------------------
 
+  /**
+   * May the way go through a door that is shut? A dwarf of the hold opens it as it goes; one who has no
+   * business under the mountain cannot. (Set for one search, and set back.)
+   */
+  doors = true;
+
   /** A dwarf fits here: room for feet and head. */
   fits(x: number, y: number, z: number): boolean {
     if (x < 0 || z < 0 || x >= WX || z >= WZ || y < 1 || y >= WY - 1) return false;
     const w = this.w;
-    return PASS[w.get(x, y, z)] === 1 && PASS[w.get(x, y + 1, z)] === 1;
+    const a = w.get(x, y, z), b = w.get(x, y + 1, z);
+    if (PASS[a] !== 1 || PASS[b] !== 1) return false;
+    return this.doors || ((a & 0x7f) !== GATE_SHUT && (b & 0x7f) !== GATE_SHUT);
   }
 
   /** There is something to stand on: rock, or the top of a ladder. */

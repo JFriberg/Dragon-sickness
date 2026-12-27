@@ -97,6 +97,15 @@ interface Saved {
   raidAt?: number;
   /** The dwarfs go armed. */
   muster?: boolean;
+  /** The king goes armed; what he and each dwarf have left of their hundred; where the block stands and faces, out of doors. */
+  kingArmed?: boolean;
+  kingHp?: number;
+  hp?: number[];
+  unit?: number[];
+  /** The hoards: where each was begun, then a cell and its coins for each place of it. */
+  hoards?: number[][];
+  /** When the small folk of the woods may next come. */
+  gobAt?: number;
 }
 
 /** Runs of the same byte, as (count, value) pairs; a count of 255 says the run goes on. */
@@ -152,7 +161,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     chunks,
     marks,
     dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack], ...(d.armed ? { armed: 1 } : {}) })),
-    piles: [...game.piles].map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
+    piles: [...game.piles].filter(([, p]) => !p.gold).map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
     heaps: [...game.heaps].map(([k, h]) => [k, ...h]),
     fells: [...game.fells],
     builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
@@ -173,6 +182,12 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     wrecks: [...game.wrecks],
     raidAt: game.raidDue,
     muster: game.muster,
+    kingArmed: game.kingArmed,
+    kingHp: game.kingHp,
+    hp: game.dwarfs.map((d) => Math.round(d.hp * 10) / 10),
+    ...(game.formed ? { unit: [game.unitAt, game.unitFace] } : {}),
+    hoards: game.hoards.map((h) => [h.x, h.y, h.z, ...h.cells.flatMap((k) => [k, game.piles.get(k)?.n ?? 0])]),
+    gobAt: game.gobAt,
   };
 }
 
@@ -228,6 +243,11 @@ export function restore(s: Saved): Game {
     if (t.arms) for (let i = 0; i < 3; i++) made.arms[i] = Math.max(0, t.arms[i] ?? 0);
   }
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
+  for (const [x, y, z, ...rest] of s.hoards ?? []) {
+    const cells: number[][] = [];
+    for (let i = 0; i + 1 < rest.length; i += 2) cells.push([rest[i], rest[i + 1]]);
+    game.restoreHoard(x, y, z, cells);
+  }
   for (const [k, ...n] of s.heaps ?? []) game.restoreHeap(k, n);
   // A furnace of the days when one furnace burnt rock as well: it smelts iron now, and nothing else. What
   // it held of rock, and the stone on its plate, is set down beside it - and it is said, once.
@@ -249,10 +269,16 @@ export function restore(s: Saved): Game {
   for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4]);
   game.raidDue = s.raidAt ?? -1;
   game.muster = s.muster === true;
+  game.kingArmed = s.kingArmed === true;
+  game.kingHp = s.kingHp ?? game.kingHp;
+  game.dwarfs.forEach((d, i) => (d.hp = s.hp?.[i] ?? d.hp));
+  game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
+  if (s.unit) game.restoreUnit(s.unit[0], s.unit[1]);
   game.resetClaims();
   game.events.length = 0;
   // Said last, so that it is heard: all that was said while the game was put together is dropped.
   if (split) game.events.push({ type: 'hint', what: 'furnaces' });
+  if (game.coinsMoved > 0) game.events.push({ type: 'hint', what: 'coins' });
   return game;
 }
 

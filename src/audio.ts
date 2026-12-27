@@ -219,6 +219,26 @@ export class Sound {
     this.tone(4350 + Math.random() * 600, 0.1, 0.014 * k, 'sine', 0.99, 0.03);
   }
 
+  /** A blow on a shield: iron rung, and dying away. */
+  clang(near: number): void {
+    if (near <= 0.02) return;
+    this.tone(640 + Math.random() * 120, 0.22, 0.09 * near, 'square', 0.7);
+    this.tone(960 + Math.random() * 200, 0.16, 0.05 * near, 'triangle', 0.7, 0.01);
+    this.burst(2600 + Math.random() * 600, 2, 0.06, 0.16 * near);
+  }
+
+  /** A spear goes home: a short rush of air, and a dull stop. */
+  stab(near: number): void {
+    if (near <= 0.02) return;
+    this.burst(1800, 1.2, 0.07, 0.16 * near);
+    this.tone(150, 0.1, 0.16 * near, 'triangle', 0.5, 0.05);
+  }
+
+  /** The small folk of the woods: thin, quick voices, one over another. */
+  chitter(): void {
+    for (let i = 0; i < 6; i++) this.tone(700 + Math.random() * 900, 0.07, 0.035, 'sawtooth', 0.6, i * 0.08 + Math.random() * 0.05);
+  }
+
   /** Plate taken up, or laid by: iron on iron, and the buckles after it. */
   clank(near: number): void {
     if (near <= 0.02) return;

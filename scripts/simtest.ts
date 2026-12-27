@@ -4,7 +4,7 @@ import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, DAY, DWARF, GATES, PEDLAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
@@ -1487,18 +1487,56 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
       carried = Math.max(carried, d.pack[R_GOLD]);
       heaviest = Math.max(heaviest, d.load);
     }
-    return pileOf(R_GOLD) >= 400 && nuggets > 0;
+    return loose(dg, R_GOLD) >= 400 && nuggets > 0;
   });
   check('gold ore is taken to the gold furnace, and comes out as nuggets', nuggets > 0 && have(dg, R_GOLD_ORE) < 16, `${nuggets} on its table at the most, ${have(dg, R_GOLD_ORE)} of 16 ore left`);
   check('nuggets are taken to the mint, and come out as coin', coins >= 400 && dg.total[R_GOLD] >= 400, `${coins} in its chest at the most, ${dg.total[R_GOLD]} coins in all`);
+  check('with no hoard to take it to it is set down on the floor: coin is not kept in a stockpile', loose(dg, R_GOLD) >= 400 && pileOf(R_GOLD) === 0, `${loose(dg, R_GOLD)} on the floor, ${pileOf(R_GOLD)} in a stockpile`);
+  // A hoard is begun on the floor of the hall: the coins are carried to it, and more with them.
+  const hx = GATE_X + 1, hz0 = GATE_Z - 13 - 7;
+  check('a hoard is not begun out of doors, nor where there is no floor', dg.placeHoard(GATE_X, GROUND, GATE_Z + 4) !== '' && dg.placeHoard(hx, GROUND + 3, hz0) !== '' && dg.hoards.length === 0);
+  const begun = dg.placeHoard(hx, GROUND, hz0);
+  dg.layDown(hx + 3, GROUND, hz0 + 2, R_GOLD, 900);
+  const hoard = dg.hoards[0];
+  const inCell = (i: number): number => dg.piles.get(hoard.cells[i])?.n ?? -1;
+  let grew = true;
+  run(dg, 600, () => {
+    // (It never has more than one place that is not full, and never fewer than it needs.)
+    const full = hoard.cells.filter((k) => dg.piles.get(k)!.n === HOARD.cell).length;
+    if (full < hoard.cells.length - 1) grew = false;
+    for (const d of dg.dwarfs) {
+      carried = Math.max(carried, d.pack[R_GOLD]);
+      heaviest = Math.max(heaviest, d.load);
+    }
+    return loose(dg, R_GOLD) === 0 && dg.dwarfs.every((d) => d.pack[R_GOLD] === 0) && dg.hoarded >= 1300 && mint.made < 400;
+  });
   check('coin is carried four hundred at a time: fifty go where one of anything else does', carried === 400 && heaviest <= DWARF.pack, `${carried} coins in one pair of arms, ${heaviest} of ${DWARF.pack} places taken at the most`);
-  check('and laid by in the stockpile, where three thousand lie in one place', pileOf(R_GOLD) >= 400 && PILE * 50 === 3000, `${pileOf(R_GOLD)} in a place`);
+  check('a hoard begun on the floor under the mountain: the coins that lay about are carried to it', begun === '' && loose(dg, R_GOLD) === 0 && dg.hoarded >= 1300, `${begun || 'begun'}; ${dg.hoarded} in it, ${loose(dg, R_GOLD)} still on the floor`);
+  check('five hundred lie in one place of it; full, it takes the floor beside it, and so it grows', HOARD.cell === 500 && inCell(0) === 500 && inCell(1) === 500 && grew && hoard.cells.length === Math.floor(dg.hoarded / 500) + 1 &&
+      hoard.cells.every((k, i) => i === 0 || hoard.cells.slice(0, i).some((o) => Math.abs(keyX(o) - keyX(k)) <= 1 && Math.abs(keyZ(o) - keyZ(k)) <= 1 && keyY(o) === keyY(k))),
+    `${hoard.cells.length} places for ${dg.hoarded}: ${hoard.cells.map((_, i) => inCell(i)).join('/')}`);
   // Written down and read back while they are all at work, it is as it was.
   const again = reread(dg);
   const same = (a: Struct, b: Struct | undefined): boolean => !!b && a.kind === b.kind && a.held === b.held && a.coal === b.coal && a.made === b.made && a.t === b.t && a.heat === b.heat && a.on === b.on && a.built === b.built;
   const there = [...again.structs.values()];
+  check('the hoard is read back as it lay: every place of it, and what is in each', again.hoards.length === 1 && again.hoarded === dg.hoarded && again.hoards[0].cells.join() === hoard.cells.join() && hoard.cells.every((k) => again.piles.get(k)?.n === dg.piles.get(k)?.n && again.piles.get(k)?.gold === true),
+    `${again.hoarded} of ${dg.hoarded} coins in ${again.hoards[0]?.cells.length} places`);
   check('a game with all of them at work is saved and read back as it was', [...dg.structs.values()].every((s) => same(s, there.find((t) => t.kind === s.kind && t.x === s.x && t.z === s.z))) && again.total.every((n, k) => n === dg.total[k]),
     `${there.length} works; coins ${dg.total[R_GOLD]} and ${again.total[R_GOLD]}`);
+  {
+    // Paid out, the coins come off its edge: the place opened last, not the first.
+    const last = hoard.cells.length - 1, before = hoard.cells.map((_, i) => inCell(i)), chest = mint.made, all = dg.total[R_GOLD];
+    const took = dg.takeOut(R_GOLD, chest + 40);
+    check('coins paid out come from the mint\'s chest, then off the edge of the hoard: its heart is the last to go', took === chest + 40 && mint.made === 0 && inCell(0) === 500 && dg.total[R_GOLD] === all - chest - 40 &&
+        before.reduce((a, n) => a + n, 0) - hoard.cells.reduce((a, _, i) => a + inCell(i), 0) === 40 && inCell(last) <= before[last],
+      `${before.join('/')} -> ${hoard.cells.map((_, i) => inCell(i)).join('/')}`);
+    // Done away with, what lay in it lies there still, loose.
+    const copy = reread(dg);
+    const n0 = copy.total[R_GOLD], in0 = copy.hoarded;
+    copy.removeHoard(copy.hoards[0]);
+    check('a hoard done away with leaves its coins lying where they were, and none is lost', copy.hoards.length === 0 && copy.hoarded === 0 && copy.total[R_GOLD] === n0 && loose(copy, R_GOLD) >= in0 && ![...copy.piles.values()].some((p) => p.gold),
+      `${in0} were in it; ${loose(copy, R_GOLD)} lie loose, of ${copy.total[R_GOLD]}`);
+  }
 }
 
 // ---- what lies in the rock, by depth ------------------------------------------------------------------------
@@ -1559,6 +1597,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   for (const c of [...raw.chunks, ...raw.marks]) c.d = new Uint8Array(Buffer.from(c.d, 'base64'));
   const og = restore(raw);
   const told = og.events.some((e) => e.type === 'hint' && e.what === 'furnaces');
+  const saidCoins = og.events.some((e) => e.type === 'hint' && e.what === 'coins');
   const want = [102, 14, 14, 10, 9, 16, 0, 0, 2, 88, 0, 0, 0, 0, 0];
   check('a game saved by the last version is read: its dwarfs, its stores and its market are as they were',
     og.dwarfs.length === 5 && og.total.length === R_COUNT && want.every((n, k) => og.total[k] === n) && og.dwarfs.every((d) => d.pack.length === R_COUNT && d.pack.every((n) => Number.isFinite(n))) && !!og.market && og.market.open,
@@ -1572,7 +1611,10 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     for (let k = 0; k < R_COUNT; k++) if (!Number.isFinite(og.total[k]) || og.total[k] < 0) sound = false;
     return false;
   });
-  check('and it plays on: the furnace smelts its ore, and what lay by it is carried to the stockpile', sound && og.total[R_IRON] >= iron0 + 4 && og.heaps.size === 0 && og.total[R_ROCK] === 102 && og.total[R_STONE] === 88,
+  // (The coins that lay in its stockpile lie beside it now, until a hoard is begun: coin is not kept in a stockpile.)
+  const onlyCoin = [...og.heaps.values()].every((h) => h.every((n, k) => k === R_GOLD || n === 0));
+  check('the coins that lay in its stockpile lie on the floor beside it, and it is said', og.coinsMoved === 9 && loose(og, R_GOLD) === 9 && saidCoins && ![...og.piles.values()].some((p) => p.kind === R_GOLD), `${og.coinsMoved} moved, ${loose(og, R_GOLD)} on the floor`);
+  check('and it plays on: the furnace smelts its ore, and what lay by it is carried to the stockpile', sound && og.total[R_IRON] >= iron0 + 4 && onlyCoin && og.total[R_ROCK] === 102 && og.total[R_STONE] === 88,
     `iron ${iron0} -> ${og.total[R_IRON]}, ${og.heaps.size} heaps left`);
 }
 
@@ -1597,7 +1639,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     }
   };
   // Everything of a kind of arms there is: in the stores and the packs, on the racks, and on the dwarfs who go armed.
-  const all = (game: Game, i: number): number => have(game, ARMS.kinds[i]) + game.racked()[i] + game.armedCount;
+  const all = (game: Game, i: number): number => have(game, ARMS.kinds[i]) + game.racked()[i] + game.armedCount + (game.kingArmed ? 1 : 0);
   const whole = (game: Game, n: number): boolean => [0, 1, 2].every((i) => all(game, i) === n);
   const smithy = [...ag.structs.values()].find((s) => s.kind === 'smithy')!;
   const racks = [...ag.structs.values()].filter((s) => s.kind === 'rack');
@@ -1615,22 +1657,26 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('that a full set stands ready is said, once', hints.arms === 1, `${hints.arms} times`);
   check('nobody takes up arms unasked', ag.armedCount === 0 && !ag.muster);
 
-  // The word is given: each dwarf goes for a set - four sets, five dwarfs.
-  ag.setMuster(true);
-  play(ag, 240, () => ag.armedCount >= 4);
-  check('at the word the dwarfs go armed, a set each, for as many as there are sets',
-    ag.dwarfs.length === 5 && ag.armedCount === 4 && ag.racked().join() === '0,0,0' && whole(ag, 4) && mustered === 1, `${ag.armedCount} of ${ag.dwarfs.length} armed, ${ag.racked().join('/')} left on the racks`);
-  // Armed, they work as before.
+  // The word is given: the king takes a set, and each dwarf goes for one - four sets, the king and five dwarfs.
+  const refused = ag.setMuster(true);
+  play(ag, 240, () => ag.armedCount >= 3);
+  check('at the word the king goes armed, and the dwarfs after him: a set each, for as many as there are sets',
+    refused === '' && ag.dwarfs.length === 5 && ag.kingArmed && ag.armedCount === 3 && ag.racked().join() === '0,0,0' && whole(ag, 4) && mustered === 1, `${ag.armedCount} of ${ag.dwarfs.length} armed, ${ag.racked().join('/')} left on the racks`);
+  // Armed, they do no work: what is marked is cut by the two who are not.
   const hz = GATE_Z - 13, dug0 = ag.dug;
   ag.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 11, y1: GROUND + 1, z1: hz - 8 });
-  play(ag, 200, () => ag.world.dig.total === 0);
-  check('under arms they work as before', ag.dug - dug0 === 16 && ag.armedCount === 4 && whole(ag, 4), `${ag.dug - dug0} of 16 cells dug`);
+  let armedAtWork = 0;
+  play(ag, 400, () => {
+    for (const d of ag.dwarfs) if (d.armed && d.task) armedAtWork++;
+    return ag.world.dig.total === 0;
+  });
+  check('under arms they do no work: what is marked is cut by those who are not armed', ag.dug - dug0 === 16 && armedAtWork === 0 && ag.armedCount === 3 && whole(ag, 4), `${ag.dug - dug0} of 16 cells dug, an armed dwarf seen at work ${armedAtWork} times`);
 
   // Written down and read back with the dwarfs under arms.
   const back = reread(ag);
   const backRacks = [...back.structs.values()].filter((s) => s.kind === 'rack');
   check('a game saved under arms is read back as it was: who is armed, what the racks hold, and the word given',
-    back.muster && back.armedCount === 4 && back.dwarfs.map((d) => d.armed).join() === ag.dwarfs.map((d) => d.armed).join() && backRacks.length === 3 && back.racked().join() === ag.racked().join() && whole(back, 4),
+    back.muster && back.kingArmed && back.armedCount === 3 && back.dwarfs.map((d) => d.armed).join() === ag.dwarfs.map((d) => d.armed).join() && backRacks.length === 3 && back.racked().join() === ag.racked().join() && whole(back, 4),
     `${back.armedCount} armed, racks ${back.racked().join('/')}`);
   back.setMuster(false);
   play(back, 240, () => back.armedCount === 0);
@@ -1655,9 +1701,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     ag.hang(two[1], [0, 2, 2]);
     // (What stood there before is gone with that: two sets are left, of the four.)
     ag.setMuster(true);
-    play(ag, 240, () => ag.armedCount >= 2);
-    check('a set need not stand on one rack: suits on one and shields and spears on another arm two dwarfs',
-      ag.armedCount === 2 && ag.racked().join() === '0,0,0' && whole(ag, 2), `${ag.armedCount} armed, racks ${two.map((r) => r.arms.join('/')).join(' and ')}`);
+    play(ag, 240, () => ag.armedCount >= 1);
+    check('a set need not stand on one rack: suits on one and shields and spears on another arm the king and a dwarf',
+      ag.kingArmed && ag.armedCount === 1 && ag.racked().join() === '0,0,0' && whole(ag, 2), `${ag.armedCount} armed, racks ${two.map((r) => r.arms.join('/')).join(' and ')}`);
     // And the racks are full when they come back: what has no room is set down, and none of it is lost.
     ag.hang(two[0], [4, 4, 4]);
     ag.hang(two[1], [4, 4, 3]);
@@ -1675,6 +1721,136 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const before = hints.rack;
   play(ng, 20);
   check('arms made with no rack to keep them on: it is said, once', hints.rack - before === 1, `${hints.rack - before} times`);
+}
+
+// ---- the king's band: in a line behind him under the mountain, in a block out of doors, and how it fights ----
+{
+  const wg = new Game(23);
+  demo(wg, 'armoury', 0);
+  const inner = wg as unknown as { trail: number[]; raidSide: number; hurt(m: Mover, dmg: number, ax: number, az: number): void; sendRaider(i: number): boolean };
+  const fell = [0, 0, 0], fellZ: number[] = [];
+  const gob = new Set<string>();
+  let stole = 0, went = 0, orders = 0;
+  const go = (seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      wg.tick(TICK);
+      for (const e of wg.events) {
+        if (e.type === 'fell') {
+          fell[e.who]++;
+          if (e.who > 0) fellZ.push(e.z);
+        }
+        if (e.type === 'order') orders++;
+        if (e.type === 'goblins') {
+          gob.add(e.what);
+          if (e.what === 'stole') stole = e.n;
+        }
+      }
+      wg.events.length = 0;
+      for (const t of wg.traders) if (t.raid && t.foe !== -1) went++;
+      if (until && i % 15 === 0 && until()) return;
+    }
+  };
+  const band = (): Dwarf[] => wg.bandOf();
+  const at = (d: Mover): number => cellKey(d.x, d.y, d.z);
+  go(500, () => wg.armedCount >= 8);
+  check('where the king goes armed the dwarfs do, for as many as there are sets', wg.kingArmed && wg.muster && wg.armedCount >= 8, `${wg.armedCount} of ${wg.dwarfs.length} armed`);
+  // He walks up the way from his door, and stops: they come and stand in a line behind him, each where he stood.
+  wg.kingIn = true;
+  for (let i = 0; i < 4 * 30; i++) {
+    wg.king.z -= 3 * TICK;
+    go(TICK);
+  }
+  go(45, () => band().every((d, i) => at(d) === inner.trail[i + 1]));
+  const inLine = band().filter((d, i) => at(d) === inner.trail[i + 1]).length;
+  check('under the mountain they follow him in a line: each stands where he stood a moment ago',
+    inLine === band().length && new Set(band().map(at)).size === band().length && inner.trail.length >= band().length + 1, `${inLine} of ${band().length} in their places behind him`);
+  // Out of doors he is sent by a click, and they stand in a block: side by side, two deep, the king in the front of it.
+  wg.kingIn = false;
+  const ax = GATE_X, az = GATE_Z + 9;
+  const why = wg.kingGo(ax, GROUND, az);
+  const set = (): boolean => !wg.kingWalking && band().every((d) => d.slot >= 0 && at(d) === d.slot && d.md <= 0);
+  go(90, set);
+  const n = band().length + 1, front = band().filter((d) => d.rank === 1), rear = band().filter((d) => d.rank === 2);
+  const span = (xs: number[]): number => Math.max(...xs) - Math.min(...xs) + 1;
+  check('sent out of doors, the king walks there - and that is an order', why === '' && orders === 1 && Math.floor(wg.king.x) === ax && Math.floor(wg.king.z) === az && wg.kingAbroad, `${why || 'he went'}: at ${wg.king.x.toFixed(1)},${wg.king.z.toFixed(1)}`);
+  check('they stand in a block with him: side by side, two deep, the king in the front of it',
+    wg.formed && set() && front.length === Math.ceil(n / 2) - 1 && rear.length === n - Math.ceil(n / 2) &&
+      front.every((d) => d.z === az) && rear.every((d) => d.z === az - 1) && span([...front.map((d) => d.x), ax]) === front.length + 1 && span(rear.map((d) => d.x)) === rear.length,
+    `${front.length} beside him and ${rear.length} behind, of ${n}; front at z ${[...new Set(front.map((d) => d.z))].join('/')}, rear at ${[...new Set(rear.map((d) => d.z))].join('/')}`);
+  check('all of them facing the way he went: out from the mountain', band().every((d) => Math.abs(Math.sin(d.face)) < 0.01 && Math.cos(d.face) > 0.99) && wg.unitFace === 2);
+  // Held and drawn, the click says which way the block is to face.
+  wg.kingGo(ax, GROUND, az, 1);
+  go(60, set);
+  const f2 = band().filter((d) => d.rank === 1), r2 = band().filter((d) => d.rank === 2);
+  check('told to face east, the block turns: the front of it to the east, the rest behind',
+    set() && wg.unitFace === 1 && f2.every((d) => d.x === ax) && r2.every((d) => d.x === ax - 1) && band().every((d) => Math.sin(d.face) > 0.99),
+    `front at x ${[...new Set(f2.map((d) => d.x))].join('/')}, rear at ${[...new Set(r2.map((d) => d.x))].join('/')}`);
+  // Armour: all but a hundredth of a blow from in front, half of one from the side or from behind.
+  {
+    const d = f2[0];
+    const h0 = d.hp;
+    inner.hurt(d, 10, d.rx + 1, d.rz);
+    const fromFront = h0 - d.hp;
+    inner.hurt(d, 10, d.rx, d.rz + 1);
+    const fromSide = h0 - fromFront - d.hp;
+    inner.hurt(d, 10, d.rx - 1, d.rz);
+    const fromBehind = h0 - fromFront - fromSide - d.hp;
+    check('armour takes 99 parts in a hundred of a blow from in front, and half of one from the side or behind',
+      Math.abs(fromFront - 0.1) < 1e-6 && Math.abs(fromSide - 5) < 1e-6 && Math.abs(fromBehind - 5) < 1e-6 && WAR.front === 99 && WAR.side === 50,
+      `${fromFront.toFixed(2)} / ${fromSide.toFixed(2)} / ${fromBehind.toFixed(2)} of 10`);
+    check('one of the band has 100 to lose and does 100; one who robs has 100, no armour, and does 10', WAR.hp === 100 && WAR.hit === 100 && WAR.raider.hp === 100 && WAR.raider.hit === 10);
+  }
+  // Raiders come out of the woods for the gate, and the block stands between: they go for it, and fall.
+  wg.kingGo(ax, GROUND, az, 2);
+  go(60, set);
+  wg.raidMode = 1;
+  inner.raidSide = 0;
+  for (let i = 0; i < 3; i++) inner.sendRaider(i);
+  const raiders0 = wg.traders.filter((t) => t.raid).length;
+  went = 0;
+  go(150, () => fell[1] >= 3);
+  check('raiders who find the block between them and the gate go for it', raiders0 === 3 && went > 0, `${raiders0} came; ${went} steps of time with one of them going for the band`);
+  check('and are struck down on its spears, far from the gate', fell[1] === 3 && fellZ.every((z) => z >= GATE_Z + 6) && fell[0] === 0 && band().every((d) => d.hp > 80 && d.stun <= 0) && wg.kingHp > 80,
+    `${fell[1]} fell, at z ${fellZ.join('/')}; the band's least ${Math.min(...band().map((d) => d.hp)).toFixed(1)}, the king ${wg.kingHp.toFixed(1)}`);
+  go(WAR.lie + 3);
+  check('they lie where they fell a while, and are gone', wg.traders.filter((t) => t.raid).length === 0 && wg.foes === 0);
+  go(40);
+  check('and the band mends', band().every((d) => d.hp === WAR.hp) && wg.kingHp === WAR.hp);
+  // Home, and at ease: the king is sent to his door, and they lay their arms by.
+  wg.kingHome();
+  go(60, () => !wg.kingWalking);
+  check('sent home, the king walks to his door - and under the mountain there is no block', !wg.kingAbroad && !wg.formed && band().every((d) => d.rank === 0));
+  wg.setMuster(false);
+  go(300, () => wg.armedCount === 0);
+  check('at ease, the king and the dwarfs lay their arms by', !wg.kingArmed && wg.armedCount === 0, `${wg.armedCount} still armed`);
+  // Gold, and the way in open: the small folk of the woods come for it.
+  const spot = wg.nav.nearestStand(GATE_X, GROUND, GATE_Z - 8, 3)!;
+  wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
+  const gold0 = wg.total[R_GOLD];
+  wg.gobAt = 0;
+  go(30, () => wg.traders.some((t) => t.gob));
+  const came = wg.traders.filter((t) => t.gob).length;
+  go(300, () => gob.has('stole') || gob.has('gone'));
+  check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && gob.has('in') && came >= 1, `${came} seen at first; ${[...gob].join(', ')}`);
+  check('each stuffs its sack and makes off: the gold is gone with them', gob.has('stole') && stole === 250 && wg.total[R_GOLD] === gold0 - 250 && !wg.traders.some((t) => t.gob), `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
+  // A shut gate keeps them out.
+  wg.raiseGate(1);
+  wg.setGate(true);
+  wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
+  const gold1 = wg.total[R_GOLD];
+  wg.gobAt = 0;
+  gob.clear();
+  go(60, () => wg.traders.some((t) => t.gob));
+  const cameShut = wg.traders.some((t) => t.gob);
+  go(300, () => !wg.traders.some((t) => t.gob));
+  check('while the gate is shut they do not come at all', !cameShut && !gob.has('come') && wg.total[R_GOLD] === gold1);
+  // Opened, they come - and it is shut in their faces: they hang about, and go with nothing.
+  wg.setGate(false);
+  go(30, () => wg.traders.some((t) => t.gob));
+  wg.setGate(true);
+  go(300, () => !wg.traders.some((t) => t.gob));
+  check('shut in their faces, they hang about before it and go with nothing', gob.has('come') && gob.has('shut') && gob.has('gone') && !gob.has('stole') && wg.total[R_GOLD] === gold1, `${[...gob].join(', ')}; ${wg.total[R_GOLD]} coins`);
 }
 
 {

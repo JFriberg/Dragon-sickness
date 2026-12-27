@@ -3,6 +3,7 @@
 // what has been planned and not yet built, and the shape being marked out.
 import * as THREE from 'three';
 import { ARMS_CARRY, RACK, armsLib } from '../art/arms';
+import { GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
 import { box } from '../art/kit';
@@ -11,7 +12,7 @@ import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, RAID, SMELT, TICK, cellKey, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, RAID, SMELT, TICK, WAR, cellKey, keyX, keyY, keyZ, type StructKind } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -130,7 +131,22 @@ class Boxes {
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
 /** Where a dwarf bears its shield when it has it on its arm: at its left side, its face turned half forward. */
-const ARMED = { shieldX: 0.42, shieldY: 0.46, shieldZ: 0.13, shieldTurn: 0.7 };
+const ARMED = { shieldX: 0.42, shieldY: 0.5, shieldZ: 0.13, shieldTurn: 0.7 };
+/**
+ * The wall of shields: how the dwarfs of the block stand when it has formed. They close up - each file
+ * `close` of a cell from the next, and the rank behind `step` nearer the rank before than its cells are.
+ * The front rank grounds its shields before it, edge to edge; the rank behind holds its own up over
+ * them, leaning back, a second course of the wall. Every spear is levelled through the gap at its
+ * bearer's right: `s` is where the shield is and how it leans, `p` where the butt of the spear is and
+ * how it lies, and `armS` and `armP` how the arms that hold them are raised.
+ */
+const WALL = {
+  close: 0.76,
+  step: 0.5,
+  jab: 0.38,
+  front: { sx: 0.03, sy: 0.5, sz: 0.37, srx: 0, px: -0.39, py: 0.84, pz: -0.42, prx: 1.5, armS: -1.0, armP: -1.4, lean: 0.06 },
+  rear: { sx: 0, sy: 1.4, sz: 0.44, srx: -0.3, px: -0.42, py: 1.08, pz: -0.5, prx: 1.53, armS: -2.4, armP: -1.9, lean: 0.15 },
+};
 
 /** How each load is carried: the dwarf's own loads, and after them the arms - a suit, a shield, two spears, four. */
 const CARRIES = [...CARRY, ...ARMS_CARRY];
@@ -249,6 +265,10 @@ export class ActorsView {
   private readonly legPlate: Batch;
   private readonly shield: Batch;
   private readonly spear: Batch;
+  /** The king's own helm. */
+  private readonly kingHelm: Batch;
+  /** How far each armed dwarf is into its place in the wall of shields: eased. (The king is -1.) */
+  private readonly wallAmt = new Map<number, number>();
   // What stands on the weapon racks.
   private readonly rackSuits: Batch;
   private readonly rackShields: Batch;
@@ -272,6 +292,13 @@ export class ActorsView {
   private readonly rMask: Batch;
   private readonly rCudgel: Batch;
   private readonly rSack: Batch;
+  // The small folk of the woods.
+  private readonly gBody: Batch;
+  private readonly gHead: Batch;
+  private readonly gArm: Batch;
+  private readonly gLeg: Batch;
+  private readonly gKnife: Batch;
+  private readonly gSack: Batch;
   private readonly awnings: Batch;
   private readonly barrows: Batch;
   // The same after a robbery, and the stars over whoever was knocked down in it.
@@ -363,12 +390,13 @@ export class ActorsView {
     this.legPlate = new Batch(al.leg, 72, mat, g);
     this.shield = new Batch(al.shield, 36, mat, g);
     this.spear = new Batch(al.spear, 36, mat, g);
+    this.kingHelm = new Batch(al.kingHelm, 2, mat, g);
     this.rackSuits = new Batch(al.rackSuit, 8, mat, g);
     this.rackShields = new Batch(al.shield, 8, mat, g);
     this.rackSpears = new Batch(al.spear, 8, mat, g);
     this.figures = [
       this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.leg, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
-      this.helm, this.cuirass, this.armPlate, this.legPlate, this.shield, this.spear,
+      this.helm, this.cuirass, this.armPlate, this.legPlate, this.shield, this.spear, this.kingHelm,
     ];
     const v = villagerParts();
     this.vBody = new Batch(v.body, 8, mat, g);
@@ -387,6 +415,13 @@ export class ActorsView {
     this.rMask = new Batch(v.mask, 4, mat, g);
     this.rCudgel = new Batch(v.cudgel, 4, mat, g);
     this.rSack = new Batch(v.sack, 4, mat, g);
+    const gp = goblinParts();
+    this.gBody = new Batch(gp.body, 12, mat, g);
+    this.gHead = new Batch(gp.head, 12, mat, g);
+    this.gArm = new Batch(gp.arm, 24, mat, g);
+    this.gLeg = new Batch(gp.leg, 24, mat, g);
+    this.gKnife = new Batch(gp.knife, 12, mat, g);
+    this.gSack = new Batch(gp.sack, 12, mat, g);
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
     this.rocks = new Batch(rock, 170, mat, g);
@@ -400,7 +435,8 @@ export class ActorsView {
     this.stars = new Batch(lib.star, 24, mat, g);
     this.folk = [
       this.vBody, this.vTrim, this.vHead, ...this.vOvers, ...this.vHairs, ...this.vFaces, ...this.vHats, this.vArm, this.vHand, this.vLeg, this.vBoot,
-      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.barrows, ...this.tables, this.awnings,
+      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.gBody, this.gHead, this.gArm, this.gLeg, this.gKnife, this.gSack,
+      this.barrows, ...this.tables, this.awnings,
       this.tableWrecks, this.awningWrecks, this.barrowWrecks, this.stars,
     ];
     {
@@ -596,11 +632,14 @@ export class ActorsView {
    * `armed` is for one that has taken up arms: it goes in plate and a helm, with its shield on its left arm
    * and its spear in its right hand while its hands are free, and both on its back while they are not.
    * `bare` is for work done with the bare hands, where there would be a hammer.
+   * `wall` is how far it is into its place in the wall of shields (0 not at all, 1 set), `tier` which rank
+   * of it (1 the front, 2 behind), and `jab` how far it is through a thrust of its spear (0 to 1; 0 none).
+   * `crown` is for the king: his helm is his own.
    */
   private drawFigure(
     id: number, look: number, px: number, py: number, pz: number, face: number, act: number, swing: number,
     ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number, lifted = 0,
-    carry = -1, ladders = 0, armed = false, bare = false,
+    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false,
   ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = dwarfLook(look);
@@ -689,6 +728,18 @@ export class ActorsView {
         const give = act === A_WALK ? Math.sin(ph * 2) * 0.03 * pace : breath * 0.012;
         armR = -0.3 + give;
         armL = -0.5 - give;
+        if (wall > 0) {
+          // In the wall: the shield before it - or held up over the rank in front - and the spear levelled.
+          const T = tier === 2 ? WALL.rear : WALL.front;
+          const push = Math.sin(Math.PI * jab);
+          armR += (T.armS - armR) * wall;
+          armL += (T.armP - 0.22 * push - armL) * wall;
+          lean += (T.lean + 0.05 * push) * wall;
+          legA += (0.2 - legA) * wall;
+          headYaw *= 1 - wall * 0.8;
+          headPitch += (-0.04 - headPitch) * wall;
+          roll *= 1 - wall;
+        }
       }
       if (held === 1 && C) {
         // Both hands to it: the arms do not swing, they give a little with each step.
@@ -717,7 +768,7 @@ export class ActorsView {
     }
     const NY = JOINT.neckY * chest;
     this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw);
-    if (armed) this.part(this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+    if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw);
     else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
     this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
@@ -747,8 +798,10 @@ export class ActorsView {
       if (inHand) {
         // A walking dwarf bears them a hand's breadth off the floor; one that stands, grounds them.
         const up = act === A_WALK ? 0.07 : 0;
-        this.part(this.shield, ARMED.shieldX, ARMED.shieldY + up, ARMED.shieldZ, 0, WHITE, 1, ARMED.shieldTurn);
-        this.part(this.spear, -JOINT.shoulderX - 0.025, 0.03 + up, 0.235, 0.04);
+        const T = tier === 2 ? WALL.rear : WALL.front, w = wall, u = 1 - wall;
+        const push = Math.sin(Math.PI * jab) * WALL.jab * w;
+        this.part(this.shield, ARMED.shieldX * u + T.sx * w, (ARMED.shieldY + up) * u + T.sy * w, ARMED.shieldZ * u + T.sz * w, T.srx * w, WHITE, 1, ARMED.shieldTurn * u);
+        this.part(this.spear, (-JOINT.shoulderX - 0.025) * u + T.px * w, (0.03 + up) * u + T.py * w, 0.235 * u + T.pz * w + push, 0.04 * u + T.prx * w);
       } else {
         this.part(this.shield, 0, 0.745, -0.48, 0, WHITE, 1, Math.PI);
         this.part(this.spear, -0.2, 0.16, -0.535, 0, WHITE, 1, 0, 0.06);
@@ -770,13 +823,35 @@ export class ActorsView {
     if (visitor) this.part(this.hood, 0, 0, 0, 0);
   }
 
-  private drawDwarf(d: Dwarf, alpha: number, time: number, dt: number): void {
-    const px = d.ox + (d.rx - d.ox) * alpha, pz = d.oz + (d.rz - d.oz) * alpha, py = d.oy + (d.ry - d.oy) * alpha;
+  /** How far a figure is into its place in the wall of shields: towards `want`, a little at a time. */
+  private walled(id: number, want: number, dt: number): number {
+    const was = this.wallAmt.get(id) ?? 0;
+    const now = was + (want - was) * Math.min(1, dt * 4.5);
+    if (now > 0.003 || want > 0) this.wallAmt.set(id, now);
+    else if (was > 0) this.wallAmt.delete(id);
+    return now < 0.003 ? 0 : now;
+  }
+
+  private drawDwarf(game: Game, d: Dwarf, alpha: number, time: number, dt: number): void {
+    let px = d.ox + (d.rx - d.ox) * alpha, pz = d.oz + (d.rz - d.oz) * alpha;
+    const py = d.oy + (d.ry - d.oy) * alpha;
     const holds = !d.task ? 0 : d.task.kind === 'dig' ? 1 : d.task.kind === 'fell' ? 3 : 0;
     const kind = d.task ? d.task.kind : '';
+    // In its place in the block, out of doors: it closes up with the others into a wall of shields.
+    const set = d.armed && d.rank > 0 && game.formed && d.md <= 0 && d.stun <= 0 && d.slot === cellKey(d.x, d.y, d.z);
+    const wall = this.walled(d.id, set ? 1 : 0, dt);
+    if (wall > 0 && game.unitAt >= 0) {
+      const [fx, fz] = FACES[game.unitFace];
+      const ax = keyX(game.unitAt) + 0.5, az = keyZ(game.unitAt) + 0.5;
+      const off = (px - ax) * -fz + (pz - az) * fx;
+      const shift = -off * (1 - WALL.close) * wall, fwd = d.rank === 2 ? WALL.step * wall : 0;
+      px += -fz * shift + fx * fwd;
+      pz += fx * shift + fz * fwd;
+    }
+    const since = game.time - d.thrust;
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
-      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed',
+      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, d.rank === 2 ? 2 : 1, since >= 0 && since < 0.5 ? since / 0.5 : 0,
     );
   }
 
@@ -798,6 +873,10 @@ export class ActorsView {
    * beside it - or flat on its back behind it, or on its way home without it. And those who come by night.
    */
   private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
+    if (t.gob) {
+      this.drawGoblin(t, alpha, time, dt);
+      return;
+    }
     // One who beats on the gate stands a cell out from it, and steps in to reach it.
     const reach = t.raid && t.state === 6 && t.job === 5 && t.md <= 0 ? RAID.lean : 0;
     const was = this.lunge.get(t.id) ?? 0;
@@ -809,8 +888,11 @@ export class ActorsView {
     const raid = t.raid;
     const L = villagerLook(t.look, raid);
     const down = !raid && (t.state === 3 || t.state === 4);
+    // (One who has been struck down by a spear: it lies where it fell.)
+    const fallen = raid && t.dead > 0;
+    const fray = raid && !fallen && t.job === 7;
     // (One who travels alone has no stall: it stands by its barrow, the shafts in its hands.)
-    const walking = raid ? (t.state !== 6 && t.state !== 8 && t.state !== 10) || t.md > 0 : !down && (t.state !== 1 || t.lone);
+    const walking = raid ? !fallen && !fray && ((t.state !== 6 && t.state !== 8 && t.state !== 10) || t.md > 0) : !down && (t.state !== 1 || t.lone);
     const bare = !raid && t.bare;
     // Where the wheel of its barrow is: on the way ahead of it, round the corner and down the step first.
     const wx = t.owx + (t.wx - t.owx) * alpha, wy = t.owy + (t.wy - t.owy) * alpha, wz = t.owz + (t.wz - t.owz) * alpha;
@@ -834,7 +916,22 @@ export class ActorsView {
     if (raid) {
       // One who has come to rob has its hands free: they swing as it goes, and are busy in the market.
       const w = time * 0.5 + t.id * 1.7;
-      if (walking) {
+      if (fallen) {
+        // Over backwards, and still.
+        const a = Math.min(1, Math.max(0, WAR.lie - t.dead) / 0.45);
+        lie = a * a;
+        armR = 0.05 + (-2.6 - 0.05) * lie;
+        armL = 0.05 + (-0.5 - 0.05) * lie;
+        legA = 0.1 * lie;
+        headYaw = 0.7 * lie;
+      } else if (fray) {
+        // At the shields: the cudgel comes down on them, again and again.
+        const f = Math.max(0, Math.min(1, t.strikeT / WAR.raider.every));
+        armR = ActorsView.blow(f);
+        armL = -0.8 + Math.sin(time * 7 + t.id) * 0.25;
+        lean = f < 0.34 ? 0.26 : 0.06;
+        headPitch = 0.12;
+      } else if (walking) {
         legA = Math.sin(ph) * 0.55 * pace;
         armL = legA * 0.75;
         armR = -legA * 0.75;
@@ -986,6 +1083,78 @@ export class ActorsView {
     }
   }
 
+  /**
+   * One of the small folk of the woods: scuttling, bent over, its knuckles near the floor; hopping before
+   * a shut gate; both hands in the gold; at the shields with its knife; flat on its back - or off with a sack.
+   */
+  private drawGoblin(t: Trader, alpha: number, time: number, dt: number): void {
+    const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha;
+    let py = t.oy + (t.ry - t.oy) * alpha;
+    this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
+    const yaw = this.turned(t.id, t.face, dt);
+    const stride = this.gait.get(t.id) ?? 0;
+    const pace = stride + ((t.md > 0 ? 1 : 0) - stride) * Math.min(1, dt * 9);
+    this.gait.set(t.id, pace);
+    const ph = time * 13 + t.id * 1.9;
+    const J = JOINT_G;
+    const tint = GOBLIN_SKIN[t.look % GOBLIN_SKIN.length];
+    let legA = 0, armL = 0.25, armR = 0.25, lean = 0.3, headPitch = -0.2, headYaw = 0, lie = 0;
+    const w = time * 0.9 + t.id * 1.3;
+    if (t.dead > 0) {
+      const a = Math.min(1, Math.max(0, WAR.lie - t.dead) / 0.35);
+      lie = a * a;
+      armL = 0.25 + (-2.4 - 0.25) * lie;
+      armR = 0.25 + (-1.2 - 0.25) * lie;
+      legA = 0.3 * lie;
+    } else if (t.job === 7) {
+      // At the shields: it stabs, and jumps back.
+      const f = Math.max(0, Math.min(1, t.strikeT / WAR.goblin.every));
+      armR = f > 0.3 ? -0.6 - 0.9 * (1 - f) : -1.9 + 0.8 * (f / 0.3);
+      armL = -0.7;
+      lean = f > 0.3 ? 0.2 : 0.5;
+      py += f > 0.3 ? 0 : 0.05;
+    } else if (pace > 0.05) {
+      // It scuttles: quick short legs, long arms swinging low.
+      legA = Math.sin(ph) * 0.85 * pace;
+      armL = 0.25 + legA * 0.6;
+      armR = 0.25 - legA * 0.6;
+      lean = 0.3 + 0.12 * pace;
+      py += Math.abs(Math.cos(ph)) * 0.04 * pace;
+      headYaw = Math.sin(w * 2) * 0.3;
+    } else if (t.state === 8) {
+      // Both hands in the gold, by turns.
+      const s = Math.sin(time * 11 + t.id);
+      armL = -0.9 + s * 0.5;
+      armR = -0.9 - s * 0.5;
+      lean = 0.62;
+      headPitch = 0.1;
+    } else if (t.state === 6) {
+      // Kept out, or waiting its turn: it hops from foot to foot, looks about it, and shakes a fist.
+      const hop = Math.max(0, Math.sin(time * 7 + t.id * 2.1));
+      py += hop * 0.07;
+      legA = Math.sin(time * 7 + t.id * 2.1) * 0.25;
+      armR = -2.2 + Math.sin(time * 12 + t.id) * 0.35;
+      headYaw = Math.sin(w * 1.7) * 0.6;
+      headPitch = -0.35;
+    } else {
+      headYaw = Math.sin(w) * 0.6;
+      armL = 0.25 + Math.sin(w * 1.3) * 0.06;
+    }
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    mB.makeRotationFromEuler(eT.set(lean * (1 - lie) - lie * 1.5, yaw, 0, 'YXZ'));
+    const size = 0.94 + ((t.look >> 4) % 5) * 0.035;
+    mB.scale(vS.set(size, size, size));
+    mB.setPosition(px + sy * lie * 0.2, py + lie * 0.14, pz + cy * lie * 0.2);
+    this.part(this.gBody, 0, 0, 0, 0, tint);
+    this.part(this.gHead, 0, J.neckY, 0.02, headPitch, tint, 1, headYaw);
+    this.part(this.gArm, -J.shoulderX, J.shoulderY, 0, armL, tint);
+    this.part(this.gArm, J.shoulderX, J.shoulderY, 0, armR, tint);
+    this.part(this.gLeg, -J.hipX, J.hipY, 0, legA - lean * 0.6 * (1 - lie), tint);
+    this.part(this.gLeg, J.hipX, J.hipY, 0, -legA - lean * 0.6 * (1 - lie), tint);
+    if (t.dead <= 0 && t.state !== 8) this.part(this.gKnife, J.shoulderX, J.shoulderY, 0, armR);
+    if (t.loot > 0 && t.dead <= 0) this.part(this.gSack, 0, 0, 0, -0.1);
+  }
+
   /** How hard the stall of one who lies struck down is being hit this moment: 0 when nobody is at it, and a jump that dies away after each blow. */
   private stallJolt(game: Game, t: Trader, time: number): number {
     if (t.state !== 3) return 0;
@@ -1018,8 +1187,15 @@ export class ActorsView {
   private drawKing(game: Game, time: number, dt: number): void {
     const k = game.king;
     const walking = k.pace > 0.08;
+    const down = game.kingDown > 0;
+    // Armed, and out of doors with the block: he stands in the front of its wall.
+    const wall = this.walled(-1, game.kingArmed && game.formed && !walking && !down && game.kingAbroad ? 1 : 0, dt);
+    const since = game.time - game.kingThrust;
     // His look is where his eyes point; a figure faces the other way about from that.
-    this.drawFigure(-1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, false, time, dt);
+    this.drawFigure(
+      -1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, down, time, dt, 0,
+      -1, 0, game.kingArmed, false, wall, 1, since >= 0 && since < 0.5 ? since / 0.5 : 0, true,
+    );
   }
 
   /** Which model a planned piece will be, going by what stands round it. */
@@ -1320,8 +1496,8 @@ export class ActorsView {
     }
     const all = this.figures;
     for (const b of all) b.begin();
-    for (const d of game.dwarfs) this.drawDwarf(d, alpha, time, dt);
-    if (game.visitor) this.drawDwarf(game.visitor, alpha, time, dt);
+    for (const d of game.dwarfs) this.drawDwarf(game, d, alpha, time, dt);
+    if (game.visitor) this.drawDwarf(game, game.visitor, alpha, time, dt);
     if (!this.hideKing) this.drawKing(game, time, dt);
     else this.facing.set(-1, game.king.face + Math.PI);
     for (const b of all) b.end();
