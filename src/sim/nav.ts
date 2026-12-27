@@ -173,7 +173,20 @@ export class Nav {
         }
       }
     }
+    if (!this.doors) n = this.shutOut(n);
     return this.head > 2 ? this.tallOnly(x, y, z, n) : n;
+  }
+
+  /** Of the steps just worked out, those that do not go through a door that is shut. */
+  private shutOut(n: number): number {
+    const w = this.w;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const mx = this.nx[i], my = this.ny[i], mz = this.nz[i];
+      if ((w.get(mx, my, mz) & 0x7f) === GATE_SHUT || (w.get(mx, my + 1, mz) & 0x7f) === GATE_SHUT) continue;
+      this.nx[m] = mx; this.ny[m] = my; this.nz[m] = mz; this.nc[m++] = this.nc[i];
+    }
+    return m;
   }
 
   /** Of the steps just worked out, those that one who is three cells high and climbs nothing can take. */

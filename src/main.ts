@@ -10,7 +10,7 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADES, TREE_CFG, WAR, WY, cellKey } from './sim/config';
+import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADES, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -138,7 +138,7 @@ function wire(): void {
           (short.length ? ` There is not ${short.join(' or ')} enough yet${short.includes('wood') ? ' - Gather (6) fells trees' : ''}${short.includes('iron') ? ' - a furnace makes iron of ore and coal' : ''}.` : ''),
         short.length ? '' : 'good', 9);
     } else if (spared > 0 && tool !== 'cancel' && tool !== 'remove') {
-      hud.toast('The rock about the way in is left standing: the gate is set in it, and the next is cut out of it - Construct (3), then Gate (5).', n > 0 ? '' : 'bad', 8);
+      hud.toast('The rock about the way in is left standing: the gate is set in it, and the next is cut out of it - Construct (3), then Entrance gate (5).', n > 0 ? '' : 'bad', 8);
     } else if (n > 0) {
       // Nothing to say: the mark on the rock says it.
     } else if (why) hud.toast(why + '.', 'bad', 4);
@@ -454,8 +454,16 @@ function toggleCamera(): void {
 
 /** The king puts his hand to the gate - where he is near enough to. */
 function toggleGate(): void {
+  // Beside a door within, it is that door which is meant - the king's hand is on it.
+  if (link.mode === 'king') {
+    const door = game.doorNear(king.pos.x, king.pos.y, king.pos.z, 2.2);
+    if (door) {
+      game.toggleDoor(door);
+      return;
+    }
+  }
   if (game.gateLevel === 0) {
-    hud.toast(`There is no gate to shut: the way in is a hole in the rock. Construct (3), then Gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
+    hud.toast(`There is no gate to shut: the way in is a hole in the rock. Construct (3), then Entrance gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
     return;
   }
   if (game.workGate()) return;
@@ -469,7 +477,7 @@ function toggleGate(): void {
 /** Have the dwarfs keep the gate - shut at nightfall, open at daybreak - or not. */
 function toggleKeep(): void {
   if (game.gateLevel === 0) {
-    hud.toast(`There is no gate to keep: the way in is a hole in the rock. Construct (3), then Gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
+    hud.toast(`There is no gate to keep: the way in is a hole in the rock. Construct (3), then Entrance gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
     return;
   }
   game.keepGate(!game.gateKept);
@@ -514,7 +522,11 @@ function useThing(): boolean {
   if (SMELT[s.kind]) hud.openFurnace(s);
   else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
   else if (s.kind === 'rack') hud.openRack(s);
-  else return false;
+  else if (isDoor(s.kind)) {
+    // A door is worked where it hangs: no panel, and the mouse stays as it is.
+    game.toggleDoor(s);
+    return true;
+  } else return false;
   freeMouse();
   sound.click();
   return true;
@@ -705,6 +717,8 @@ function hear(e: GameEvent): void {
     case 'works': {
       sound.place(Math.max(0.4, nearness(e.x, e.y, e.z)));
       const said: Record<string, string> = {
+        door: 'The door is hung, and shut. Click it with nothing in hand - or press G beside it - to open it or shut it. Your own folk go through it either way.',
+        ingate: 'The inner gate is hung, and shut. Click it with nothing in hand - or press G beside it - to open it or shut it. Your own folk go through it either way.',
         yard: 'A stockpile is fenced and ready: what lies about is carried into it.',
         bench: 'The workbench is built. Click it, with nothing in hand, to order torches, lanterns and ladders.',
         furnace: 'The iron furnace is built. It burns by itself when it has ore and coal; click it to bank it.',
@@ -717,6 +731,9 @@ function hear(e: GameEvent): void {
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;
     }
+    case 'door':
+      sound.door(Math.max(0.35, nearness(e.x, e.y, e.z)), e.shut);
+      break;
     case 'razed':
       hud.toast(`The ${STRUCTS[e.kind].name.toLowerCase()} has been taken down.`, '', 4);
       break;
@@ -770,7 +787,7 @@ function hear(e: GameEvent): void {
       if (e.open) {
         sound.chime();
         if (game.gateLevel >= GATE.tall) hud.toast('The market wall stands. Traders will come along the road and in by the gate: click one, with nothing in hand, to trade.', 'good', 10);
-        else hud.toast(`The market wall stands - but no trader will come to it: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Gate (5).`, 'bad', 12);
+        else hud.toast(`The market wall stands - but no trader will come to it: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
       } else hud.toast('The market is no more.', '', 4);
       break;
     case 'trader':
@@ -794,7 +811,7 @@ function hear(e: GameEvent): void {
       else if (e.what === 'rack') hud.toast('Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2).', '', 10);
       else if (e.what === 'arms') hud.toast('A full set of arms stands on a rack: armour, shield and spear. Click the rack to have the dwarfs go armed.', 'good', 10);
       else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
-      else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Gate (5).`, 'bad', 12);
+      else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
       else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);
       break;
     case 'chop':

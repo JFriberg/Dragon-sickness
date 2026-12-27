@@ -7,14 +7,14 @@
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
+import { FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack'
-  | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell' | 'hoard';
+  | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
 
 export interface ToolDef {
   id: ToolId;
@@ -31,7 +31,7 @@ export interface ToolDef {
    * face, a pillar up from a floor, one of the works on its floor, along a wall, a stretch of ground, or a
    * flight of steps built up from a floor.
    */
-  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate' | 'hand' | 'spot';
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate' | 'hand' | 'spot' | 'door';
 }
 
 export interface ToolGroup {
@@ -134,6 +134,8 @@ export const GROUPS: ToolGroup[] = [
     hint: 'What makes a hall a hold: a hoard for the gold, with doors to shut it in.',
     tools: [
       { id: 'hoard', name: 'Hoard', hint: `Click a floor under the mountain: the coins are heaped there, up to ${HOARD.cell} in a place - and when that is full, on the floor round it, so that the heap grows. Take down (5) takes it away again.`, colour: GOLDEN, how: 'spot' },
+      { id: 'door', name: 'Door', hint: 'Click the floor of a way through under the mountain that is one cell wide and two high: a door of plank and iron is hung there. Shut, it stops all but your own folk - and the king, until he opens it. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'door', colour: GREEN, how: 'door' },
+      { id: 'ingate', name: 'Inner gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of timber are hung there, and the tall folk of the valley get through. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'ingate', colour: GREEN, how: 'door' },
     ],
   },
 ];
@@ -318,7 +320,18 @@ export class Marker {
     this.ray();
     const o = this.origin, d = this.dir;
     const w = this.game.world;
-    const hit = w.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 500, this.tool === 'remove' || this.tool === 'cancel', this.cut ?? Infinity);
+    let hit = w.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 500, this.tool === 'remove' || this.tool === 'cancel', this.cut ?? Infinity);
+    if (this.tool === 'remove' || this.tool === 'cancel') {
+      // A door, open or only planned, is nothing the ray stops at: it is pointed at through the way it hangs in.
+      for (const s of this.game.structs.values()) {
+        if (!isDoor(s.kind) || s.remove) continue;
+        const t = this.through(s);
+        if (t < 0 || (hit && t >= hit.t)) continue;
+        const across = s.dir >= 2;
+        const x = across ? Math.floor(o.x + d.x * t) : s.x, z = across ? s.z : Math.floor(o.z + d.z * t), y = Math.max(s.y, Math.min(s.y + s.h - 1, Math.floor(o.y + d.y * t)));
+        hit = { x, y, z, nx: across ? 0 : d.x > 0 ? -1 : 1, ny: 0, nz: across ? (d.z > 0 ? -1 : 1) : 0, t, id: w.get(x, y, z) };
+      }
+    }
     // What stands on a floor is set down at the foot of a wall that is pointed at.
     const how = toolOf(this.tool)?.how;
     this.wallX = this.wallZ = 0;
@@ -410,6 +423,39 @@ export class Marker {
     return { site, x: hit.x, z: hit.z };
   }
 
+  /**
+   * Where a door would hang, at the floor pointed at: across the way through there, whichever way that
+   * runs, its front turned to the one who looks. If it fits nowhere, the first place tried says why.
+   */
+  private doorSite(kind: StructKind, hit: Hit): { site: StructSite; dir: number; x: number; z: number } {
+    const g = this.game, w = STRUCTS[kind].w, y = hit.y + 1, o = this.origin;
+    const dirs = [o.z >= hit.z + 0.5 ? 2 : 3, o.x >= hit.x + 0.5 ? 0 : 1];
+    let first: { site: StructSite; dir: number; x: number; z: number } | null = null;
+    for (const dir of dirs) {
+      for (let off = 0; off < w; off++) {
+        const x = dir >= 2 ? hit.x - off : hit.x, z = dir >= 2 ? hit.z : hit.z - off;
+        const site = g.checkStruct(kind, x, y, z, dir);
+        if (!site.why && site.bad.length === 0) return { site, dir, x, z };
+        first ??= { site, dir, x, z };
+      }
+    }
+    return first!;
+  }
+
+  /** How far along the ray it goes through the way a door hangs in, or -1 if it does not. */
+  private through(s: Struct): number {
+    const o = this.origin, d = this.dir;
+    const across = s.dir >= 2;
+    const plane = across ? s.z + 0.5 : s.x + 0.5;
+    const along = across ? d.z : d.x;
+    if (Math.abs(along) < 1e-5) return -1;
+    const t = (plane - (across ? o.z : o.x)) / along;
+    if (t <= 0.05) return -1;
+    const y = o.y + d.y * t, u = across ? o.x + d.x * t : o.z + d.z * t;
+    const u0 = across ? s.x : s.z, u1 = u0 + (across ? s.sx : s.sz);
+    return y >= s.y && y <= s.y + s.h && u >= u0 && u <= u1 ? t : -1;
+  }
+
   /** How near the ray passes an upright line, and how far along the ray that is. */
   private pass(x: number, y0: number, y1: number, z: number): [number, number] {
     const o = this.origin, d = this.dir;
@@ -440,10 +486,22 @@ export class Marker {
         bestT = at;
       }
     }
+    // A door is pointed at through the way it hangs in - shut, before whatever is behind it; open, only
+    // from near by, and only if nothing else is pointed at through it.
+    let door: Struct | null = null, doorT = far;
+    for (const s of g.structs.values()) {
+      if (!s.built || s.remove || !isDoor(s.kind)) continue;
+      const t = this.through(s);
+      if (t >= 0 && t < doorT && (s.on || t < 9)) {
+        door = s;
+        doorT = t;
+      }
+    }
+    if (door && door.on && doorT < bestT) return { trader: null, struct: door };
     if (best) return { trader: best, struct: null };
-    if (!hit) return null;
-    const s = g.structAt.get(cellKey(hit.x, hit.y, hit.z));
-    return s && s.built ? { trader: null, struct: s } : null;
+    const s = hit ? g.structAt.get(cellKey(hit.x, hit.y, hit.z)) : undefined;
+    if (s && s.built) return { trader: null, struct: s };
+    return door ? { trader: null, struct: door } : null;
   }
 
   /** The way the front of something set down here would face: towards the eye, and turned from there as it has been turned. */
@@ -510,6 +568,15 @@ export class Marker {
       if (!hit || hit.ny !== 1) return;
       const why = this.game.placeHoard(hit.x, hit.y + 1, hit.z);
       this.onApply?.(why ? 0 : 1, 'hoard', why);
+      return;
+    }
+    if (toolOf(this.tool)?.how === 'door') {
+      const hit = this.pick();
+      if (!hit || hit.ny !== 1) return;
+      const kind = toolOf(this.tool)!.struct!;
+      const { site, dir, x, z } = this.doorSite(kind, hit);
+      const why = site.why || this.game.planStruct(kind, x, hit.y + 1, z, dir);
+      this.onApply?.(why ? 0 : 1, this.tool, why);
       return;
     }
     if (this.tool === 'gate') {
@@ -1101,6 +1168,26 @@ export class Marker {
       this.actors.setPreview([onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], why ? 0.5 : r, why ? 0.5 : g, why ? 0.5 : b, why ? 0.12 : 0.3);
       return;
     }
+    if (def.how === 'door') {
+      // The way through it would shut: an upright sheet across it, where it would hang.
+      const hit = seeing ? this.pick() : null;
+      this.hover = hit;
+      this.label = '';
+      this.tip = '';
+      if (!hit || hit.ny !== 1) {
+        this.actors.setPreview([], 0, 0, 0);
+        return;
+      }
+      const sd = STRUCTS[def.struct!];
+      const { site, dir } = this.doorSite(def.struct!, hit);
+      const ok = !site.why;
+      this.label = ok ? `${def.name} · ${sd.w} wide × ${sd.h} high · ${sd.cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ')}` : `${def.name} · ${site.why}`;
+      this.tip = ok ? 'Click to have it hung here' : '';
+      const across = dir >= 2;
+      const sheet: Slab = across ? { x: site.x, y: site.y, z: site.z + 0.44, sx: site.sx, sy: site.h, sz: 0.12 } : { x: site.x + 0.44, y: site.y, z: site.z, sx: 0.12, sy: site.h, sz: site.sz };
+      this.actors.setPreview(ok ? [sheet] : [onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], ok ? r : 0.5, ok ? g : 0.5, ok ? b : 0.5, ok ? 0.3 : 0.12);
+      return;
+    }
     if (def.how === 'hand') {
       // The block his pick would bite on, flat on its face: grey where he cannot get at it, and brighter as he goes at it.
       const gm = this.game;
@@ -1279,6 +1366,7 @@ export class Marker {
         return `${STRUCTS[s.kind].name} · ${state} · ${holds} · click to see to it`;
       }
       if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
+      if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'} · click to ${s.on ? 'open' : 'shut'} it`;
       if (s.kind === 'smithy') return "Armourer's bench · click to say what is to be made";
       if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} of armour, ${s.arms[1]} ${s.arms[1] === 1 ? 'shield' : 'shields'}, ${s.arms[2]} ${s.arms[2] === 1 ? 'spear' : 'spears'} · click to see to it`;
       return 'Stockpile';

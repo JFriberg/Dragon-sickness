@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, DAY, DWARF, FACES, GOBLIN, HOARD, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TRADES,
+  ARMS, BODY, DAY, isDoor, DWARF, FACES, GOBLIN, HOARD, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TRADES,
   TREE_CFG, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -311,6 +311,8 @@ export interface Struct {
   /** A market: the cells of its wall, and whether the wall stands. A bench: when it was last worked at. */
   walls: number[];
   open: boolean;
+  /** A door: how far its leaves stand open as they are drawn, 0 shut to 1 open. */
+  swing: number;
   used: number;
   /** A weapon rack: how many suits of armour, shields and spears stand on it. They are not in the stores: they are counted here. */
   arms: number[];
@@ -352,6 +354,7 @@ export type GameEvent =
   | { type: 'built'; x: number; y: number; z: number; piece: PieceId }
   | { type: 'works'; x: number; y: number; z: number; kind: StructKind }
   | { type: 'razed'; kind: StructKind }
+  | { type: 'door'; x: number; y: number; z: number; shut: boolean; kind: StructKind }
   /** A dwarf has taken up arms at a rack there, or laid them by. And the word has been given, to go armed or not. */
   | { type: 'armed'; x: number; y: number; z: number; on: boolean }
   | { type: 'muster'; on: boolean }
@@ -2144,6 +2147,18 @@ export class Game {
         }
       }
     }
+    if (isDoor(kind) && !site.why) {
+      // It is hung in a way through: rock, or something built, on either side of it for all its height.
+      const wall = (cx: number, cz: number): boolean => {
+        for (let cy = y; cy < y + def.h; cy++) if (PASS[w.get(cx, cy, cz)]) return false;
+        return true;
+      };
+      let ok = across ? wall(x0 - 1, z0) && wall(x0 + sx, z0) : wall(x0, z0 - 1) && wall(x0, z0 + sz);
+      // And over its head: a door under which one could climb over shuts nothing.
+      for (let cz = z0; cz < z0 + sz; cz++) for (let cx = x0; cx < x0 + sx; cx++) if (PASS[w.get(cx, y + def.h, cz)]) ok = false;
+      if (z0 >= GATE_Z - 1 && Math.abs(x0 - GATE_X) <= 4 && y <= GROUND + 6) site.why = 'That is the way in: the entrance gate is built there (Construct, then Entrance gate)';
+      else if (!ok) site.why = `It shuts a way ${def.w === 1 ? 'one cell wide and two high' : 'two cells wide and three high'}: it wants rock on either side of it and over its head`;
+    }
     return site;
   }
 
@@ -2194,7 +2209,7 @@ export class Game {
     const across = dir >= 2;
     const s: Struct = {
       id: this.nextId++, kind, x, y, z, sx: across ? def.w : def.d, sz: across ? def.d : def.w, h: def.h, dir, key: cellKey(x, y, z),
-      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, used: -1000, arms: [0, 0, 0],
+      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, swing: 0, used: -1000, arms: [0, 0, 0],
     };
     this.structs.set(s.id, s);
     if (kind === 'market') this.market = s;
@@ -2245,11 +2260,14 @@ export class Game {
         this.heapGone(key);
       });
     }
-    for (let cy = s.y; cy < s.y + s.h; cy++) {
-      this.eachBase(s, (cx, cz) => {
-        const was = w.get(cx, cy, cz);
-        w.set(cx, cy, cz, WORKS | (was & DUG));
-      });
+    if (isDoor(s.kind)) this.hangDoor(s);
+    else {
+      for (let cy = s.y; cy < s.y + s.h; cy++) {
+        this.eachBase(s, (cx, cz) => {
+          const was = w.get(cx, cy, cz);
+          w.set(cx, cy, cz, WORKS | (was & DUG));
+        });
+      }
     }
     this.siteCells(s, false);
     if (s.kind === 'yard') {
@@ -2267,6 +2285,77 @@ export class Game {
     this.storeVersion++;
     this.planVersion++;
     this.workVersion++;
+  }
+
+  /** A door as it stands: its way through is shut, or open. (Shut, it is as the gate is shut: dwarfs push through, light does not.) */
+  private hangDoor(s: Struct): void {
+    const w = this.world;
+    for (let cy = s.y; cy < s.y + s.h; cy++) {
+      this.eachBase(s, (cx, cz) => {
+        const was = w.get(cx, cy, cz);
+        w.set(cx, cy, cz, (s.on ? GATE_SHUT : AIR) | (was & DUG));
+      });
+    }
+  }
+
+  /** The doors within swing: open when they are not shut - and, shut, for whoever of the hold or the valley comes through. */
+  private swingDoors(dt: number): void {
+    for (const s of this.structs.values()) {
+      if (!s.built || !isDoor(s.kind)) continue;
+      let want = s.on ? 0 : 1;
+      if (!want) {
+        const cx = s.x + s.sx / 2, cz = s.z + s.sz / 2, reach = s.sx + s.sz > 2 ? 1.9 : 1.45;
+        const near = (m: Mover): boolean =>
+          Math.abs(m.ry - s.y) < 1.5 && Math.abs(m.rx + 0.5 - cx) < reach && Math.abs(m.rz + 0.5 - cz) < reach &&
+          (m.md > 0 || m.pi < m.path.length || this.structAt.get(cellKey(m.x, m.y, m.z)) === s);
+        for (const d of this.dwarfs) {
+          if (near(d)) {
+            want = 1;
+            break;
+          }
+        }
+        if (!want) {
+          for (const t of this.traders) {
+            // (Those who came to rob get through it only on their way out.)
+            if ((!t.raid || t.state === 9) && t.dead <= 0 && near(t)) {
+              want = 1;
+              break;
+            }
+          }
+        }
+      }
+      if (s.swing !== want) s.swing = want > s.swing ? Math.min(1, s.swing + dt * 2.4) : Math.max(0, s.swing - dt * 1.7);
+    }
+  }
+
+  /** Is a door, or an inner gate, shut? */
+  doorShut(s: Struct): boolean {
+    return isDoor(s.kind) && s.built && s.on;
+  }
+
+  /** A door is shut, or opened. False if it is no door, or does not stand yet. */
+  toggleDoor(s: Struct, shut = !s.on): boolean {
+    if (!isDoor(s.kind) || !s.built || s.remove) return false;
+    if (s.on === shut) return true;
+    s.on = shut;
+    this.hangDoor(s);
+    this.structVersion++;
+    this.events.push({ type: 'door', x: s.x, y: s.y, z: s.z, shut, kind: s.kind });
+    return true;
+  }
+
+  /** The door nearest a place, within so many cells of it - or none. */
+  doorNear(x: number, y: number, z: number, reach: number): Struct | null {
+    let best: Struct | null = null, bd = reach;
+    for (const s of this.structs.values()) {
+      if (!isDoor(s.kind) || !s.built || s.remove || Math.abs(s.y - y) > 1.6) continue;
+      const d = Math.hypot(s.x + s.sx / 2 - x, s.z + s.sz / 2 - z);
+      if (d < bd) {
+        bd = d;
+        best = s;
+      }
+    }
+    return best;
   }
 
   /** It is taken down, with whatever was in it. */
@@ -2291,7 +2380,7 @@ export class Game {
     for (let cy = s.y; cy < s.y + s.h; cy++) {
       this.eachBase(s, (cx, cz) => {
         const was = w.get(cx, cy, cz);
-        if (isWorks(was)) w.set(cx, cy, cz, AIR | (was & DUG));
+        if (isWorks(was) || isDoor(s.kind)) w.set(cx, cy, cz, AIR | (was & DUG));
       });
     }
     this.dropStruct(s);
@@ -2934,6 +3023,11 @@ export class Game {
     if (!this.spots.has(kk)) this.spots.set(kk, KING_ID);
     if (!occ.has(kk)) occ.set(kk, km);
     busy.add(kk);
+    // Walking on his own feet, the cell he is stepping into is his as well: nobody steps into it under him.
+    if (!this.kingIn && this.kingWi < this.kingWay.length) {
+      const nk = this.kingWay[this.kingWi];
+      if (nk !== kk && !occ.has(nk)) occ.set(nk, km);
+    }
   }
 
   /**
@@ -3180,8 +3274,10 @@ export class Game {
     const a = this.cellsOf(m, this.cellsA), b = this.cellsOf(o, this.cellsB);
     if (m.md > 0) a.push(cellKey(m.fx, m.fy, m.fz));
     if (o.md > 0) b.push(cellKey(o.fx, o.fy, o.fz));
-    if (!m.tall && m.pi < m.path.length) a.push(m.path[m.pi]);
-    if (!o.tall && o.pi < o.path.length) b.push(o.path[o.pi]);
+    // (One with a barrow has the cells before it already; one without - a dwarf, or one who robs - has the next of its way.)
+    const light = (x: Mover): boolean => !x.tall || (x as Trader).raid || (x as Trader).bare;
+    if (light(m) && m.pi < m.path.length) a.push(m.path[m.pi]);
+    if (light(o) && o.pi < o.path.length) b.push(o.path[o.pi]);
     for (const c of a) if (b.includes(c)) return false;
     return true;
   }
@@ -3217,6 +3313,11 @@ export class Game {
     const a = this.occ.get(cellKey(tx, ty, m.z)), b = this.occ.get(cellKey(m.x, ty, tz));
     // A barrow lies across the corner - its trader on one side of it and its wheel on the other: there is no stepping through that.
     if (a && a === b && a !== m && a.tall && !this.passing(a, m)) return a;
+    // One who leans aside as it slips past another cuts no corner that somebody stands in: it would lean into them.
+    if (m.pass !== -1) {
+      if (a && a !== m && !this.passing(a, m)) return a;
+      if (b && b !== m && !this.passing(b, m)) return b;
+    }
     // (Whoever is in those cells themselves, that is: not one whose barrow is.)
     if (a && a !== m && a.md > 0 && a.x === tx && a.z === m.z && a.fx === m.x && a.fz === tz && !this.passing(a, m)) return a;
     if (b && b !== m && b.md > 0 && b.x === m.x && b.z === tz && b.fx === tx && b.fz === m.z && !this.passing(b, m)) return b;
@@ -6218,9 +6319,18 @@ export class Game {
     let path: number[] = [];
     if (!here) {
       nav.head = 2;
-      const f = nav.pathTo(km.x, km.y, km.z, to[0], to[1], to[2], false, 90000);
-      if (!f) return 'The king finds no way there.';
-      if (this.gateShut) for (const k of f.path) if (this.inGate(keyX(k), keyY(k), keyZ(k))) return 'The gate is shut: the king cannot go through it. Open it first (G).';
+      // Round whatever is shut, if there is a way round: a king does not push through his own doors.
+      nav.doors = false;
+      let f = nav.pathTo(km.x, km.y, km.z, to[0], to[1], to[2], false, 90000);
+      nav.doors = true;
+      if (!f) {
+        f = nav.pathTo(km.x, km.y, km.z, to[0], to[1], to[2], false, 90000);
+        if (!f) return 'The king finds no way there.';
+        for (const k of f.path) {
+          if ((this.world.get(keyX(k), keyY(k), keyZ(k)) & 0x7f) !== GATE_SHUT) continue;
+          return this.inGate(keyX(k), keyY(k), keyZ(k)) ? 'The gate is shut: the king cannot go through it. Open it first (G).' : 'A door on his way is shut: the king cannot go through it. Open it first (click it).';
+        }
+      }
       path = f.path;
     }
     if (face < 0) {
@@ -6343,7 +6453,7 @@ export class Game {
     const km = this.kingM;
     if (cx !== km.x || cz !== km.z || cy !== km.y) {
       // Into the next cell of his way: not through a shut gate, and not into anybody who stands there.
-      if ((this.gateShut && this.inGate(cx, cy, cz)) || !this.nav.stands(cx, cy, cz)) {
+      if ((this.world.get(cx, cy, cz) & 0x7f) === GATE_SHUT || !this.nav.stands(cx, cy, cz)) {
         this.kingWay.length = 0;
         return;
       }
@@ -6826,29 +6936,54 @@ export class Game {
    */
   private gobIn(t: Trader): boolean {
     if (!this.wayOpen) return false;
+    const f = this.wayToCoins(t.x, t.y, t.z, t);
+    if (!f) return false;
+    t.state = 7;
+    t.aim = f.aim;
+    t.job = 0;
+    this.go(t, f.path);
+    this.sayGob('in', 4, 0);
+    return true;
+  }
+
+  /**
+   * The way from a place to the nearest gold that can be got at: to stand beside it, or on it. Every door
+   * within that is shut is shut to whoever asks - which is what a vault is dug and a door hung for.
+   */
+  private wayToCoins(x: number, y: number, z: number, who: Mover | null): { path: number[]; aim: number } | null {
     const cells = this.coinCells();
-    if (cells.length === 0) return false;
-    const far = (k: number): number => Math.abs(keyX(k) - t.x) + Math.abs(keyZ(k) - t.z) + Math.abs(keyY(k) - t.y);
-    cells.sort((a, b) => far(a) - far(b));
-    const nav = this.nav;
-    for (let i = 0; i < Math.min(3, cells.length); i++) {
-      const k = cells[i];
-      const cx = keyX(k), cy = keyY(k), cz = keyZ(k);
-      // Beside it, or on it - and nobody else's place.
-      const goal = (x: number, y: number, z: number): number => (Math.abs(x - cx) <= 1 && Math.abs(z - cz) <= 1 && Math.abs(y - cy) <= 1 && !this.taken(x, y, z, t) ? 1 : 0);
-      nav.head = 2;
-      nav.doors = false;
-      const f = nav.find(t.x, t.y, t.z, goal, false, 12000, cx, cy, cz);
-      nav.doors = true;
-      if (!f) continue;
-      t.state = 7;
-      t.aim = k;
-      t.job = 0;
-      this.go(t, f.path);
-      this.sayGob('in', 4, 0);
-      return true;
+    if (cells.length === 0) return null;
+    const set = new Set(cells);
+    let near = cells[0], nd = Infinity;
+    for (const k of cells) {
+      const d = Math.abs(keyX(k) - x) + Math.abs(keyZ(k) - z) + Math.abs(keyY(k) - y);
+      if (d < nd) {
+        nd = d;
+        near = k;
+      }
     }
-    return false;
+    const beside = (cx: number, cy: number, cz: number): number => {
+      for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        const k = cellKey(cx + dx, cy + dy, cz + dz);
+        if (set.has(k)) return k;
+      }
+      return -1;
+    };
+    const goal = (cx: number, cy: number, cz: number): number => (beside(cx, cy, cz) >= 0 && !(who && this.taken(cx, cy, cz, who)) ? 1 : 0);
+    const nav = this.nav;
+    nav.head = 2;
+    nav.doors = false;
+    const f = nav.find(x, y, z, goal, false, 30000, keyX(near), keyY(near), keyZ(near));
+    nav.doors = true;
+    if (!f) return null;
+    const end = f.path.length > 0 ? f.path[f.path.length - 1] : cellKey(x, y, z);
+    return { path: f.path, aim: beside(keyX(end), keyY(end), keyZ(end)) };
+  }
+
+  /** Is there gold that one who came in at the way in could get at? (Asked now and then, not every moment.) */
+  private coinsInReach(): boolean {
+    const at = this.nav.nearestStand(Math.floor(this.doorX), GROUND, GATE_Z - 1, 3);
+    return !!at && !!this.wayToCoins(at[0], at[1], at[2], null);
   }
 
   /** It stuffs its sack from what lies within its reach. Says how much. */
@@ -6950,7 +7085,8 @@ export class Game {
     const key = t.path[t.pi];
     const tx = keyX(key), ty = keyY(key), tz = keyZ(key);
     const shut = (this.world.get(tx, ty, tz) & 0x7f) === GATE_SHUT;
-    if (!this.canGo(t, t.x, t.y, t.z, tx, ty, tz) || (shut && !(this.inGate(tx, ty, tz) && t.z < tz))) {
+    // (A door within is shut to it on its way in; on its way out with what it has, it gets through.)
+    if (!this.canGo(t, t.x, t.y, t.z, tx, ty, tz) || (shut && t.state !== 9 && !(this.inGate(tx, ty, tz) && t.z < tz))) {
       // The way has changed under its feet, or was shut in its face.
       this.go(t, [], false);
       if (shut && this.inGate(tx, ty, tz) && t.state !== 9) {
@@ -7418,7 +7554,10 @@ export class Game {
     const st = this.stall(m, (t.spot * 2 + 1) % MARKET.spots);
     this.nav.head = MARKET.head;
     const at = this.freeNear(st.x, m.y, st.z, t, 3) ?? [st.x, m.y, st.z];
+    // (The gate stands open, or they would not be here: but a door within that is shut is shut to them.)
+    this.nav.doors = false;
     const f = this.nav.pathTo(t.x, t.y, t.z, at[0], at[1], at[2], false, 60000);
+    this.nav.doors = true;
     this.nav.head = 2;
     // By the gate, or not at all: they know of no other way in.
     if (!f || !f.path.some((k) => this.inGate(keyX(k), keyY(k), keyZ(k)))) return false;
@@ -7765,6 +7904,12 @@ export class Game {
       this.gateWant = -1;
       this.sayRaid('opened', 16);
     }
+    if (t.state === 7 && !this.inGate(tx, ty, tz) && (this.world.get(tx, ty, tz) & 0x7f) === GATE_SHUT) {
+      // A door within, shut since it set out: it gives the market up, and goes.
+      t.t = 3;
+      this.raidOut(t);
+      return true;
+    }
     const o = this.barred(t, tx, ty, tz);
     if (o) {
       this.bump(t, o, key);
@@ -8017,11 +8162,16 @@ export class Game {
     // The small folk of the woods smell gold: where there is more than a little of it, and the way in
     // stands open, they come for it.
     if (this.gobLeft === 0 && this.time >= this.gobAt && this.coinsOpen > GOBLIN.gold && this.wayOpen && !this.traders.some((t) => t.gob)) {
-      this.gobLeft = GOBLIN.n;
-      this.gobSide = this.rng.int(2);
-      this.gobAt = this.time + GOBLIN.every;
-      this.gobStole = 0;
-      this.gobSaid = 0;
+      if (this.coinsInReach()) {
+        this.gobLeft = GOBLIN.n;
+        this.gobSide = this.rng.int(2);
+        this.gobAt = this.time + GOBLIN.every;
+        this.gobStole = 0;
+        this.gobSaid = 0;
+      } else {
+        // All of it lies behind doors that are shut: there is nothing here for them. They think again in a while.
+        this.gobAt = this.time + GOBLIN.sniff;
+      }
     }
     // What is planned that wants something made; and coal for the lights: two fills for every one there
     // is, and one for every one that is planned.
@@ -8257,6 +8407,7 @@ export class Game {
       }
     }
     if (this.gateSwing !== want) this.gateSwing = want > this.gateSwing ? Math.min(1, this.gateSwing + dt * 1.5) : Math.max(0, this.gateSwing - dt * 1.1);
+    this.swingDoors(dt);
     this.second += dt;
     if (this.second >= 1) {
       this.second -= 1;
@@ -8481,6 +8632,7 @@ export class Game {
     s.t = t;
     s.heat = heat;
     s.on = on;
+    if (isDoor(kind)) s.swing = on ? 0 : 1;
     if (got && !built) for (let k = 0; k < R_COUNT; k++) s.got[k] = Math.max(0, got[k] ?? 0);
     if (kind === 'market') {
       this.planWalls(s);

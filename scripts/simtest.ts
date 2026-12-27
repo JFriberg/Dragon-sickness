@@ -4,7 +4,7 @@ import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, DAY, DWARF, GATES, GOBLIN, HOARD, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
@@ -71,8 +71,10 @@ function apart(g: Game): void {
         const say = (m: Dwarf): string => { const t = m as unknown as Trader; return `${m.name ?? 'trader'}#${m.id} tall ${m.tall} raid ${t.raid} bare ${t.bare} state ${t.state} visitor ${m.visitor} at ${m.x},${m.y},${m.z} from ${m.fx},${m.fz} md ${m.md.toFixed(2)} mt ${m.mt.toFixed(2)} path ${m.path.length - m.pi} pass ${m.pass} side ${m.side}`; };
         console.log(`NEAR ${d.toFixed(2)} at ${g.time.toFixed(2)}: ${say(a)} | ${say(b)}`);
       }
-      if (d < nearest) {
-        nearest = d;
+      // (The small folk are a good deal narrower in the shoulder than a dwarf is: two of them are measured as that much further apart.)
+      const slim = (a as unknown as Trader).gob && (b as unknown as Trader).gob ? 0.1 : 0;
+      if (d + slim < nearest) {
+        nearest = d + slim;
         nearestAt = `${a.name ?? 'a trader'} and ${b.name ?? 'a trader'} at ${a.rx.toFixed(2)},${a.ry.toFixed(2)},${a.rz.toFixed(2)}, ${g.time.toFixed(1)} s into seed ${g.seed}`;
       }
       if (a.md <= 0 && b.md <= 0 && a.x === b.x && a.y === b.y && a.z === b.z && a.mate !== b.id && b.mate !== a.id) {
@@ -2018,6 +2020,116 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     run(ng, BODY.thinFor + 0.5);
     check('and it is in his way again a moment after', !thin());
   }
+}
+
+{
+  // ---- doors within: hung in a way through, and shut to all but the hold's own folk ------------------------
+  const vg = new Game(29);
+  demo(vg, 'doors', 0);
+  // (Those who come for gold are kept away until they are wanted.)
+  vg.gobAt = 1e9;
+  const vw = vg.world;
+  const hz = GATE_Z - 13;
+  const gob = new Set<string>();
+  let stole = 0, swung = 0, clicks = 0;
+  const doors = (g: Game = vg): Struct[] => [...g.structs.values()].filter((s) => isDoor(s.kind));
+  const gate = (g: Game = vg): Struct => doors(g).find((s) => s.kind === 'ingate')!;
+  const door = (g: Game = vg): Struct => doors(g).find((s) => s.kind === 'door')!;
+  const shutCells = (g: Game, s: Struct): number => {
+    let n = 0;
+    for (let y = s.y; y < s.y + s.h; y++) for (let z = s.z; z < s.z + s.sz; z++) for (let x = s.x; x < s.x + s.sx; x++) if ((g.world.get(x, y, z) & 0x7f) === GATE_SHUT) n++;
+    return n;
+  };
+  const go = (seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      vg.tick(TICK);
+      for (const e of vg.events) {
+        if (e.type === 'goblins') {
+          gob.add(e.what);
+          if (e.what === 'stole') stole = e.n;
+        }
+        if (e.type === 'door') clicks++;
+      }
+      vg.events.length = 0;
+      const g = doors().find((s) => s.kind === 'ingate');
+      if (g && g.built) swung = Math.max(swung, g.swing);
+      apart(vg);
+      if (until && i % 15 === 0 && until()) break;
+    }
+  };
+  // Where one will not hang: in the open, where the way is too wide for it or too low, and in the way in.
+  const open = vg.checkStruct('door', GATE_X + 3, GROUND, hz - 5, 2).why;
+  const wide = vg.checkStruct('door', GATE_X - 1, GROUND, hz - 11, 2).why;
+  const low = vg.checkStruct('ingate', GATE_X - 9, GROUND, hz - 9, 0).why;
+  const way = vg.checkStruct('door', GATE_X, GROUND, GATE_Z - 1, 2).why;
+  check('a door is hung only across a way through that is as wide and as high as it is - and never in the way in',
+    open.includes('rock on either side') && wide.includes('rock on either side') && low !== '' && way.includes('way in'), `${open} / ${wide} / ${low} / ${way}`);
+  const cost = (k: number): number => (['door', 'ingate'] as StructKind[]).reduce((a, kind) => a + (STRUCTS[kind].cost.find(([r]) => r === k)?.[1] ?? 0), 0);
+  const wood0 = have(vg, R_WOOD), iron0 = have(vg, R_IRON);
+  go(300, () => doors().every((s) => s.built));
+  check('a door is 4 wood and 1 iron, an inner gate 12 wood and 4 iron: the dwarfs hang them, and they are shut',
+    doors().length === 2 && doors().every((s) => s.built && s.on) && cost(R_WOOD) === 16 && cost(R_IRON) === 5 && wood0 - have(vg, R_WOOD) === 16 && iron0 - have(vg, R_IRON) === 5 &&
+      shutCells(vg, gate()) === 6 && shutCells(vg, door()) === 2,
+    `${doors().map((s) => `${s.kind} ${s.built ? 'built' : 'planned'} ${s.on ? 'shut' : 'open'}`).join(', ')}; ${wood0 - have(vg, R_WOOD)} wood, ${iron0 - have(vg, R_IRON)} iron`);
+  // The hold's own folk go through them, shut as they are: coin laid down in the strongroom is carried to the hoard.
+  go(400, () => loose(vg, R_GOLD) === 0 && vg.dwarfs.every((d) => d.pack[R_GOLD] === 0));
+  go(8);
+  const hoard0 = vg.hoarded;
+  swung = 0;
+  vg.layDown(GATE_X - 13, GROUND, hz - 9, R_GOLD, 240);
+  go(400, () => loose(vg, R_GOLD) === 0 && vg.dwarfs.every((d) => d.pack[R_GOLD] === 0));
+  go(8);
+  check('shut, they are no bar to the dwarfs: what lies behind one is carried through both - and each swings for them, and falls to again',
+    loose(vg, R_GOLD) === 0 && hoard0 === 9580 && vg.hoarded === hoard0 + 240 && swung > 0.95 && gate().swing === 0 && doors().every((s) => s.on) && shutCells(vg, gate()) === 6 && shutCells(vg, door()) === 2,
+    `${loose(vg, R_GOLD)} coins still lying about; hoard ${hoard0} -> ${vg.hoarded}; the gate swung ${swung.toFixed(2)} open, and stands ${gate().swing.toFixed(2)}`);
+  // The king is not let through a door that is shut: he has it opened first.
+  vg.kingIn = false;
+  const barred = vg.kingGo(GATE_X, GROUND, hz - 16);
+  const was = clicks;
+  const did = vg.toggleDoor(gate());
+  go(1);
+  const openNow = !gate().on && shutCells(vg, gate()) === 0;
+  const sent = vg.kingGo(GATE_X, GROUND, hz - 16);
+  go(120, () => !vg.kingWalking);
+  check('a shut door stops the king, and he is told so; opened, it lets him by', barred.includes('door') && did && clicks === was + 1 && openNow && sent === '' && Math.abs(vg.king.z - (hz - 15.5)) < 1.2,
+    `"${barred}" / "${sent}"; the king at ${vg.king.x.toFixed(1)}, ${vg.king.z.toFixed(1)}`);
+  // Written down and read back, each is as it was left.
+  vg.toggleDoor(gate(), true);
+  vg.toggleDoor(door(), false);
+  go(3);
+  const again = reread(vg);
+  check('doors are read back as they hung: the one shut, the other open', doors(again).length === 2 && gate(again).on && !door(again).on && shutCells(again, gate(again)) === 6 && shutCells(again, door(again)) === 0 &&
+    gate(again).swing === 0 && door(again).swing === 1, `${doors(again).map((s) => `${s.kind} ${s.on ? 'shut' : 'open'} ${s.swing}`).join(', ')}`);
+  // Gold behind shut doors is out of reach of those who come to steal it: they do not come for it at all.
+  vg.toggleDoor(door(), true);
+  vg.kingGo(GATE_X, GROUND, hz - 3);
+  go(60, () => !vg.kingWalking);
+  vg.gobAt = 0;
+  go(70);
+  const cameShut = gob.has('come') || vg.traders.some((t) => t.gob);
+  const kept = vg.hoarded;
+  check('gold behind a shut door is safe from the small folk: they do not come for what they cannot get at', !cameShut && kept === hoard0 + 240, `${kept} coins; ${cameShut ? 'they came' : 'none came'}`);
+  // Opened, they come - and it is shut on them when the first of them is in the hall: they turn and go, with nothing.
+  vg.toggleDoor(gate(), false);
+  go(200, () => vg.traders.some((t) => t.gob && t.z < hz - 2));
+  const inside = vg.traders.filter((t) => t.gob && t.z < GATE_Z - 1).length;
+  vg.toggleDoor(gate(), true);
+  go(300, () => !vg.traders.some((t) => t.gob));
+  check('a door shut on them when they are already in the hall turns them back with nothing', gob.has('come') && gob.has('in') && inside >= 1 && !gob.has('stole') && vg.hoarded === kept && !vg.traders.some((t) => t.gob),
+    `${inside} of them inside when it was shut; ${[...gob].join(', ')}; hoard ${kept} -> ${vg.hoarded}`);
+  // Left open, they are in at it.
+  vg.toggleDoor(gate(), false);
+  gob.clear();
+  vg.gobAt = 0;
+  go(500, () => gob.has('stole') || gob.has('gone'));
+  check('with the door open they come, and carry off what they can', gob.has('come') && gob.has('stole') && stole > 0 && vg.hoarded === kept - stole, `${[...gob].join(', ')}; ${stole} stolen, hoard ${kept} -> ${vg.hoarded}`);
+  // Taken down, the way is as it was.
+  const dr = door();
+  const n = vg.markRemove({ x0: dr.x, y0: dr.y, z0: dr.z, x1: dr.x, y1: dr.y + 1, z1: dr.z });
+  go(240, () => doors().length === 1);
+  check('a door is taken down as any of the works is: the way through is open again', n === 1 && doors().length === 1 && vw.get(dr.x, dr.y, dr.z) === (AIR | DUG) && vw.get(dr.x, dr.y + 1, dr.z) === (AIR | DUG) && !vg.structAt.has(cellKey(dr.x, dr.y, dr.z)),
+    `${doors().length} doors; ${vw.get(dr.x, dr.y, dr.z)}`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

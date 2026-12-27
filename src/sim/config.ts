@@ -264,6 +264,8 @@ export const GOBLIN = {
   gap: 0.9,
   every: 1500,
   first: 90,
+  /** With all the gold behind shut doors there is nothing for them: seconds before they think again. */
+  sniff: 20,
   wood: { dx: 25, dz: 31 },
 };
 /** The four ways the block can face: into the mountain, east, out from it, west. */
@@ -443,7 +445,9 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'door' | 'ingate';
+/** A door, or an inner gate: hung in a way through under the mountain, and shut or open. */
+export const isDoor = (k: StructKind): boolean => k === 'door' || k === 'ingate';
 
 export interface StructDef {
   kind: StructKind;
@@ -465,6 +469,8 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second.' },
   smithy: { kind: 'smithy', name: "Armourer's bench", w: 3, d: 1, h: 2, cost: [[R_ROCK, 8], [R_IRON, 4]], work: 6, blurb: 'Three wide. Heavy armour, great shields and spears are made here, of iron and wood.' },
   rack: { kind: 'rack', name: 'Weapon rack', w: 3, d: 1, h: 2, cost: [[R_ROCK, 8]], work: 5, blurb: 'Of stone, three wide. It holds four suits of armour, four shields and four spears, ready to be taken up.' },
+  door: { kind: 'door', name: 'Door', w: 1, d: 1, h: 2, cost: [[R_WOOD, 4], [R_IRON, 1]], work: 4, blurb: 'Of plank, banded with iron: hung in a way through that is one cell wide. Shut, it keeps out all but your own folk.' },
+  ingate: { kind: 'ingate', name: 'Inner gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
 

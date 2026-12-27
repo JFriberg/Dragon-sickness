@@ -4,7 +4,7 @@
 // made, and is stopped by rock.
 import * as THREE from 'three';
 import { CLIMB, GATE_SHUT, PASS, SOLID, isStairs, stairDir } from '../sim/blocks';
-import { GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
+import { GATE_X, GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
 import { DOOR_X, DOOR_Z, type Body, type King } from '../sim/game';
 import type { World } from '../sim/world';
 import type { Input } from '../ui/input';
@@ -530,8 +530,16 @@ export class KingRig {
             return true;
           }
           if (PASS[id]) {
+            if ((id & 0x7f) !== GATE_SHUT) continue;
             // The gate, shut, stops him at its leaves.
-            if ((id & 0x7f) === GATE_SHUT && z + KING_R > GATE_Z - 0.12) return true;
+            if (cz === GATE_Z - 1 && cy <= GROUND + 6 && Math.abs(cx - GATE_X) <= 4) {
+              if (z + KING_R > GATE_Z - 0.12) return true;
+              continue;
+            }
+            // A door within, shut, stops him at its leaf: which stands across the way, in the middle of its cell.
+            const sideA = world.get(cx - 1, cy, cz), sideB = world.get(cx + 1, cy, cz);
+            const across = (!PASS[sideA] || (sideA & 0x7f) === GATE_SHUT) && (!PASS[sideB] || (sideB & 0x7f) === GATE_SHUT);
+            if (Math.abs((across ? z - cz : x - cx) - 0.5) < KING_R + 0.07) return true;
             continue;
           }
           // A flight of stairs is in the way only of one who would be under its treads.

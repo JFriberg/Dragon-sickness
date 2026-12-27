@@ -1,6 +1,7 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
 import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
-import { GATE_X, GATE_Z, GROUND, TICK } from './sim/config';
+import { GATE_X, GATE_Z, GROUND, HOARD, TICK, cellKey } from './sim/config';
+import { COIN_STEPS } from './art/hoard';
 import type { Game } from './sim/game';
 
 function run(g: Game, seconds: number): void {
@@ -202,6 +203,84 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       // Work for them to be seen at, armed: a chamber to cut, off the east side.
       g.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 12, y1: GROUND + 2, z1: hz - 7 });
       g.setMuster(true);
+    }
+  } else if (name === 'coins' || name === 'hoard' || name === 'greathoard') {
+    // A vault off the way in. In `coins`, every look a place of coins has lies on its floor in rows, from
+    // one coin to five hundred; in `hoard` a hoard has spread over the middle of it; in `greathoard` it
+    // is a great one, of more than a hundred thousand.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 11, GROUND, hz - 22, GATE_X + 11, GROUND + 5, hz);
+    for (const [px, pz] of [[-6, -5], [6, -5], [-6, -17], [6, -17]]) for (let y = GROUND; y <= GROUND + 5; y++) for (let q = 0; q < 4; q++) w.set(GATE_X + px + (q & 1), y, hz + pz + (q >> 1), PILLAR_BIG + q);
+    g.unlocked = true;
+    g.reach = 34;
+    g.layDown(GATE_X + 9, GROUND, hz - 1, R_LANTERN, 12);
+    g.layDown(GATE_X + 9, GROUND, hz - 1, R_COAL, 30);
+    for (const [lx, lz] of [[-11, -4], [11, -4], [-11, -11], [11, -11], [-11, -18], [11, -18], [-4, -22], [4, -22], [-5, -5], [6, -5], [-5, -17], [6, -17]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    if (name === 'coins') {
+      COIN_STEPS.forEach((n, i) => g.layDown(GATE_X - 7 + (i % 8) * 2, GROUND, hz - 4 - Math.floor(i / 8) * 3, R_GOLD, n));
+    } else {
+      // Filled as the dwarfs fill it: the place it was begun on, and then the floor round that, nearest first.
+      const cx = GATE_X, cz = hz - 11;
+      const total = name === 'greathoard' ? 132000 : 26300;
+      const floor: [number, number, number][] = [];
+      for (let z = hz - 21; z <= hz - 1; z++) for (let x = GATE_X - 10; x <= GATE_X + 10; x++) if (g.nav.stands(x, GROUND, z)) floor.push([x, z, (x - cx) * (x - cx) + (z - cz) * (z - cz) * 1.3]);
+      floor.sort((a, b) => a[2] - b[2]);
+      const cells: number[][] = [];
+      let left = total;
+      for (const [x, z] of floor) {
+        if (left <= 0) break;
+        const n = Math.min(HOARD.cell, left);
+        cells.push([cellKey(x, GROUND, z), n]);
+        left -= n;
+      }
+      g.restoreHoard(cx, GROUND, cz, cells);
+    }
+  } else if (name === 'doors' || name === 'vault') {
+    // A hall, and behind it a vault with a hoard in it: an inner gate in the way between the two, and a
+    // door to a strongroom off the hall's west side. In `doors` they are planned, with the wood and iron
+    // for them lying by; in `vault` they hang - the inner gate shut, the door open.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 7, GROUND, hz - 10, GATE_X + 7, GROUND + 3, hz);
+    open(g, GATE_X - 1, GROUND, hz - 13, GATE_X, GROUND + 2, hz - 11);
+    open(g, GATE_X - 6, GROUND, hz - 24, GATE_X + 6, GROUND + 4, hz - 14);
+    open(g, GATE_X - 10, GROUND, hz - 9, GATE_X - 8, GROUND + 1, hz - 9);
+    open(g, GATE_X - 14, GROUND, hz - 11, GATE_X - 11, GROUND + 2, hz - 7);
+    // Pillars under both roofs: two in the hall, and four about the hoard.
+    for (const px of [-4, 4]) {
+      for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz - 5, PILLAR);
+      for (const pz of [-22, -16]) for (let y = GROUND; y <= GROUND + 4; y++) w.set(GATE_X + px, y, hz + pz, PILLAR);
+    }
+    g.unlocked = true;
+    g.reach = 36;
+    yard(g, GATE_X + 4, hz - 3, 3);
+    g.stock(R_WOOD, 30);
+    g.stock(R_IRON, 12);
+    g.stock(R_COAL, 30);
+    g.stock(R_LANTERN, 12);
+    for (const [lx, lz] of [[-7, -3], [7, -8], [-3, -10], [2, -10], [-6, -16], [6, -16], [-6, -22], [6, -22], [0, -24], [-13, -7], [-7, -7]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    // Gold in the vault: a hoard begun in the middle of it, and spread a little way; and loose coin in the strongroom.
+    const cells: number[][] = [];
+    for (let k = 0, left = 9200; left > 0 && k < 40; k++) {
+      const ring = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2], [2, 1], [-2, 1], [2, -1], [-2, -1], [1, 2], [-1, 2], [1, -2]][k];
+      if (!ring) break;
+      const n = Math.min(HOARD.cell, left);
+      cells.push([cellKey(GATE_X + ring[0], GROUND, hz - 19 + ring[1]), n]);
+      left -= n;
+    }
+    g.restoreHoard(GATE_X, GROUND, hz - 19, cells);
+    g.layDown(GATE_X - 13, GROUND, hz - 10, R_GOLD, 300);
+    g.layDown(GATE_X - 13, GROUND, hz - 8, R_GOLD, 80);
+    g.planStruct('ingate', GATE_X - 1, GROUND, hz - 12, 2);
+    g.planStruct('door', GATE_X - 9, GROUND, hz - 9, 0);
+    if (name === 'vault') {
+      for (const s of g.structs.values()) if (!s.built) g.raise(s);
+      for (const s of g.structs.values()) if (s.kind === 'door') g.toggleDoor(s, false);
     }
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.

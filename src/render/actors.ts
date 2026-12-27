@@ -4,15 +4,17 @@
 import * as THREE from 'three';
 import { ARMS_CARRY, RACK, armsLib } from '../art/arms';
 import { GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
+import { GEM_TINT, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
-import { box } from '../art/kit';
+import { JAMB, doorLib } from '../art/door';
+import { box, merge } from '../art/kit';
 import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, RAID, SMELT, TICK, WAR, cellKey, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -24,6 +26,7 @@ const mO = new THREE.Matrix4();
 const vS = new THREE.Vector3();
 const vP = new THREE.Vector3();
 const eT = new THREE.Euler();
+const cT = new THREE.Color();
 const STAR = new THREE.Color(1, 1, 1);
 const SIDES = [
   [0, -1],
@@ -267,6 +270,15 @@ export class ActorsView {
   private readonly spear: Batch;
   /** The king's own helm. */
   private readonly kingHelm: Batch;
+  // Gold on the floor: a place of coins by how many lie on it, the sea a hoard becomes, and what lies on a great one.
+  private readonly coinB: Batch[] = [];
+  private readonly seaB: Batch;
+  private readonly plinthB: Batch;
+  private readonly riches: Batch[] = [];
+  private readonly gemB: Batch;
+  private readonly glintB: Batch;
+  /** Where points of light come and go on a hoard: x, y, z and when in its turn, four numbers each. */
+  private glints: number[] = [];
   /** How far each armed dwarf is into its place in the wall of shields: eased. (The king is -1.) */
   private readonly wallAmt = new Map<number, number>();
   // What stands on the weapon racks.
@@ -321,6 +333,9 @@ export class ActorsView {
   private forgeSeen = 0;
   /** The arm of each mint's press, which swings: the mint, and the light that falls on it. */
   private readonly mintArms: Batch;
+  /** The leaves of the doors within: of the door, and of the inner gate the one hung on the left and the one on the right. */
+  private readonly doorLeaves: Batch[] = [];
+  private readonly doorAt: { s: Struct; lit: [number, number, number] }[] = [];
   private readonly mintAt: { s: Struct; lit: [number, number, number] }[] = [];
   private seenStruct = -1;
   private structAge = 0;
@@ -464,8 +479,25 @@ export class ActorsView {
       this.looks.set('mint', { cold: mint, hot: mint, coal: [], inn: wl.mintGoods.nuggets.map(mk), out: wl.mintGoods.coins.map(mk) });
       this.ghostGeo.set('furnace', lib.forge[0]).set('kiln', wl.kiln[0]).set('goldforge', wl.goldForge[0]).set('mint', wl.mint);
       this.mintArms = new Batch(wl.mintArm, 2, mat, g);
+      // Doors: the frame stands still, as any of the works does; the leaves are hung in it as they swing.
+      const dl = doorLib();
+      plain('door', dl.doorFrame);
+      plain('ingate', dl.gateFrame);
+      this.doorLeaves.push(new Batch(dl.doorLeaf, 2, mat, g), new Batch(dl.gateLeaf[0], 2, mat, g), new Batch(dl.gateLeaf[1], 2, mat, g));
+      // What is planned is shown shut, leaves and all.
+      this.ghostGeo.set('door', merge([dl.doorFrame.clone(), dl.doorLeaf.clone().translate(-(0.5 - JAMB), 0, 0)]));
+      this.ghostGeo.set('ingate', merge([dl.gateFrame.clone(), dl.gateLeaf[0].clone().translate(-(1 - JAMB), 0, 0), dl.gateLeaf[1].clone().translate(1 - JAMB, 0, 0)]));
     }
     for (let k = 0; k < lib.piles.length; k++) this.piles.push(lib.piles[k].map((geo) => new Batch(geo, 16, mat, g)));
+    {
+      const hl = hoardLib();
+      for (const geo of hl.coins) this.coinB.push(new Batch(geo, 8, mat, g));
+      this.seaB = new Batch(hl.sea, 16, mat, g);
+      this.plinthB = new Batch(hl.skirt, 16, mat, g);
+      for (const geo of [hl.goblet, hl.crown, hl.bar, hl.dish, hl.sword, hl.chest]) this.riches.push(new Batch(geo, 8, mat, g));
+      this.gemB = new Batch(hl.gem, 16, mat, g);
+      this.glintB = new Batch(hl.glint, 64, mat, g);
+    }
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
     this.preview = new Boxes(512, flatMaterial([1, 1, 1, 1], { instanced: true, grid: true, depthTest: false }), g, 20);
     this.capMarks = new Boxes(8192, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 6);
@@ -1314,6 +1346,7 @@ export class ActorsView {
     }
     this.forgeSeen = 0;
     this.mintAt.length = 0;
+    this.doorAt.length = 0;
     for (const s of game.structs.values()) {
       const look = this.looks.get(s.kind);
       if (!s.built || !look) continue;
@@ -1330,6 +1363,12 @@ export class ActorsView {
       mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(cx, s.y, cz);
       (s.lit ? look.hot : look.cold).add(mO, this.lit[0], this.lit[1], this.lit[2]);
       if (s.kind === 'mint') this.mintAt.push({ s, lit: [this.lit[0], this.lit[1], this.lit[2]] });
+      if (isDoor(s.kind)) {
+        // A door is seen from both sides: it is lit by the brighter of them.
+        const l0 = this.lit[0], l1 = this.lit[1], l2 = this.lit[2];
+        this.lightAt(Math.floor(cx - FRONT_X[s.dir]), s.y, Math.floor(cz - FRONT_Z[s.dir]));
+        this.doorAt.push({ s, lit: [Math.max(l0, this.lit[0]), Math.max(l1, this.lit[1]), Math.max(l2, this.lit[2])] });
+      }
       if (s.kind === 'rack') {
         // What it holds: a suit on each stump, a shield over it, and the spears between.
         const put = (b: Batch, x: number, y: number, z: number): void => {
@@ -1355,6 +1394,39 @@ export class ActorsView {
     }
     for (const b of this.workBatches) b.end();
     for (const b of onRacks) b.end();
+  }
+
+  /** The leaves of the doors within, as far open as each stands: they open away from their front, back against the wall. */
+  private drawDoors(): void {
+    const [one, left, right] = this.doorLeaves;
+    let doors = 0, gates = 0;
+    for (const { s } of this.doorAt) {
+      if (s.kind === 'door') doors++;
+      else gates++;
+    }
+    one.reserve(doors);
+    left.reserve(gates);
+    right.reserve(gates);
+    one.begin();
+    left.begin();
+    right.begin();
+    for (const { s, lit } of this.doorAt) {
+      const e = s.swing * s.swing * (3 - 2 * s.swing), a = e * 1.5;
+      mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(s.x + s.sx / 2, s.y, s.z + s.sz / 2);
+      const hang = (b: Batch, hx: number, turn: number): void => {
+        mPress.makeRotationY(turn).setPosition(hx, 0, 0);
+        mB.multiplyMatrices(mO, mPress);
+        b.add(mB, lit[0], lit[1], lit[2]);
+      };
+      if (s.kind === 'door') hang(one, -(0.5 - JAMB), a);
+      else {
+        hang(left, -(1 - JAMB), a);
+        hang(right, 1 - JAMB, -a);
+      }
+    }
+    one.end();
+    left.end();
+    right.end();
   }
 
   /** The press of each mint: a stroke a second while it works - the arm swung round, the die driven down - and back up. */
@@ -1416,8 +1488,8 @@ export class ActorsView {
    * What lies about on the floor, as it is to be drawn: of each heap the three kinds there is most of,
    * side by side, each as big as there is of it. Only what is near enough to be seen is drawn at all.
    */
-  private heapsNear(game: Game): { x: number; y: number; z: number; kind: number; stage: number; s: number; a: number }[] {
-    const out: { x: number; y: number; z: number; kind: number; stage: number; s: number; a: number }[] = [];
+  private heapsNear(game: Game): { x: number; y: number; z: number; kind: number; stage: number; s: number; a: number; n: number }[] {
+    const out: { x: number; y: number; z: number; kind: number; stage: number; s: number; a: number; n: number }[] = [];
     const e = this.eye, far = HEAP_FAR * HEAP_FAR;
     const top: number[] = [];
     for (const [key, h] of game.heaps) {
@@ -1434,7 +1506,7 @@ export class ActorsView {
         const kind = top[i];
         const a = turn + (i * Math.PI * 2) / n;
         const off = n === 1 ? 0 : n === 2 ? 0.21 : 0.24;
-        out.push({ x: x + 0.5 + Math.cos(a) * off, y, z: z + 0.5 + Math.sin(a) * off, kind, stage: fullness(kind, h[kind]), s: n === 1 ? 0.8 : n === 2 ? 0.56 : 0.5, a: turn + i });
+        out.push({ x: x + 0.5 + Math.cos(a) * off, y, z: z + 0.5 + Math.sin(a) * off, kind, stage: fullness(kind, h[kind]), s: n === 1 ? 0.8 : n === 2 ? 0.56 : 0.5, a: turn + i, n: h[kind] });
       }
     }
     return out;
@@ -1442,9 +1514,12 @@ export class ActorsView {
 
   private rebuildPiles(game: Game): void {
     const count: number[][] = this.piles.map((row) => row.map(() => 0));
-    for (const p of game.piles.values()) if (p.n > 0 && p.kind >= 0 && p.kind < count.length) count[p.kind][fullness(p.kind, p.n)]++;
-    const heaps = this.heapsNear(game);
+    for (const p of game.piles.values()) if (p.n > 0 && !p.gold && p.kind >= 0 && p.kind < count.length) count[p.kind][fullness(p.kind, p.n)]++;
+    const all = this.heapsNear(game);
+    // Coin that lies loose is drawn as coin on a hoard is: by how many there are of it.
+    const heaps = all.filter((h) => h.kind !== R_GOLD), loose = all.filter((h) => h.kind === R_GOLD);
     for (const h of heaps) count[h.kind][h.stage]++;
+    this.rebuildHoards(game, loose);
     this.heapAt.copy(this.eye);
     for (let k = 0; k < this.piles.length; k++) {
       for (let s = 0; s < 4; s++) {
@@ -1453,7 +1528,7 @@ export class ActorsView {
       }
     }
     for (const [key, p] of game.piles) {
-      if (p.n <= 0 || p.kind < 0 || p.kind >= this.piles.length) continue;
+      if (p.n <= 0 || p.gold || p.kind < 0 || p.kind >= this.piles.length) continue;
       const x = keyX(key), y = keyY(key), z = keyZ(key);
       this.lightAt(x, y, z);
       // Within its fence the heaps are drawn a little closer together than the cells they lie on, so that
@@ -1474,6 +1549,145 @@ export class ActorsView {
       this.piles[h.kind][h.stage].add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
     for (const row of this.piles) for (const b of row) b.end();
+  }
+
+  /**
+   * The hoards, and what coin lies loose. A place of a hoard is drawn by how many coins lie on it; where
+   * the hoard has spread and a place is full with full places all round it, it is heaped higher - the
+   * further in, the higher, as far as the roof lets it - so that a hoard that has grown is a hill of gold.
+   * A great hoard is steeper, and has more in it than coin.
+   */
+  private rebuildHoards(game: Game, loose: readonly { x: number; y: number; z: number; s: number; a: number; n: number }[]): void {
+    const w = game.world;
+    const great = game.hoarded >= HOARD.great;
+    const rise = great ? 0.3 : 0.2;
+    // How deep in each full place is: 1 at the edge, and one more for every ring within.
+    const deep = new Map<number, number>();
+    const cells: { key: number; n: number }[] = [];
+    for (const h of game.hoards) {
+      for (const k of h.cells) {
+        const p = game.piles.get(k);
+        if (!p || p.n <= 0) continue;
+        cells.push({ key: k, n: p.n });
+        if (p.n >= HOARD.cell) deep.set(k, 1);
+      }
+    }
+    for (let pass = 0, more = deep.size > 4; pass < 14 && more; pass++) {
+      more = false;
+      for (const [k, d] of deep) {
+        const m = 1 + Math.min(deep.get(k + 1) ?? 0, deep.get(k - 1) ?? 0, deep.get(k + 256) ?? 0, deep.get(k - 256) ?? 0);
+        if (m > d && m === d + 1) {
+          deep.set(k, m);
+          more = true;
+        }
+      }
+    }
+    const steps = this.coinB.map(() => 0);
+    let sea = 0;
+    for (const c of cells) {
+      if ((deep.get(c.key) ?? 0) >= 2) sea++;
+      else steps[coinStep(c.n)]++;
+    }
+    for (const h of loose) steps[coinStep(h.n)]++;
+    for (let i = 0; i < this.coinB.length; i++) {
+      this.coinB[i].reserve(steps[i]);
+      this.coinB[i].begin();
+    }
+    this.seaB.reserve(sea);
+    this.seaB.begin();
+    this.plinthB.reserve(sea);
+    this.plinthB.begin();
+    for (const b of this.riches) {
+      b.reserve(great ? 24 : 0);
+      b.begin();
+    }
+    this.gemB.reserve(great ? 72 : 0);
+    this.gemB.begin();
+    this.glints.length = 0;
+    const hash = (k: number, salt: number): number => (((k * 2654435761) ^ (salt * 40503)) >>> 0) % 1000;
+    const tops: number[] = [];
+    for (const c of cells) {
+      const x = keyX(c.key), y = keyY(c.key), z = keyZ(c.key);
+      this.lightAt(x, y, z);
+      const d = deep.get(c.key) ?? 0;
+      const turn = (hash(c.key, 1) / 1000) * 6.283;
+      if (d < 2) {
+        mO.makeRotationY(turn).setPosition(x + 0.5, y, z + 0.5);
+        this.coinB[coinStep(c.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+        if (d === 1) tops.push(x + 0.5, y + 0.34, z + 0.5, c.key);
+        continue;
+      }
+      // Heaped higher: as far as there is room under the roof.
+      let room = 1;
+      while (room < 7 && !SOLID[w.get(x, y + room, z)]) room++;
+      // (Never quite the same height twice, so that the hill is not made of steps.)
+      const up = Math.min((d - 1) * rise + (hash(c.key, 23) / 1000 - 0.5) * 0.07, Math.max(0, room - 0.85));
+      // The slope down from it to the places beside it: one step of the hoard high, its turn a quarter at a time.
+      mO.makeRotationY((hash(c.key, 29) / 1000) * 6.283).scale(vS.set(1, rise * 1.08, 1)).setPosition(x + 0.5, y + Math.max(0, up - rise), z + 0.5);
+      this.plinthB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      const wide = 0.94 + (hash(c.key, 31) / 1000) * 0.2;
+      mO.makeRotationY(turn).scale(vS.set(wide, 0.85 + (hash(c.key, 37) / 1000) * 0.4, wide)).setPosition(x + 0.5, y + up, z + 0.5);
+      this.seaB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      tops.push(x + 0.5, y + up + 0.22, z + 0.5, c.key);
+      if (!great) continue;
+      // And on a great hoard, here and there, what is not coin: cups, crowns, bars, dishes, old swords, chests - and cut stones.
+      const pick = hash(c.key, 7);
+      const ox = (hash(c.key, 3) / 1000 - 0.5) * 0.5, oz = (hash(c.key, 5) / 1000 - 0.5) * 0.5;
+      const ty = y + up + 0.2 - (ox * ox + oz * oz) * 0.4;
+      if (pick < 300) {
+        const kind = pick < 80 ? 0 : pick < 125 ? 1 : pick < 205 ? 2 : pick < 250 ? 3 : pick < 280 ? 4 : 5;
+        if (kind === 5 && (d < 3 || room < 3)) continue;
+        // Cups lie over as often as they stand; a sword stands in the gold by its point, a little out of true.
+        const over = kind === 0 && pick % 2 === 0;
+        eT.set(over ? 1.35 : kind === 4 ? 0.14 : kind === 3 ? 0.75 : 0, turn * 2, kind === 4 ? 0.1 : 0, 'YXZ');
+        mO.makeRotationFromEuler(eT).setPosition(x + 0.5 + ox, ty - (kind === 4 ? 0.2 : kind === 5 ? 0.12 : over ? -0.06 : 0.03), z + 0.5 + oz);
+        this.riches[kind].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      } else if (pick < 520) {
+        for (let i = 0; i < 3; i++) {
+          const a = turn + i * 2.1, q = 0.12 + i * 0.07;
+          cT.setHex(GEM_TINT[(pick + i) % GEM_TINT.length]);
+          eT.set(0.5 + i * 0.6, a, 0.3, 'YXZ');
+          mO.makeRotationFromEuler(eT).setPosition(x + 0.5 + Math.cos(a) * q, ty - 0.04 - q * 0.2, z + 0.5 + Math.sin(a) * q);
+          this.gemB.add(mO, this.lit[0], this.lit[1], this.lit[2], cT);
+        }
+      }
+    }
+    for (const h of loose) {
+      this.lightAt(Math.floor(h.x), h.y, Math.floor(h.z));
+      const s = h.s / 0.8;
+      mO.makeRotationY(h.a).scale(vS.set(s, s, s)).setPosition(h.x, h.y, h.z);
+      this.coinB[coinStep(h.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+    }
+    for (const b of this.coinB) b.end();
+    this.seaB.end();
+    this.plinthB.end();
+    for (const b of this.riches) b.end();
+    this.gemB.end();
+    // Points of light on the gold: the more of it there is, the more of them, and a great hoard is alive with them.
+    const want = Math.min(great ? 60 : 24, Math.floor(game.hoarded / (great ? 1500 : 2500)), tops.length >> 2);
+    for (let i = 0; i < want; i++) {
+      const j = (Math.floor(((i + 0.5) / want) * (tops.length >> 2)) % (tops.length >> 2)) * 4;
+      const k = tops[j + 3];
+      this.glints.push(tops[j] + (hash(k, 11) / 1000 - 0.5) * 0.7, tops[j + 1] - 0.04 + (hash(k, 13) / 1000) * 0.08, tops[j + 2] + (hash(k, 17) / 1000 - 0.5) * 0.7, hash(k, 19) / 1000);
+    }
+  }
+
+  /** The points of light on the gold: each comes up, flares and is gone, in its own time. */
+  private drawGlints(time: number): void {
+    const gl = this.glints, b = this.glintB;
+    if (gl.length === 0 && b.n === 0) return;
+    b.reserve(gl.length >> 2);
+    b.begin();
+    for (let i = 0; i < gl.length; i += 4) {
+      const t = (time * 0.37 + gl[i + 3] * 7) % 1;
+      // Up and down again in a fifth of its turn; dark the rest of it.
+      if (t > 0.2) continue;
+      const s = Math.sin((t / 0.2) * Math.PI);
+      eT.set(time * 1.3 + i, 0.6, time * 0.9 + i, 'YXZ');
+      mO.makeRotationFromEuler(eT).scale(vS.set(s, s, s)).setPosition(gl[i], gl[i + 1], gl[i + 2]);
+      b.add(mO, 1, 1, 1);
+    }
+    b.end();
   }
 
   /** The shapes being marked out, in the colour of the tool; none to show nothing. */
@@ -1535,6 +1749,7 @@ export class ActorsView {
       this.rebuildStructs(game);
     }
     this.drawPresses(game);
+    this.drawDoors();
     this.pileAge += dt;
     // (And what lies about is drawn only near the eye: again when the eye has gone some way.)
     const moved = game.heaps.size > 0 && this.heapAt.distanceToSquared(this.eye) > 144;
@@ -1543,6 +1758,7 @@ export class ActorsView {
       this.pileAge = 0;
       this.rebuildPiles(game);
     }
+    this.drawGlints(time);
   }
 }
 

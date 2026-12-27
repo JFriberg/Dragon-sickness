@@ -153,6 +153,18 @@ export class Sound {
     this.tone(38, 1.8, 0.5 * k, 'sine', 0.6);
   }
 
+  /** A door within: the latch, and the leaf coming to against its frame - or the creak of it swinging open. */
+  door(near: number, shut: boolean): void {
+    if (near <= 0.02) return;
+    if (shut) {
+      this.burst(190, 0.9, 0.16, 0.42 * near, 'lowpass');
+      this.tone(96, 0.14, 0.12 * near, 'sine', 0.6);
+    } else {
+      this.tone(240 + Math.random() * 30, 0.26, 0.05 * near, 'sawtooth', 0.8);
+      this.burst(420, 1.2, 0.1, 0.16 * near);
+    }
+  }
+
   /** One block landing. */
   thud(near: number): void {
     if (near <= 0.02) return;
