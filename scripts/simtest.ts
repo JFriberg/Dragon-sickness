@@ -1878,7 +1878,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const inner = wg as unknown as { trail: number[]; raidSide: number; hurt(m: Mover, dmg: number, ax: number, az: number): void; sendRaider(i: number): boolean };
   const fell = [0, 0, 0], fellZ: number[] = [];
   const gob = new Set<string>();
-  let stole = 0, went = 0, orders = 0;
+  let stole = 0, went = 0, orders = 0, said = 0;
   const go = (seconds: number, until?: () => boolean): void => {
     const steps = Math.round(seconds / TICK);
     for (let i = 0; i < steps; i++) {
@@ -1892,6 +1892,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
         if (e.type === 'goblins') {
           gob.add(e.what);
           if (e.what === 'stole') stole = e.n;
+          if (e.what === 'come') said = e.n;
         }
       }
       wg.events.length = 0;
@@ -1980,7 +1981,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   go(30, () => wg.traders.some((t) => t.gob));
   const came = wg.traders.filter((t) => t.gob).length;
   go(300, () => gob.has('stole') || gob.has('gone'));
-  check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && gob.has('in') && came >= 1, `${came} seen at first; ${[...gob].join(', ')}`);
+  check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && said === 10 && gob.has('in') && came >= 1, `${came} seen at first, ${said} told of; ${[...gob].join(', ')}`);
   check('each stuffs its sack and makes off: the gold is gone with them', gob.has('stole') && stole === 250 && wg.total[R_GOLD] === gold0 - 250 && !wg.traders.some((t) => t.gob), `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
   // A shut gate keeps them out.
   wg.raiseGate(1);

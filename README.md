@@ -442,7 +442,8 @@ hung, and twelve dwarfs called to arms), `?demo=coins` (every look a place of co
 rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of more than a
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=meetplan` and `?demo=meet` (a gathering place planned, and
-standing, with a dozen idle dwarfs) and `?play=1` (no title screen); `&view=king` begins as the king, `&day=0.7` sets the hour
+standing, with a dozen idle dwarfs), `?demo=ladders` (a pit marked in a hall's floor and a
+loft over it, with ladders in the stores) and `?play=1` (no title screen); `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,
 3 the great gate) and `&gateplan=0.5` has the next being built, half brought. Games started
 that way are not saved by themselves.

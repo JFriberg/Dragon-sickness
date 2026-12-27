@@ -9352,7 +9352,7 @@ export class Game {
       this.gobNext = this.time + GOBLIN.gap;
       if (this.sendGoblin(GOBLIN.n - this.gobLeft)) {
         this.gobLeft--;
-        this.sayGob('come', 1, 0);
+        this.sayGob('come', 1, GOBLIN.n);
       } else this.gobLeft = 0;
     }
     // The gate swings: open when it is not shut, and for any dwarf of the hold who comes up to it on its

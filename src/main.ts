@@ -764,7 +764,8 @@ function hear(e: GameEvent): void {
     case 'fell':
       sound.thud(Math.max(0.3, nearness(e.x, e.y, e.z)));
       if (e.who === 0) hud.toast(e.king ? 'The king is down! He will be on his feet again in a moment - if they leave him be.' : 'A dwarf of the block is down. It will be on its feet again in a moment.', 'bad', 6);
-      else if (game.foes === 0) hud.toast(e.who === 2 ? 'The last of the goblins lies on the ground.' : 'The last of the raiders lies on the ground.', 'good', 6);
+      // (Counted here: the game counts them at the start of a tick, and this one fell in the middle of it.)
+      else if (!game.traders.some((t) => t.raid && t.dead <= 0)) hud.toast(e.who === 2 ? 'The last of the goblins lies on the ground.' : 'The last of the raiders lies on the ground.', 'good', 6);
       break;
     case 'goblins':
       if (e.what === 'come') {

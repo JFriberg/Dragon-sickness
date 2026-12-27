@@ -837,7 +837,8 @@ export class Hud {
     };
     if (g.dug === 0 && g.world.dig.total === 0) return 'Press <kbd>1</kbd> for <em>Dig</em>, then <kbd>1</kbd> for <em>Flat</em>, and drag across the rock at the back of the cave mouth. Let go, <em>scroll</em> (or press <kbd>↑</kbd>) for depth, and click.';
     if (!g.unlocked) return `The dwarfs are cutting. <em>${Math.min(10, g.reach)} of 10</em> cells in — then you can go inside.`;
-    if (!l.seenInside) return 'The way in is open. Bring the camera up close to it, or press <kbd>Tab</kbd>: you go in as the king.';
+    // (Not while the king is abroad: then the camera does not go in at the way in, and Tab walks him home.)
+    if (!l.seenInside && !g.kingAbroad) return 'The way in is open. Bring the camera up close to it, or press <kbd>Tab</kbd>: you go in as the king.';
     if (l.mode === 'king' && g.time < 400 && g.builds.size === 0 && g.lights.size === 0) return 'You are the king. Mark work as before; <em>walk out of doors</em> to look from outside again.';
     if (g.dug > 40 && g.piles.size === 0 && !built('yard')) return 'What is dug lies where it was set down. A <em>Stockpile</em> under the mountain gathers it: <em>Construct</em> <kbd>3</kbd>, then <kbd>4</kbd>, on a floor four cells by four.';
     if (g.lights.size === 0 && g.builds.size === 0 && g.total[R_TORCH] > 0) return 'It is dark in there, and you have torches: <em>Place</em> <kbd>4</kbd>, <em>Torch</em> <kbd>1</kbd>, and click a wall.';

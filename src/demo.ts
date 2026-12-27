@@ -306,6 +306,29 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     g.resetClaims();
     g.planStruct('meet', GATE_X, GROUND, hz - 6, 2);
     if (name === 'meet') for (const s of g.structs.values()) if (!s.built && s.kind === 'meet') g.raise(s);
+  } else if (name === 'ladders') {
+    // A hall on four pillars, lit, with ladders in its stores and eight dwarfs: a pit is marked in its
+    // floor, three by three and eight deep, and a loft over its far end, three by three and six up from the roof.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 7, GROUND, hz - 12, GATE_X + 7, GROUND + 3, hz);
+    for (const px of [-4, 4]) for (const pz of [-3, -9]) for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz + pz, PILLAR);
+    g.unlocked = true;
+    g.reach = 24;
+    yard(g, GATE_X + 4, hz - 7, 3);
+    g.stock(R_LADDER, 14);
+    g.stock(R_COAL, 30);
+    g.stock(R_LANTERN, 8);
+    for (const [lx, lz] of [[-7, -3], [7, -3], [-7, -9], [7, -9], [-4, -12], [4, -12], [0, 0]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    while (g.dwarfs.length < 8) {
+      const i = g.dwarfs.length;
+      g.addDwarf(GATE_X - 3 + (i % 4) * 2, GROUND, hz - 1 - ((i / 4) | 0) * 2);
+    }
+    g.resetClaims();
+    g.markDig({ x0: GATE_X - 7, y0: GROUND - 8, z0: hz - 7, x1: GATE_X - 5, y1: GROUND - 1, z1: hz - 5 });
+    g.markDig({ x0: GATE_X - 1, y0: GROUND + 4, z0: hz - 11, x1: GATE_X + 1, y1: GROUND + 9, z1: hz - 9 });
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.
     open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
