@@ -220,7 +220,8 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
     }
     if (name === 'coins') {
-      COIN_STEPS.forEach((n, i) => g.layDown(GATE_X - 7 + (i % 8) * 2, GROUND, hz - 4 - Math.floor(i / 8) * 3, R_GOLD, n));
+      // (The rows keep clear of the pillars, so that each count lies where its turn puts it.)
+      COIN_STEPS.forEach((n, i) => g.layDown(GATE_X - 7 + (i % 8) * 2, GROUND, hz - 7 - Math.floor(i / 8) * 3, R_GOLD, n));
     } else {
       // Filled as the dwarfs fill it: the place it was begun on, and then the floor round that, nearest first.
       const cx = GATE_X, cz = hz - 11;

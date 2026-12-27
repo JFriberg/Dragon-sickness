@@ -404,6 +404,11 @@ void main() {
 #ifdef INSTANCED
   c *= instanceColor;
 #endif
+  // Bright steel and iron stay cold under a warm lamp: a mirror shows the dark of the hall as much as the
+  // flame, so what they give back is the light's strength more than its colour. Gold and brass, which
+  // have a colour of their own, take the light as it comes.
+  float grey = 1.0 - smoothstep(0.06, 0.28, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)));
+  l = mix(l, dot(l, vec3(0.3, 0.56, 0.14)) * vec3(0.9, 0.99, 1.12), metal * grey * 0.62);
   // Metal catches the light at a glancing angle.
   vec3 v = normalize(cameraPosition - w.xyz);
   float rim = pow(1.0 - abs(dot(n, v)), 3.0) * metal;
