@@ -2,8 +2,8 @@
 // their barrows, rock on its way down, the works the dwarfs have built and what lies in the stockpiles,
 // what has been planned and not yet built, and the shape being marked out.
 import * as THREE from 'three';
-import { ARMS_CARRY, RACK, armsLib } from '../art/arms';
-import { GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
+import { ARMS_CARRY, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
+import { GOBLIN_SIZE, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
 import { GEM_TINT, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
@@ -11,14 +11,15 @@ import { JAMB, doorLib } from '../art/door';
 import { BOWL, MUG_HOLD, meetLib } from '../art/meet';
 import { box, merge } from '../art/kit';
 import { DRESSED } from '../art/stone';
-import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
+import { FOLK_GEAR, flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../sim/config';
-import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
+import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
+import { bear, borne, type Bearing, type Borne } from './bearing';
 
 const WHITE = new THREE.Color(1, 1, 1);
 const mB = new THREE.Matrix4();
@@ -134,23 +135,13 @@ class Boxes {
 
 const smooth = (t: number): number => t * t * (3 - 2 * t);
 
-/** Where a dwarf bears its shield when it has it on its arm: at its left side, its face turned half forward. */
-const ARMED = { shieldX: 0.42, shieldY: 0.5, shieldZ: 0.13, shieldTurn: 0.7 };
 /**
- * The wall of shields: how the dwarfs of the block stand when it has formed. They close up - each file
- * `close` of a cell from the next, and the rank behind `step` nearer the rank before than its cells are.
- * The front rank grounds its shields before it, edge to edge; the rank behind holds its own up over
- * them, leaning back, a second course of the wall. Every spear is levelled through the gap at its
- * bearer's right: `s` is where the shield is and how it leans, `p` where the butt of the spear is and
- * how it lies, and `armS` and `armP` how the arms that hold them are raised.
+ * Where one who goes armed has its shield and its spear when its hands are wanted for something else: the
+ * shield on its back, and the spear upright behind that. (How it bears them otherwise is in bearing.ts.)
  */
-const WALL = {
-  close: 0.76,
-  step: 0.5,
-  jab: 0.38,
-  front: { sx: 0.03, sy: 0.5, sz: 0.37, srx: 0, px: -0.39, py: 0.84, pz: -0.42, prx: 1.5, armS: -1.0, armP: -1.4, lean: 0.06 },
-  rear: { sx: 0, sy: 1.4, sz: 0.44, srx: -0.3, px: -0.42, py: 1.08, pz: -0.5, prx: 1.53, armS: -2.4, armP: -1.9, lean: 0.15 },
-};
+const SLUNG = { shieldY: 0.7, shieldZ: -0.36, spearX: -0.2, spearY: 0.2, spearZ: -0.45 };
+/** One lifted stands on the shoulders of the one who lifts: so high. */
+const LIFT_H = 1.03;
 
 /** How each load is carried: the dwarf's own loads, and after them the arms - a suit, a shield, two spears, four. */
 const CARRIES = [...CARRY, ...ARMS_CARRY];
@@ -282,10 +273,17 @@ export class ActorsView {
   private glints: number[] = [];
   /** How far each armed dwarf is into its place in the wall of shields: eased. (The king is -1.) */
   private readonly wallAmt = new Map<number, number>();
+  /** How much clear height each of them has over its head, as far as its spear goes by it: eased. */
+  private readonly roomAmt = new Map<number, number>();
+  /** How far the wall of shields is off the ground: 0 grounded, 1 on the march. Eased. */
+  private wallLift = 0;
+  private readonly bearing: Bearing = { tall: 1, broad: 1, wall: 0, tier: 1, pace: 0, ph: 0, lean: 0, bob: 0, breath: 0, out: 0, lift: 0, room: 9 };
+  private readonly borne: Borne = borne();
   // What stands on the weapon racks.
   private readonly rackSuits: Batch;
   private readonly rackShields: Batch;
   private readonly rackSpears: Batch;
+  private readonly kingSuits: Batch;
   // What one has who stands about the cask: a mug in its fist, or a pipe in its teeth and the smoke of it.
   private readonly mug: Batch;
   private readonly pipe: Batch;
@@ -414,6 +412,7 @@ export class ActorsView {
     this.rackSuits = new Batch(al.rackSuit, 8, mat, g);
     this.rackShields = new Batch(al.shield, 8, mat, g);
     this.rackSpears = new Batch(al.spear, 8, mat, g);
+    this.kingSuits = new Batch(al.kingRackSuit, 1, mat, g);
     const ml = meetLib();
     this.mug = new Batch(ml.mug, 36, mat, g);
     this.pipe = new Batch(ml.pipe, 36, mat, g);
@@ -479,6 +478,7 @@ export class ActorsView {
       plain('yard', lib.yard);
       plain('smithy', al.smithy);
       plain('rack', al.rack);
+      plain('kingrack', al.kingRack);
       plain('meet', ml.cask);
       // The iron furnace and the stone furnace have the same bins before them: the coal in them is one model.
       const coal = fg.coal.map(mk);
@@ -652,6 +652,27 @@ export class ActorsView {
     b.add(mO, this.lit[0], this.lit[1], this.lit[2], colour);
   }
 
+  /** A limb that is laid on what it holds: turned about its joint as `part` turns it, and showing `len` of its length. */
+  private limb(b: Batch, jx: number, jy: number, jz: number, rx: number, ry: number, len: number, colour: THREE.Color = WHITE): void {
+    mT.makeRotationFromEuler(eT.set(rx, ry, 0, 'YXZ'));
+    if (len !== 1) mT.scale(vS.set(1, len, 1));
+    mT.setPosition(jx, jy, jz);
+    mO.multiplyMatrices(mB, mT);
+    b.add(mO, this.lit[0], this.lit[1], this.lit[2], colour);
+  }
+
+  /** How much clear height one has over the floor it stands on, eased: its spear is borne by it. */
+  private roomOf(id: number, x: number, y: number, z: number, dt: number): number {
+    const fx = Math.floor(x), fy = Math.floor(y + 0.3), fz = Math.floor(z);
+    let n = 0;
+    while (n < 5 && !SOLID[this.world.get(fx, fy + n, fz)]) n++;
+    const want = fy + n - y;
+    const was = this.roomAmt.get(id);
+    const now = was === undefined ? want : was + (want - was) * Math.min(1, dt * 5);
+    this.roomAmt.set(id, now);
+    return now;
+  }
+
   /** The way a figure faces, turned towards where it means to face a little at a time. */
   private turned(id: number, want: number, dt: number): number {
     const had = this.facing.get(id);
@@ -675,7 +696,7 @@ export class ActorsView {
    * and its spear in its right hand while its hands are free, and both on its back while they are not.
    * `bare` is for work done with the bare hands, where there would be a hammer.
    * `wall` is how far it is into its place in the wall of shields (0 not at all, 1 set), `tier` which rank
-   * of it (1 the front, 2 behind), and `jab` how far it is through a thrust of its spear (0 to 1; 0 none).
+   * of it (1 the front, 2 behind), and `jab` how far its spear is out in a thrust (0 drawn back, 1 at its full reach).
    * `crown` is for the king: his helm is his own.
    * `rest` is what it is at where the idle gather: 0 nothing, 1 talk, 2 a pipe, 3 a mug.
    */
@@ -686,6 +707,9 @@ export class ActorsView {
   ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = dwarfLook(look);
+    // Where its feet are: what it bears is reckoned from there, however its stride lifts it.
+    const fy = py;
+    let hold: Borne | null = null;
     let legA = 0, armL = 0.06, armR = 0.06, lean = 0, roll = 0;
     let headYaw = 0, headPitch = 0, beardA = 0, lampA = 0;
     let tool = 0;
@@ -750,6 +774,19 @@ export class ActorsView {
         lean = 0.08;
         headPitch = 0.12 + Math.sin(c * Math.PI * 2) * 0.05;
         tool = bare ? 0 : 2;
+      } else if (act === A_TEND) {
+        // At the fire: both hands in to it and out again, as with a rake; then a look at how it burns, a hand up against the heat.
+        const c = (time * 0.42 + id * 0.31) % 1;
+        const rake = c < 0.62 ? Math.sin((c / 0.62) * Math.PI * 2) * 0.5 + 0.5 : 0;
+        const look = c >= 0.62 ? Math.sin(((c - 0.62) / 0.38) * Math.PI) : 0;
+        armR = -1.0 - rake * 0.5 - look * 0.9;
+        armL = -0.85 - rake * 0.42 + look * 0.75;
+        yawR = -0.4 * look;
+        lean = 0.1 + rake * 0.14 - look * 0.06;
+        legA = 0.15;
+        headPitch = 0.12 + rake * 0.06 - look * 0.16;
+        headYaw = look * 0.3;
+        lampA = rake * 0.12;
       } else {
         // Standing: it looks about it and shifts its weight.
         const w = time * 0.33 + id * 1.9;
@@ -792,24 +829,30 @@ export class ActorsView {
         }
       }
       if (armed && held === 0 && tool === 0 && lifted < 0.5 && (act === A_WALK || act <= 0)) {
-        // Its hands are free: the shield on the arm at +x - a figure that faces +z has its left there - and the
-        // spear in the other hand, by its middle, upright. (The lantern hangs at the spear side, and is not hidden.)
+        // Its hands are free: the shield in the hand at +x - a figure that faces +z has its left there - and the
+        // spear in the other. Where they are, and how it stands to them, is worked out in true measure; its arms
+        // are laid on their grips. (The lantern hangs at the spear side, and is not hidden.)
         inHand = true;
-        const give = act === A_WALK ? Math.sin(ph * 2) * 0.03 * pace : breath * 0.012;
-        armR = -0.3 + give;
-        armL = -0.5 - give;
-        if (wall > 0) {
-          // In the wall: the shield before it - or held up over the rank in front - and the spear levelled.
-          const T = tier === 2 ? WALL.rear : WALL.front;
-          const push = Math.sin(Math.PI * jab);
-          armR += (T.armS - armR) * wall;
-          armL += (T.armP - 0.22 * push - armL) * wall;
-          lean += (T.lean + 0.05 * push) * wall;
-          legA += (0.2 - legA) * wall;
-          headYaw *= 1 - wall * 0.8;
-          headPitch += (-0.04 - headPitch) * wall;
-          roll *= 1 - wall;
-        }
+        const B = this.bearing;
+        B.tall = L.tall;
+        B.broad = L.broad;
+        B.wall = wall;
+        B.tier = tier;
+        B.pace = act === A_WALK ? pace : 0;
+        B.ph = ph;
+        B.lean = lean;
+        B.bob = py - fy;
+        B.breath = breath;
+        B.out = jab;
+        B.lift = this.wallLift;
+        B.room = this.roomOf(id, px, fy, pz, dt);
+        hold = bear(B, this.borne);
+        lean = hold.lean;
+        // In the wall it looks the way the wall faces, over its shoulder: and it does not look about.
+        headYaw = headYaw * (1 - wall * 0.85) + hold.turn;
+        headPitch += (-0.05 - headPitch) * wall;
+        roll *= 1 - wall;
+        py = fy + B.bob * (1 - wall) - hold.squat;
       }
       if (held === 1 && C) {
         // Both hands to it: the arms do not swing, they give a little with each step.
@@ -824,11 +867,13 @@ export class ActorsView {
         if (C.shoulder) armR = C.hold + breath * 0.012;
         else armL = -2.35;
       }
-      mB.makeRotationFromEuler(eT.set(lean, yaw, roll, 'YXZ'));
+      mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, roll, 'YXZ'));
     }
     mB.scale(vS.set(L.broad, L.tall, L.broad));
     // One who is lifted stands on the shoulders of the one who lifts.
-    mB.setPosition(px, py + breath * 0.004 + lifted * 0.98, pz);
+    const sinY = Math.sin(yaw), cosY = Math.cos(yaw);
+    if (hold) mB.setPosition(px + hold.bx * cosY + hold.bz * sinY, py, pz - hold.bx * sinY + hold.bz * cosY);
+    else mB.setPosition(px, py + breath * 0.004 + lifted * LIFT_H, pz);
     const cloth = L.cloth, hair = L.hair;
     const chest = 1 + breath * 0.012;
     if (armed) this.part(this.cuirass, 0, 0, 0, 0, WHITE, chest);
@@ -842,18 +887,31 @@ export class ActorsView {
     else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
     this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
-    this.part(this.arm, -JOINT.shoulderX, SY, 0, armL, cloth, 1, 0, rollL);
-    this.part(this.arm, JOINT.shoulderX, SY, 0, armR, cloth, 1, yawR, rollR);
-    this.part(this.hand, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
-    this.part(this.hand, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
-    this.part(this.leg, -JOINT.hipX, JOINT.hipY, 0, legA);
-    this.part(this.leg, JOINT.hipX, JOINT.hipY, 0, -legA);
+    // Its legs: the one at -x and the one at +x.
+    const legM = hold ? hold.legA : legA, legP = hold ? hold.legB : -legA;
+    if (hold) {
+      // Each arm goes to what it holds: the one at +x to the grip of the shield, the other to the shaft of the spear.
+      for (const b of [this.arm, this.hand, this.armPlate]) {
+        const c = b === this.arm ? cloth : WHITE;
+        this.limb(b, -JOINT.shoulderX, SY, 0, hold.pRx, hold.pRy, hold.pLen, c);
+        this.limb(b, JOINT.shoulderX, SY, 0, hold.sRx, hold.sRy, hold.sLen, c);
+      }
+    } else {
+      this.part(this.arm, -JOINT.shoulderX, SY, 0, armL, cloth, 1, 0, rollL);
+      this.part(this.arm, JOINT.shoulderX, SY, 0, armR, cloth, 1, yawR, rollR);
+      this.part(this.hand, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
+      this.part(this.hand, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
+      if (armed) {
+        // Plate over the sleeves: the dwarf's own colour still shows at the upper arm.
+        this.part(this.armPlate, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
+        this.part(this.armPlate, JOINT.shoulderX, SY, 0, armR, WHITE, 1, 0, rollR);
+      }
+    }
+    this.part(this.leg, -JOINT.hipX, JOINT.hipY, 0, legM);
+    this.part(this.leg, JOINT.hipX, JOINT.hipY, 0, legP);
     if (armed) {
-      // Plate over the sleeves and the breeches: the dwarf's own colour still shows at the upper arm.
-      this.part(this.armPlate, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
-      this.part(this.armPlate, JOINT.shoulderX, SY, 0, armR, WHITE, 1, 0, rollR);
-      this.part(this.legPlate, -JOINT.hipX, JOINT.hipY, 0, legA);
-      this.part(this.legPlate, JOINT.hipX, JOINT.hipY, 0, -legA);
+      this.part(this.legPlate, -JOINT.hipX, JOINT.hipY, 0, legM);
+      this.part(this.legPlate, JOINT.hipX, JOINT.hipY, 0, legP);
     }
     if (tool === 1 && !stun) this.part(this.pick, JOINT.shoulderX, SY, 0, armR);
     else if (tool === 2 && !stun) this.part(this.hammer, JOINT.shoulderX, SY, 0, armR);
@@ -870,23 +928,24 @@ export class ActorsView {
         this.part(this.puff, bx + Math.sin(t * 5 + k * 2.1 + id) * 0.035 * t, NY + BOWL.y + 0.03 + t * 0.5, bz + 0.02 + t * 0.06, 0, WHITE, Math.max(0.01, s));
       }
     }
-    // The bag on its back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand behind it.
-    this.part(this.pack, 0, 0, 0, 0);
-    if (tool !== 1 && !stun) this.part(this.pickBack, 0, 0, 0, 0);
-    // Ladders stand behind the shield, where there is one on the back.
-    const behind = armed && !inHand ? -0.14 : 0;
-    for (let k = 0; k < ladders && k < 2; k++) this.part(this.ladderBack, k * 0.03, 0, behind - k * 0.065, 0, WHITE, 1, 0, k * 0.13 - 0.05);
-    if (armed && !stun) {
-      if (inHand) {
-        // A walking dwarf bears them a hand's breadth off the floor; one that stands, grounds them.
-        const up = act === A_WALK ? 0.07 : 0;
-        const T = tier === 2 ? WALL.rear : WALL.front, w = wall, u = 1 - wall;
-        const push = Math.sin(Math.PI * jab) * WALL.jab * w;
-        this.part(this.shield, ARMED.shieldX * u + T.sx * w, (ARMED.shieldY + up) * u + T.sy * w, ARMED.shieldZ * u + T.sz * w, T.srx * w, WHITE, 1, ARMED.shieldTurn * u);
-        this.part(this.spear, (-JOINT.shoulderX - 0.025) * u + T.px * w, (0.03 + up) * u + T.py * w, 0.235 * u + T.pz * w + push, 0.04 * u + T.prx * w);
+    if (!armed) {
+      // The bag on its back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand behind it.
+      // (One who goes in armour has left bag, pick and ladders behind.)
+      this.part(this.pack, 0, 0, 0, 0);
+      if (tool !== 1 && !stun) this.part(this.pickBack, 0, 0, 0, 0);
+      for (let k = 0; k < ladders && k < 2; k++) this.part(this.ladderBack, k * 0.03, 0, -k * 0.065, 0, WHITE, 1, 0, k * 0.13 - 0.05);
+    } else if (!stun) {
+      // Shield and spear are of one size, whoever bears them: they are set in the frame of its place, not of its body.
+      mT.makeRotationY(yaw).setPosition(px, fy + lifted * LIFT_H, pz);
+      if (hold) {
+        this.shield.add(mO.multiplyMatrices(mT, hold.shield), this.lit[0], this.lit[1], this.lit[2]);
+        this.spear.add(mO.multiplyMatrices(mT, hold.spear), this.lit[0], this.lit[1], this.lit[2]);
       } else {
-        this.part(this.shield, 0, 0.745, -0.48, 0, WHITE, 1, Math.PI);
-        this.part(this.spear, -0.2, 0.16, -0.535, 0, WHITE, 1, 0, 0.06);
+        // Its hands are wanted: the shield is on its back, and the spear stands behind that.
+        mO.makeRotationY(Math.PI).setPosition(0, SLUNG.shieldY, SLUNG.shieldZ).premultiply(mT);
+        this.shield.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+        mO.makeRotationZ(0.05).setPosition(SLUNG.spearX, SLUNG.spearY, SLUNG.spearZ).premultiply(mT);
+        this.spear.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       }
     }
     // What it carries, it carries in the open: before it, on a shoulder - or set down behind it while its hands are at work.
@@ -903,6 +962,17 @@ export class ActorsView {
     // The lantern at its belt swings as it goes.
     this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
     if (visitor) this.part(this.hood, 0, 0, 0, 0);
+  }
+
+  /**
+   * How far a spear is out, so long after its thrust began. In the wall the thrusts go by the drill: a beat
+   * out and a beat back, and the spear is at its full reach between the two. Otherwise it is quick.
+   */
+  private static thrust(since: number, drilled: boolean): number {
+    const span = drilled ? 2 * WAR.beat : 0.5;
+    if (since < 0 || since >= span) return 0;
+    const s = Math.sin((Math.PI * since) / span);
+    return s * s * (3 - 2 * s);
   }
 
   /** How far a figure is into its place in the wall of shields: towards `want`, a little at a time. */
@@ -922,10 +992,9 @@ export class ActorsView {
     // In its place in the block, out of doors, with the shields up: one of a wall of them.
     const set = d.armed && d.rank > 0 && game.formed && game.wall && d.free && d.stun <= 0;
     const wall = this.walled(d.id, set ? 1 : 0, dt);
-    const since = game.time - d.thrust;
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
-      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, d.rank === 2 ? 2 : 1, since >= 0 && since < 0.5 ? since / 0.5 : 0,
+      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
       false, d.md <= 0 && !d.task ? d.rest : 0,
     );
   }
@@ -1138,9 +1207,11 @@ export class ActorsView {
     if (walking) {
       // The barrow goes before: its shafts in the trader's hands, its wheel on the ground where the wheel
       // is - nose down over a step, nose up onto one - and it rocks a little on that one wheel.
-      const tip = Math.asin(Math.max(-0.95, Math.min(0.95, (0.6696 + py - wy) / 1.98))) - 0.405;
+      // (All of it in the barrow's own measure: it is drawn `FOLK_GEAR` of the size it was modelled.)
+      const k = FOLK_GEAR;
+      const tip = Math.asin(Math.max(-0.95, Math.min(0.95, (0.6696 * k + py - wy) / (1.98 * k)))) - 0.405;
       const ct = Math.cos(tip), st = Math.sin(tip);
-      const up = 0.02 + 0.7126 - (0.78 * ct + 1.1 * st), fwd = 1.2 - 1.1448 - 0.78 * st + 1.1 * ct;
+      const up = k * (0.02 + 0.7126 - (0.78 * ct + 1.1 * st)), fwd = k * (1.2 - 1.1448 - 0.78 * st + 1.1 * ct);
       mO.makeRotationFromEuler(eT.set(tip, yaw, Math.sin(ph) * 0.03 * pace, 'YXZ')).setPosition(px + sy * fwd, py + up, pz + cy * fwd);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     } else if (game.market && !game.wrecks.has(t.spot)) {
@@ -1170,7 +1241,7 @@ export class ActorsView {
     const stride = this.gait.get(t.id) ?? 0;
     const pace = stride + ((t.md > 0 ? 1 : 0) - stride) * Math.min(1, dt * 9);
     this.gait.set(t.id, pace);
-    const ph = time * 13 + t.id * 1.9;
+    const ph = time * 10.5 + t.id * 1.9;
     const J = JOINT_G;
     const tint = GOBLIN_SKIN[t.look % GOBLIN_SKIN.length];
     let legA = 0, armL = 0.25, armR = 0.25, lean = 0.3, headPitch = -0.2, headYaw = 0, lie = 0;
@@ -1187,14 +1258,14 @@ export class ActorsView {
       armR = f > 0.3 ? -0.6 - 0.9 * (1 - f) : -1.9 + 0.8 * (f / 0.3);
       armL = -0.7;
       lean = f > 0.3 ? 0.2 : 0.5;
-      py += f > 0.3 ? 0 : 0.05;
+      py += f > 0.3 ? 0 : 0.08;
     } else if (pace > 0.05) {
       // It scuttles: quick short legs, long arms swinging low.
       legA = Math.sin(ph) * 0.85 * pace;
       armL = 0.25 + legA * 0.6;
       armR = 0.25 - legA * 0.6;
       lean = 0.3 + 0.12 * pace;
-      py += Math.abs(Math.cos(ph)) * 0.04 * pace;
+      py += Math.abs(Math.cos(ph)) * 0.06 * pace;
       headYaw = Math.sin(w * 2) * 0.3;
     } else if (t.state === 8) {
       // Both hands in the gold, by turns.
@@ -1206,7 +1277,7 @@ export class ActorsView {
     } else if (t.state === 6) {
       // Kept out, or waiting its turn: it hops from foot to foot, looks about it, and shakes a fist.
       const hop = Math.max(0, Math.sin(time * 7 + t.id * 2.1));
-      py += hop * 0.07;
+      py += hop * 0.11;
       legA = Math.sin(time * 7 + t.id * 2.1) * 0.25;
       armR = -2.2 + Math.sin(time * 12 + t.id) * 0.35;
       headYaw = Math.sin(w * 1.7) * 0.6;
@@ -1217,9 +1288,10 @@ export class ActorsView {
     }
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     mB.makeRotationFromEuler(eT.set(lean * (1 - lie) - lie * 1.5, yaw, 0, 'YXZ'));
-    const size = 0.94 + ((t.look >> 4) % 5) * 0.035;
-    mB.scale(vS.set(size, size, size));
-    mB.setPosition(px + sy * lie * 0.2, py + lie * 0.14, pz + cy * lie * 0.2);
+    // As tall as a dwarf when it stands up straight - which it never does - and half as broad: all arms and legs.
+    const size = 0.97 + ((t.look >> 4) % 5) * 0.015;
+    mB.scale(vS.set(GOBLIN_SIZE.broad * size, GOBLIN_SIZE.tall * size, GOBLIN_SIZE.broad * size));
+    mB.setPosition(px + sy * lie * 0.32, py + lie * 0.2, pz + cy * lie * 0.32);
     this.part(this.gBody, 0, 0, 0, 0, tint);
     this.part(this.gHead, 0, J.neckY, 0.02, headPitch, tint, 1, headYaw);
     this.part(this.gArm, -J.shoulderX, J.shoulderY, 0, armL, tint);
@@ -1263,13 +1335,13 @@ export class ActorsView {
     const k = game.king;
     const walking = k.pace > 0.08;
     const down = game.kingDown > 0;
-    // Armed, and out of doors with the block: he stands in the front of its wall.
-    const wall = this.walled(-1, game.kingArmed && game.formed && !walking && !down && game.kingAbroad ? 1 : 0, dt);
-    const since = game.time - game.kingThrust;
+    // Armed, and out of doors with the block, its shields up: he stands in the front of its wall - and goes in it, when it goes.
+    const set = game.kingArmed && game.formed && game.wall && !down && game.kingAbroad;
+    const wall = this.walled(-1, set ? 1 : 0, dt);
     // His look is where his eyes point; a figure faces the other way about from that.
     this.drawFigure(
       -1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, down, time, dt, 0,
-      -1, 0, game.kingArmed, false, wall, 1, since >= 0 && since < 0.5 ? since / 0.5 : 0, true,
+      -1, 0, game.kingArmed, false, wall, 1, ActorsView.thrust(game.time - game.kingThrust, set), true,
     );
   }
 
@@ -1375,14 +1447,14 @@ export class ActorsView {
     for (const s of game.structs.values()) {
       if (!s.built || !this.looks.has(s.kind)) continue;
       n++;
-      if (s.kind === 'rack') racks++;
+      if (isRack(s.kind)) racks++;
     }
     // There are never many of them: every model has room for as many as there are works.
     for (const b of this.workBatches) {
       b.reserve(n);
       b.begin();
     }
-    const onRacks = [this.rackSuits, this.rackShields, this.rackSpears];
+    const onRacks = [this.rackSuits, this.rackShields, this.rackSpears, this.kingSuits];
     for (const b of onRacks) {
       b.reserve(racks * RACK.cols.length);
       b.begin();
@@ -1412,18 +1484,31 @@ export class ActorsView {
         this.lightAt(Math.floor(cx - FRONT_X[s.dir]), s.y, Math.floor(cz - FRONT_Z[s.dir]));
         this.doorAt.push({ s, lit: [Math.max(l0, this.lit[0]), Math.max(l1, this.lit[1]), Math.max(l2, this.lit[2])] });
       }
-      if (s.kind === 'rack') {
-        // What it holds: a suit on each stump, a shield over it, and the spears between.
-        const put = (b: Batch, x: number, y: number, z: number): void => {
-          mT.makeTranslation(x, y, z);
+      if (isRack(s.kind)) {
+        // What it holds. (A spear is modelled standing on its butt: `lean` lays it over, its head towards +x.)
+        const put = (b: Batch, x: number, y: number, z: number, lean = 0): void => {
+          mT.makeRotationZ(-lean).setPosition(x, y, z);
           mB.multiplyMatrices(mO, mT);
           b.add(mB, this.lit[0], this.lit[1], this.lit[2]);
         };
-        for (let i = 0; i < RACK.cols.length; i++) {
-          const x = RACK.cols[RACK_ORDER[i]];
-          if (i < s.arms[0]) put(this.rackSuits, x, 0, 0);
-          if (i < s.arms[1]) put(this.rackShields, x, RACK.shieldY, RACK.shieldZ);
-          if (i < s.arms[2]) put(this.rackSpears, RACK.spears[i], RACK.plinth + 0.02, RACK.spearZ);
+        if (s.kind === 'rack') {
+          // A suit on each stump, a shield on the wall behind it, and the spears on their hooks under the coping.
+          const slope = Math.asin(RACK.spearRise / SPEAR), half = SPEAR / 2;
+          for (let i = 0; i < RACK.cols.length; i++) {
+            const col = RACK_ORDER[i], x = RACK.cols[col];
+            if (i < s.arms[0]) put(this.rackSuits, x, 0, 0);
+            if (i < s.arms[1]) put(this.rackShields, x, RACK.shieldY, RACK.shieldZ + (col % 2) * RACK.lap);
+            if (i < s.arms[2]) {
+              // Head to butt, turn about: the odd ones point the other way, and lie a little before the even.
+              const way = i % 2 === 0 ? 1 : -1, y = RACK.spearY + i * RACK.spearStep;
+              put(this.rackSpears, -way * half * Math.cos(slope), y - half * Math.sin(slope), RACK.spearZ + (i % 2) * RACK.spearLap, way * (Math.PI / 2 - slope));
+            }
+          }
+        } else {
+          // The king's own: his suit, his shield over it, and his spear leaning behind them from corner to corner.
+          if (s.arms[0] > 0) put(this.kingSuits, 0, 0, 0);
+          if (s.arms[1] > 0) put(this.rackShields, 0, KING_RACK.shieldY, KING_RACK.shieldZ);
+          if (s.arms[2] > 0) put(this.rackSpears, KING_RACK.spearX, KING_RACK.spearY, KING_RACK.spearZ, KING_RACK.spearLean);
         }
       }
       if (!SMELT[s.kind]) continue;
@@ -1753,6 +1838,9 @@ export class ActorsView {
     }
     const all = this.figures;
     for (const b of all) b.begin();
+    // The wall of shields is borne off the ground while the block is on the move, and set down when it stands.
+    const marching = game.formed && game.wall && game.king.pace > 0.08;
+    this.wallLift += ((marching ? 1 : 0) - this.wallLift) * Math.min(1, dt * 6);
     for (const d of game.dwarfs) this.drawDwarf(game, d, alpha, time, dt);
     if (game.visitor) this.drawDwarf(game, game.visitor, alpha, time, dt);
     if (!this.hideKing) this.drawKing(game, time, dt);

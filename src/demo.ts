@@ -44,6 +44,22 @@ function market(g: Game, hz: number): void {
  * have the great gate, and the others are as a new game is: a hole in the rock.
  */
 export function demo(g: Game, name: string, seconds: number, gate = -1): void {
+  if (name === 'block' || name === 'wall') {
+    // The armoury, a little later: every dwarf has its arms, and the king has led them out before his
+    // door, where they stand in their block - in `wall` with their shields up.
+    demo(g, 'armoury', 0, gate);
+    for (let i = 0; i < 30 * 600 && g.armedCount < g.dwarfs.length; i++) run(g, TICK);
+    g.kingIn = false;
+    g.kingGo(GATE_X, GROUND, GATE_Z + 8, 0);
+    for (let i = 0; i < 300; i++) {
+      run(g, 1);
+      if (g.formed && !g.kingWalking && g.bandOf().every((d) => d.free && d.rank > 0)) break;
+    }
+    run(g, 2);
+    if (name === 'wall') g.setWall(true);
+    run(g, seconds);
+    return;
+  }
   const w = g.world;
   const back = GATE_Z - 3;
   if (gate < 0 && (name === 'hall' || name === 'town')) gate = 3;

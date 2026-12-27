@@ -367,6 +367,12 @@ export interface VillagerLook {
   broad: number;
 }
 
+/**
+ * How large one of the folk of the valley is drawn. The figure is modelled the height of two dwarfs of
+ * old; they stand a metre and eighty, a head and more over a dwarf.
+ */
+export const FOLK_SIZE = { tall: 0.735, broad: 0.75 };
+
 /** What one of them looks like, read out of the number it was given when it set out. */
 export function villagerLook(look: number, raid = false): VillagerLook {
   const woman = ((look >> 24) & 1) === 1;
@@ -385,7 +391,7 @@ export function villagerLook(look: number, raid = false): VillagerLook {
     face: woman ? 0 : [0, 1, 2, 0][(look >> 20) & 3],
     hat,
     over: ((look >> 22) & 3) - 1,
-    tall: woman ? tall - 0.035 : tall,
-    broad: woman ? 0.9 + (((look >> 28) & 3) / 3) * 0.06 : 0.98 + (((look >> 28) & 3) / 3) * 0.09,
+    tall: FOLK_SIZE.tall * (woman ? tall - 0.035 : tall),
+    broad: FOLK_SIZE.broad * (woman ? 0.9 + (((look >> 28) & 3) / 3) * 0.06 : 0.98 + (((look >> 28) & 3) / 3) * 0.09),
   };
 }

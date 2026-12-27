@@ -425,6 +425,12 @@ export interface DwarfLook {
   broad: number;
 }
 
+/**
+ * How large a dwarf is drawn: the figure is modelled a little under a metre and a quarter to the crown of
+ * its bare head, and a dwarf stands a metre and forty - give or take a few fingers - and is broad with it.
+ */
+export const DWARF_SIZE = { tall: 1.134, broad: 1.03 };
+
 /** What makes one dwarf look unlike another, read out of the number it was given when it came. */
 export function dwarfLook(look: number): DwarfLook {
   return {
@@ -432,7 +438,7 @@ export function dwarfLook(look: number): DwarfLook {
     hair: HAIR[(look >> 8) % HAIR.length],
     hat: (look >> 12) % 3,
     beard: (look >> 15) % 3,
-    tall: 0.94 + (((look >> 18) & 7) / 7) * 0.13,
-    broad: 0.95 + (((look >> 21) & 7) / 7) * 0.13,
+    tall: DWARF_SIZE.tall * (0.97 + (((look >> 18) & 7) / 7) * 0.06),
+    broad: DWARF_SIZE.broad * (0.95 + (((look >> 21) & 7) / 7) * 0.11),
   };
 }

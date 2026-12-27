@@ -655,6 +655,25 @@ function yardFence(): Geo {
  * coal or iron that it takes, or the wood it sells (`ware` 0 to 3) - and is cut into the board that hangs
  * over it.
  */
+/** What the valley folk bring is cut to their own size: a barrow is this much of the one first drawn, and a stall as much lower. */
+export const FOLK_GEAR = 0.735;
+
+/**
+ * A stall brought down to those who keep it. What stands on the floor stays as it is; what lies on the
+ * table comes down with the table; the trestles, the posts and the awning over them are made as much lower.
+ */
+function lowered(parts: Geo[]): Geo[] {
+  const drop = 1.03 * (1 - FOLK_GEAR);
+  for (const g of parts) {
+    g.computeBoundingBox();
+    const b = g.boundingBox!;
+    const mid = (b.min.y + b.max.y) / 2, h = b.max.y - b.min.y;
+    if (mid >= 1.9 || h > 0.8) g.scale(1, FOLK_GEAR, 1);
+    else if (mid >= 0.65) g.translate(0, -drop, 0);
+  }
+  return parts;
+}
+
 function stallTable(ware: number): Geo {
   const parts: Geo[] = [];
   const pale = { c: C.woodPale, vary: 0.1 };
@@ -757,7 +776,7 @@ function stallTable(ware: number): Geo {
     // A bar, cut into the board.
     parts.push(at(taper(box(0.24, 0.085, 0.03, { c: 0x6a717c, metal: 0.85, rough: 0.38 }, 0.006), 0.8, 1), 0.47, 2.21, 0.447));
   }
-  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+  return model(lowered(parts), { dist: 0.3, strength: 0.6, ground: 0 });
 }
 
 /** The cloth of the awning over a stall: striped, with a scalloped edge to the front. It takes the colour of whoever keeps the stall. */
@@ -771,7 +790,7 @@ function stallAwning(): Geo {
     const flap = cone(0.2, 0.2, 4, i % 2 ? b : a).rotateY(Math.PI / 4).rotateX(Math.PI).scale(0.85, 1, 0.07);
     parts.push(at(flap, x, 2.362, 0.622));
   }
-  return model(parts, { dist: 0.3, strength: 0.45, ground: null });
+  return model(lowered(parts), { dist: 0.3, strength: 0.45, ground: null });
 }
 
 /** A piece laid down: rolled about z, pitched about x and turned about y, about its own middle, and set in its place. */
@@ -954,7 +973,7 @@ function barrowWreck(): Geo {
   });
   parts.push(lay(box(0.5, 0.02, 0.04, { c: 0xc8b890 }), 0.32, 0.015, 0.2, 0.9));
   parts.push(lay(box(0.34, 0.02, 0.04, { c: 0xc8b890 }), 0.12, 0.015, 0.42, -0.3));
-  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 }).scale(FOLK_GEAR, FOLK_GEAR, FOLK_GEAR);
 }
 
 /** What goes round the head of one who has been knocked senseless: a small star, four points to it. */
@@ -988,7 +1007,7 @@ function barrow(): Geo {
     parts.push(at(log, -0.17 + (i % 3) * 0.17, 0.66 + Math.floor(i / 3) * 0.15, 0.08));
   }
   parts.push(at(box(0.6, 0.02, 0.04, { c: 0xc8b890 }), 0, 0.9, 0.08));
-  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
+  return model(parts, { dist: 0.3, strength: 0.6, ground: 0 }).scale(FOLK_GEAR, FOLK_GEAR, FOLK_GEAR);
 }
 
 /**

@@ -445,7 +445,7 @@ const E = new THREE.Euler();
 /** The king's size: half his width, his height, and how high his eyes are. */
 const KING_R = 0.27;
 const KING_H = 1.3;
-export const KING_EYE = 1.16;
+export const KING_EYE = 1.28;
 const WALK = 4.3;
 const RUN = 7.6;
 /** In armour he goes at this much of a walk, and does not run. */

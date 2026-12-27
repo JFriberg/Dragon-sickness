@@ -1,7 +1,7 @@
 // Arms: the heavy armour a dwarf goes in, its great shield and its spear; the weapon rack of stone they
 // are kept on, and the armourer's bench they are made at. The pieces of armour are modelled as the dwarf
 // is (see dwarf.ts) - each about the joint it turns on - to be drawn in place of, or over, the dwarf's own.
-import { ball, boulder, box, cone, cyl, ico, lathe, model, taper, torus, type Geo, type Skin } from './kit';
+import { ball, boulder, box, cone, cyl, ico, lathe, mirrorX, model, prism, skew, taper, torus, type Geo, type Skin } from './kit';
 import { JOINT } from './dwarf';
 import { DRESSED } from './stone';
 
@@ -30,6 +30,8 @@ const oakD: Skin = { c: 0x5c4129, vary: 0.1 };
 const stone: Skin = { c: 0x7b7c7e, vary: 0.1 };
 const stoneD: Skin = { c: 0x5e6064, vary: 0.1 };
 const rough: Skin = { c: DRESSED, vary: 0.1 };
+// What is cut in relief on the king's rack: the same stone, a shade paler, so that it shows in lantern light.
+const DRESS_L: Skin = { c: 0x9a9b9c, vary: 0.06 };
 const noAO = { dist: 0.3, strength: 0.5, ground: null };
 
 // ---- the armour -------------------------------------------------------------------------------------------
@@ -190,68 +192,96 @@ function legParts(): Geo[] {
 
 // ---- the shield and the spear -------------------------------------------------------------------------------
 
-/** How tall and how wide the great shield is. */
-export const SHIELD = { h: 0.96, w: 0.7 };
+/**
+ * The great shield: how tall and how wide it is; how far its edges lie behind the ridge down its middle;
+ * how high the point of its foot is cut; how deep the notch in the middle of its top is, and half how
+ * wide; and how much of each upper corner is cut away. And where its grip is, from its middle: a bar that
+ * stands upright behind the panel at the bearer's left, from `gripLo` to `gripHi`.
+ */
+export const SHIELD = { h: 1.2, w: 0.78, keel: 0.09, foot: 0.3, notch: 0.1, notchW: 0.075, corner: 0.1, gripX: 0.26, gripZ: -0.135, gripLo: -0.27, gripHi: 0.22 };
+
+/** A convex outline (anticlockwise) drawn in from each of its edges by so much: edge `i` runs from point `i` to the next. */
+function inset(pts: readonly (readonly [number, number])[], by: readonly number[]): [number, number][] {
+  const n = pts.length;
+  const lines = pts.map((p, i) => {
+    const q = pts[(i + 1) % n];
+    const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy);
+    // (The inside of an anticlockwise outline is to the left of the way it runs.)
+    return { px: p[0] - (dy / l) * by[i], py: p[1] + (dx / l) * by[i], dx, dy };
+  });
+  return pts.map((_, i) => {
+    const a = lines[(i + n - 1) % n], b = lines[i];
+    const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / (a.dx * b.dy - a.dy * b.dx);
+    return [a.px + a.dx * t, a.py + a.dy * t];
+  });
+}
 
 /**
  * The great shield, about its middle, its face to +z: all of steel, and nearly as tall as the dwarf
- * behind it. Five plates set on a curve, the outer ones shorter, so that its corners are cut - an outline
- * nothing else under the mountain has. A rim of darker steel runs round it, riveted; a ridge runs down
- * its middle from rim to rim, to turn a point aside; a band crosses it, with the boss on the band, and
- * over the boss the sign of the mountain stands raised in the steel. Side by side they make a wall.
+ * behind it. Two flat panels that meet in a ridge down its middle, their edges swept back from it - a
+ * point glances off. Its foot is cut to a point, to be driven into the ground; the middle of its top is
+ * notched, for a spear to lie in; and its upper corners are cut at the slope of the foot, so that the
+ * foot of another stands in the valley between two of them: side by side and one course on the next,
+ * they make a wall. A border of darker steel runs round each panel, riveted down the edge; a boss
+ * stands on the ridge. Behind, an upright grip.
  */
 function shieldParts(boss = true): Geo[] {
+  const S = SHIELD, hw = S.w / 2, y0 = -S.h / 2, y1 = S.h / 2;
+  const drop = S.corner * (S.foot / hw);
+  // One panel, from the ridge outwards: the point of the foot, up the edge, the cut corner, the top, and down into the notch.
+  const outline: [number, number][] = [[0, y0], [hw, y0 + S.foot], [hw, y1 - drop], [hw - S.corner, y1], [S.notchW, y1], [0, y1 - S.notch]];
+  const face = inset(outline, [0.052, 0.046, 0.046, 0.046, 0.04, 0.02]);
+  const sweep = Math.asin(S.keel / hw);
   const out: Geo[] = [];
-  const R = 0.66, step = 0.212;
-  const tall = [0.8, 0.9, SHIELD.h, 0.9, 0.8];
-  /** A piece set on the curve: `i` plates from the middle, `y` up, `off` out from the face. */
-  const on = (g: Geo, i: number, y: number, off: number): Geo => {
-    const a = i * step;
-    g.rotateY(a);
-    return at(g, Math.sin(a) * (R + off), y, Math.cos(a) * (R + off) - R);
-  };
-  for (let i = -2; i <= 2; i++) {
-    const h = tall[i + 2];
-    out.push(on(box(0.145, h, 0.03, i % 2 === 0 ? plate : plateL, 0.006), i, 0, 0));
-    // The rim over the head and the foot of each plate, and a rivet in it.
-    for (const s of [-1, 1]) {
-      out.push(on(box(0.149, 0.05, 0.044, plateD, 0.006), i, s * (h / 2 - 0.02), 0));
-      out.push(on(ball(0.014, trim, 5, 4), i, s * (h / 2 - 0.022), 0.026));
+  for (const side of [1, -1]) {
+    // (The two panels are a shade apart: the ridge shows in any light.)
+    const panel: Geo[] = [prism(outline, 0.03, plateD), at(prism(face, 0.016, side > 0 ? plate : plateL), 0, 0, 0.016)];
+    for (const y of [-0.17, 0.11, 0.39]) panel.push(at(ball(0.015, trim, 5, 4), hw - 0.023, y, 0.017));
+    for (const g of panel) {
+      g.rotateY(sweep);
+      out.push(side > 0 ? g : mirrorX(g));
     }
-    // The band across its middle.
-    out.push(on(box(0.147, 0.066, 0.012, plateD, 0.004), i, 0, 0.018));
   }
-  // The rim down either edge, and three rivets in it.
-  for (const s of [-1, 1]) {
-    out.push(on(box(0.034, tall[0], 0.044, plateD, 0.006), s * 2.4, 0, 0));
-    for (const y of [-0.24, 0, 0.24]) out.push(on(ball(0.014, trim, 5, 4), s * 2.4, y, 0.026));
-  }
-  // The ridge: a bar set edge-on down the middle plate, in two lengths, over and under the band.
-  for (const s of [-1, 1]) out.push(at(box(0.03, SHIELD.h / 2 - 0.1, 0.03, plateL).rotateY(Math.PI / 4), 0, s * (SHIELD.h / 4 + 0.012), 0.014));
+  // The ridge itself: a bar set edge-on, from the point of the foot to the notch.
+  const ridge = S.h - S.notch - 0.1;
+  out.push(at(box(0.024, ridge, 0.024, trim).rotateY(Math.PI / 4), 0, y0 + 0.06 + ridge / 2, 0.012));
   if (boss) {
-    out.push(at(lathe([[0.108, 0], [0.094, 0.034], [0.058, 0.066], [0.024, 0.082]], 8, plateL, 'none').rotateX(X90), 0, 0, 0.022));
-    out.push(at(cone(0.026, 0.06, 6, trim).rotateX(X90), 0, 0, 0.128));
+    // The boss: four faces drawn up to a point, over the ridge.
+    out.push(at(cone(0.108, 0.08, 4, plateL).rotateX(X90), 0, 0.07, 0.036));
+    out.push(at(ball(0.02, trim, 5, 4), 0, 0.07, 0.08));
   }
-  // The mountain: two strokes that meet in a peak over the boss, raised in the steel.
-  for (const s of [-1, 1]) out.push(at(box(0.2, 0.038, 0.014, plateD, 0.004).rotateZ(-s * 0.82), s * 0.072, 0.27, 0.028));
-  // Behind: the grip, and the strap for the forearm.
-  out.push(at(box(0.036, 0.3, 0.03, strap), 0, 0, -0.036));
-  out.push(at(box(0.24, 0.05, 0.016, strap), 0, 0.14, -0.03));
+  // Behind: the grip - an upright bar bound in leather, on two studs.
+  const gx = S.gripX * Math.cos(sweep), back = -S.gripX * Math.sin(sweep) - 0.015;
+  out.push(at(box(0.036, S.gripHi - S.gripLo + 0.07, 0.036, strap), gx, (S.gripHi + S.gripLo) / 2, S.gripZ));
+  for (const y of [S.gripLo - 0.015, S.gripHi + 0.015]) out.push(at(box(0.03, 0.03, back - S.gripZ, plateD), gx, y, (back + S.gripZ) / 2));
   return out;
 }
 
-/** How long a spear is, butt to point. */
-export const SPEAR = 1.62;
+/** How long a spear is, butt to point: more than twice the height of the dwarf that bears it. */
+export const SPEAR = 3.24;
 
-/** A spear, standing on its butt at the origin: an oak shaft shod with iron, a bound socket, two lugs, and a leaf of bright steel. */
-function spearParts(): Geo[] {
+/** The head of a spear, from the foot of its socket up: the socket and its ring, two lugs, and a long leaf of bright steel. */
+const SPEAR_HEAD = 0.46;
+function spearHead(): Geo[] {
   return [
-    at(cone(0.022, 0.08, 5, plateD).rotateX(Math.PI), 0, 0.04, 0),
-    at(cyl(0.017, 0.019, 1.26, 5, shaft), 0, 0.7, 0),
-    at(cyl(0.026, 0.022, 0.07, 6, plateD), 0, 1.33, 0),
-    at(torus(0.024, 0.008, 6, 4, trim), 0, 1.3, 0),
-    at(box(0.12, 0.024, 0.02, plateD, 0.005), 0, 1.358, 0),
-    at(lathe([[0.02, 1.36], [0.05, 1.43], [0.03, 1.54], [0, SPEAR]], 4, steel, 'none').scale(1, 1, 0.28), 0, 0, 0),
+    at(cyl(0.026, 0.031, 0.11, 6, plateD), 0, 0.055, 0),
+    at(torus(0.03, 0.009, 6, 4, trim), 0, 0.022, 0),
+    at(box(0.16, 0.028, 0.024, plateD, 0.006), 0, 0.1, 0),
+    at(lathe([[0.024, 0.1], [0.064, 0.19], [0.038, 0.36], [0, SPEAR_HEAD]], 4, steel, 'none').scale(1, 1, 0.3), 0, 0, 0),
+  ];
+}
+
+/**
+ * A spear, standing on its butt at the origin: an oak shaft shod with an iron spike, bound with
+ * leather where the hands go, and its head. (The first three pieces are the shoe and the shaft.)
+ */
+function spearParts(): Geo[] {
+  const top = SPEAR - SPEAR_HEAD;
+  return [
+    at(cone(0.027, 0.12, 5, plateD).rotateX(Math.PI), 0, 0.06, 0),
+    at(cyl(0.021, 0.025, top - 0.11, 6, shaft), 0, 0.11 + (top - 0.11) / 2, 0),
+    at(cyl(0.028, 0.028, 0.34, 6, leather), 0, 1.02, 0),
+    ...spearHead().map((g) => g.translate(0, top, 0)),
   ];
 }
 
@@ -261,10 +291,10 @@ function spearParts(): Geo[] {
  * A suit as it is carried, stored or stood on a rack: the cuirass standing on its own foot, with the helm
  * set on its collar. (The plates of the arms and legs are packed inside it.) `skirt` leaves the lames on.
  */
-function suitParts(skirt = false): Geo[] {
+function suitParts(skirt = false, king = false): Geo[] {
   const foot = skirt ? 0.315 : 0.45;
   const out = cuirassParts(skirt, false).map((g) => g.translate(0, -foot, 0));
-  for (const g of helmParts()) out.push(g.translate(0, 0.985 - (HELM_RIM - JOINT.neckY) - foot, 0));
+  for (const g of king ? kingHelmParts() : helmParts()) out.push(g.translate(0, 0.985 - (HELM_RIM - JOINT.neckY) - foot, 0));
   return out;
 }
 
@@ -290,7 +320,7 @@ function armsLoads(): Geo[] {
     const parts: Geo[] = [];
     for (let i = 0; i < n; i++) {
       for (const g of spearParts()) {
-        g.rotateY(rr(i, 2) * 3).translate(0, -0.66, 0).rotateX(-(X90 - 0.36 - rr(i, 3) * 0.06)).rotateY((rr(i, 4) - 0.5) * 0.1);
+        g.rotateY(rr(i, 2) * 3).translate(0, -1.3, 0).rotateX(-(X90 - 0.34 - rr(i, 3) * 0.04)).rotateY((rr(i, 4) - 0.5) * 0.08);
         parts.push(g.translate(JOINT.shoulderX - 0.02 + ((i % 2) - 0.5) * 0.045, ARMS_CARRY[2].y + 0.03 + (i >> 1) * 0.04, 0));
       }
     }
@@ -311,8 +341,8 @@ function armsPiles(): Geo[][] {
     const parts: Geo[] = [];
     for (let i = 0; i < n; i++) {
       for (const g of shieldParts()) {
-        g.scale(0.92, 0.92, 0.92).rotateX(-X90).rotateY((rr(i, 5) - 0.5) * 0.7 + (i % 2) * 0.2);
-        parts.push(g.translate((rr(i, 6) - 0.5) * 0.06, 0.07 + i * 0.075, (rr(i, 7) - 0.5) * 0.06));
+        g.scale(0.84, 0.84, 0.84).rotateX(-X90).rotateY((rr(i, 5) - 0.5) * 0.5 + (i % 2) * 0.16);
+        parts.push(g.translate((rr(i, 6) - 0.5) * 0.05, 0.09 + i * 0.07, (rr(i, 7) - 0.5) * 0.05));
       }
     }
     return model(parts, ao);
@@ -322,8 +352,9 @@ function armsPiles(): Geo[][] {
     for (let i = 0; i < n; i++) {
       const layer = i >> 2;
       for (const g of spearParts()) {
-        g.scale(0.58, 0.58, 0.58).translate(0, -0.47, 0).rotateX(X90).rotateY(0.6 + (rr(i, 8) - 0.5) * 0.5 + layer * 1.3);
-        parts.push(g.translate(((i % 4) - 1.5) * 0.07, 0.02 + layer * 0.035, (rr(i, 9) - 0.5) * 0.1));
+        // (A spear is longer than a place in the stores is wide: they are laid across it corner to corner, and drawn in a little.)
+        g.scale(0.8, 0.41, 0.8).translate(0, -0.66, 0).rotateX(X90).rotateY(0.785 + (rr(i, 8) - 0.5) * 0.2 + layer * 1.571);
+        parts.push(g.translate(((i % 4) - 1.5) * 0.065, 0.02 + layer * 0.04, ((i % 4) - 1.5) * -0.065 + (rr(i, 9) - 0.5) * 0.04));
       }
     }
     return model(parts, ao);
@@ -338,62 +369,132 @@ function armsPiles(): Geo[][] {
 // ---- the weapon rack ------------------------------------------------------------------------------------------
 
 /**
- * Where the things on a rack stand, from the middle of its floor, its front to +z: four columns, in each
- * a suit on a stump of stone before the wall and a shield on the wall over it; and four spears, upright
- * against the wall between the columns and at the ends.
+ * Where the things on a rack are, from the middle of its floor, its front to +z: four columns, in each
+ * a suit on a stump of stone, and behind it a shield on the wall, each lapped over the edge of the
+ * next; and four spears on hooks under the coping, longer than the rack is wide - laid head to butt,
+ * turn about, and each a little on the slope, so that those of two racks side by side pass each other.
  */
 export const RACK = {
   cols: [-1.05, -0.35, 0.35, 1.05],
-  spears: [-0.7, 0.7, -1.41, 1.41],
   plinth: 0.14,
-  suitZ: 0.1,
-  shieldY: 1.41,
-  shieldZ: -0.2,
-  spearZ: -0.24,
+  suitZ: 0.2,
+  shieldY: 1.0,
+  shieldZ: -0.115,
+  lap: 0.04,
+  spearY: 1.655,
+  spearStep: 0.075,
+  spearZ: -0.23,
+  spearLap: 0.05,
+  spearRise: 0.04,
 };
 
 /** One suit as it stands on a rack, about the foot of its column: the cuirass with its skirt, and the helm on its collar. */
-function rackSuit(): Geo {
-  return model(suitParts(true).map((g) => g.translate(0, RACK.plinth, RACK.suitZ)), { dist: 0.2, strength: 0.6, ground: null });
+function rackSuit(king = false): Geo {
+  const R = king ? KING_RACK : RACK;
+  return model(suitParts(true, king).map((g) => g.translate(0, R.plinth, R.suitZ)), { dist: 0.2, strength: 0.6, ground: null });
+}
+
+/** A stump of stone for a suit to stand over: its shoulders, and a knob for the helm. */
+function stump(parts: Geo[], x: number, y: number, z: number): void {
+  parts.push(at(taper(box(0.24, 0.5, 0.2, rough, 0.02), 0.85), x, y + 0.25, z));
+  parts.push(at(box(0.4, 0.1, 0.16, rough, 0.02), x, y + 0.52, z));
+  parts.push(at(ball(0.095, rough, 7, 5), x, y + 0.75, z));
+  parts.push(at(cyl(0.035, 0.045, 0.1, 6, rough), x, y + 0.62, z));
+}
+
+/** A wall of great blocks that break joint, from `y` up: its face is at `z + 0.1`. */
+function blockWall(parts: Geo[], half: number, y: number, z: number, courses: readonly number[], seed: number): void {
+  for (let c = 0; c < courses.length; c++) {
+    const h = courses[c];
+    const inner = c % 2 === 0 ? [-0.49, 0.01, 0.52] : [-0.73, -0.2, 0.29, 0.75];
+    const joints = [-half, ...inner.map((j) => j * half), half];
+    for (let i = 0; i + 1 < joints.length; i++) {
+      const w = joints[i + 1] - joints[i];
+      const g = box(w - 0.012, h - 0.012, 0.2 + rr(seed, 1) * 0.03, seed % 3 === 0 ? stoneD : stone, 0.016);
+      parts.push(at(g, (joints[i] + joints[i + 1]) / 2, y + h / 2, z));
+      seed++;
+    }
+    y += h;
+  }
 }
 
 /**
  * The weapon rack: three cells wide, one deep, two high. A plinth, and behind it a wall of dressed stone
  * with a coping. Before the wall, four stumps of stone, each with a knob for a head: a cuirass stands
- * over each, and its helm on the knob. In the wall, a peg of iron over each stump for a shield; and
- * between them forks of iron, and cups in the plinth, for the spears.
+ * over each, and its helm on the knob. In the wall, a peg of iron behind each stump for a shield; and
+ * under the coping, hooks of iron for the spears to lie on.
  */
 function rack(): Geo {
   const parts: Geo[] = [];
   parts.push(at(box(2.96, RACK.plinth, 0.94, stoneD, 0.02), 0, RACK.plinth / 2, 0));
-  // The wall: three courses of great blocks that break joint.
-  const courses = [0.6, 0.6, 0.58];
-  let y = RACK.plinth, seed = 3;
-  for (let c = 0; c < courses.length; c++) {
-    const h = courses[c];
-    const joints = c % 2 === 0 ? [-1.46, -0.72, 0.02, 0.76, 1.46] : [-1.46, -1.06, -0.3, 0.42, 1.1, 1.46];
-    for (let i = 0; i + 1 < joints.length; i++) {
-      const w = joints[i + 1] - joints[i];
-      const g = box(w - 0.012, h - 0.012, 0.2 + rr(seed, 1) * 0.03, seed % 3 === 0 ? stoneD : stone, 0.016);
-      parts.push(at(g, (joints[i] + joints[i + 1]) / 2, y + h / 2, -0.385));
-      seed++;
-    }
-    y += h;
-  }
+  blockWall(parts, 1.46, RACK.plinth, -0.385, [0.6, 0.6, 0.58], 3);
   // A coping over it, standing out over the arms: the frame they are seen in.
   parts.push(at(box(2.98, 0.1, 0.36, stoneD, 0.02), 0, 1.95, -0.31));
   for (const x of RACK.cols) {
-    // The stump, its shoulders and its head; and the peg over it.
-    parts.push(at(taper(box(0.24, 0.5, 0.2, rough, 0.02), 0.85), x, RACK.plinth + 0.25, RACK.suitZ));
-    parts.push(at(box(0.4, 0.1, 0.16, rough, 0.02), x, RACK.plinth + 0.52, RACK.suitZ));
-    parts.push(at(ball(0.095, rough, 7, 5), x, RACK.plinth + 0.75, RACK.suitZ));
-    parts.push(at(cyl(0.035, 0.045, 0.1, 6, rough), x, RACK.plinth + 0.62, RACK.suitZ));
+    stump(parts, x, RACK.plinth, RACK.suitZ);
     parts.push(at(cyl(0.02, 0.02, 0.1, 5, plateD).rotateX(X90), x, RACK.shieldY + 0.3, -0.25));
   }
-  for (const x of RACK.spears) {
-    for (const s of [-1, 1]) parts.push(at(box(0.016, 0.03, 0.1, plateD), x + s * 0.034, 1.25, -0.225));
-    parts.push(at(cyl(0.04, 0.04, 0.024, 6, plateD), x, RACK.plinth + 0.012, RACK.spearZ));
+  // The hooks: a pair to each spear, one above the other like the rungs of a ladder.
+  for (let i = 0; i < 4; i++) {
+    const z = RACK.spearZ + (i % 2) * RACK.spearLap;
+    for (const x of [-0.95, 0.95]) {
+      const y = RACK.spearY + i * RACK.spearStep - 0.034;
+      parts.push(at(box(0.03, 0.016, z + 0.3, plateD), x, y, (z - 0.27) / 2 + 0.015));
+      parts.push(at(box(0.03, 0.04, 0.014, plateD), x, y + 0.012, z + 0.036));
+    }
   }
+  return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
+}
+
+// ---- the king's rack ------------------------------------------------------------------------------------------
+
+/**
+ * Where the king's own arms are on his rack, from the middle of its floor: his suit on its stump, his
+ * shield on the slab over it, and his spear leaning from corner to corner behind them both - it is
+ * longer than the rack is high.
+ */
+export const KING_RACK = {
+  plinth: 0.2,
+  suitZ: 0.2,
+  shieldY: 1.72,
+  shieldZ: -0.085,
+  spearX: -0.92,
+  spearY: 0.215,
+  spearZ: -0.262,
+  spearLean: Math.asin(1.84 / SPEAR),
+};
+
+/**
+ * The king's rack: two cells wide, one deep, three high. A slab of dressed stone as tall as the hall,
+ * on a broad plinth, with a crown cut in it under its head: the one sign that it is his, for there is
+ * no gold on it but what is on his helm. A stump before it for his suit, between two low cheeks; pegs
+ * in the slab for his shield; a cup in the plinth and a fork at the slab's shoulder for his spear.
+ */
+function kingRack(): Geo {
+  const K = KING_RACK;
+  const parts: Geo[] = [];
+  parts.push(at(box(1.96, K.plinth - 0.06, 0.94, stoneD, 0.02), 0, (K.plinth - 0.06) / 2, 0));
+  parts.push(at(box(1.84, 0.06, 0.86, stone, 0.015), 0, K.plinth - 0.03, 0));
+  // The slab: five courses, and a head course that stands a finger proud.
+  blockWall(parts, 0.97, K.plinth, -0.39, [0.56, 0.52, 0.52, 0.5, 0.42], 11);
+  parts.push(at(box(1.96, 0.22, 0.24, stoneD, 0.02), 0, 2.83, -0.375));
+  // The crown, cut in relief: a band and three points, the middle one tallest.
+  parts.push(at(box(0.56, 0.07, 0.05, DRESS_L, 0.01), 0, 2.44, -0.27));
+  for (const [x, w, h] of [[0, 0.16, 0.2], [-0.2, 0.13, 0.14], [0.2, 0.13, 0.14]] as const) {
+    parts.push(at(prism([[-w / 2, 0], [w / 2, 0], [0, h]], 0.045, DRESS_L), x, 2.475, -0.293));
+    parts.push(at(ball(0.026, DRESS_L, 5, 4), x, 2.48 + h, -0.268));
+  }
+  // The cheeks: two low walls that stand out to either side of the suit, their heads sloped to the front.
+  for (const sx of [-1, 1]) {
+    parts.push(at(box(0.16, 0.5, 0.52, stoneD, 0.02), sx * 0.88, K.plinth + 0.25, 0.1));
+    parts.push(at(skew(box(0.16, 0.2, 0.52, stone, 0.02), 0, -0.3), sx * 0.88, K.plinth + 0.6, 0.1));
+  }
+  stump(parts, 0, K.plinth, K.suitZ);
+  // Two pegs for the shield; the cup and the fork for the spear.
+  for (const sx of [-1, 1]) parts.push(at(cyl(0.02, 0.02, 0.12, 5, plateD).rotateX(X90), sx * 0.2, K.shieldY + 0.3, -0.24));
+  parts.push(at(cyl(0.05, 0.05, 0.03, 6, plateD), K.spearX, K.plinth + 0.015, K.spearZ));
+  const fy = 2.52, fx = K.spearX + (fy - K.spearY) * Math.tan(K.spearLean);
+  for (const s of [-1, 1]) parts.push(at(box(0.016, 0.05, 0.09, plateD), fx + s * 0.04, fy, K.spearZ + 0.01));
   return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
 }
 
@@ -445,21 +546,21 @@ function smithy(): Geo {
   // A vice at the front edge.
   parts.push(at(box(0.16, 0.14, 0.14, plateD, 0.01), BX - 0.02, 0.86, 0.36));
   parts.push(at(box(0.04, 0.04, 0.3, steel), BX - 0.02, 0.88, 0.47));
-  // Hung on the frame: a shield without its boss, tongs, and two hammers.
-  for (const g of shieldParts(false)) parts.push(g.translate(0.82, 1.36, -0.28));
+  // Hung on the frame behind the anvil: a shield that wants only its boss. Beside it, tongs and two hammers.
+  for (const g of shieldParts(false)) parts.push(g.translate(-0.98, 1.2, -0.27));
+  for (const sx of [-1, 1]) parts.push(at(box(0.02, 0.1, 0.02, plateD), -0.98 + sx * 0.2, 1.84, -0.3));
   for (const s of [-1, 1]) parts.push(at(box(0.02, 0.42, 0.02, plateD).rotateZ(s * 0.07), -0.2 + s * 0.02, 1.6, -0.4));
-  for (const x of [-0.52, -0.38]) {
+  for (const x of [-0.5, -0.36]) {
     parts.push(at(box(0.035, 0.36, 0.035, oak), x, 1.62, -0.4));
     parts.push(at(box(0.12, 0.07, 0.07, plateD, 0.008), x, 1.43, -0.4));
   }
-  // Shafts for spears, standing in the corner; one of them has its head.
-  for (let i = 0; i < 4; i++) {
-    const g = cyl(0.017, 0.019, 1.5, 5, shaft);
-    g.rotateZ(-0.05 - i * 0.025).rotateX(-0.08);
-    parts.push(at(g, 1.2 + i * 0.05, 0.76, -0.3 + (i % 2) * 0.05));
+  // Spearheads, hung by their sockets from the rail over the bench; and the shafts they are for, as long
+  // as the bench is wide, lying along the top of the frame.
+  for (const x of [0.46, 0.76, 1.06]) {
+    for (const g of spearHead()) parts.push(g.rotateZ(Math.PI).translate(x, 1.17, -0.37));
+    parts.push(at(box(0.012, 0.05, 0.012, plateD), x, 1.185, -0.37));
   }
-  const head = spearParts().slice(2);
-  for (const g of head) parts.push(g.rotateZ(-0.05).rotateX(-0.08).translate(1.24, 0.22, -0.2));
+  for (let i = 0; i < 3; i++) parts.push(at(cyl(0.021, 0.024, SPEAR - SPEAR_HEAD, 6, shaft).rotateZ(X90), (i - 1) * 0.02, 1.932, -0.455 + i * 0.044));
   return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
 }
 
@@ -482,6 +583,9 @@ export interface ArmsLib {
   piles: Geo[][];
   rack: Geo;
   rackSuit: Geo;
+  /** The king's rack, and his suit as it stands on it. */
+  kingRack: Geo;
+  kingRackSuit: Geo;
   smithy: Geo;
 }
 
@@ -501,6 +605,8 @@ export function armsLib(): ArmsLib {
     piles: armsPiles(),
     rack: rack(),
     rackSuit: rackSuit(),
+    kingRack: kingRack(),
+    kingRackSuit: rackSuit(true),
     smithy: smithy(),
   };
   return lib;

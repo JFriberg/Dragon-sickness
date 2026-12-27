@@ -230,17 +230,18 @@ export const ARMS = {
 export const KEEP = { linger: 12, tend: 2.4, every: 1, stroke: 0.62 };
 
 /**
- * What lies open in the mine - coal, iron ore, gold ore, showing in a wall that was dug - is dug by
- * dwarfs with nothing else to do: so many cells of it are taken on at a time, and it is looked for this often.
- */
-/**
  * Walking out of doors: straight, at whatever angle. `on`: whether ways are straightened at all. `reach`:
- * how many cells of a way are tried at once for one line. `off`: how far off the middle of a cell a way
+ * how many cells of a way are tried at once for one line - and `road`, for one who keeps to the road.
+ * `off`: how far off the middle of a cell a way
  * may run. `apart`: how near the line one walks may come to the line another walks, or the place it stands
  * in. `stand`: how long one is left standing off the middle of a cell before it moves to the middle.
  */
-export const STRAIGHT = { on: true, reach: 40, off: 0.4, apart: 0.6, stand: 0.6 };
+export const STRAIGHT = { on: true, reach: 40, road: 7, off: 0.4, apart: 0.6, stand: 0.6 };
 
+/**
+ * What lies open in the mine - coal, iron ore, gold ore, showing in a wall that was dug - is dug by
+ * dwarfs with nothing else to do: so many cells of it are taken on at a time, and it is looked for this often.
+ */
 export const SEAMS = { batch: 6, every: 1.5, far: 60, on: true };
 
 /** The king's band, and those it fights. */
@@ -288,8 +289,17 @@ export const WAR = {
   /** The king slows for those who are this far out of their places, and stands for those who are this much further. */
   lag: 0.9,
   lagMore: 1.4,
-  /** On the way to their places they keep this far from each other. Kept from its place this long, one looks for a way round; this long, and the block does not wait for it. */
+  /**
+   * On the way to their places they keep this far from each other, and never step in nearer than `tight`
+   * of themselves. Kept from its place this long, one looks for a way round; this long, and the block does not wait for it.
+   */
   elbow: 0.6,
+  tight: 0.6,
+  /** Kept back this long by one of the block who stands in its own place, the two change places. */
+  swap: 0.5,
+  /** And this far from whoever is not of the block, and from the middle of a barrow: the block does not march or wheel nearer to them, nor does one on the way to its place step nearer. */
+  clear: 0.62,
+  clearBarrow: 0.5,
   stuck: 1.5,
   lost: 5,
   /** The drill of the spears: seconds each rank takes to thrust, and to draw back. */
@@ -337,7 +347,7 @@ export const MARKET = {
   onStairs: 1.5,
   onStep: 2,
   /** How far before its trader the wheel of a barrow runs. */
-  reach: 1.92,
+  reach: 1.41,
   /** The valley folk are tall: the way to the market has to be this many cells high. */
   head: 3,
 };

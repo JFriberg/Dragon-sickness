@@ -102,9 +102,10 @@ function toolCost(t: ToolDef, fine: boolean, g: Game): string {
 }
 
 const KEYS_HELP = `
-<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the way in to go in - or, if the king walked out of a tunnel of his own, up close to that<br>
-<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run · walk out by the way in, or by any tunnel that opens to the sky, to leave · <kbd>L</kbd> lantern<br>
+<b>Out of doors</b> — <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Q</kbd><kbd>E</kbd> or right-drag turn and tilt · middle-drag slides the ground · wheel zooms to the cursor · bring the camera up close to the way in to go in - or, if the king walked out of a tunnel of his own, up close to that · with nothing in hand, click the ground and the king walks there: in at the way in, and you are him again<br>
+<b>Under the mountain</b> — you are the king: the mouse turns his head (click the view; <kbd>Esc</kbd> frees the mouse) · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk · <kbd>Shift</kbd> run (not in armour) · walk out by the way in, or by any tunnel that opens to the sky, to leave · <kbd>L</kbd> lantern<br>
 <b>Tools</b> — a number opens a group, a number picks from it: <kbd>1</kbd><kbd>1</kbd> dig flat, <kbd>1</kbd><kbd>2</kbd> stairs up, <kbd>2</kbd><kbd>1</kbd> block, <kbd>2</kbd><kbd>4</kbd> stairs, <kbd>2</kbd><kbd>5</kbd> of rock or of stone, <kbd>3</kbd><kbd>4</kbd> stockpile, <kbd>3</kbd><kbd>5</kbd> the next gate … · <kbd>6</kbd> fell trees · <kbd>0</kbd> back to the groups · right-click one step back<br>
+<b>Under arms</b> — the call is given at the king's rack (<kbd>7</kbd><kbd>3</kbd> builds it; click it) · there are no tools then, only <kbd>1</kbd> or <kbd>V</kbd>: shields up, a slow wall that thrusts by ranks, or shields down, on the march · out of doors, click to send the king and his band, press and pull to say which way they face<br>
 <b>Marking</b> — drag across a face and let go, then <b>scroll</b> or <kbd>↑</kbd><kbd>↓</kbd> for how far, and click · <kbd>Enter</kbd> also sets it, and welcomes one who knocks<br>
 <b>Click</b> with nothing in hand: a furnace, to bank or light it and to have it burn ore into iron or rock into stone · a workbench, to order from it · a trader, to trade<br>
 <kbd>G</kbd> shut or open the gate - once one is built - with the king at it · <kbd>K</kbd> have the dwarfs keep it by night (raiders rob a market whose gate stands open) · <kbd>X</kbd> cut the mountain open to plan in · <kbd>Tab</kbd> king or camera · <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
@@ -882,7 +883,7 @@ export class Hud {
     if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate')) return 'The hoard lies open to whoever gets in. A <em>Door</em> — <kbd>8</kbd>, then <kbd>2</kbd> — shuts a way one cell wide and two high; an <em>Inner gate</em> — <kbd>3</kbd> — one two wide and three high. Shut, they stop all but your own folk.';
     if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return 'Dwarfs with nothing to do stand where they are. A <em>Gathering place</em> — <kbd>4</kbd>, then <kbd>4</kbd>, on a floor under the mountain — gives them somewhere to go: a cask to stand about, to talk, smoke and drink.';
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Wood comes from the trees out of doors: <em>Gather</em> <kbd>6</kbd>, then click a tree or drag across a stand of them.';
-    if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Rock to spare? The folk of the valley pay gold for it at a market - but they are twice as tall as a dwarf, and come in by nothing lower than a <em>${GATES[GATE.tall].name.toLowerCase()}</em>: <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>.`;
+    if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Rock to spare? The folk of the valley pay gold for it at a market - but they stand a head and more over a dwarf, push loaded barrows, and come in by nothing lower than a <em>${GATES[GATE.tall].name.toLowerCase()}</em>: <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>.`;
     if (!g.market && g.total[R_ROCK] >= 150) return 'Rock to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, in a hall dug for it under the mountain, 20 by 20 and 5 high — brings traders who pay gold for it, and sell wood.';
     return '';
   }
@@ -908,7 +909,7 @@ export class Hud {
     if (m.tool !== this.lastTool) {
       this.lastTool = m.tool;
       for (const [id, b] of this.toolBtns) b.classList.toggle('on', id === m.tool);
-      if (arms > 0) this.hint.set("Under arms nothing is marked or built. Out of doors, click the ground to send the king and his band; hold and pull to say which way they face. They stand down at the king's rack.");
+      if (arms > 0) this.hint.set(`Under arms nothing is marked or built. Out of doors, click the ground to send the king and his band; hold and pull to say which way they face. They stand down at ${g.kingRack ? "the king's rack" : 'a weapon rack'}.`);
       else this.hint.set(m.def?.hint ?? (m.group >= 0 ? GROUPS[m.group].hint + ' Press a number to take a tool in hand.' : 'Press a number to open a group of tools. With nothing in hand, click a furnace, a workbench or a trader.'));
     }
     if (g.knocking) this.knockBar.style.width = `${Math.max(0, (g.knockTime / DWARF.knockWait) * 100)}%`;

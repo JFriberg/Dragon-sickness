@@ -212,8 +212,9 @@ export interface Dwarf extends Mover {
    */
   free: boolean;
   off: number;
-  /** How long it has been kept from its place in the block. */
+  /** How long it has been kept from its place in the block; and how long it has stood waiting behind others of the block to get to it. */
   lagT: number;
+  heldT: number;
   /** It is one of those the king has called to go armed. */
   called: boolean;
   /**
@@ -228,7 +229,7 @@ export interface Dwarf extends Mover {
   meetGo: boolean;
 }
 
-/** One of the folk from the valley, come to trade: twice a dwarf's height, with a barrow. */
+/** One of the folk from the valley, come to trade: a head and more over a dwarf, with a barrow. */
 export interface Trader extends Mover {
   id: number;
   look: number;
@@ -450,7 +451,7 @@ export type GameEvent =
   | { type: 'trader'; came: boolean; lone?: boolean; deal?: number }
   | { type: 'trade'; give: number; n: number; get: number; m: number }
   | { type: 'hail'; id: number; name: string; text: string }
-  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' | 'furnaces' | 'rack' | 'arms' | 'coins' | 'hoard' }
+  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' | 'furnaces' | 'rack' | 'arms' | 'coins' | 'hoard' | 'blockway' }
   | { type: 'out'; x: number; y: number; z: number }
   | { type: 'full' }
   | { type: 'felled'; x: number; y: number; z: number }
@@ -1350,7 +1351,7 @@ export class Game {
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
       up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000, benchFail: -1000,
       rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
-      hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false, free: false, off: 0, lagT: 0,
+      hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false, free: false, off: 0, lagT: 0, heldT: 0,
     };
   }
 
@@ -2935,6 +2936,16 @@ export class Game {
     return n;
   }
 
+  /** The armourers' benches with a piece on them, and how far each has got: for the bar that is shown over it. */
+  get smithing(): { id: number; x: number; y: number; z: number; sx: number; sz: number; part: number }[] {
+    const out: { id: number; x: number; y: number; z: number; sx: number; sz: number; part: number }[] = [];
+    for (const s of this.structs.values()) {
+      if (s.kind !== 'smithy' || !s.built || s.held <= 0) continue;
+      out.push({ id: s.id, x: s.x, y: s.y, z: s.z, sx: s.sx, sz: s.sz, part: Math.max(0, Math.min(1, s.t / RECIPES[s.held - 1].work)) });
+    }
+    return out;
+  }
+
   /** How many of the dwarfs go armed. */
   get armedCount(): number {
     let n = 0;
@@ -2981,6 +2992,8 @@ export class Game {
         }
       }
       this.kingArmed = false;
+      // (The block breaks up where it stands.)
+      if (this.formed) this.unform();
       this.formed = false;
       this.wall = false;
       for (const d of this.dwarfs) {
@@ -4209,9 +4222,10 @@ export class Game {
     if (claim) this.claimPlace(m, path.length ? path[path.length - 1] : cellKey(m.x, m.y, m.z));
     else this.unclaim(m);
     // Out of doors it goes straight, and not by the middles of the cells.
-    // (One with a barrow keeps to the road and the middle of it, and so does one who comes along the road to knock.)
+    // (One with a barrow keeps to the road, and so does one who comes along it to knock: they take the road's
+    // own line, a short stretch of it at a time, and leave it nowhere.)
     const roams = m.tall ? (m as Trader).raid || (m as Trader).bare : !(m as Dwarf).visitor;
-    m.via = STRAIGHT.on && roams ? this.straighten(m, path, m.x + 0.5 + m.ex, m.z + 0.5 + m.ez, 0, 0) : null;
+    m.via = STRAIGHT.on ? this.straighten(m, path, m.x + 0.5 + m.ex, m.z + 0.5 + m.ez, 0, 0, roams ? STRAIGHT.reach : STRAIGHT.road) : null;
     m.viaOf = m.via ? path : null;
     if (m.tall) this.reserve(m as Trader);
   }
@@ -4305,7 +4319,7 @@ export class Game {
    * way is under the mountain and stays as it is. It sets out from a point in the cell the mover is in,
    * and ends at a point in the last cell of the way.
    */
-  private straighten(m: Mover, path: number[], ax: number, az: number, endX: number, endZ: number): number[] | null {
+  private straighten(m: Mover, path: number[], ax: number, az: number, endX: number, endZ: number, reach: number = STRAIGHT.reach): number[] | null {
     const n = path.length;
     if (n === 0) return null;
     const gen = this.world.gen;
@@ -4322,7 +4336,7 @@ export class Game {
       if (gen.outdoors(cx, cy, cz) && open(path[j])) {
         // As far along the way as is out of doors - and not further at once than a line is worth trying.
         let e = j;
-        while (e + 1 < n && e - i < STRAIGHT.reach && open(path[e + 1])) e++;
+        while (e + 1 < n && e - i < reach && open(path[e + 1])) e++;
         const tryTo = (c: number): boolean => this.lineTo(ax, az, cx, cy, cz, path[c], c === n - 1 ? endX : 0, c === n - 1 ? endZ : 0, null, null);
         if (e > j) {
           // Twice as far each time, until it cannot be done; then between the last that could and the first that could not.
@@ -7923,7 +7937,18 @@ export class Game {
         this.freeMove(d, dt);
         return;
       }
-      this.ground(d);
+      // The block has broken up: a cell of its own again, as soon as it can get to one without going
+      // through anybody - and after a while, the nearest there is.
+      const to = this.settleTo(d);
+      if (to) this.ground(d, to);
+      else {
+        d.lagT += dt;
+        if (d.lagT < WAR.stuck) {
+          d.act = A_IDLE;
+          return;
+        }
+        this.ground(d);
+      }
     }
     if (this.stepping(d, dt)) return;
     // Nothing underfoot any more: down it goes, to the first floor or the first ladder.
@@ -7943,6 +7968,7 @@ export class Game {
     // Out under the sky, where the block stands: from here on it is one of it.
     if (this.formed && d.armed && !d.visitor && d.z >= GATE_Z && this.world.gen.outdoors(d.x, d.y, d.z)) {
       this.setFree(d);
+      this.ranks();
       this.freeMove(d, dt);
       return;
     }
@@ -8386,9 +8412,14 @@ export class Game {
    * behind the gap between two of the front, so that its shield comes over the place where theirs meet.
    */
   private ranks(): void {
-    const band = this.bandOf();
+    const all = this.bandOf();
+    // A place for each who has come out to the block, and no place kept for one who has not: so the
+    // place one gets, coming late, is at an end of a rank, where it can walk to it - and not between
+    // two who stand there already, with the rear rank closed behind it.
+    const band = this.formed ? all.filter((d) => d.free) : all;
     this.ranked = band.length;
-    for (const d of band) {
+    for (const d of all) {
+      if (this.muster && band.includes(d)) continue;
       d.rank = 0;
       d.off = 0;
     }
@@ -8404,21 +8435,141 @@ export class Game {
     const near = (a: number, b: number): number => Math.abs(a) - Math.abs(b) || a - b;
     fronts.sort(near);
     rears.sort(near);
-    for (let i = 0; i < n; i++) {
-      const d = band[i];
-      if (i < front) {
-        d.rank = 1;
-        d.off = fronts[i];
-      } else {
-        d.rank = 2;
-        d.off = rears[i - front] ?? rears[rears.length - 1] ?? 0;
+    // Whoever has a place that is still one keeps it: nobody changes places because one more has come.
+    // (They would walk through each other to do it.)
+    const freeF = new Set(fronts), freeR = new Set(rears);
+    const loose: Dwarf[] = [];
+    let behind: Dwarf[] = [];
+    for (const d of band) {
+      if (d.rank === 1 && freeF.delete(d.off)) continue;
+      if (d.rank === 2 && freeR.has(d.off)) behind.push(d);
+      else loose.push(d);
+    }
+    // More behind than the rear rank has room for now: those right behind a gap in the front rank step up into it.
+    for (const f of fronts) {
+      if (behind.length <= rear) break;
+      if (!freeF.has(f)) continue;
+      let best = behind[0];
+      for (const d of behind) if (Math.abs(d.off - f) < Math.abs(best.off - f)) best = d;
+      behind = behind.filter((d) => d !== best);
+      freeF.delete(f);
+      best.rank = 1;
+      best.off = f;
+      best.lagT = 0;
+    }
+    for (const d of behind) freeR.delete(d.off);
+    // The places that are left, from the king outwards, each to whoever of the rest is nearest it.
+    const k = this.king, fx = Math.sin(this.unitAng), fz = Math.cos(this.unitAng);
+    const give = (rank: number, off: number): void => {
+      if (loose.length === 0) return;
+      const side = off * WAR.space, back = rank === 2 ? WAR.depth : 0;
+      const px = k.x + fz * side - fx * back, pz = k.z - fx * side - fz * back;
+      let bi = 0, bd = Infinity;
+      for (let i = 0; i < loose.length; i++) {
+        const d = loose[i], far = Math.hypot(d.rx - px, d.rz - pz) + Math.abs(d.ry - k.y) * 4;
+        if (far < bd) {
+          bd = far;
+          bi = i;
+        }
       }
+      const d = loose.splice(bi, 1)[0];
+      d.rank = rank;
+      d.off = off;
       d.lagT = 0;
+    };
+    for (const f of fronts) if (freeF.has(f)) give(1, f);
+    let need = rear - behind.length;
+    for (const r of rears) {
+      if (need <= 0) break;
+      if (!freeR.has(r)) continue;
+      give(2, r);
+      need--;
+    }
+    // (There is a place for everybody; but nobody is left without one whatever happens.)
+    for (const d of loose) {
+      d.rank = 2;
+      d.off = rears[rears.length - 1] ?? 0;
+    }
+    // Of those who are not in their places yet, any two change places where that is the shorter way
+    // for the two of them: then no two of them have ways that cross.
+    const way = (d: Dwarf, rank: number, off: number): number => {
+      const side = off * WAR.space, back = rank === 2 ? WAR.depth : 0;
+      return Math.hypot(k.x + fz * side - fx * back - d.rx, k.z - fx * side - fz * back - d.rz);
+    };
+    const out = band.filter((d) => way(d, d.rank, d.off) > 0.3);
+    for (let pass = 0, any = true; any && pass < out.length; pass++) {
+      any = false;
+      for (let i = 0; i < out.length; i++) {
+        for (let j = i + 1; j < out.length; j++) {
+          const a = out[i], b = out[j];
+          if (way(a, b.rank, b.off) + way(b, a.rank, a.off) >= way(a, a.rank, a.off) + way(b, b.rank, b.off) - 0.05) continue;
+          const rank = a.rank, off = a.off;
+          a.rank = b.rank;
+          a.off = b.off;
+          b.rank = rank;
+          b.off = off;
+          any = true;
+        }
+      }
     }
     let wide = 0;
     for (const d of band) wide = Math.max(wide, Math.abs(d.off));
     this.halfWide = wide * WAR.space;
     void rear;
+  }
+
+  /** Whoever is not of the block, near a place: where each stands and how near it may be come, three numbers apiece - and its barrow with it. */
+  private readonly nearBy: number[] = [];
+  private readonly nearWho: Mover[] = [];
+  private outsiders(cx: number, cy: number, cz: number, far: number): void {
+    const out = this.nearBy, who = this.nearWho;
+    out.length = 0;
+    who.length = 0;
+    const close = (m: Mover): boolean => Math.abs(m.rx - cx) < far && Math.abs(m.rz - cz) < far && Math.abs(m.ry - cy) < 1.5;
+    for (const d of this.dwarfs) {
+      if (d.free || d.stun > 0 || !close(d)) continue;
+      out.push(d.rx, d.rz, WAR.clear);
+      who.push(d);
+    }
+    const v = this.visitor;
+    if (v && close(v)) {
+      out.push(v.rx, v.rz, WAR.clear);
+      who.push(v);
+    }
+    for (const t of this.traders) {
+      // (One who lies on the ground is stepped over.)
+      if (t.state === 3 || t.dead > 0 || !close(t)) continue;
+      out.push(t.rx, t.rz, WAR.clear);
+      who.push(t);
+      if (t.raid || t.bare || t.state === 1) continue;
+      for (const f of [0.5, 0.75, 1]) {
+        out.push(t.rx + (t.wx - t.rx) * f, t.rz + (t.wz - t.rz) * f, WAR.clearBarrow);
+        who.push(t);
+      }
+    }
+  }
+
+  /**
+   * Would the block - with the king at a place, and facing a way - have one of its own step into somebody
+   * who is not of it? The block does not march or wheel through anybody: it waits. Who, if so.
+   */
+  private blockMeets(kx: number, kz: number, ang: number): Mover | null {
+    const k = this.king;
+    this.outsiders(k.x, k.y, k.z, this.halfWide + 3.5);
+    const near = this.nearBy;
+    if (near.length === 0) return null;
+    const fx0 = Math.sin(this.unitAng), fz0 = Math.cos(this.unitAng), fx1 = Math.sin(ang), fz1 = Math.cos(ang);
+    for (const d of this.dwarfs) {
+      if (!d.free || d.stun > 0 || d.rank === 0) continue;
+      const side = d.off * WAR.space, back = d.rank === 2 ? WAR.depth : 0;
+      const ax = k.x + fz0 * side - fx0 * back, az = k.z - fx0 * side - fz0 * back;
+      const bx = kx + fz1 * side - fx1 * back, bz = kz - fx1 * side - fz1 * back;
+      for (let i = 0; i < near.length; i += 3) {
+        const now = Math.hypot(near[i] - bx, near[i + 1] - bz);
+        if (now < near[i + 2] && now < Math.hypot(near[i] - ax, near[i + 1] - az) - 1e-6) return this.nearWho[i / 3];
+      }
+    }
+    return null;
   }
 
   /** Where one of the block has its place: beside the king, or behind the gap between two beside him. */
@@ -8430,6 +8581,7 @@ export class Game {
     out.z = k.z - fx * side - fz * back;
   }
   private readonly at = { x: 0, z: 0 };
+  private readonly at2 = { x: 0, z: 0 };
 
   /** The king goes where he was sent, a step of time at a time; and where he stands armed, he fights. */
   private kingWalk(dt: number): void {
@@ -8444,7 +8596,7 @@ export class Game {
         if (this.unitAim !== this.unitAim && this.kingWi >= this.kingWay.length) this.unitAng = Math.atan2(-Math.sin(k.face), -Math.cos(k.face));
       } else this.unform();
     }
-    if (this.formed && this.ranked !== this.bandOf().length) this.ranks();
+    if (this.formed && this.ranked !== this.bandOf().reduce((n, d) => n + (d.free ? 1 : 0), 0)) this.ranks();
     if (this.kingDown > 0) {
       this.kingDown -= dt;
       this.kingWay.length = 0;
@@ -8489,8 +8641,29 @@ export class Game {
       // (No faster than those at the ends of it can keep up with.)
       const keep = (this.wall ? WAR.wallKeep : WAR.keep) * 0.85 / Math.max(1, this.halfWide);
       const most = Math.min(this.wall ? WAR.wheel : WAR.turn, keep) * dt;
-      this.unitAng += Math.max(-most, Math.min(most, d));
+      const next = this.unitAng + Math.max(-most, Math.min(most, d));
+      // (Not round into anybody who stands by: it waits for them.)
+      if (Math.abs(d) > 1e-4) {
+        swept = this.blockMeets(k.x, k.z, next);
+        if (swept) {
+          if (!swept.tall && swept.md <= 0 && this.movable(swept)) this.stepAside(swept as Dwarf, true, km);
+          return Math.abs(d);
+        }
+      }
+      this.unitAng = next;
       return Math.abs(d) - most;
+    };
+    let swept: Mover | null = null;
+    /** Somebody is in the way of the block: it stands, asks them to move if they are of the mountain, and after a while goes no further. */
+    const wait = (o: Mover): void => {
+      k.pace += (0 - k.pace) * Math.min(1, dt * 8);
+      this.kingStuck += dt;
+      if (!o.tall && o.md <= 0 && this.movable(o)) this.stepAside(o as Dwarf, true, km);
+      if (this.kingStuck > 4) {
+        this.kingWay.length = 0;
+        // (Of one who has come to rob there is nothing to say: it is being seen to.)
+        if (!(o.tall && ((o as Trader).raid || (o as Trader).gob))) this.events.push({ type: 'hint', what: 'blockway' });
+      }
     };
     if (this.kingWi >= this.kingWay.length) {
       k.pace += (0 - k.pace) * Math.min(1, dt * 8);
@@ -8518,7 +8691,6 @@ export class Game {
         return;
       }
     }
-    this.kingStuck = 0;
     const dx = tx - k.x, dz = tz - k.z, l = Math.hypot(dx, dz);
     let pace = walled ? WAR.wallWalk : this.kingArmed ? WAR.kingWalk * WAR.heavy : WAR.kingWalk;
     if (this.formed) {
@@ -8539,6 +8711,16 @@ export class Game {
       turn(walled ? this.unitAng + Math.PI : Math.atan2(-dx, -dz), 9);
     } else if (l > 1e-4) turn(Math.atan2(-dx, -dz), 9);
     const step = pace * dt;
+    if (this.formed) {
+      // The block walks through nobody, and wheels through nobody.
+      const far = Math.min(l, step);
+      const met = pace === 0 ? swept : l > 1e-6 && far > 0 ? this.blockMeets(k.x + (dx / l) * far, k.z + (dz / l) * far, this.unitAng) : null;
+      if (met) {
+        wait(met);
+        return;
+      }
+    }
+    this.kingStuck = 0;
     let there = false;
     if (l <= step) {
       k.x = tx;
@@ -8578,7 +8760,30 @@ export class Game {
       const c = cellKey(d.x, d.y, d.z);
       if (occ.get(c) === d) occ.delete(c);
     }
-    for (const d of free) this.ground(d);
+    // Nobody goes through anybody to do it: each takes a cell that it can get to the middle of by a way
+    // that keeps an elbow's length from everybody else, and from the way each of them goes - whoever has
+    // the least way to go, first. One who has no such way yet stands where it is until it has.
+    const left = new Set(free);
+    for (const d of free) d.lagT = 0;
+    for (;;) {
+      let who: Dwarf | null = null, to: [number, number, number] | null = null, cost = Infinity;
+      for (const d of left) {
+        const c = this.settleTo(d);
+        if (c && this.settleFar < cost) {
+          cost = this.settleFar;
+          who = d;
+          to = c;
+        }
+      }
+      if (!who || !to) break;
+      left.delete(who);
+      this.ground(who, to);
+    }
+    for (const d of left) {
+      const c = cellKey(d.x, d.y, d.z);
+      if (!occ.has(c)) occ.set(c, d);
+      d.act = A_IDLE;
+    }
     for (const d of this.dwarfs) {
       d.rank = 0;
       d.off = 0;
@@ -8586,11 +8791,75 @@ export class Game {
     }
   }
 
-  /** One of the block is of it no longer: it takes the nearest cell that nobody is in, and walks to the middle of it. */
-  private ground(d: Dwarf): void {
+  /** Everybody near a place but one, each as the way it has still to go: from where it is to where its step takes it. Four numbers apiece. */
+  private readonly ways: number[] = [];
+  private waysNear(but: Mover, cx: number, cy: number, cz: number, far: number): number[] {
+    const out = this.ways;
+    out.length = 0;
+    const add = (m: Mover): void => {
+      if (m === but || Math.abs(m.rx - cx) > far || Math.abs(m.rz - cz) > far || Math.abs(m.ry - cy) > 1.5) return;
+      const going = m.md > 0 && !(!m.tall && (m as Dwarf).free);
+      out.push(m.rx, m.rz, going ? m.x + 0.5 + m.ex : m.rx, going ? m.z + 0.5 + m.ez : m.rz);
+    };
+    for (const d of this.dwarfs) add(d);
+    if (this.visitor) add(this.visitor);
+    for (const t of this.traders) {
+      // (One who lies on the ground is stepped over.)
+      if (t.state === 3 || t.dead > 0) continue;
+      add(t);
+    }
+    const k = this.king;
+    if (Math.abs(k.x - cx) <= far && Math.abs(k.z - cz) <= far && Math.abs(k.y - cy) <= 1.5) out.push(k.x, k.z, k.x, k.z);
+    return out;
+  }
+
+  /**
+   * A cell for one of a block that has broken up: one that nobody has, and that it can walk to the
+   * middle of without coming within an elbow's length of anybody, or of the way anybody is going - the
+   * nearest such. (Of one who is nearer than that already, it is enough not to come nearer.) How far
+   * it is, in `settleFar`.
+   */
+  private settleFar = 0;
+  private settleTo(d: Dwarf): [number, number, number] | null {
+    const nav = this.nav, occ = this.occ, room = WAR.elbow;
+    const ways = this.waysNear(d, d.rx, d.ry, d.rz, 4.5);
+    let best: [number, number, number] | null = null, cost = Infinity;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        for (const dy of [0, 1, -1]) {
+          const px = d.x + dx, py = d.y + dy, pz = d.z + dz;
+          if (!nav.stands(px, py, pz)) continue;
+          const c = cellKey(px, py, pz);
+          const o = occ.get(c) ?? occ.get(c + 65536) ?? occ.get(c - 65536);
+          if ((o && o !== d) || this.taken(px, py, pz, d)) continue;
+          const tx = px + 0.5, tz = pz + 0.5;
+          const far = Math.hypot(tx - d.rx, tz - d.rz) + (dy !== 0 ? 0.5 : 0);
+          if (far >= cost) continue;
+          let clear = true;
+          for (let j = 0; j < ways.length && clear; j += 4) {
+            const now = segPoint(ways[j], ways[j + 1], ways[j + 2], ways[j + 3], d.rx, d.rz);
+            clear = segSeg(d.rx, d.rz, tx, tz, ways[j], ways[j + 1], ways[j + 2], ways[j + 3]) >= Math.min(room, now - 0.01);
+          }
+          if (!clear) continue;
+          cost = far;
+          best = [px, py, pz];
+        }
+      }
+    }
+    this.settleFar = cost;
+    return best;
+  }
+
+  /**
+   * One of the block is of it no longer: it takes the nearest cell that nobody is in, and walks to the
+   * middle of it. Or the cell it is given.
+   */
+  private ground(d: Dwarf, to: [number, number, number] | null = null): void {
     d.free = false;
     d.lagT = 0;
-    const cell = this.nav.stands(d.x, d.y, d.z) ? this.freeNear(d.x, d.y, d.z, d, 5) : this.nav.nearestStand(d.x, d.y, d.z, 3);
+    const old = cellKey(d.x, d.y, d.z);
+    if (this.occ.get(old) === d) this.occ.delete(old);
+    const cell = to ?? (this.nav.stands(d.x, d.y, d.z) ? this.freeNear(d.x, d.y, d.z, d, 5) : this.nav.nearestStand(d.x, d.y, d.z, 3));
     const fx = Math.floor(d.rx), fz = Math.floor(d.rz);
     d.fx = fx;
     d.fy = d.y;
@@ -8610,12 +8879,13 @@ export class Game {
     d.pi = 0;
     d.via = null;
     this.claimPlace(d, c);
+    const gx = d.x + 0.5 - d.rx, gz = d.z + 0.5 - d.rz;
     d.mt = 0;
-    d.md = Math.max(0.1, Math.hypot(d.x + 0.5 - d.rx, d.z + 0.5 - d.rz) / DWARF.walk);
+    d.md = Math.max(0.1, Math.hypot(gx, gz) / DWARF.walk);
     d.side = 0;
     d.stepT = this.time;
     d.act = A_WALK;
-    d.face = d.md > 0.12 ? Math.atan2(d.x + 0.5 - d.rx, d.z + 0.5 - d.rz) : d.face;
+    d.face = d.md > 0.12 ? Math.atan2(gx, gz) : d.face;
   }
 
   /** One who goes armed comes out of doors, where the block stands: from here on it goes where its place is, and not from cell to cell. */
@@ -8625,7 +8895,7 @@ export class Game {
     d.via = null;
     this.unclaim(d);
     d.free = true;
-    d.lagT = 0;
+    d.lagT = d.heldT = 0;
     d.ex = d.ez = d.efx = d.efz = 0;
     d.lx = d.lz = d.sx = d.sz = 0;
     d.pass = -1;
@@ -8693,17 +8963,103 @@ export class Game {
     const most = (this.wall ? WAR.wallKeep : WAR.keep) * dt;
     const step = Math.min(far, most);
     let mx = far > 1e-6 ? (dx / far) * step : 0, mz = far > 1e-6 ? (dz / far) * step : 0;
+    // Whoever is near and not of the block: and a barrow.
+    this.outsiders(d.rx, d.ry, d.rz, 2.5);
+    const by = this.nearBy;
     if (lag > 0.25) {
-      // On the way to its place: not through the others, nor through the king.
-      const shove = (ox: number, oz: number): void => {
-        const ex = d.rx - ox, ez = d.rz - oz, l = Math.hypot(ex, ez);
-        if (l >= WAR.elbow || l < 1e-4) return;
-        const push = Math.min(most, (WAR.elbow - l) * 0.5);
-        mx += (ex / l) * push;
-        mz += (ez / l) * push;
+      // On the way to its place: not through the others, nor through the king. It does not step in
+      // nearer than an elbow's length to anybody: what of its step would bring it there it takes to
+      // the side instead, the side its place lies to, and so goes round.
+      const round = (ox: number, oz: number, R: number): void => {
+        const ex = ox - d.rx, ez = oz - d.rz, l = Math.hypot(ex, ez);
+        if (l >= R + most * 2 || l < 1e-4) return;
+        const ux = ex / l, uz = ez / l;
+        const toward = mx * ux + mz * uz;
+        if (toward > 0 && l - toward < R) {
+          const cut = Math.min(toward, R - (l - toward));
+          const turn = (gx - d.rx) * -uz + (gz - d.rz) * ux >= 0 ? 1 : -1;
+          mx += -ux * cut - uz * turn * cut;
+          mz += -uz * cut + ux * turn * cut;
+        }
       };
-      for (const o of this.dwarfs) if (o !== d && o.free && Math.abs(o.ry - d.ry) < 1.5) shove(o.rx, o.rz);
-      shove(k.x, k.z);
+      const R = WAR.elbow + 0.05;
+      for (const o of this.dwarfs) if (o !== d && o.free && Math.abs(o.ry - d.ry) < 1.5) round(o.rx, o.rz, R);
+      round(k.x, k.z, R);
+      // (And round whoever is not of the block, and round a barrow.)
+      for (let i = 0; i < by.length; i += 3) round(by[i], by[i + 1], by[i + 2] + 0.04);
+    }
+    // And where that is not enough - between two of them, say, or behind one who is kept from its own
+    // place - it stands and waits, rather than go through: until it has been kept from its place so
+    // long that it must be let by. (Into somebody who is not of the block it does not step at all.)
+    if (mx !== 0 || mz !== 0) {
+      const nx = d.rx + mx, nz = d.rz + mz;
+      const tight = (ox: number, oz: number, T: number): boolean => {
+        const now = Math.hypot(ox - nx, oz - nz);
+        return now < T && now < Math.hypot(ox - d.rx, oz - d.rz);
+      };
+      let held = false;
+      for (let i = 0; i < by.length && !held; i += 3) held = tight(by[i], by[i + 1], by[i + 2]);
+      if (!held && d.heldT < WAR.lost) {
+        held = tight(k.x, k.z, WAR.tight);
+        let mate: Dwarf | null = null;
+        if (!held) {
+          for (const o of this.dwarfs) {
+            if (o === d || !o.free || Math.abs(o.ry - d.ry) >= 1.5 || !tight(o.rx, o.rz, WAR.tight)) continue;
+            held = true;
+            mate = o;
+            break;
+          }
+        }
+        if (held) {
+          d.heldT += dt;
+          // Kept back by one who stands in its own place: the two change places. This one takes the
+          // place before it, and the one who stood there goes on to where this one was going - which
+          // it has an open way to. So nobody pushes through anybody.
+          if (mate && mate.rank > 0 && d.rank > 0 && d.heldT > WAR.swap) {
+            const pl = this.at2;
+            this.placeOf(mate, pl);
+            const its = Math.hypot(pl.x - mate.rx, pl.z - mate.rz), mine = Math.hypot(at.x - d.rx, at.z - d.rz);
+            // (Or neither is in its place, and it is the shorter way for the two of them.)
+            if (its < 0.2 || Math.hypot(pl.x - d.rx, pl.z - d.rz) + Math.hypot(at.x - mate.rx, at.z - mate.rz) < its + mine - 0.05) {
+              const rank = d.rank, off = d.off;
+              d.rank = mate.rank;
+              d.off = mate.off;
+              mate.rank = rank;
+              mate.off = off;
+              d.heldT = mate.heldT = 0;
+              d.lagT = mate.lagT = 0;
+              d.path.length = d.pi = 0;
+            }
+          }
+        }
+      }
+      if (held) mx = mz = 0;
+    }
+    if (lag < 0.15) d.heldT = 0;
+    // Whoever is nearer than that already pushes it off a little: somebody who is not of the block and
+    // has come up close - a merchant on the road, say - whose way it leans out of; and one of the block
+    // that has been pushed up against it.
+    {
+      let qx = 0, qz = 0;
+      const off = (ox: number, oz: number, R: number): void => {
+        const ex = d.rx - ox, ez = d.rz - oz, l = Math.hypot(ex, ez);
+        if (l >= R || l < 1e-4) return;
+        const push = Math.min(most, (R - l) * 0.5);
+        qx += (ex / l) * push;
+        qz += (ez / l) * push;
+      };
+      for (let i = 0; i < by.length; i += 3) off(by[i], by[i + 1], by[i + 2]);
+      for (const o of this.dwarfs) if (o !== d && o.free && Math.abs(o.ry - d.ry) < 1.5) off(o.rx, o.rz, WAR.elbow);
+      off(k.x, k.z, WAR.elbow);
+      if (qx !== 0 || qz !== 0) {
+        mx += qx;
+        mz += qz;
+        const l = Math.hypot(mx, mz);
+        if (l > most) {
+          mx *= most / l;
+          mz *= most / l;
+        }
+      }
     }
     const ox = d.rx, oz = d.rz;
     const moved = (mx !== 0 || mz !== 0) && (this.freeStep(d, mx, mz) || (mx !== 0 && this.freeStep(d, mx, 0)) || (mz !== 0 && this.freeStep(d, 0, mz)));

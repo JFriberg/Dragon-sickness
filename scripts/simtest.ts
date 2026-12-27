@@ -1276,6 +1276,10 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   high(AIR | DUG, GATE_Z - 6);
   // By the road they come, and by the branch: never across the fields.
   let offRoad = 0, steps = 0, overWall = 0;
+  // How one with a barrow goes along the road: by the road's own line, or from the middle of one cell to
+  // the middle of the next? Where it was a fifth of a second ago, and which way it was going then.
+  let strides = 0, turns = 0;
+  const wasAt = new Map<number, [number, number, number]>();
   // It is kept day, until the night is what is looked at.
   let noon = true;
   const walk = (seconds: number, until: () => boolean): void => {
@@ -1292,6 +1296,16 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
         steps++;
         const onBranch = Math.abs(t.x - GATE_X) <= 1 && t.z <= ROAD_Z;
         if (!onBranch && Math.abs(t.z - gen.roadZ(t.x)) > 1) offRoad++;
+        if (i % 6 !== 0 || t.raid || t.bare) continue;
+        const p = wasAt.get(t.id);
+        let a = NaN;
+        if (p && Math.hypot(t.rx - p[0], t.rz - p[1]) > 0.12) {
+          a = Math.atan2(t.rx - p[0], t.rz - p[1]);
+          strides++;
+          const d = Math.abs(a - p[2]);
+          if (Math.min(d, 2 * Math.PI - d) > (15 * Math.PI) / 180) turns++;
+        }
+        wasAt.set(t.id, [t.rx, t.rz, a]);
       }
       if (i % 15 === 0 && until()) return;
     }
@@ -1340,6 +1354,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('one comes every minute, and each stays five', there >= 4 && there <= MARKET.spots && new Set(mg.traders.filter((t) => t.state < 2).map((t) => t.spot)).size === mg.traders.filter((t) => t.state < 2).length,
     `${there} at their tables, ${mg.traders.length} about`);
   check('then packs up and goes home, by the road', (first.state === 2 || !mg.traders.includes(first)) && offRoad === 0, `${offRoad} steps off the road`);
+  check('and along the road they take its own line, where it runs on the slant: they do not turn at every cell', strides > 800 && turns < strides * 0.08, `${turns} turns in ${strides} fifths of a second`);
   // A shut gate keeps new ones away, and those within stay where they are, though their time is up.
   mg.setGate(true);
   said.clear();
@@ -1843,6 +1858,61 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('the coins that lay in its stockpile lie on the floor beside it, and it is said', og.coinsMoved === 9 && loose(og, R_GOLD) === 9 && saidCoins && ![...og.piles.values()].some((p) => p.kind === R_GOLD), `${og.coinsMoved} moved, ${loose(og, R_GOLD)} on the floor`);
   check('and it plays on: the furnace smelts its ore, and what lay by it is carried to the stockpile', sound && og.total[R_IRON] >= iron0 + 4 && onlyCoin && og.total[R_ROCK] === 102 && og.total[R_STONE] === 88,
     `iron ${iron0} -> ${og.total[R_IRON]}, ${og.heaps.size} heaps left`);
+}
+
+// ---- a game saved under arms, before there was a king's rack ---------------------------------------------------
+{
+  // As the version before this one wrote it: twelve dwarfs and three weapon racks, the call to arms given -
+  // at a weapon rack, as it was then - and the king out before his door with those who were armed by then.
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/save-6-band.json', import.meta.url), 'utf8'));
+  for (const c of [...raw.chunks, ...raw.marks]) c.d = new Uint8Array(Buffer.from(c.d, 'base64'));
+  const og = restore(raw);
+  const racks = (): number[] => [0, 1, 2].map((i) => [...og.structs.values()].filter((x) => x.kind === 'rack').reduce((n, x) => n + x.arms[i], 0));
+  check('a game saved under arms by the last version is read: the king and his dwarfs are under arms still, out of doors, though there is no king\'s rack',
+    og.muster && og.kingArmed && og.kingAbroad && og.armedCount === 9 && og.dwarfs.length === 12 && !og.kingRack, `${og.armedCount} armed of ${og.dwarfs.length}`);
+  let sound = true;
+  // How near any two of them come to each other, the king among them, and to a merchant who walks by:
+  // while those who were not armed yet come out and join the block where it stands, while it sets off
+  // past a merchant on the road, and while it breaks up in the open.
+  let least = 9, when = '';
+  const close = (): void => {
+    const all: { rx: number; rz: number; name: string }[] = [...og.dwarfs, ...og.traders.filter((t) => !t.raid).map((t) => ({ rx: t.rx, rz: t.rz, name: 'a merchant' })), { rx: og.king.x, rz: og.king.z, name: 'the king' }];
+    for (let i = 0; i < all.length; i++) {
+      for (let j = i + 1; j < all.length; j++) {
+        const far = Math.hypot(all[i].rx - all[j].rx, all[i].rz - all[j].rz);
+        if (far < least) {
+          least = far;
+          when = `${all[i].name} and ${all[j].name}, ${og.time.toFixed(1)} s in`;
+        }
+      }
+    }
+  };
+  for (let i = 0; i < Math.round(60 / TICK); i++) {
+    run(og, TICK);
+    close();
+    for (let k = 0; k < R_COUNT; k++) if (!Number.isFinite(og.total[k]) || og.total[k] < 0) sound = false;
+  }
+  check('those who were not armed yet take arms, come out and join the block where it stands: all twelve, each in a place of its own', og.armedCount === 12 && og.formed && og.bandOf().every((d) => d.free && d.rank > 0) &&
+    new Set(og.bandOf().map((d) => `${d.rank}:${d.off}`)).size === 12, `${og.armedCount} armed, ${og.bandOf().filter((d) => d.free && d.rank > 0).length} in the block`);
+  const at = [og.king.x, og.king.z];
+  const sent = og.kingGo(133, Math.floor(og.king.y), 158, 0.6);
+  for (let i = 0; i < Math.round(40 / TICK); i++) {
+    run(og, TICK);
+    close();
+    if (i % 15 === 0 && !og.kingWalking && Math.hypot(og.king.x - at[0], og.king.z - at[1]) > 3) break;
+  }
+  check('it plays on, and the king is sent across the open ground as before', sound && sent === '' && !og.kingWalking && Math.hypot(og.king.x - 133.5, og.king.z - 158.5) < 0.2,
+    `king at ${og.king.x.toFixed(1)}, ${og.king.z.toFixed(1)}`);
+  const eased = og.setMuster(false);
+  for (let i = 0; i < Math.round(6 / TICK); i++) {
+    run(og, TICK);
+    close();
+  }
+  check('and in all of that - joining the block late, setting off past a merchant on the road, breaking up in the open - nobody goes through anybody', least >= 0.55, `${least.toFixed(2)} of a cell apart at the nearest: ${when}`);
+  run(og, 400, () => og.armedCount === 0 && racks().every((n) => n === 12));
+  check('they stand down without a king\'s rack to do it at, and every set goes back on the weapon racks', eased === '' && og.armedCount === 0 && racks().every((n) => n === 12),
+    `${og.armedCount} armed, on the racks ${racks().join('/')}`);
+  check('and the next call to arms wants the king\'s rack', og.setMuster(true).includes("king's rack") && !og.muster);
 }
 
 // ---- arms: made by an armourer, kept on racks of stone, taken up at the king's rack ---------------------------

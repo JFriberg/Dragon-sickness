@@ -36,10 +36,10 @@ and see with his eyes. For now he looks like any of the others.
 
 | | Out of doors | Under the mountain |
 |---|---|---|
-| Move | `W` `A` `S` `D` or the arrows; or drag the ground with the middle button | `W` `A` `S` `D` walk, `Shift` runs |
-| Turn | `Q` `E`, or drag with the right button | the mouse: click the view once and it is held; `Esc` lets it go |
+| Move | `W` `A` `S` `D` or the arrows; or drag the ground with the middle button | `W` `A` `S` `D` walk, `Shift` runs - not in armour |
+| Turn | `Q` swings the camera round to the left, `E` to the right; or drag with the right button | the mouse: click the view once and it is held; `Esc` lets it go |
 | Closer | the wheel: it goes towards what the cursor is on | |
-| The other view | bring the camera up close to the way in, or `Tab` | walk out of doors, or `Tab` |
+| The other view | bring the camera up close to the way in, or `Tab`; or send the king in at the way in | walk out of doors, or `Tab` |
 
 Going in is open once the tunnel is ten cells deep. The camera then goes in by the way in - the
 hole in the rock, or the gate that has been built in it - through the king who stands there, and
@@ -53,9 +53,16 @@ brought to the way in does not fetch him there. A small mark shows where he wait
 of the picture when he is out of it.
 
 Out of doors **the king goes where you click**, with nothing in hand: the camera stays yours, and
-he walks there. Click the way in and he goes home. While he is abroad, bringing the camera up
-close to the way in does not make you him, and `Tab` walks him home first. Those who are under
-arms go with him, and where he stops they close up round him: see [Arms](#what-to-know).
+he walks there - straight, whichever way it lies, to the very spot. **Click the floor inside the
+way in and he walks in, and as he comes in under the mountain you are him again.** While he is
+abroad, bringing the camera up close to the way in does not make you him, and `Tab` walks him
+home first. Those who are under arms go with him, and where he stops they close up round him:
+see [Arms](#what-to-know).
+
+**Out of doors nobody walks by the squares.** The king, his band, the dwarfs at their work, the
+raiders, the goblins and the merchants all go straight, at whatever angle; the merchants and
+those who come to knock keep to the road, and take its own line where it runs on the slant.
+Under the mountain a way still goes from one cell to the next.
 
 `G` shuts and opens the entrance gate, once one is built - with the king's own hand, so only
 while he stands within six cells of it. The dwarfs still push through a shut gate; it stops the
@@ -82,7 +89,7 @@ opens a group, and a number again picks a tool from it: `1` `1` digs. `0`, or `E
 | `4` **Place** | Torch | Lantern | Ladder | Gathering place | | | | |
 | `5` **Clear** | Take down | Cancel orders | | | | | | |
 | `6` **Gather** | Fell trees | | | | | | | |
-| `7` **Arms** | Armourer's bench | Weapon rack | | | | | | |
+| `7` **Arms** | Armourer's bench | Weapon rack | King's rack | | | | | |
 | `8` **Hold** | Hoard | Door | Inner gate | | | | | |
 
 With a tool in hand:
@@ -186,9 +193,16 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 
   Each shows what it holds: coal in the bin to one side of its mouth, what it burns in the bin
   to the other, as full as they are; and what it has made lies on the slab before the mouth,
-  until there is enough of it to be worth carrying off. Feeding them comes before digging and
-  building, and goes on until everything is melted. A thing that costs more than a dwarf can
-  carry is built a load at a time. A click opens a furnace's panel: lit or banked.
+  until there is enough of it to be worth carrying off. **Every furnace has a keeper**: one
+  dwarf who stays by it for as long as it is lit and there is anything for it to melt. It
+  fetches the coal and what is to be melted, carries off what is made, and between whiles
+  stands at the mouth and tends the fire. Keeping a furnace, and the work at the benches, come
+  before digging and building: to get more digging done, bank a furnace or ask less of a
+  bench. A thing that costs more than a dwarf can carry is built a load at a time. A click
+  opens a furnace's panel: lit or banked.
+- **Seams that show.** Coal and ore that lie open in what has been dug are dug out by dwarfs
+  who have nothing else to do, a few cells at a time, where it can be done without bringing
+  anything down. *Cancel orders* over such a seam leaves it in the rock.
 - **Gold** is dug as **ore**, melted into **nuggets** in the gold furnace, and struck into
   **coin** at the **mint** (six cells wide, two deep, two high; 12 rock and 4 iron). The mint
   holds six nuggets, burns nothing, and strikes one coin a second: four hundred from a nugget,
@@ -219,30 +233,61 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   shut on them, and they wait a little before an entrance gate that is shut. A band does not
   come twice in twenty-five minutes.
 - **Arms.** The **armourer's bench** (three cells wide, one deep, two high; 8 rock and 4 iron)
-  makes, to order, a **suit of armour** of 4 iron, a **great shield** of 2 iron and 1 wood, and
-  a **spear** of 1 iron and 1 wood: click it to say how many. A **weapon rack** (of stone;
-  three wide, one deep, two high; 8 rock) keeps four of each. What is made is carried to the
-  racks, and what stands on a rack is no longer counted in the stores. Click a rack for **Go
-  armed** and **At ease**. When they go armed, each dwarf takes a suit, a shield and a spear
-  from the racks - as many dwarfs as there are whole sets, and a set may be made up from more
-  than one rack - and keeps them by it at its work: shield on the arm and spear in the hand
-  while its hands are free, both on its back while they are not. At ease, each brings its set
-  back to a rack; what no rack has room for is set down and goes to the stores. A rack that
-  is taken down lays what it held on the floor. All of it is plain bright steel, alike on every
-  dwarf. **The king arms first**: the first whole set is his, and his helm is the only one of
-  its kind - a crown of gold for a brow band, and a crest of steel blades edged in gold from
-  brow to nape.
-- **Under arms.** A dwarf that goes armed does no work: it sets down what it carries and
-  follows the king, in a line behind him under the mountain. Out of doors, where the king
-  stops, they close up into **a block** with him in it: side by side, two deep, the front rank
-  with shields before them and the rank behind with theirs held over, so that it is a wall two
-  shields high with the spears standing out of it. **Press, pull and let go** when you send
-  him, and the block faces the way you pulled; a plain click leaves it facing as it was.
+  makes, to order: click it to say how many.
+
+  | | of | takes |
+  |---|---|---|
+  | **Spear** | 1 iron, 1 wood | one minute |
+  | **Great shield** | 2 iron | two minutes |
+  | **Suit of armour** | 5 iron | five minutes |
+
+  **The bench has its armourer**: one dwarf who stays at it for as long as something is asked
+  for, there is iron and wood for it, and a rack has room. It fetches what the piece is made
+  of, hammers at it - a bar over the bench shows how far the piece has got - and carries it to
+  a rack itself. A **weapon rack** (of stone; three wide, one deep, two high; 8 rock) keeps
+  four of each: suits on stumps before it, shields hung on its wall, spears laid along under
+  its coping. What stands on a rack is no longer counted in the stores, and a rack that is
+  taken down lays what it held on the floor. All of it is plain bright steel, alike on every
+  dwarf. A spear is over three metres long, twice a dwarf and more; a shield is as tall as a
+  dwarf's shoulder, with a ridge down the middle, a foot that ends in a point, and a notch in
+  the middle of its top edge for a spear to lie in.
+- **The king's rack** (of stone, with a crown cut into it; two wide, one deep, three high;
+  10 rock and 2 iron). There is one, and no more. The first armour, shield and spear that are
+  made are carried to it: they are the king's own, and his helm is the only one of its kind -
+  a crown of gold for a brow band, and a crest of steel blades edged in gold from brow to
+  nape. **Only here is the call to arms given**: click it, then **Call to arms**. The king
+  takes his set, and the dwarfs go to the weapon racks for theirs - as many as there are whole
+  sets for, and always **an even number**, because the front rank of the block is one longer
+  than the rear, with the king in it. **At ease**, at the same rack, sends everything back to
+  the racks.
+- **Under arms.** A dwarf that goes armed does no work, carries no pack and does not run - nor
+  does the king, in his armour. It follows the king, in a line behind him under the mountain.
+  **No tool can be taken in hand while the king is under arms**: where the tools were there is
+  one thing, **shields up** or **shields down** (the button, or `1`, or `V`). Out of doors,
+  where the king stops, they close up into **a block** with him in it: side by side, two deep.
+  **Press, pull and let go** when you send him, and the block faces the way you pulled; a
+  plain click leaves it facing as it was.
+  - **Shields down** they march: quick on their feet, each with its shield before it and its
+    spear upright in its fist.
+  - **Shields up** they are **a wall**. The front rank goes down on one knee behind shields
+    whose points are set in the ground, each with its spear laid in the notch of its own
+    shield; the rear rank holds its shields above and between those of the front, as bricks
+    are laid, so that the wall is two shields high without a gap, and its spears go out
+    through it. The wall moves, but very slowly.
+  - **The block goes through nobody.** Where a merchant on the road or a dwarf at its work
+    stands in its way it waits - a dwarf is asked to step aside - and if they do not move it
+    says so and stands: send it round. One who comes out late takes a place at the end of a
+    rank; one who is kept from its place by another changes places with it, and does not push
+    through. Standing down out of doors, each takes the cell it stands in or steps to the
+    nearest that is nobody's, by a way that crosses nobody else's.
 - **Fighting.** Everybody has a hundred points of life but a goblin, which has forty. Armour
-  takes a part of every blow: ninety-nine in a hundred of one that comes from in front, fifty
-  of one from the side or from behind. A spear does a hundred, a raider's cudgel ten, a
-  goblin's knife five. Raiders and goblins go for whoever of the block stands between them
-  and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone; one of
+  takes a part of every blow: fifty in a hundred, wherever it comes from - and with the
+  shields up, ninety-nine in a hundred of one that comes from in front. A spear does a hundred
+  and reaches three cells, a raider's cudgel ten, a goblin's knife five. When anybody comes
+  within reach of the wall, **the ranks thrust in their turn**: the front rank's spears go
+  out, and come back; then the rear rank's go out, and come back; and so on, for as long as
+  there is anybody to reach. Raiders and goblins go for whoever of the block stands between
+  them and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone; one of
   yours, or the king, is down for nine seconds and gets up with half. With nobody about to
   fight, the block mends.
 - **The start.** There is no camp and no stockpile. What the dwarfs brought - coal, iron, wood,
@@ -256,7 +301,10 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   before it, spears on the shoulder.
   While its hands are at work, what it carries stands on the floor behind it. The bag on its
   back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand
-  behind it.
+  behind it. Under arms there is no bag: a shield on the left arm, by a grip a hand can be seen
+  to hold, and a spear in the right fist.
+- **How tall they are.** A dwarf stands 1.4 m, and so does a goblin when it straightens up;
+  the people of the valley - merchants and raiders - stand 1.8 m.
 - **Stockpiles** (four cells by four and one high, behind a stone fence, under the mountain;
   4 rock). A place
   in one holds sixty of one thing. Rock may take half the places and no more, so that there is
@@ -294,8 +342,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   minute, and in by the gate: each sets up a stall at one of six places - a table two cells
   wide under a striped awning of its keeper's colour, with the barrow set down beside it -
   stays five minutes and goes home. They are farmers of the valley, men and women, no two
-  dressed alike: straw hats, felt caps and kerchiefs, aprons, jerkins and satchels. They are
-  twice as tall as a dwarf, so the gate has to be a **timber gate** at the least, and the way
+  dressed alike: straw hats, felt caps and kerchiefs, aprons, jerkins and satchels. They stand
+  1.8 m - a head and more over a dwarf's 1.4 m - and push loaded barrows, so the gate has to be
+  a **timber gate** at the least, and the way
   from it to the market three cells high: a market planned behind a hole or a plank door says
   at once that none will come. They come by day only, and not to a shut gate; one who is inside when
   the gate is shut stays at the table, however long, and goes when it is opened. They walk
@@ -367,8 +416,11 @@ can dig for himself, heaps on the ground and fenced stockpiles, felling trees, b
 blocks, pillars and great pillars and built stairs, of rock or of stone, the workbench,
 furnaces for stone, for iron and for gold, a mint that strikes coin, a hoard that is heaped
 on the floor and grows, doors and inner gates to shut on it, rock that is richer the deeper
-it lies, an armourer's bench and racks of stone for armour, shields and spears, dwarfs that
-go armed and follow their king, a block of them with a wall of shields out of doors, fighting,
+it lies, a keeper for every furnace and an armourer for the bench, racks of stone for armour,
+shields and spears, the king's own rack and the call to arms that is given there, dwarfs that
+go armed and follow their king, a block of them out of doors that marches with shields down
+or stands as a wall with shields up and thrusts by ranks, fighting, walking straight at any
+angle out of doors, seams that the idle dig out,
 torches and lanterns, an entrance gate that is built in three sizes, the market hall and its
 traders, a merchant on the road before there is one, day and night, raiders out of the woods,
 goblins after the gold, a gathering place for those with nothing to do, cave-ins, the king
@@ -441,8 +493,9 @@ work), `?demo=town&run=500` (that, and a market in a hall of its own, built and 
 mountain's side), `?demo=stone` (every piece, of rock and of stone, side by side),
 `?demo=throng` (thirty dwarfs and one shaft), `?demo=works` (the three furnaces and the mint,
 at work), `?demo=gold` (the same, with gold ore in the stores), `?demo=arms` (an armourer's
-bench and three racks planned, and four sets ordered), `?demo=armoury` (those standing and
-hung, and twelve dwarfs called to arms), `?demo=coins` (every look a place of coin has, in
+bench, three racks and the king's rack planned, and four sets ordered), `?demo=armoury` (those
+standing and hung, and twelve dwarfs called to arms), `?demo=block` and `?demo=wall` (the king
+and his twelve before the way in, shields down and shields up), `?demo=coins` (every look a place of coin has, in
 rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of more than a
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=meetplan` and `?demo=meet` (a gathering place planned, and
@@ -452,12 +505,15 @@ loft over it, with ladders in the stores) and `?play=1` (no title screen); `&vie
 3 the great gate) and `&gateplan=0.5` has the next being built, half brought. Games started
 that way are not saved by themselves.
 
-A game saved by an earlier iteration cannot be read: the seams lie twice as big and there is a
-valley before the way in, so it is another mountain. The title screen says so, and begins a new
-one. A game of this iteration saved before there were hoards is read as it was, and the coin
-that lay in its stockpiles lies beside them. One saved before the valley came up to the way in
-itself keeps the land it was begun in - a level court before the cliff, and banks only beyond
-the road (`LAND` in `src/sim/gen.ts`); a new game gets the valley.
+A game saved before the seams lay twice as big and there was a valley before the way in cannot
+be read: it is another mountain. The title screen says so, and begins a new one. A game saved
+since then is read as it was. One saved before there were hoards has the coin that lay in its
+stockpiles lying beside them. One saved before the valley came up to the way in itself keeps
+the land it was begun in - a level court before the cliff, and banks only beyond the road
+(`LAND` in `src/sim/gen.ts`); a new game gets the valley. One saved before there was a king's
+rack, with the dwarfs under arms, has them under arms still: with no king's rack to stand
+down at, **At ease** is given at any weapon rack - and the next call to arms wants the king's
+rack built.
 
 ## Publishing
 

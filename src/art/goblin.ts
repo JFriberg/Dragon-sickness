@@ -23,6 +23,9 @@ export interface GoblinParts {
 }
 
 /** Where the joints are, from the feet. */
+/** How large a goblin is drawn: the figure is modelled knee-high to a man; it stands a metre and forty, lank and narrow. */
+export const GOBLIN_SIZE = { tall: 1.68, broad: 1.38 };
+
 export const JOINT_G = {
   shoulderX: 0.21,
   shoulderY: 0.56,

@@ -826,7 +826,7 @@ function hear(e: GameEvent): void {
       if (e.open) {
         sound.chime();
         if (game.gateLevel >= GATE.tall) hud.toast('The market wall stands. Traders will come along the road and in by the gate: click one, with nothing in hand, to trade.', 'good', 10);
-        else hud.toast(`The market wall stands - but no trader will come to it: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
+        else hud.toast(`The market wall stands - but no trader will come to it: the folk of the valley stand a head and more over a dwarf, and will not stoop in at so low a way with their barrows. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
       } else hud.toast('The market is no more.', '', 4);
       break;
     case 'trader':
@@ -849,9 +849,10 @@ function hear(e: GameEvent): void {
       else if (e.what === 'hoard') hud.toast('Coins lie on the floor where they were set down, and there is no hoard to heap them in: Hold (8), then Hoard (1) - on a floor under the mountain.', '', 11);
       else if (e.what === 'rack') hud.toast("Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2) for the dwarfs' - and King's rack (3) for his own.", '', 10);
       else if (e.what === 'arms') hud.toast("The king's armour, shield and spear stand on his rack. Click the king's rack to call to arms.", 'good', 10);
+      else if (e.what === 'blockway') hud.toast('Somebody stands in the way of the block, and it does not march through them. Send it round, or wait for them to pass.', '', 7);
       else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
-      else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
-      else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);
+      else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley stand a head and more over a dwarf, and will not stoop in at so low a way with their barrows. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
+      else hud.toast('The traders find no way to the market. They stand a head and more over a dwarf, and push loaded barrows: they want a way three cells high from the gate to its way in.', 'bad', 10);
       break;
     case 'chop':
       sound.chop(nearness(e.x, e.y, e.z));
@@ -1106,7 +1107,7 @@ function speak(titled: boolean, alpha: number): void {
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
     for (const d of game.dwarfs) {
       if (d.sayT <= 0 || !d.say) continue;
-      vSay.set(d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.42 + d.lifted, d.oz + (d.rz - d.oz) * alpha);
+      vSay.set(d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.62 + d.lifted, d.oz + (d.rz - d.oz) * alpha);
       if (vSay.distanceToSquared(cam.position) > 30 * 30) continue;
       vSay.project(cam);
       if (vSay.z > 1 || vSay.z < -1) continue;
@@ -1117,7 +1118,7 @@ function speak(titled: boolean, alpha: number): void {
     // The tall folk say their piece over their own heads: those who were robbed, and those who did it.
     for (const t of game.traders) {
       if (t.sayT <= 0 || !t.say) continue;
-      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + 3.05, t.oz + (t.rz - t.oz) * alpha);
+      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 1.75 : 2.3), t.oz + (t.rz - t.oz) * alpha);
       if (vSay.distanceToSquared(cam.position) > 70 * 70) continue;
       vSay.project(cam);
       if (vSay.z > 1 || vSay.z < -1) continue;
@@ -1131,7 +1132,9 @@ function speak(titled: boolean, alpha: number): void {
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
   const bars: { id: number; x: number; y: number; part: number; kind?: string }[] = [];
   const fight = game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
-  if (!titled && (game.fells.size > 0 || game.gatePlan || fight)) {
+  // (A piece on the armourer's bench: how far it has got.)
+  const smithing = game.smithing;
+  if (!titled && (game.fells.size > 0 || game.gatePlan || fight || smithing.length > 0)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
     const put = (id: number, x: number, y: number, z: number, part: number, kind?: string): void => {
@@ -1150,14 +1153,14 @@ function speak(titled: boolean, alpha: number): void {
       // Whoever has been hurt: how much is left in it.
       for (const d of game.dwarfs) {
         if (!d.armed || d.hp >= WAR.hp) continue;
-        put(-2000000 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.62, d.oz + (d.rz - d.oz) * alpha, d.hp / WAR.hp, 'hp');
+        put(-2000000 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.8, d.oz + (d.rz - d.oz) * alpha, d.hp / WAR.hp, 'hp');
       }
-      if (game.kingHp < WAR.hp && link.mode !== 'king') put(-2999999, game.king.x, game.king.y + 1.7, game.king.z, game.kingHp / WAR.hp, 'hp');
+      if (game.kingHp < WAR.hp && link.mode !== 'king') put(-2999999, game.king.x, game.king.y + 1.9, game.king.z, game.kingHp / WAR.hp, 'hp');
       for (const t of game.traders) {
         if (!t.raid || t.dead > 0) continue;
         const full = t.gob ? WAR.goblin.hp : WAR.raider.hp;
         if (t.hp >= full) continue;
-        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 1.15 : 2.6), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
+        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 1.6 : 2.15), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
       }
     }
     for (const [key, done] of game.fells) {
@@ -1166,8 +1169,10 @@ function speak(titled: boolean, alpha: number): void {
       const x = key & 255, z = (key >> 8) & 255, y = Math.floor(key / 65536);
       put(key, x + 0.5, y + 2.5, z + 0.5, f.part);
       const d = f.who;
-      if (d && d.act === A_FELL) put(-1 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.5, d.oz + (d.rz - d.oz) * alpha, f.part);
+      if (d && d.act === A_FELL) put(-1 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.68, d.oz + (d.rz - d.oz) * alpha, f.part);
     }
+    // What is being made at an armourer's bench: a bar over the bench, as over a tree that is being felled.
+    for (const s of smithing) put(-4000000 - s.id, s.x + s.sx / 2, s.y + 2.15, s.z + s.sz / 2, s.part);
     // And how much of what the gate being built wants has been brought: a bar before the way in.
     const plan = game.gatePlan;
     if (plan) put(-1000000, GATE_X - 1 + GATES[plan.level].w / 2, GROUND + 1.5, GATE_Z + 0.9, game.gateDone);
