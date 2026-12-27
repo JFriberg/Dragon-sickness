@@ -55,7 +55,8 @@ interface Saved {
   camera: CameraState;
   chunks: { i: number; d: Uint8Array }[];
   marks: { i: number; d: Uint8Array }[];
-  dwarfs: { name: string; look: number; x: number; y: number; z: number; pack: number[] }[];
+  /** (`armed`: 1 for one who goes armed.) */
+  dwarfs: { name: string; look: number; x: number; y: number; z: number; pack: number[]; armed?: number }[];
   piles: number[][];
   /** What lies about on the floor: a cell, then how many of each kind of thing. */
   heaps: number[][];
@@ -73,6 +74,8 @@ interface Saved {
   structs: {
     kind: StructKind; x: number; y: number; z: number; dir: number; built: boolean; remove: boolean; ore: number; coal: number; iron: number; t: number; on: boolean; open: boolean;
     heat?: number; got?: number[]; mode?: number; rock?: number; stone?: number;
+    /** A weapon rack: the suits of armour, shields and spears on it. */
+    arms?: number[];
   }[];
   /** What has been asked for at the workbench, by kind. */
   orders: number[];
@@ -90,6 +93,8 @@ interface Saved {
   wrecks?: number[][];
   /** When those who rob by night are due, or -1. */
   raidAt?: number;
+  /** The dwarfs go armed. */
+  muster?: boolean;
 }
 
 /** Runs of the same byte, as (count, value) pairs; a count of 255 says the run goes on. */
@@ -144,7 +149,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     camera,
     chunks,
     marks,
-    dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack] })),
+    dwarfs: game.dwarfs.map((d) => ({ name: d.name, look: d.look, x: d.x, y: d.y, z: d.z, pack: [...d.pack], ...(d.armed ? { armed: 1 } : {}) })),
     piles: [...game.piles].map(([k, p]) => [k, p.kind, p.n, p.closing ? 1 : 0]),
     heaps: [...game.heaps].map(([k, h]) => [k, ...h]),
     fells: [...game.fells],
@@ -152,7 +157,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     carve: [...game.carve],
     structs: [...game.structs.values()].map((t) => ({
       kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.held, coal: t.coal, iron: t.made, t: t.t, on: t.on, open: t.open,
-      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }),
+      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }), ...(t.kind === 'rack' ? { arms: [...t.arms] } : {}),
     })),
     orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
@@ -165,6 +170,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
       .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look] : [t.spot, 0, t.look, 1])),
     wrecks: [...game.wrecks],
     raidAt: game.raidDue,
+    muster: game.muster,
   };
 }
 
@@ -211,10 +217,14 @@ export function restore(s: Saved): Game {
     const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
     const pack = new Array(R_COUNT).fill(0);
     for (let k = 0; k < R_COUNT; k++) pack[k] = d.pack[k] ?? 0;
-    game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
+    game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack).armed = d.armed === 1;
   }
   // The works first: what lies in a stockpile is put back into it after.
-  for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on, t.heat ?? 0, t.got ?? null).open = t.open;
+  for (const t of s.structs) {
+    const made = game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on, t.heat ?? 0, t.got ?? null);
+    made.open = t.open;
+    if (t.arms) for (let i = 0; i < 3; i++) made.arms[i] = Math.max(0, t.arms[i] ?? 0);
+  }
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
   for (const [k, ...n] of s.heaps ?? []) game.restoreHeap(k, n);
   // A furnace of the days when one furnace burnt rock as well: it smelts iron now, and nothing else. What
@@ -236,6 +246,7 @@ export function restore(s: Saved): Game {
   for (const w of s.wrecks ?? []) game.wrecks.set(w[0], w[1]);
   for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1);
   game.raidDue = s.raidAt ?? -1;
+  game.muster = s.muster === true;
   game.resetClaims();
   game.events.length = 0;
   // Said last, so that it is heard: all that was said while the game was put together is dropped.

@@ -122,6 +122,8 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .hide { display: none !important; }
 @media (max-width: 1180px) { .res span { display: none; } }
 @media (max-width: 1500px) { #top > .p[title] .res span { display: none; } }
+/* A narrow window: the counts stand closer, so that the last of them is not behind the camera button. */
+@media (max-width: 1000px) { #top { gap: 5px; } #top > .p { gap: 6px; padding: 5px 7px; } .res b { min-width: 14px; } }
 @media (max-width: 900px) { #tools { width: 150px; } #tools button small { display: none; } .stat span, .stat b { display: none; } }
 
 #shade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.16s linear; pointer-events: none; }

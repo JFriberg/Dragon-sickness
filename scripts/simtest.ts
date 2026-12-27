@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs';
 import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
-  R_GOLD_ORE, R_NUGGET, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
+  R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { DAY, DWARF, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SMELT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, DAY, DWARF, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SMELT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, GOLD_FROM, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
@@ -1480,6 +1480,107 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   });
   check('and it plays on: the furnace smelts its ore, and what lay by it is carried to the stockpile', sound && og.total[R_IRON] >= iron0 + 4 && og.heaps.size === 0 && og.total[R_ROCK] === 102 && og.total[R_STONE] === 88,
     `iron ${iron0} -> ${og.total[R_IRON]}, ${og.heaps.size} heaps left`);
+}
+
+// ---- arms: made at the armourer's bench, kept on racks of stone, taken up at the word -------------------------
+{
+  // A hall with the bench and three racks planned in it, iron and wood in the stores, and four sets asked for.
+  const ag = new Game(21);
+  demo(ag, 'arms', 0);
+  const hints = { rack: 0, arms: 0 };
+  let mustered = 0;
+  const play = (game: Game, seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      game.tick(TICK);
+      for (const e of game.events) {
+        if (e.type === 'hint' && (e.what === 'rack' || e.what === 'arms')) hints[e.what]++;
+        if (e.type === 'muster') mustered++;
+      }
+      game.events.length = 0;
+      apart(game);
+      if (until && i % 15 === 0 && until()) return;
+    }
+  };
+  // Everything of a kind of arms there is: in the stores and the packs, on the racks, and on the dwarfs who go armed.
+  const all = (game: Game, i: number): number => have(game, ARMS.kinds[i]) + game.racked()[i] + game.armedCount;
+  const whole = (game: Game, n: number): boolean => [0, 1, 2].every((i) => all(game, i) === n);
+  const smithy = [...ag.structs.values()].find((s) => s.kind === 'smithy')!;
+  const racks = [...ag.structs.values()].filter((s) => s.kind === 'rack');
+  check("the armourer's bench is three wide, one deep and two high, and so is a weapon rack; a rack holds four of each",
+    !!smithy && racks.length === 3 && STRUCTS.smithy.w === 3 && STRUCTS.smithy.d === 1 && STRUCTS.smithy.h === 2 && STRUCTS.rack.w === 3 && STRUCTS.rack.d === 1 && STRUCTS.rack.h === 2 && ARMS.rack === 4);
+  const iron0 = have(ag, R_IRON), wood0 = have(ag, R_WOOD);
+  play(ag, 900, () => smithy.built && racks.every((r) => r.built) && ag.racked().every((n) => n === 4));
+  check('the dwarfs build them', smithy.built && racks.every((r) => r.built), `at ${ag.time.toFixed(0)} s`);
+  // The bench took four iron; four suits take sixteen, four shields eight and four wood, four spears four and four wood.
+  check('a suit of armour is made of four iron, a great shield of two iron and a wood, a spear of an iron and a wood',
+    have(ag, R_IRON) === iron0 - 4 - 28 && have(ag, R_WOOD) === wood0 - 8 && whole(ag, 4),
+    `iron ${iron0} -> ${have(ag, R_IRON)}, wood ${wood0} -> ${have(ag, R_WOOD)}; ${[0, 1, 2].map((i) => all(ag, i)).join('/')} made`);
+  check('what is made is carried to the racks, and stands there out of the stores',
+    ag.racked().join() === '4,4,4' && ARMS.kinds.every((k) => have(ag, k) === 0) && ARMS.kinds.every((k) => ag.orders[k] === 0), `on the racks ${ag.racked().join('/')}, in the stores ${ARMS.kinds.map((k) => ag.total[k]).join('/')}`);
+  check('that a full set stands ready is said, once', hints.arms === 1, `${hints.arms} times`);
+  check('nobody takes up arms unasked', ag.armedCount === 0 && !ag.muster);
+
+  // The word is given: each dwarf goes for a set - four sets, five dwarfs.
+  ag.setMuster(true);
+  play(ag, 240, () => ag.armedCount >= 4);
+  check('at the word the dwarfs go armed, a set each, for as many as there are sets',
+    ag.dwarfs.length === 5 && ag.armedCount === 4 && ag.racked().join() === '0,0,0' && whole(ag, 4) && mustered === 1, `${ag.armedCount} of ${ag.dwarfs.length} armed, ${ag.racked().join('/')} left on the racks`);
+  // Armed, they work as before.
+  const hz = GATE_Z - 13, dug0 = ag.dug;
+  ag.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 11, y1: GROUND + 1, z1: hz - 8 });
+  play(ag, 200, () => ag.world.dig.total === 0);
+  check('under arms they work as before', ag.dug - dug0 === 16 && ag.armedCount === 4 && whole(ag, 4), `${ag.dug - dug0} of 16 cells dug`);
+
+  // Written down and read back with the dwarfs under arms.
+  const back = reread(ag);
+  const backRacks = [...back.structs.values()].filter((s) => s.kind === 'rack');
+  check('a game saved under arms is read back as it was: who is armed, what the racks hold, and the word given',
+    back.muster && back.armedCount === 4 && back.dwarfs.map((d) => d.armed).join() === ag.dwarfs.map((d) => d.armed).join() && backRacks.length === 3 && back.racked().join() === ag.racked().join() && whole(back, 4),
+    `${back.armedCount} armed, racks ${back.racked().join('/')}`);
+  back.setMuster(false);
+  play(back, 240, () => back.armedCount === 0);
+  check('and it plays on: at ease, each brings its set back to a rack', back.armedCount === 0 && back.racked().join() === '4,4,4' && whole(back, 4), `${back.armedCount} still armed, racks ${back.racked().join('/')}`);
+
+  // In the first game too: at ease.
+  ag.setMuster(false);
+  play(ag, 240, () => ag.armedCount === 0);
+  check('at ease, each brings its set back to a rack', ag.armedCount === 0 && ag.racked().join() === '4,4,4' && whole(ag, 4), `${ag.armedCount} still armed, racks ${ag.racked().join('/')}`);
+  // The rack with most on it is taken down: what stood on it is laid on the floor, and carried to the others.
+  const most = racks.slice().sort((a, b) => b.arms[0] + b.arms[1] + b.arms[2] - (a.arms[0] + a.arms[1] + a.arms[2]))[0];
+  const held = most.arms.join('/');
+  ag.markRemove({ x0: most.x, y0: most.y, z0: most.z, x1: most.x + most.sx - 1, y1: most.y, z1: most.z + most.sz - 1 });
+  play(ag, 300, () => !ag.structs.has(most.id) && ag.racked().join() === '4,4,4');
+  check('a rack taken down lays what it held on the floor, and it is carried to the racks that stand',
+    !ag.structs.has(most.id) && [...ag.structs.values()].filter((s) => s.kind === 'rack').length === 2 && ag.racked().join() === '4,4,4' && whole(ag, 4), `it held ${held}; racks now ${ag.racked().join('/')}`);
+
+  // The arms stand unevenly: suits on one rack, shields and spears on another. A set is made up of both.
+  {
+    const two = [...ag.structs.values()].filter((s) => s.kind === 'rack');
+    ag.hang(two[0], [2, 0, 0]);
+    ag.hang(two[1], [0, 2, 2]);
+    // (What stood there before is gone with that: two sets are left, of the four.)
+    ag.setMuster(true);
+    play(ag, 240, () => ag.armedCount >= 2);
+    check('a set need not stand on one rack: suits on one and shields and spears on another arm two dwarfs',
+      ag.armedCount === 2 && ag.racked().join() === '0,0,0' && whole(ag, 2), `${ag.armedCount} armed, racks ${two.map((r) => r.arms.join('/')).join(' and ')}`);
+    // And the racks are full when they come back: what has no room is set down, and none of it is lost.
+    ag.hang(two[0], [4, 4, 4]);
+    ag.hang(two[1], [4, 4, 3]);
+    ag.setMuster(false);
+    play(ag, 300, () => ag.armedCount === 0 && ag.dwarfs.every((d) => ARMS.kinds.every((k) => d.pack[k] === 0)));
+    check('with the racks full, arms laid by are set down for the stores: nobody stays armed, and nothing is lost',
+      ag.armedCount === 0 && ag.racked().join() === '8,8,8' && have(ag, R_ARMOUR) === 2 && have(ag, R_SHIELD) === 2 && have(ag, R_SPEAR) === 1,
+      `${ag.armedCount} armed, racks ${ag.racked().join('/')}, in the stores ${ARMS.kinds.map((k) => have(ag, k)).join('/')}`);
+  }
+
+  // Arms with nowhere to stand: in a hall with no rack, it is said that one is wanted.
+  const ng = new Game(5);
+  demo(ng, 'hall', 0);
+  ng.stock(R_SPEAR, 2);
+  const before = hints.rack;
+  play(ng, 20);
+  check('arms made with no rack to keep them on: it is said, once', hints.rack - before === 1, `${hints.rack - before} times`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

@@ -219,6 +219,23 @@ export class Sound {
     this.tone(4350 + Math.random() * 600, 0.1, 0.014 * k, 'sine', 0.99, 0.03);
   }
 
+  /** Plate taken up, or laid by: iron on iron, and the buckles after it. */
+  clank(near: number): void {
+    if (near <= 0.02) return;
+    for (let i = 0; i < 3; i++) {
+      this.tone(1250 + Math.random() * 900, 0.08, 0.05 * near, 'square', 0.8, i * 0.09 + Math.random() * 0.03);
+      this.burst(3200 + Math.random() * 800, 2.5, 0.05, 0.1 * near);
+    }
+    this.tone(210, 0.12, 0.1 * near, 'triangle', 0.6);
+  }
+
+  /** The dwarfs are called to arms: a horn, low, and its fifth over it. */
+  horn(): void {
+    this.tone(110, 1.5, 0.16, 'sawtooth', 1);
+    this.tone(165, 1.3, 0.09, 'sawtooth', 1, 0.2);
+    this.tone(220, 1.0, 0.05, 'triangle', 1, 0.4);
+  }
+
   /** A bar out of the furnace. */
   hiss(near: number): void {
     if (near <= 0.02) return;

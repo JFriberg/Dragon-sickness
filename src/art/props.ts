@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { Convex, ball, boulder, box, cone, cyl, dress, ico, jitter, merge, mirrorX, model, rnd, taper, topTint, torus, type Geo, type Skin } from './kit';
 import { DRESSED, DRESSED_TONES, FINE_STONE } from './stone';
+import { armsLib } from './arms';
 
 export const C = {
   wood: 0x7d5c3d,
@@ -1278,10 +1279,8 @@ function piles(): Geo[][] {
     stage(stoneAll, quarters(stoneAll.length)).map(paleGeo),
     stage(goldOreAll, quarters(goldOreAll.length)),
     stage(nuggetAll, quarters(nuggetAll.length)),
-    // Arms are kept on the weapon racks; what of them lies in a stockpile is shown as bars of iron, laid by.
-    stage(barAll, quarters(barAll.length)),
-    stage(barAll, quarters(barAll.length)),
-    stage(barAll, quarters(barAll.length)),
+    // Suits of armour, shields and spears, as they lie until they are carried to a rack.
+    ...armsLib().piles,
   ];
 }
 

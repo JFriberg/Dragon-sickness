@@ -1,5 +1,5 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
-import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
+import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
 import { GATE_X, GATE_Z, GROUND, TICK } from './sim/config';
 import type { Game } from './sim/game';
 
@@ -160,6 +160,49 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     g.planStruct('kiln', GATE_X + 7, GROUND, hz - 6, 1);
     g.planStruct('furnace', GATE_X + 7, GROUND, hz - 10, 1);
     if (name === 'works') for (const s of g.structs.values()) if (!s.built) g.raise(s);
+  } else if (name === 'arms' || name === 'armoury') {
+    // An armoury: a hall with the armourer's bench against its west wall and three weapon racks along the
+    // back. In `arms` they are planned, with iron and wood in the stores and a set of arms asked for four
+    // times over; in `armoury` they stand, the racks are hung with arms, there are twelve dwarfs, and
+    // they go armed.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 7, GROUND, hz - 12, GATE_X + 7, GROUND + 3, hz);
+    for (const px of [-4, 4]) for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz - 5, PILLAR);
+    g.unlocked = true;
+    g.reach = 22;
+    yard(g, GATE_X + 4, hz - 2, 3);
+    g.stock(R_ROCK, 60);
+    g.stock(R_IRON, 60);
+    g.stock(R_WOOD, 16);
+    g.stock(R_COAL, 20);
+    g.stock(R_LANTERN, 8);
+    for (const [lx, lz] of [[-7, -3], [7, -6], [-3, -12], [3, -12], [-7, -10], [7, -10]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    for (const rx of [-5, 0, 5]) g.planStruct('rack', GATE_X + rx, GROUND, hz - 12, 2);
+    g.planStruct('smithy', GATE_X - 7, GROUND, hz - 6, 0);
+    if (name === 'arms') {
+      g.order(R_ARMOUR, 4);
+      g.order(R_SHIELD, 4);
+      g.order(R_SPEAR, 4);
+    } else {
+      for (const s of g.structs.values()) if (!s.built) g.raise(s);
+      const racks = [...g.structs.values()].filter((s) => s.kind === 'rack');
+      g.hang(racks[0], [4, 4, 4]);
+      g.hang(racks[1], [4, 4, 4]);
+      g.hang(racks[2], [2, 3, 1]);
+      g.stock(R_ARMOUR, 3);
+      g.stock(R_SHIELD, 5);
+      g.stock(R_SPEAR, 6);
+      while (g.dwarfs.length < 12) {
+        const i = g.dwarfs.length;
+        g.addDwarf(GATE_X - 3 + (i % 6), GROUND, hz - 3 - ((i / 6) | 0));
+      }
+      // Work for them to be seen at, armed: a chamber to cut, off the east side.
+      g.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 12, y1: GROUND + 2, z1: hz - 7 });
+      g.setMuster(true);
+    }
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.
     open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);

@@ -479,7 +479,8 @@ function useThing(): boolean {
   if (!s) return false;
   if (!s.built) return false;
   if (SMELT[s.kind]) hud.openFurnace(s);
-  else if (s.kind === 'bench') hud.openBench();
+  else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
+  else if (s.kind === 'rack') hud.openRack(s);
   else return false;
   freeMouse();
   sound.click();
@@ -672,6 +673,8 @@ function hear(e: GameEvent): void {
         kiln: 'The stone furnace is built. It burns rock into stone when it has rock and coal; click it to bank it.',
         goldforge: 'The gold furnace is built. It melts gold ore into nuggets when it has ore and coal; click it to bank it.',
         mint: 'The mint is built. It strikes each nugget of gold into four hundred coins, by itself; click it to stop it.',
+        smithy: "The armourer's bench is built. Click it, with nothing in hand, to order suits of armour, great shields and spears.",
+        rack: 'A weapon rack stands. What arms there are will be carried to it; click it to have the dwarfs take them up.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;
@@ -689,6 +692,13 @@ function hear(e: GameEvent): void {
       break;
     case 'craft':
       sound.place(0.25);
+      break;
+    case 'armed':
+      sound.clank(Math.max(0.25, nearness(e.x, e.y, e.z)));
+      break;
+    case 'muster':
+      if (e.on) sound.horn();
+      hud.toast(e.on ? 'The dwarfs go armed: each takes a suit of armour, a shield and a spear from the racks.' : 'At ease: the dwarfs carry their arms back to the racks.', '', 6);
       break;
     case 'market':
       if (e.open) {
@@ -710,6 +720,8 @@ function hear(e: GameEvent): void {
       else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Fell trees for it (6), or buy it of the traders at a market.', 'bad', 10);
       else if (e.what === 'yard') hud.toast('There is no stockpile: what is dug is set down where the dwarfs stand. A Stockpile under the mountain (3, then 4) gathers it.', '', 10);
       else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
+      else if (e.what === 'rack') hud.toast('Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2).', '', 10);
+      else if (e.what === 'arms') hud.toast('A full set of arms stands on a rack: armour, shield and spear. Click the rack to have the dwarfs go armed.', 'good', 10);
       else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
       else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Gate (5).`, 'bad', 12);
       else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);

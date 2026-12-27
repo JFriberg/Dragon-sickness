@@ -1,6 +1,6 @@
 // Sizes and tunables of the simulation. Free of DOM and rendering code, so the game can be played headless
 // (see scripts/simtest.ts).
-import { R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from './blocks';
+import { R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from './blocks';
 
 /** A chunk is a cube this many cells a side. */
 export const CS = 32;
@@ -170,7 +170,7 @@ export const FURNACE_CFG = {
   bring: 4,
 };
 
-/** What is made at the workbench: what of, how long one takes, and how many are made at a time. */
+/** What is made at a bench: what of, how long one takes, how many are made at a time - and at which bench. */
 export interface Recipe {
   /** The thing made. */
   out: number;
@@ -178,12 +178,28 @@ export interface Recipe {
   cost: readonly (readonly [number, number])[];
   work: number;
   batch: number;
+  /** The workbench, or the armourer's. */
+  at: 'bench' | 'smithy';
 }
 export const RECIPES: readonly Recipe[] = [
-  { out: R_TORCH, name: 'Torch', cost: [[R_IRON, 1]], work: 2.2, batch: 4 },
-  { out: R_LANTERN, name: 'Lantern', cost: [[R_IRON, 2]], work: 3.2, batch: 2 },
-  { out: R_LADDER, name: 'Ladder', cost: [[R_WOOD, 2]], work: 2.6, batch: 2 },
+  { out: R_TORCH, name: 'Torch', cost: [[R_IRON, 1]], work: 2.2, batch: 4, at: 'bench' },
+  { out: R_LANTERN, name: 'Lantern', cost: [[R_IRON, 2]], work: 3.2, batch: 2, at: 'bench' },
+  { out: R_LADDER, name: 'Ladder', cost: [[R_WOOD, 2]], work: 2.6, batch: 2, at: 'bench' },
+  { out: R_ARMOUR, name: 'Suit of armour', cost: [[R_IRON, 4]], work: 10, batch: 1, at: 'smithy' },
+  { out: R_SHIELD, name: 'Great shield', cost: [[R_IRON, 2], [R_WOOD, 1]], work: 7, batch: 2, at: 'smithy' },
+  { out: R_SPEAR, name: 'Spear', cost: [[R_IRON, 1], [R_WOOD, 1]], work: 4, batch: 2, at: 'smithy' },
 ];
+
+/**
+ * Arms. A dwarf goes armed in one of each: a suit of heavy armour, a great shield and a spear. They are
+ * kept on weapon racks, in this order; a rack holds so many of each; and taking a set up, or putting it
+ * back, takes so long.
+ */
+export const ARMS = {
+  kinds: [R_ARMOUR, R_SHIELD, R_SPEAR] as const,
+  rack: 4,
+  take: 2.5,
+};
 
 export const MARKET = {
   /** A trader comes up the road this often, while there is a place free. */
@@ -335,7 +351,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack';
 
 export interface StructDef {
   kind: StructKind;
@@ -355,6 +371,8 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   kiln: { kind: 'kiln', name: 'Stone furnace', w: 2, d: 2, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Burns rock into pale stone: one in twenty seconds, four to a coal.' },
   goldforge: { kind: 'goldforge', name: 'Gold furnace', w: 4, d: 4, h: 8, cost: [[R_ROCK, 40], [R_IRON, 6]], work: 12, blurb: 'Four by four, and eight high. Melts gold ore into nuggets: one of one ore and one coal, in a minute.' },
   mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second.' },
+  smithy: { kind: 'smithy', name: "Armourer's bench", w: 3, d: 1, h: 2, cost: [[R_ROCK, 8], [R_IRON, 4]], work: 6, blurb: 'Three wide. Heavy armour, great shields and spears are made here, of iron and wood.' },
+  rack: { kind: 'rack', name: 'Weapon rack', w: 3, d: 1, h: 2, cost: [[R_ROCK, 8]], work: 5, blurb: 'Of stone, three wide. It holds four suits of armour, four shields and four spears, ready to be taken up.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
 

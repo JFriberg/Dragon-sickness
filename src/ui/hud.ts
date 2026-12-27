@@ -2,8 +2,8 @@
 // dwarfs say to their king.
 import './hud.css';
 import type { Quality } from '../render/stage';
-import { FINE, RES_KEY, RES_NAME, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, SMELT, STRUCTS, TRADES, pieceCost } from '../sim/config';
+import { FINE, RES_KEY, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
+import { ARMS, DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, SMELT, STRUCTS, TRADES, pieceCost } from '../sim/config';
 import type { Game, Struct } from '../sim/game';
 import { GROUPS, type Marker, type ToolDef, type ToolId } from './marker';
 
@@ -49,6 +49,13 @@ const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD];
 /** Gold, from the rock to the coin: the ore and the nuggets are shown once there are any. */
 const GOLDS = [R_GOLD_ORE, R_NUGGET, R_GOLD];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
+/** Arms: what of them is in the stores and on the racks together. */
+const ARMSK = [R_ARMOUR, R_SHIELD, R_SPEAR];
+/** What is said over each of the two benches. */
+const BENCH_HEAD: Record<'bench' | 'smithy', [string, string]> = {
+  bench: ['The workbench', 'The dwarfs make what plans call for by themselves. Ask here for more, to keep in the stores.'],
+  smithy: ["The armourer's bench", 'Heavy armour, great shields and spears, made to order of iron and wood. A weapon rack keeps them, and from the rack the dwarfs take them up.'],
+};
 const SHORT = ['rock', 'coal', 'ore', 'iron', 'coins', 'wood', 'torches', 'lanterns', 'ladders', 'stone', 'gold ore', 'nuggets', 'armour', 'shields', 'spears'];
 /** What a furnace turns out, as it is said of the one in hand. */
 const ONE: Record<string, string> = { kiln: 'A stone', furnace: 'A bar of iron', goldforge: 'A nugget of gold', mint: 'A coin' };
@@ -147,6 +154,18 @@ export class Hud {
   private readonly lampBtn: HTMLButtonElement;
   private readonly bench: HTMLElement;
   private readonly benchRows: Text[] = [];
+  private readonly benchLines: HTMLElement[] = [];
+  /** Which of the two benches its panel is open for. */
+  private benchAt: 'bench' | 'smithy' = 'bench';
+  private benchTitle!: HTMLElement;
+  private benchAbout!: HTMLElement;
+  /** The weapon racks' panel: which rack it was opened at, what the racks hold, and whether the dwarfs go armed. */
+  private readonly rack: HTMLElement;
+  private rackOf: Struct | null = null;
+  private readonly rackHold: Text;
+  private readonly rackSay: Text;
+  private readonly rackBtns: HTMLButtonElement[] = [];
+  private readonly armsBox: HTMLElement;
   private readonly trade: HTMLElement;
   private readonly tradeRows: HTMLButtonElement[][] = [];
   private readonly tradeHave: Text;
@@ -202,7 +221,10 @@ export class Hud {
     this.made = el('div', 'p');
     this.made.title = 'Made at the workbench';
     for (const k of MADE) store(k, this.made);
-    top.append(stores, golds, this.made);
+    this.armsBox = el('div', 'p');
+    this.armsBox.title = 'Arms, in the stores and on the racks: what the dwarfs wear is not counted';
+    for (const k of ARMSK) store(k, this.armsBox);
+    top.append(stores, golds, this.made, this.armsBox);
 
     const folkBox = el('div', 'p stat');
     const folkBtn = el('button', '', '');
@@ -358,7 +380,10 @@ export class Hud {
     // The workbench: what is to be made at it.
     this.bench = el('div', 'p panel hide');
     this.bench.id = 'bench';
-    this.bench.append(this.panelHead('The workbench', 'The dwarfs make what plans call for by themselves. Ask here for more, to keep in the stores.'));
+    const bHead = this.panelHead(BENCH_HEAD.bench[0], BENCH_HEAD.bench[1]);
+    this.benchTitle = bHead.querySelector('h3')!;
+    this.benchAbout = bHead.querySelector('p.about')!;
+    this.bench.append(bHead);
     RECIPES.forEach((r, i) => {
       const line = el('div', 'line');
       const what = el('div', 'what');
@@ -377,9 +402,41 @@ export class Hud {
         btns.append(b);
       }
       line.append(what, state, btns);
+      this.benchLines[i] = line;
       this.bench.append(line);
     });
     root.append(this.bench);
+
+    // The weapon racks: what they hold, and whether the dwarfs go armed.
+    this.rack = el('div', 'p panel hide');
+    this.rack.id = 'rack';
+    this.rack.append(this.panelHead('The weapon racks', 'What is made at the armourer\'s bench is carried here. When the dwarfs go armed, each takes a suit of armour, a shield and a spear from a rack, and keeps them by it at its work.'));
+    const rHold = el('div', 'say hold');
+    this.rackHold = new Text(rHold, true);
+    this.rack.append(rHold);
+    {
+      const line = el('div', 'line');
+      const what = el('div', 'what');
+      what.append(el('b', '', 'The dwarfs'), el('small', '', 'under arms, or at ease'));
+      const btns = el('span', 'btns');
+      for (const on of [true, false]) {
+        const b = el('button', '', on ? 'Go armed' : 'At ease');
+        b.title = on ? 'Each dwarf goes to a rack for a suit of armour, a shield and a spear' : 'Each dwarf under arms carries them back to a rack';
+        b.onclick = () => {
+          link.press();
+          link.game.setMuster(on);
+          this.slow = 0;
+        };
+        this.rackBtns.push(b);
+        btns.append(b);
+      }
+      line.append(what, btns);
+      this.rack.append(line);
+    }
+    const rSay = el('div', 'have');
+    this.rackSay = new Text(rSay, true);
+    this.rack.append(rSay);
+    root.append(this.rack);
 
     // A furnace, or the mint: lit or banked. Which it is, and what is said of it, is put in when it is opened.
     this.forge = el('div', 'p panel hide');
@@ -649,9 +706,22 @@ export class Hud {
   }
 
   /** Open the workbench's orders, the market's trade, or a furnace's fire. */
-  openBench(): void {
+  openBench(at: 'bench' | 'smithy' = 'bench'): void {
     this.closePanel();
+    this.benchAt = at;
+    this.benchTitle.textContent = BENCH_HEAD[at][0];
+    this.benchAbout.textContent = BENCH_HEAD[at][1];
+    RECIPES.forEach((r, i) => this.benchLines[i].classList.toggle('hide', r.at !== at));
     this.bench.classList.remove('hide');
+    this.slow = 0;
+  }
+
+  openRack(s: Struct): void {
+    this.closePanel();
+    this.rackOf = s;
+    this.rackHold.set('');
+    this.rackSay.set('');
+    this.rack.classList.remove('hide');
     this.slow = 0;
   }
 
@@ -689,11 +759,13 @@ export class Hud {
     this.trade.classList.add('hide');
     this.forge.classList.add('hide');
     this.forgeOf = null;
+    this.rack.classList.add('hide');
+    this.rackOf = null;
     return open;
   }
 
   get panelOpen(): boolean {
-    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.forge.classList.contains('hide');
+    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.forge.classList.contains('hide') || !this.rack.classList.contains('hide');
   }
 
   /** The first screen. `when` is when a game was last saved, if one was; `stale`: there is one from an older version, that cannot be read. */
@@ -755,6 +827,8 @@ export class Hud {
     if (!built('bench') && g.dug > 90) return 'A <em>Workbench</em> — <kbd>3</kbd>, then <kbd>1</kbd> — makes torches and lanterns of iron, and ladders of wood.';
     if (!built('furnace') && g.total[R_ORE] > 0) return 'There is ore in the stores. An <em>Iron furnace</em> — <kbd>3</kbd>, then <kbd>2</kbd> — makes iron of ore and coal.';
     if (!built('goldforge') && g.total[R_GOLD_ORE] > 0) return 'There is gold ore in the stores. A <em>Gold furnace</em> — <kbd>3</kbd>, then <kbd>7</kbd>, in a room four cells by four and eight high — melts it into nuggets.';
+    if (!built('smithy') && g.has('furnace') && g.total[R_IRON] >= 14 && g.dwarfs.length >= 8) return 'Iron to spare? An <em>Armourer\'s bench</em> — <kbd>7</kbd>, then <kbd>1</kbd> — makes heavy armour, great shields and spears of it.';
+    if (!built('rack') && g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0) return 'Arms are made, and lie in the stores. A <em>Weapon rack</em> — <kbd>7</kbd>, then <kbd>2</kbd> — keeps them, and from it the dwarfs take them up.';
     if (!built('mint') && g.total[R_NUGGET] > 0) return 'There are nuggets of gold in the stores. A <em>Mint</em> — <kbd>3</kbd>, then <kbd>8</kbd> — strikes each of them into 400 coins.';
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Wood comes from the trees out of doors: <em>Gather</em> <kbd>6</kbd>, then click a tree or drag across a stand of them.';
     if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Rock to spare? The folk of the valley pay gold for it at a market - but they are twice as tall as a dwarf, and come in by nothing lower than a <em>${GATES[GATE.tall].name.toLowerCase()}</em>: <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>.`;
@@ -789,6 +863,11 @@ export class Hud {
     if (this.slow > 0) return;
     this.slow = 0.2;
     for (let k = 0; k < R_COUNT; k++) this.res[k]?.set(String(g.total[k]));
+    // Arms are counted where they lie and where they stand: in the stores, and on the racks.
+    const racked = g.racked();
+    ARMSK.forEach((k, i) => this.res[k]?.set(String(g.total[k] + racked[i])));
+    const anyArms = racked[0] + racked[1] + racked[2] + g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0;
+    this.armsBox.classList.toggle('hide', !anyArms && !g.has('smithy') && !g.has('rack') && g.armedCount === 0);
     // Ore and nuggets of gold are not spoken of until there are some.
     if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
     this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
@@ -850,11 +929,45 @@ export class Hud {
       this.folkList.set(g.dwarfs.map((d) => `<div><b>${d.name}</b><span>${g.describe(d)}${d.load > 0 ? ' · carrying ' + d.load : ''}</span></div>`).join(''));
     }
     if (!this.bench.classList.contains('hide')) {
-      if (!g.hasBench) this.bench.classList.add('hide');
+      if (!g.has(this.benchAt)) this.bench.classList.add('hide');
       RECIPES.forEach((r, i) => {
+        if (r.at !== this.benchAt) return;
         const want = g.craftWant(i), asked = g.orders[r.out];
-        this.benchRows[i].set(`<b>${g.total[r.out]}</b> in store${want > 0 ? ` · <em>${want}</em> to make` : ''}${asked > 0 ? ` (${asked} asked for)` : ''}`);
+        const on = ARMSK.indexOf(r.out);
+        this.benchRows[i].set(
+          `<b>${g.total[r.out]}</b> in store${on >= 0 && racked[on] > 0 ? ` · <b>${racked[on]}</b> on the racks` : ''}${want > 0 ? ` · <em>${want}</em> to make` : ''}${asked > 0 && on < 0 ? ` (${asked} asked for)` : ''}`,
+        );
       });
+    }
+    if (!this.rack.classList.contains('hide')) {
+      const s = this.rackOf;
+      if (!s || g.structs.get(s.id) !== s || !s.built || s.remove) this.closePanel();
+      else {
+        const res = (k: number, n: number, of: number): string => `<span class="res${n === 0 ? ' none' : ''}"><i style="background:${RES_COLOUR[k]}"></i><b>${n}</b>${of > 0 ? `/${of}` : ''} ${SHORT[k]}</span>`;
+        let racks = 0;
+        for (const r of g.structs.values()) if (r.kind === 'rack' && r.built) racks++;
+        this.rackHold.set(
+          `<div class="row"><em>On this rack</em>${ARMSK.map((k, i) => res(k, s.arms[i], ARMS.rack)).join('')}</div>` +
+            (racks > 1 ? `<div class="row"><em>On all ${racks} racks</em>${ARMSK.map((k, i) => res(k, racked[i], ARMS.rack * racks)).join('')}</div>` : '') +
+            `<div class="row"><em>In the stores</em>${ARMSK.map((k) => res(k, g.total[k], 0)).join('')}</div>`,
+        );
+        this.rackBtns[0].classList.toggle('on', g.muster);
+        this.rackBtns[1].classList.toggle('on', !g.muster);
+        const armed = g.armedCount, folk = g.dwarfs.filter((d) => !d.visitor).length;
+        const sets = Math.min(racked[0], racked[1], racked[2]);
+        const setsSaid = sets === 0 ? 'no full set stands' : sets === 1 ? 'one full set stands' : `${sets} full sets stand`;
+        this.rackSay.set(
+          `<span class="who">${
+            g.muster
+              ? armed >= folk
+                ? '<b class="lit">Under arms.</b> Every dwarf has its armour, its shield and its spear.'
+                : `<b class="lit">Under arms.</b> ${armed} of ${folk} dwarfs are armed; ${setsSaid} on the racks${sets === 0 ? ': the rest wait for more to be made' : ''}.`
+              : armed > 0
+                ? `At ease: ${armed} ${armed === 1 ? 'dwarf is' : 'dwarfs are'} bringing ${armed === 1 ? 'its' : 'their'} arms back to the racks.`
+                : `At ease: nobody is armed, and ${setsSaid} on the racks.`
+          }</span>`,
+        );
+      }
     }
     if (!this.forge.classList.contains('hide')) {
       const s = this.forgeOf;

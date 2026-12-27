@@ -13,7 +13,7 @@ import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint'
+  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack'
   | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell';
 
 export interface ToolDef {
@@ -50,6 +50,7 @@ const GREEN: [number, number, number] = [0.42, 0.95, 0.5];
 const RED: [number, number, number] = [1.0, 0.32, 0.22];
 const PALE: [number, number, number] = [0.85, 0.85, 0.9];
 const LEAF: [number, number, number] = [0.72, 0.95, 0.42];
+const STEEL: [number, number, number] = [0.7, 0.82, 0.95];
 
 const DEPTH = 'Scroll, or press the up and down arrows, for how far; then click.';
 
@@ -116,6 +117,14 @@ export const GROUPS: ToolGroup[] = [
     hint: 'What grows out of doors: trees are felled for wood.',
     tools: [
       { id: 'fell', name: 'Fell trees', hint: `Click a tree, or drag across the ground out of doors: every tree in it is felled. A tree takes a dwarf ${TREE_CFG.time / 60 === 1 ? 'a minute' : TREE_CFG.time + ' seconds'}, and gives ${TREE_CFG.wood} wood.`, colour: LEAF, how: 'area' },
+    ],
+  },
+  {
+    name: 'Arms',
+    hint: 'Heavy armour, great shields and spears: a bench to make them at, and racks of stone to keep them on. From the racks the dwarfs take them up.',
+    tools: [
+      { id: 'smithy', name: "Armourer's bench", hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. Suits of armour, great shields and spears are made at it, of iron and wood.', struct: 'smithy', colour: STEEL, how: 'works' },
+      { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. It keeps four suits of armour, four shields and four spears; click it to have the dwarfs take them up.', struct: 'rack', colour: STEEL, how: 'works' },
     ],
   },
 ];
@@ -1085,6 +1094,8 @@ export class Marker {
         return `${STRUCTS[s.kind].name} · ${state} · ${holds} · click to see to it`;
       }
       if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
+      if (s.kind === 'smithy') return "Armourer's bench · click to say what is to be made";
+      if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} of armour, ${s.arms[1]} ${s.arms[1] === 1 ? 'shield' : 'shields'}, ${s.arms[2]} ${s.arms[2] === 1 ? 'spear' : 'spears'} · click to see to it`;
       return 'Stockpile';
     }
     const h = this.hover;

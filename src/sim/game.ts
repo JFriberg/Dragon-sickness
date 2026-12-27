@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, SMELT, START_KIT, STRUCTS, TRADES,
+  ARMS, DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, SMELT, START_KIT, STRUCTS, TRADES,
   TREE_CFG, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -27,7 +27,7 @@ export const A_LIFT = 7;
 /** Felling a tree. */
 export const A_FELL = 8;
 
-export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate';
+export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate' | 'arm';
 
 export interface Task {
   kind: TaskKind;
@@ -154,6 +154,9 @@ export interface Dwarf extends Mover {
   clearAt: number;
   /** When it last found no way to a furnace that wanted feeding. */
   feedFail: number;
+  /** It goes armed: in heavy armour, with a great shield and a spear. And when it last found no way to a weapon rack. */
+  armed: boolean;
+  rackFail: number;
 }
 
 /** One of the folk from the valley, come to trade: twice a dwarf's height, with a barrow. */
@@ -256,6 +259,8 @@ export interface Struct {
   walls: number[];
   open: boolean;
   used: number;
+  /** A weapon rack: how many suits of armour, shields and spears stand on it. They are not in the stores: they are counted here. */
+  arms: number[];
 }
 
 /** Where something of a kind would stand, and what is against it (nothing, if it can). */
@@ -292,6 +297,9 @@ export type GameEvent =
   | { type: 'built'; x: number; y: number; z: number; piece: PieceId }
   | { type: 'works'; x: number; y: number; z: number; kind: StructKind }
   | { type: 'razed'; kind: StructKind }
+  /** A dwarf has taken up arms at a rack there, or laid them by. And the word has been given, to go armed or not. */
+  | { type: 'armed'; x: number; y: number; z: number; on: boolean }
+  | { type: 'muster'; on: boolean }
   | { type: 'fall'; x: number; y: number; z: number; first: boolean }
   | { type: 'land'; x: number; y: number; z: number }
   | { type: 'cavern'; x: number; y: number; z: number }
@@ -315,7 +323,7 @@ export type GameEvent =
   | { type: 'trader'; came: boolean }
   | { type: 'trade'; give: number; n: number; get: number; m: number }
   | { type: 'hail'; id: number; name: string; text: string }
-  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' | 'furnaces' }
+  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' | 'furnaces' | 'rack' | 'arms' }
   | { type: 'out'; x: number; y: number; z: number }
   | { type: 'full' }
   | { type: 'felled'; x: number; y: number; z: number }
@@ -638,6 +646,12 @@ export class Game {
   private raidNext = 0;
   /** Furnaces that want a dwarf and have none: counted once a second. */
   private feedCalls = 0;
+  /** The dwarfs go armed: each takes a set of arms from a rack, and keeps it on. If not, they take them back. */
+  muster = false;
+  /** Weapon racks that want a dwarf and have none; and what has been said about arms, so that it is said once. */
+  private rackCalls = 0;
+  private saidArms = false;
+  private saidRack = false;
   king: King = { name: '', look: 0, x: DOOR_X, y: GROUND, z: DOOR_Z, face: Math.PI, stride: 0, pace: 0 };
   /** The king is about, under the mountain: the dwarfs greet him as he passes. */
   kingIn = false;
@@ -1040,7 +1054,7 @@ export class Game {
       pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
       tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
-      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000,
+      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000,
     };
   }
 
@@ -1968,7 +1982,7 @@ export class Game {
     const across = dir >= 2;
     const s: Struct = {
       id: this.nextId++, kind, x, y, z, sx: across ? def.w : def.d, sz: across ? def.d : def.w, h: def.h, dir, key: cellKey(x, y, z),
-      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, used: -1000,
+      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, used: -1000, arms: [0, 0, 0],
     };
     this.structs.set(s.id, s);
     if (kind === 'market') this.market = s;
@@ -2056,6 +2070,11 @@ export class Game {
       const left: [number, number][] = [[def.out, s.made], [def.in, whole], [R_COAL, s.coal]];
       for (const [kind, n] of left) if (n > 0) this.layDown(s.x, s.y, s.z, kind, n);
       s.made = s.held = s.coal = s.t = s.heat = 0;
+    }
+    if (s.kind === 'rack') {
+      // The arms that stood on it are set down where it stood.
+      for (let i = 0; i < 3; i++) if (s.arms[i] > 0) this.layDown(s.x, s.y, s.z, ARMS.kinds[i], s.arms[i]);
+      s.arms.fill(0);
     }
     for (let cy = s.y; cy < s.y + s.h; cy++) {
       this.eachBase(s, (cx, cz) => {
@@ -2229,10 +2248,10 @@ export class Game {
     return Math.max(0, want) + this.orders[r.out];
   }
 
-  /** The first thing wanted at the bench that this dwarf could get the makings of, or -1. */
-  private pickRecipe(d: Dwarf): number {
+  /** The first thing wanted at a bench of this kind that this dwarf could get the makings of, or -1. */
+  private pickRecipe(d: Dwarf, at: StructKind): number {
     for (let i = 0; i < RECIPES.length; i++) {
-      if (this.craftWant(i) <= 0) continue;
+      if (RECIPES[i].at !== at || this.craftWant(i) <= 0) continue;
       let ok = true;
       for (const [k, n] of RECIPES[i].cost) if (d.pack[k] + this.avail(k) < n) ok = false;
       if (ok) return i;
@@ -2242,7 +2261,205 @@ export class Game {
 
   /** Is there a bench standing? */
   get hasBench(): boolean {
-    for (const s of this.structs.values()) if (s.kind === 'bench' && s.built) return true;
+    return this.has('bench');
+  }
+
+  /** Does something of this kind stand? */
+  has(kind: StructKind): boolean {
+    for (const s of this.structs.values()) if (s.kind === kind && s.built) return true;
+    return false;
+  }
+
+  // Arms. They are made at the armourer's bench and lie in the stores like anything else, until they are
+  // carried to a weapon rack. What stands on a rack is out of the stores: nothing is fetched from there,
+  // but a dwarf who is to go armed takes a set - one of each - straight off a rack, and wears it.
+
+  /** How many of each kind of arms stand on the racks, all told. */
+  racked(): number[] {
+    const n = [0, 0, 0];
+    for (const s of this.structs.values()) if (s.kind === 'rack') for (let i = 0; i < 3; i++) n[i] += s.arms[i];
+    return n;
+  }
+
+  /** How many of the dwarfs go armed. */
+  get armedCount(): number {
+    let n = 0;
+    for (const d of this.dwarfs) if (d.armed) n++;
+    return n;
+  }
+
+  /** What stands on a rack, set from outside: for the made-up scenes, and for the checks. */
+  hang(s: Struct, arms: readonly number[]): void {
+    for (let i = 0; i < 3; i++) s.arms[i] = Math.max(0, Math.min(ARMS.rack, arms[i] | 0));
+    this.structVersion++;
+    this.workVersion++;
+    this.tendRacks();
+  }
+
+  /** The dwarfs go armed, or lay their arms by: each goes to a rack for a set, or takes its set back to one. */
+  setMuster(on: boolean): void {
+    if (this.muster === on) return;
+    this.muster = on;
+    this.workVersion++;
+    this.tendRacks();
+    this.events.push({ type: 'muster', on });
+  }
+
+  /**
+   * What a rack wants of a dwarf who comes to it: the arms it has in its pack that there is room for, and
+   * as many more as lie in the stores and it can carry. Null if there is nothing to bring.
+   */
+  private rackNeed(s: Struct, d: Dwarf): number[] | null {
+    if (s.kind !== 'rack' || !s.built || s.remove) return null;
+    const need = new Array(R_COUNT).fill(0);
+    let free = Math.max(0, DWARF.pack - d.load), any = false;
+    for (let i = 0; i < 3; i++) {
+      const k = ARMS.kinds[i];
+      const room = ARMS.rack - s.arms[i];
+      if (room <= 0) continue;
+      const mine = Math.min(d.pack[k], room);
+      const more = Math.max(0, Math.min(room - mine, this.avail(k), free));
+      if (mine + more <= 0) continue;
+      need[k] = mine + more;
+      free -= more;
+      any = true;
+    }
+    return any ? need : null;
+  }
+
+  /**
+   * Has this dwarf a set to take up at this rack - or, when they go unarmed, a set to put back at it?
+   * A set is one of each, and need not all stand on one rack: a dwarf that comes to a rack with something
+   * on it makes its set up from the others, where they stand in the same armoury. And one that lays its
+   * arms by puts them wherever there is room - on this rack, on another, or failing that on the floor.
+   */
+  private armAt(s: Struct, d: Dwarf): boolean {
+    if (s.kind !== 'rack' || !s.built || s.remove || d.visitor) return false;
+    if (!this.muster) return d.armed;
+    if (d.armed || s.arms[0] + s.arms[1] + s.arms[2] <= 0) return false;
+    const all = this.racked();
+    return all[0] > 0 && all[1] > 0 && all[2] > 0;
+  }
+
+  /** One of a kind of arms off a rack: this one if it has it, or else another that does. Says whether there was one. */
+  private offRack(s: Struct, i: number): boolean {
+    if (s.arms[i] > 0) {
+      s.arms[i]--;
+      return true;
+    }
+    for (const o of this.structs.values()) {
+      if (o.kind !== 'rack' || !o.built || o.arms[i] <= 0) continue;
+      o.arms[i]--;
+      return true;
+    }
+    return false;
+  }
+
+  /** One of a kind of arms on to a rack: this one if it has room, or else another that has. Says whether there was room. */
+  private onRack(s: Struct, i: number): boolean {
+    if (s.arms[i] < ARMS.rack) {
+      s.arms[i]++;
+      return true;
+    }
+    for (const o of this.structs.values()) {
+      if (o.kind !== 'rack' || !o.built || o.remove || o.arms[i] >= ARMS.rack) continue;
+      o.arms[i]++;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * The racks: which of them want a dwarf - to bring arms to, to take a set from, or to put one back on.
+   * Counted once a second, and when the word is given to arm or to disarm.
+   */
+  private tendRacks(): void {
+    // What lies loose of each kind: in the stores and promised to nobody, or in a pack.
+    const loose = [0, 0, 0];
+    let armed = 0, sets = 0, racks = 0;
+    for (let i = 0; i < 3; i++) loose[i] = Math.max(0, this.avail(ARMS.kinds[i]));
+    for (const d of this.dwarfs) {
+      if (d.armed) armed++;
+      for (let i = 0; i < 3; i++) loose[i] += d.pack[ARMS.kinds[i]];
+    }
+    const unarmed = this.dwarfs.length - armed;
+    // Whole sets, counted over all the racks together.
+    const all = this.racked();
+    sets = Math.min(all[0], all[1], all[2]);
+    this.rackCalls = 0;
+    for (const s of this.structs.values()) {
+      if (s.kind !== 'rack' || !s.built) continue;
+      racks++;
+      let bring = false;
+      for (let i = 0; i < 3; i++) if (s.arms[i] < ARMS.rack && loose[i] > 0) bring = true;
+      const some = s.arms[0] + s.arms[1] + s.arms[2] > 0;
+      const calls = !s.remove && (bring || (this.muster ? sets > 0 && some && unarmed > 0 : armed > 0));
+      if (calls && !this.claims.has(s.key)) this.rackCalls++;
+      this.siteCells(s, s.remove || calls);
+    }
+    // Arms are made, and there is nowhere to keep them: said once. And once, that a set stands ready.
+    if (racks === 0 && !this.saidRack && loose[0] + loose[1] + loose[2] > 0) {
+      this.saidRack = true;
+      this.events.push({ type: 'hint', what: 'rack' });
+    }
+    if (sets > 0 && !this.muster && !this.saidArms) {
+      this.saidArms = true;
+      this.events.push({ type: 'hint', what: 'arms' });
+    }
+  }
+
+  /**
+   * Sets a dwarf to something that stands, if there is a way to a place beside it: 1 if it went, 0 if
+   * there is no way, -1 if enough looking has been done for this step of time.
+   */
+  private setTo(d: Dwarf, s: Struct, kind: TaskKind, need: number[]): number {
+    if (this.searchNodes >= SEARCH_BUDGET) return -1;
+    const goal: GoalFn = (px, py, pz) =>
+      py === s.y && px >= s.x - 1 && px <= s.x + s.sx && pz >= s.z - 1 && pz <= s.z + s.sz && this.structAt.get(cellKey(px, py, pz)) !== s && !this.taken(px, py, pz, d) ? 1 : 0;
+    const f = this.nav.find(d.x, d.y, d.z, goal, false, 9000, s.x, s.y, s.z);
+    this.searchNodes += this.nav.lastNodes;
+    if (!f) return 0;
+    const end = f.path.length > 0 ? f.path[f.path.length - 1] : cellKey(d.x, d.y, d.z);
+    const cx = Math.max(s.x, Math.min(s.x + s.sx - 1, keyX(end))), cz = Math.max(s.z, Math.min(s.z + s.sz - 1, keyZ(end)));
+    const task: Task = { kind, cell: cellKey(cx, s.y, cz), need, stage: 1 };
+    this.claims.set(s.key, d.id);
+    let missing = false;
+    for (let k = 0; k < R_COUNT; k++) {
+      const short = need[k] - d.pack[k];
+      if (short > 0) {
+        missing = true;
+        d.res[k] = short;
+        this.reserved[k] += short;
+      }
+    }
+    // With something to fetch first, it goes nowhere yet.
+    task.stage = missing ? 0 : 1;
+    d.task = task;
+    d.fails = 0;
+    d.lost = 0;
+    this.go(d, missing ? [] : f.path);
+    return 1;
+  }
+
+  /**
+   * Arms come before the common work: when the dwarfs go armed, one who is not goes to a rack for a set
+   * (and when they do not, one who is takes its set back); and what is made is carried to a rack that
+   * has room for it. Says whether this dwarf went.
+   */
+  private rackFirst(d: Dwarf): boolean {
+    for (const s of this.structs.values()) {
+      if (s.kind !== 'rack' || !s.built || s.remove || this.claims.has(s.key)) continue;
+      const arm = this.armAt(s, d);
+      const need = arm ? null : this.rackNeed(s, d);
+      if (!arm && !need) continue;
+      const went = this.setTo(d, s, arm ? 'arm' : 'feed', need ?? new Array(R_COUNT).fill(0));
+      if (went < 0) return false;
+      if (went === 0) {
+        d.rackFail = this.time;
+        continue;
+      }
+      return true;
+    }
     return false;
   }
 
@@ -3661,7 +3878,8 @@ export class Game {
 
   /**
    * Is there something that wants doing at this cell, that this dwarf can do from (sx, sy, sz)?
-   * 0 no, 2 set a piece, 3 feed a furnace, 4 fill a light, 5 build something big, 7 take it down, 8 work at the bench.
+   * 0 no, 2 set a piece, 3 feed a furnace (or bring arms to a rack), 4 fill a light, 5 build something big, 7 take it
+   * down, 8 work at a bench, 11 take up arms at a rack (or put them back).
    */
   private siteOk(x: number, y: number, z: number, d: Dwarf, sx: number, sy: number, sz: number): number {
     if (!this.sites.has(x, y, z)) return 0;
@@ -3678,7 +3896,8 @@ export class Game {
       if (!s.built) return this.worksNeed(s, d) ? 5 : 0;
       if (s.remove) return s.kind === 'yard' && !this.yardEmpty(s) ? 0 : 7;
       if (SMELT[s.kind]) return this.feedNeed(s, d) ? 3 : 0;
-      if (s.kind === 'bench') return this.pickRecipe(d) >= 0 ? 8 : 0;
+      if (s.kind === 'bench' || s.kind === 'smithy') return this.pickRecipe(d, s.kind) >= 0 ? 8 : 0;
+      if (s.kind === 'rack') return this.rackNeed(s, d) ? 3 : this.armAt(s, d) ? 11 : 0;
       return 0;
     }
     const plan = this.builds.get(key);
@@ -3969,6 +4188,8 @@ export class Game {
     if (this.calls.size > 0 && this.answerCall(d)) return;
     // Smelting comes first: before anything is dug, built or carried.
     if (this.feedCalls > 0 && this.time - d.feedFail > 8 && this.feedFirst(d)) return;
+    // Then arms: to the racks with what is made, and to them for a set when the dwarfs go armed.
+    if (this.rackCalls > 0 && this.time - d.rackFail > 8 && this.rackFirst(d)) return;
     const w = this.world;
     // What lies about is carried in, by one in three of them at most, while there is other work.
     const jobs = w.dig.total > 0 || this.sites.total > 0;
@@ -4029,15 +4250,23 @@ export class Game {
           task.kind = 'fell';
         } else if (f.token === 3) {
           task.kind = 'feed';
-          const want = this.feedNeed(this.structAt.get(cell)!, d);
+          const at = this.structAt.get(cell)!;
+          const want = at.kind === 'rack' ? this.rackNeed(at, d) : this.feedNeed(at, d);
           if (want) for (let k = 0; k < R_COUNT; k++) need[k] = want[k];
+        } else if (f.token === 11) {
+          task.kind = 'arm';
         } else if (f.token === 8) {
           task.kind = 'craft';
-          const ri = Math.max(0, this.pickRecipe(d));
+          const ri = Math.max(0, this.pickRecipe(d, this.structAt.get(cell)!.kind));
           const r = RECIPES[ri];
           let count = Math.min(r.batch, Math.max(1, this.craftWant(ri)));
-          for (const [k, n] of r.cost) count = Math.min(count, Math.floor((d.pack[k] + this.avail(k)) / n), Math.floor(DWARF.pack / n));
-          count = Math.max(1, count);
+          let each = 0;
+          for (const [k, n] of r.cost) {
+            count = Math.min(count, Math.floor((d.pack[k] + this.avail(k)) / n));
+            each += n;
+          }
+          // No more at a time than one dwarf can carry the makings of.
+          count = Math.max(1, Math.min(count, Math.floor(DWARF.pack / each)));
           for (const [k, n] of r.cost) need[k] = n * count;
           task.recipe = ri;
           task.left = count;
@@ -4717,6 +4946,7 @@ export class Game {
         : t.kind === 'craft' ? RECIPES[t.recipe ?? 0].work
         : t.kind === 'timber' ? GATE.work
         : t.kind === 'raze' ? 2.5
+        : t.kind === 'arm' ? ARMS.take
         : 0.8;
       t.stage = 2;
     }
@@ -4840,10 +5070,38 @@ export class Game {
         this.raze(s);
       }
       return;
+    } else if (t.kind === 'arm') {
+      // A set off the rack, and on: armour, shield and spear. Or, when they are to go unarmed, back on to it.
+      const s = this.structAt.get(key);
+      if (s && this.armAt(s, d)) {
+        const on = this.muster;
+        for (let i = 0; i < 3; i++) {
+          if (on) this.offRack(s, i);
+          // No room on any rack: the thing is set down before this one, and goes to the stores with what else lies about.
+          else if (!this.onRack(s, i)) this.layDown(d.x, d.y, d.z, ARMS.kinds[i], 1);
+        }
+        d.armed = on;
+        this.events.push({ type: 'armed', x, y, z, on });
+        this.structVersion++;
+        this.workVersion++;
+        this.tendRacks();
+      }
     } else if (t.kind === 'feed') {
       const f = this.structAt.get(key);
       const def = f && SMELT[f.kind];
-      if (f && def) {
+      if (f && f.kind === 'rack') {
+        // What it brought stands on the rack, as far as there is room; the rest stays in its pack.
+        for (let i = 0; i < 3; i++) {
+          const k = ARMS.kinds[i];
+          const put = Math.max(0, Math.min(d.pack[k], ARMS.rack - f.arms[i]));
+          f.arms[i] += put;
+          d.pack[k] -= put;
+        }
+        this.weigh(d);
+        this.structVersion++;
+        this.workVersion++;
+        this.tendRacks();
+      } else if (f && def) {
         const put = Math.max(0, Math.min(d.pack[def.in], need[def.in], def.hold - f.held));
         const coal = def.perCoal ? Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], FURNACE_CFG.hopper - f.coal)) : 0;
         f.held += put;
@@ -4883,7 +5141,7 @@ export class Game {
     } else if (t.kind === 'craft') {
       const s = this.structAt.get(key);
       const r = RECIPES[t.recipe ?? 0];
-      let ok = !!s && s.built && s.kind === 'bench';
+      let ok = !!s && s.built && s.kind === r.at;
       for (const [k, n] of r.cost) if (d.pack[k] < n) ok = false;
       if (!ok) {
         this.dropTask(d);
@@ -6314,9 +6572,13 @@ export class Game {
     this.doable = doable;
     this.lacking = lack;
     this.keptCoal = Math.min(30, kept);
-    let wanted = false, short = false;
+    let wanted = false, wantedArms = false, short = false;
     for (let i = 0; i < RECIPES.length; i++) {
       if (this.craftWant(i) <= 0) continue;
+      if (RECIPES[i].at === 'smithy') {
+        wantedArms = true;
+        continue;
+      }
       wanted = true;
       if (this.planned[RECIPES[i].out] > 0 || RECIPES[i].out === R_LADDER) short = true;
     }
@@ -6368,10 +6630,15 @@ export class Game {
       } else if (s.kind === 'bench') {
         bench = true;
         this.siteCells(s, s.remove || wanted);
+      } else if (s.kind === 'smithy') {
+        this.siteCells(s, s.remove || wantedArms);
+      } else if (s.kind === 'rack') {
+        // The racks are seen to together, below.
       } else if (s.remove) {
         this.siteCells(s, this.yardEmpty(s));
       }
     }
+    this.tendRacks();
     // Something is wanted that only a bench makes, and there is none - or no wood for ladders.
     if (short && this.time - this.lastHint > 120) {
       // Wood that is spoken for is wood on its way to the bench: only none at all is worth saying.
@@ -6592,8 +6859,10 @@ export class Game {
         return 'Taking down';
       case 'feed': {
         const s = this.structAt.get(t.cell);
-        return s && s.kind === 'mint' ? 'Bringing nuggets to the mint' : 'Feeding the furnace';
+        return s && s.kind === 'mint' ? 'Bringing nuggets to the mint' : s && s.kind === 'rack' ? 'Carrying arms to a rack' : 'Feeding the furnace';
       }
+      case 'arm':
+        return d.armed ? 'Laying its arms by' : 'Taking up arms';
       case 'fuel':
         return 'Filling a light';
       case 'craft':
