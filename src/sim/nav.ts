@@ -68,6 +68,21 @@ export class Nav {
    */
   doors = true;
 
+  /**
+   * Set for one search, and set back: the way is to be one that is still there when everything that is
+   * marked to be dug has gone. It treads on no rock that is to go, and makes no ladder fast to it.
+   */
+  shun = false;
+
+  /**
+   * Set for one search, and set back: new ladders are made fast to nothing that is to be dug, and stood on
+   * nothing that is - they would come down with it. (So it is too with `shun`.)
+   */
+  fast = false;
+
+  /** Set for one search, and set back: where new ladders are wanted. Anywhere else they cost dear. */
+  plan: Set<number> | null = null;
+
   /** A dwarf fits here: room for feet and head. */
   fits(x: number, y: number, z: number): boolean {
     if (x < 0 || z < 0 || x >= WX || z >= WZ || y < 1 || y >= WY - 1) return false;
@@ -88,12 +103,59 @@ export class Nav {
     return this.fits(x, y, z) && (this.floor(x, y, z) || CLIMB[this.w.get(x, y, z)] === 1);
   }
 
+  /**
+   * A place that will not be there when everything that is marked has gone: what it is stood on is to be
+   * dug. On a ladder that is made fast to rock that stays it does not matter what is under it.
+   */
+  gone(x: number, y: number, z: number): boolean {
+    const w = this.w;
+    if (!w.dig.has(x, y - 1, z)) return false;
+    if (CLIMB[w.get(x, y, z)] !== 1) return true;
+    return !this.wallStays(x, y, z);
+  }
+
+  /** Is there a wall beside the cell that is to stay: rock, or something built, that is not marked to be dug? */
+  wallStays(x: number, y: number, z: number): boolean {
+    const w = this.w, dig = w.dig;
+    return (
+      (SOLID[w.get(x + 1, y, z)] === 1 && !dig.has(x + 1, y, z)) ||
+      (SOLID[w.get(x - 1, y, z)] === 1 && !dig.has(x - 1, y, z)) ||
+      (SOLID[w.get(x, y, z + 1)] === 1 && !dig.has(x, y, z + 1)) ||
+      (SOLID[w.get(x, y, z - 1)] === 1 && !dig.has(x, y, z - 1))
+    );
+  }
+
   /** A ladder could be made fast here: the cell is empty, and there is a wall beside it. */
   canRig(x: number, y: number, z: number): boolean {
     const w = this.w;
     const b = w.get(x, y, z);
     if (!PASS[b] || ((b & 0x7f) !== AIR && (b & 0x7f) !== BUSH)) return false;
+    if (this.shun || this.fast) return this.wallStays(x, y, z);
     return SOLID[w.get(x + 1, y, z)] === 1 || SOLID[w.get(x - 1, y, z)] === 1 || SOLID[w.get(x, y, z + 1)] === 1 || SOLID[w.get(x, y, z - 1)] === 1;
+  }
+
+  /** What a new ladder in a cell costs a way: more, where ladders are wanted somewhere else. */
+  private rungCost(x: number, y: number, z: number): number {
+    if (this.plan && !this.plan.has(x + (z << 8) + y * 65536)) return COST.newRung + 40;
+    // One more rung on a ladder that is there is less trouble than a new ladder somewhere else: and one
+    // long ladder is of more use afterwards than many short ones.
+    return CLIMB[this.w.get(x, y + 1, z)] === 1 || CLIMB[this.w.get(x, y - 1, z)] === 1 ? COST.newRung - 2 : COST.newRung;
+  }
+
+  /** Is the cell empty, so that a ladder could be put in it? */
+  bare(x: number, y: number, z: number): boolean {
+    const b = this.w.get(x, y, z);
+    return PASS[b] === 1 && ((b & 0x7f) === AIR || (b & 0x7f) === BUSH);
+  }
+
+  /**
+   * A ladder could be set up here to go straight up by: made fast to a wall beside it - or, where there is
+   * none, stood on the floor, or on the ladder under it.
+   */
+  canStandRung(x: number, y: number, z: number): boolean {
+    if (!this.bare(x, y, z)) return false;
+    const u = this.w.get(x, y - 1, z);
+    return SOLID[u] === 1 || CLIMB[u] === 1 || this.canRig(x, y, z);
   }
 
   /**
@@ -129,7 +191,7 @@ export class Nav {
             this.nx[n] = mx; this.ny[n] = y - 1; this.nz[n] = mz;
             this.nc[n++] = stairs ? COST.stairs : COST.down;
           } else if (rig && PASS[head] && this.canRig(mx, y - 1, mz)) {
-            this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = COST.newRung;
+            this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = this.rungCost(mx, y - 1, mz);
           }
         }
       } else if (SOLID[feet] && PASS[head] && PASS[w.get(mx, y + 2, mz)] && (onFloor || onClimb)) {
@@ -156,8 +218,11 @@ export class Nav {
     if (y + 2 < WY && PASS[w.get(x, y + 2, z)]) {
       if (onClimb || CLIMB[w.get(x, y + 1, z)]) {
         this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.rung;
-      } else if (rig && this.canRig(x, y, z)) {
-        this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.newRung;
+      } else if (rig && this.bare(x, y, z) && (!(this.shun || this.fast) || SOLID[below] !== 1 || !w.dig.has(x, y - 1, z) || this.canRig(x, y, z))) {
+        // A new ladder in the cell it is in: against a wall, or stood on what it stands on itself - the
+        // floor, or the rung it came up by. (Whoever is here came by floor or by rungs.) Not on rock
+        // that is to go, where the way is to outlast that.
+        this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = this.rungCost(x, y, z);
       }
     }
     // Straight down: onto the ladder it stands on, or off the foot of the one it hangs on.
@@ -169,8 +234,12 @@ export class Nav {
         if (SOLID[under] || CLIMB[under]) {
           this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.rung;
         } else if (rig && this.canRig(x, y - 1, z)) {
-          this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.newRung;
+          this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = this.rungCost(x, y - 1, z);
         }
+      } else if (rig && !onClimb && PASS[below] && this.canRig(x, y - 1, z)) {
+        // Nothing here to stand on or to hold to: a search with ladders got here on new rungs, and goes
+        // on down by them - as far as there is a wall to make them fast to.
+        this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = this.rungCost(x, y - 1, z);
       }
     }
     if (!this.doors) n = this.shutOut(n);
@@ -334,6 +403,7 @@ export class Nav {
       const gs = this.g[s];
       const n = this.steps(x, y, z, rig);
       for (let i = 0; i < n; i++) {
+        if (this.shun && this.gone(this.nx[i], this.ny[i], this.nz[i])) continue;
         const k = this.nx[i] + (this.nz[i] << 8) + this.ny[i] * 65536;
         const ng = gs + this.nc[i] + (crowd && busy.has(k) ? COST.crowd : 0);
         const f = ng + hOf(this.nx[i], this.ny[i], this.nz[i]);

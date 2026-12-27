@@ -481,10 +481,13 @@ check('and without it the roof comes down', fresh.support.fallen > 0, `${fresh.s
 
 // ---- the new rules of digging, each in a cave of its own -------------------------------------------------
 // A cave cut by hand deep in the rock, with all five dwarfs set down in it.
-function cave(seed: number, half: number): { game: Game; x: number; y: number; z: number } {
+function cave(seed: number, half: number, open = false): { game: Game; x: number; y: number; z: number } {
   const game = new Game(seed);
-  const x = GATE_X, y = GROUND - 30, z = GATE_Z - 60;
+  // Deep in the rock and shut on all sides - or, `open`, just inside the cliff with a way out to the valley,
+  // as every hold has that is played: what the dwarfs make of a hole one cannot walk out of goes by that.
+  const x = GATE_X, y = open ? GROUND : GROUND - 30, z = open ? GATE_Z - 14 - half : GATE_Z - 60;
   for (let cx = x - half; cx <= x + half; cx++) for (let cz = z - half; cz <= z + half; cz++) for (let cy = y; cy < y + 3; cy++) game.world.set(cx, cy, cz, AIR | DUG);
+  if (open) for (let cz = z + half + 1; cz <= GATE_Z + 1; cz++) for (let cy = y; cy < y + 2; cy++) if (SOLID[game.world.get(x + half, cy, cz)]) game.world.set(x + half, cy, cz, AIR | DUG);
   let i = 0;
   for (const d of game.dwarfs) {
     d.x = x - half + (i % 3);
@@ -499,6 +502,15 @@ function cave(seed: number, half: number): { game: Game; x: number; y: number; z
   game.resetClaims();
   return { game, x, y, z };
 }
+/** What lies below a cave's floor is brought up on to it by hand: with no stores to carry it to it would lie there for good, and keep the ladder to it up. */
+const bringUp = (c: { game: Game; x: number; y: number; z: number }, half: number): void => {
+  const g = c.game;
+  for (const [k, h] of [...g.heaps]) {
+    if (keyY(k) >= c.y) continue;
+    // (Into a far corner of the cave: clear of whatever was dug in the middle of its floor.)
+    for (let r = 0; r < R_COUNT; r++) if (h[r] > 0) g.layDown(c.x - half, c.y, c.z - half, r, (g as unknown as { pickUp(k: number, r: number, n: number): number }).pickUp(k, r, h[r]));
+  }
+};
 const home = (c: { game: Game; x: number; y: number; z: number }, half: number, d: Dwarf): boolean =>
   (d.x === c.x - half && d.y === c.y && d.z === c.z + half) || !!c.game.nav.pathTo(d.x, d.y, d.z, c.x - half, c.y, c.z + half, false, 20000);
 
@@ -637,20 +649,25 @@ const home = (c: { game: Game; x: number; y: number; z: number }, half: number, 
   for (const [k, h] of cg.heaps) if (keyY(k) > c.y) upThere += h.reduce((a, b) => a + b, 0);
   run(cg, 70);
   check('while what was dug lies up there to be fetched, the ladder stays', kept >= 3 && upThere > 0 && rungs() === kept && cw.dig.total === 0, `${rungs()} of ${kept} rungs, ${upThere} things up there`);
-  // It is carried off; but one of them is up in the gallery, and the ladder is its only way down.
+  // It is carried off; but the king is up in the gallery, and the ladder is his only way down.
   for (const [k, h] of [...cg.heaps]) if (keyY(k) > c.y) for (let r = 0; r < R_COUNT; r++) if (h[r] > 0) cg.layDown(c.x - 1, c.y, c.z + 1, r, (cg as unknown as { pickUp(k: number, r: number, n: number): number }).pickUp(k, r, h[r]));
   allDown();
+  const kingWas = [cg.king.x, cg.king.y, cg.king.z];
+  cg.king.x = c.x + 6.5; cg.king.y = c.y + 5; cg.king.z = c.z + 0.5;
+  run(cg, 70);
+  check('while the king is up there, the ladder stays', rungs() === kept && cw.dig.total === 0, `${rungs()} of ${kept} rungs`);
+  [cg.king.x, cg.king.y, cg.king.z] = kingWas;
+  // One of them up there with nothing to do is called down by it - and not before it is down does the ladder go.
   const up = cg.dwarfs[0];
   park(up, c.x + 6, c.y + 5, c.z);
-  // (It is kept there: it has nothing to come down for, and nothing to stay for either.)
-  let stayed = true;
-  run(cg, 70, () => {
-    if (up.y === c.y) stayed = false;
-    if (rungs() !== kept) return true;
-    return false;
+  let leftUp = false, cameDown = false;
+  run(cg, 150, () => {
+    if (up.y === c.y && up.md <= 0) cameDown = true;
+    if (rungs() < kept && !home(c, 2, up)) leftUp = true;
+    return cameDown || leftUp;
   });
-  check('while one of them is up there, the ladder stays', rungs() === kept && cw.dig.total === 0, `${rungs()} of ${kept} rungs${stayed ? '' : ' (it came down by itself)'}`);
-  // It comes down by the ladder: and then the ladder comes down too, whole, and goes back into a bag.
+  check('one who idles up there is called down, and the ladder stays until it is', cameDown && !leftUp && cw.dig.total === 0, `${rungs()} of ${kept} rungs${leftUp ? ', and it was left up there' : ''}`);
+  // And then the ladder comes down too, whole, and goes back into a bag.
   allDown();
   run(cg, 150, () => rungs() === 0 && cg.dwarfs.every((d) => !d.task));
   check('when nobody is, and nothing is wanted there, it is taken down - whole, from its foot', rungs() === 0 && cg.rigged.size === 0 && cw.dig.total === 0, `${rungs()} rungs left, ${cw.dig.total} marks, ${cg.time.toFixed(0)} s`);
@@ -661,6 +678,135 @@ const home = (c: { game: Game; x: number; y: number; z: number }, half: number, 
   const asked = rungs();
   run(cg, 80);
   check('a ladder that was asked for stays where it is', asked === 2 && rungs() === 2 && cg.rigged.size === 0, `${rungs()} rungs`);
+}
+{
+  // A way straight up from the middle of the roof, where there is no wall to make a ladder fast to: the
+  // first rungs stand free on the floor, and each of the rest on the one under it.
+  const c = cave(28, 3, true);
+  const cg = c.game, cw = cg.world;
+  for (const d of cg.dwarfs.slice(0, 4)) {
+    d.pack[R_LADDER] = 2;
+    d.load += 2;
+  }
+  const ladders0 = have(cg, R_LADDER);
+  const rungs = (): number => {
+    let n = 0;
+    for (let y = c.y; y <= c.y + 9; y++) if (base(cw.get(c.x, y, c.z)) === LADDER) n++;
+    return n;
+  };
+  cg.markDig({ x0: c.x, y0: c.y + 3, z0: c.z, x1: c.x, y1: c.y + 8, z1: c.z });
+  let most = 0, free = false;
+  run(cg, 600, () => {
+    most = Math.max(most, rungs());
+    if (base(cw.get(c.x, c.y + 1, c.z)) === LADDER) free = true;
+    return cw.dig.total === 0;
+  });
+  check('a way up from the middle of the roof is dug from a ladder that stands free on the floor', cw.dig.total === 0 && free && most >= 5, `${most} rungs at most, ${cw.dig.total} marks left after ${cg.time.toFixed(0)} s`);
+  run(cg, 400, () => rungs() === 0 && cg.rigged.size === 0 && cg.dwarfs.every((d) => !d.task));
+  check('and it comes down again when the way is dug', rungs() === 0 && cg.rigged.size === 0 && have(cg, R_LADDER) === ladders0 && cg.dwarfs.every((d) => home(c, 3, d)), `${rungs()} rungs left, ${have(cg, R_LADDER)} of ${ladders0} ladders`);
+}
+{
+  // A pit three by three and six deep, and ladders in the bags: no steps are left in it. Where the last
+  // step is somebody's way out, a ladder is set up in its stead, and the step goes too.
+  const c = cave(29, 3, true);
+  const cg = c.game, cw = cg.world;
+  for (const d of cg.dwarfs) {
+    d.pack[R_LADDER] = 2;
+    d.load += 2;
+  }
+  const ladders0 = have(cg, R_LADDER);
+  const rungs = (): number => {
+    let n = 0;
+    for (let x = c.x - 1; x <= c.x + 1; x++) for (let z = c.z - 1; z <= c.z + 1; z++) for (let y = c.y - 6; y <= c.y; y++) if (base(cw.get(x, y, z)) === LADDER) n++;
+    return n;
+  };
+  cg.markDig({ x0: c.x - 1, y0: c.y - 6, z0: c.z - 1, x1: c.x + 1, y1: c.y - 1, z1: c.z + 1 });
+  // Nobody is to be shut in down there for long: how long anybody was without a way back, at the most.
+  let most = 0, shut = 0, longest = 0;
+  const ticks = Math.round(1200 / TICK);
+  for (let i = 0; i < ticks && cw.dig.total > 0; i++) {
+    cg.tick(TICK);
+    cg.events.length = 0;
+    apart(cg);
+    if (i % 30 !== 0) continue;
+    most = Math.max(most, rungs());
+    if (cg.dwarfs.some((d) => d.md <= 0 && cg.nav.stands(d.x, d.y, d.z) && !home(c, 3, d))) shut++;
+    else shut = 0;
+    longest = Math.max(longest, shut);
+  }
+  check('with ladders in their bags a pit is dug out whole: no steps are left', cw.dig.total === 0 && most >= 3 && cg.support.fallen === 0, `${cw.dig.total} marks left after ${cg.time.toFixed(0)} s, ${most} rungs at most, ${cg.support.fallen} cells fell`);
+  check('nobody is left down there without a way back for long', longest <= 40, `${longest} s at the most`);
+  // (What they dug is carried out of the pit for them: there are no stores here, and it would keep the ladders up.)
+  run(cg, 600, () => {
+    bringUp(c, 3);
+    return rungs() === 0 && cg.rigged.size === 0 && cg.dwarfs.every((d) => !d.task);
+  });
+  check('all come out of it, and the ladders after them', rungs() === 0 && cg.rigged.size === 0 && cg.dwarfs.every((d) => d.y === c.y && home(c, 3, d)) && have(cg, R_LADDER) === ladders0,
+    `${rungs()} rungs left, ${have(cg, R_LADDER)} of ${ladders0} ladders, ${cg.dwarfs.filter((d) => d.y !== c.y).length} still below`);
+}
+{
+  // One of them at the bottom of a hole it cannot climb out of, and no ladder of its own: the others bring one.
+  const c = cave(30, 2, true);
+  const cg = c.game, cw = cg.world;
+  for (let y = c.y - 4; y < c.y; y++) cw.set(c.x + 1, y, c.z, AIR | DUG);
+  const low = cg.dwarfs[0];
+  low.x = c.x + 1; low.y = c.y - 4; low.z = c.z;
+  low.rx = low.ox = low.x + 0.5; low.ry = low.oy = low.y; low.rz = low.oz = low.z + 0.5;
+  cg.resetClaims();
+  for (const d of cg.dwarfs.slice(1, 3)) {
+    d.pack[R_LADDER] = 2;
+    d.load += 2;
+  }
+  const ladders0 = have(cg, R_LADDER);
+  const rungs = (): number => {
+    let n = 0;
+    for (let y = c.y - 4; y <= c.y; y++) if (base(cw.get(c.x + 1, y, c.z)) === LADDER) n++;
+    return n;
+  };
+  check('one of them is at the bottom of a hole with no way out', !home(c, 2, low));
+  let most = 0;
+  run(cg, 240, () => {
+    most = Math.max(most, rungs());
+    return low.y === c.y && low.md <= 0;
+  });
+  check('the others let a ladder down to it, and it climbs out', low.y === c.y && most >= 2 && cg.rigged.size === rungs(), `${most} rungs, ${cg.time.toFixed(0)} s`);
+  run(cg, 400, () => rungs() === 0 && cg.dwarfs.every((d) => !d.task));
+  check('and the ladder is drawn up again', rungs() === 0 && cg.rigged.size === 0 && have(cg, R_LADDER) === ladders0 && cg.dwarfs.every((d) => home(c, 2, d)), `${rungs()} rungs left, ${have(cg, R_LADDER)} of ${ladders0} ladders`);
+}
+{
+  // A shaft straight down, eight deep. When it is dug nobody has anything to do at the bottom of it: all
+  // climb out, and the ladder is drawn up after them - from the brink, for there is no standing at its foot
+  // when it is gone. A game written down in the middle of that goes on with it.
+  const c = cave(32, 2, true);
+  const cg = c.game, cw = cg.world;
+  for (const d of cg.dwarfs) {
+    d.pack[R_LADDER] = 2;
+    d.load += 2;
+  }
+  const ladders0 = have(cg, R_LADDER);
+  const rungsIn = (g: Game): number => {
+    let n = 0;
+    for (let y = c.y - 9; y <= c.y; y++) if (base(g.world.get(c.x + 2, y, c.z)) === LADDER) n++;
+    return n;
+  };
+  cg.markDig({ x0: c.x + 2, y0: c.y - 8, z0: c.z, x1: c.x + 2, y1: c.y - 1, z1: c.z });
+  let most = 0;
+  run(cg, 600, () => {
+    most = Math.max(most, rungsIn(cg));
+    return cw.dig.total === 0;
+  });
+  check('a shaft eight deep is dug on ladders', cw.dig.total === 0 && most >= 6, `${most} rungs at most, ${cw.dig.total} marks left after ${cg.time.toFixed(0)} s`);
+  // (What was dug is carried out of the shaft for them: with no stores to take it to, it would keep the ladder up.)
+  run(cg, 400, () => {
+    bringUp(c, 2);
+    return cg.unriggingTop && cg.unrigging >= 0;
+  });
+  const marked = cg.unriggingTop && cg.unrigging >= 0 && rungsIn(cg) > 0;
+  check('when it is dug the ladder is to be drawn up from the brink', marked && cg.dwarfs.every((d) => d.y >= c.y - 1 || home(c, 2, d)), `${rungsIn(cg)} rungs, ${cg.time.toFixed(0)} s`);
+  const og = reread(cg);
+  check('a game written down then knows it is to come up from the top', og.unriggingTop === cg.unriggingTop && og.unrigging === cg.unrigging && og.rigged.size === cg.rigged.size, `${og.rigged.size} of ${cg.rigged.size} rungs`);
+  run(og, 400, () => rungsIn(og) === 0 && og.dwarfs.every((d) => !d.task));
+  check('and goes on to draw it up: every ladder is back in a bag or laid by', rungsIn(og) === 0 && og.rigged.size === 0 && have(og, R_LADDER) === ladders0 && og.dwarfs.every((d) => d.y === c.y), `${rungsIn(og)} rungs left, ${have(og, R_LADDER)} of ${ladders0} ladders`);
 }
 {
   // A tunnel one cell wide: one dwarf is at the face and the rest can only wait. That is not being at a loss.

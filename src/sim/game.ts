@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, DAY, isDoor, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TRADES,
+  ARMS, BODY, DAY, isDoor, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -149,6 +149,13 @@ export interface Dwarf extends Mover {
   hails: number;
   /** When it last went for ladders and could not get to any. */
   ladderFail: number;
+  /** When it last looked in vain for a ladder way out of a hole; when it last took that on; when it last looked whether it is shut in. */
+  wayFail: number;
+  wayT: number;
+  strandAt: number;
+  /** Where it is to come out to, and when it was told: it stood about where rock that is to be dug was the only way back. */
+  outTo: number;
+  outAt: number;
   /** How the stores stood, and when, as it last found nowhere to empty its pack. */
   haulSeen: number;
   haulAt: number;
@@ -653,6 +660,8 @@ export class Game {
   readonly rigged = new Set<number>();
   /** The foot of the one that is marked to come down, or -1; and when it was marked. */
   private unrig = -1;
+  /** Is it coming down from its top - where it goes down into a place that is left - and not from its foot? */
+  private unrigTop = false;
   private unrigAt = 0;
   /** When each of them was last wanted, by its lowest rung. */
   private readonly rungUse = new Map<number, number>();
@@ -725,6 +734,8 @@ export class Game {
   private readonly keepN = new Map<number, number>();
   /** How often a cell has been left alone because marked rock would have come down with it. */
   private readonly dropN = new Map<number, number>();
+  /** Cells that are left alone for now because marked rock would come down with them. */
+  private readonly keepDrop = new Set<number>();
   events: GameEvent[] = [];
   /** The camera may go inside. */
   unlocked = false;
@@ -790,6 +801,9 @@ export class Game {
   private readonly planned = new Int32Array(R_COUNT);
   /** When a dwarf last wanted a ladder and there was none. */
   private ladderWant = -1000;
+  /** How many more ladders a way out of a hole wants than there are, and when that was found. */
+  private ladderMore = 0;
+  private ladderMoreAt = -1000;
   private lastHint = -1000;
   private lastHail = -1000;
   /** Counts up whenever anything changes that could make work for an idle dwarf. */
@@ -805,8 +819,32 @@ export class Game {
   private readonly dropMemo = new Map<number, boolean>();
   private readonly stepMemo = new Map<number, boolean>();
   private viaRig = false;
+  /** Why the cell last asked about may not go: somebody would be cut off (1), things would be out of reach (2), or rock that is still to be dug (3). */
+  private cutWhy = 1;
   /** The dig last found wants a ladder hung first, and the dwarf has none: there are some in the stores. */
+  /**
+   * A hole that wants a ladder way to the rest of the hold: when that was last found, a place in it, and
+   * whether somebody is shut in there. Where the new rungs are to go, once one of them has looked.
+   */
+  private wayWant = -1000;
+  private wayFrom = -1;
+  private wayUrgent = false;
+  private wayPlan: Set<number> | null = null;
+  private wayPlanAt = -1000;
+  /** When a ladder way was last looked for, by anybody: not everybody looks in the same step of time. */
+  private wayLook = -1000;
+  private readonly wayKnown = new Set<number>();
+  /** Cells that were not dug because they are somebody's way out, and when: nothing brings them down either. */
+  private readonly stepKept = new Map<number, number>();
+  /** When ladders were last wanted and none could be had: pieces that hang about unused are taken down then. */
+  private ladderShort = -1000;
+  private readonly wayPart = new Set<number>();
+  private readonly wayReal = new Set<number>();
   private wantLadder = false;
+  /** Set by `underOk`: it may cut the rock from under its feet only once it hangs on a ladder there. */
+  private mustRig = false;
+  /** The rock under its feet may go only if a ladder is hung in its place at once: it is what others get on to the ladder by. */
+  private rigUnder = false;
   /** For each kind of search: how many, places looked at, and how many found nothing. */
   readonly searchLog: Record<string, number[]> = {};
   private readonly revealQ: number[] = [];
@@ -1244,7 +1282,7 @@ export class Game {
       pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
       tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
-      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000,
+      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000,
       rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
       hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1,
     };
@@ -1260,6 +1298,21 @@ export class Game {
   private wallBeside(x: number, y: number, z: number): boolean {
     const w = this.world;
     return SOLID[w.get(x + 1, y, z)] === 1 || SOLID[w.get(x - 1, y, z)] === 1 || SOLID[w.get(x, y, z + 1)] === 1 || SOLID[w.get(x, y, z - 1)] === 1;
+  }
+
+  /** Does anything hold a ladder in this cell: a wall beside it, the floor under it, or the ladder it stands on? */
+  private rungHolds(x: number, y: number, z: number): boolean {
+    const u = this.world.get(x, y - 1, z);
+    return SOLID[u] === 1 || CLIMB[u] === 1 || this.wallBeside(x, y, z);
+  }
+
+  /** A ladder in this cell that nothing holds any more comes down, and goes back to the stores. */
+  private dropRung(x: number, y: number, z: number): void {
+    const w = this.world;
+    const id = w.get(x, y, z);
+    if (!isVoid(id) || (id & 0x7f) !== LADDER || this.rungHolds(x, y, z)) return;
+    w.set(x, y, z, AIR | (id & DUG));
+    this.store(R_LADDER, 1, x, y, z);
   }
 
   private changed(x: number, y: number, z: number, was: number, now: number): void {
@@ -1283,6 +1336,18 @@ export class Game {
     }
     const wasSolid = SOLID[was] === 1, nowSolid = SOLID[now] === 1;
     if (wasSolid !== nowSolid) this.support.disturb(x, y, z);
+    // Rock has gone: what was left alone because this would have come down with it - the cell under it,
+    // and what held it from the side - need wait for it no longer.
+    if (wasSolid && !nowSolid && this.keepDrop.size > 0) {
+      for (const k of this.keepDrop) {
+        const dy = y - keyY(k);
+        if ((dy !== 0 && dy !== 1) || Math.abs(keyX(k) - x) > SUPPORT.span || Math.abs(keyZ(k) - z) > SUPPORT.span) continue;
+        this.keep.delete(k);
+        this.keepN.delete(k);
+        this.dropN.delete(k);
+        this.keepDrop.delete(k);
+      }
+    }
     if ((was & 0x7f) === TREE && was < 16 && this.fells.delete(key)) {
       this.sites.set(x, y, z, false);
       this.planVersion++;
@@ -1297,16 +1362,12 @@ export class Game {
         // What grew on it goes with it.
         const up = w.get(x, y + 1, z) & 0x7f;
         if (up === TREE || up === BUSH) w.set(x, y + 1, z, AIR);
-        // And a ladder that was made fast to it, and has no other wall, comes down and goes back to the stores.
-        for (let i = 0; i < 4; i++) {
-          const lx = x + SIDE_X[i], lz = z + SIDE_Z[i];
-          const id = w.get(lx, y, lz);
-          if (isVoid(id) && (id & 0x7f) === LADDER && !this.wallBeside(lx, y, lz)) {
-            w.set(lx, y, lz, AIR | (id & DUG));
-            this.store(R_LADDER, 1, lx, y, lz);
-          }
-        }
+        // And a ladder that was made fast to it, and has nothing else to hold it - no other wall, nothing
+        // under it - comes down and goes back to the stores.
+        for (let i = 0; i < 4; i++) this.dropRung(x + SIDE_X[i], y, z + SIDE_Z[i]);
       }
+      // So does one that stood on it: on the rock, or on the ladder that was here.
+      if (wasSolid || (isVoid(was) && (was & 0x7f) === LADDER)) this.dropRung(x, y + 1, z);
       if ((now & 0x7f) === AIR) {
         w.dig.set(x, y, z, false);
         this.removals.delete(key);
@@ -1318,6 +1379,7 @@ export class Game {
       this.keep.clear();
       this.keepN.clear();
       this.dropN.clear();
+      this.keepDrop.clear();
     }
     if (isVoid(was) && isLight(was & 0x7f) && !(isVoid(now) && isLight(now & 0x7f))) {
       this.lights.delete(key);
@@ -2582,6 +2644,7 @@ export class Game {
     for (const d of this.dwarfs) have += d.pack[r.out];
     let want = this.planned[r.out] - have;
     if (r.out === R_LADDER && this.time - this.ladderWant < 60) want = Math.max(want, DWARF.ladders - have);
+    if (r.out === R_LADDER && this.time - this.ladderMoreAt < 60) want = Math.max(want, this.ladderMore);
     return Math.max(0, want) + this.orders[r.out];
   }
 
@@ -4127,18 +4190,68 @@ export class Game {
    * is begun and ended: it is the cave-in rule itself that is asked. Rock that is not to be dug may
    * fall as it will: how wide a hall can be is for the king to learn.
    */
-  private loosens(x: number, y: number, z: number): boolean {
+  private loosens(x: number, y: number, z: number): number {
     const w = this.world;
-    if (!SOLID[w.get(x, y, z)]) return false;
+    if (!SOLID[w.get(x, y, z)]) return 0;
     const was = w.swap(x, y, z, AIR | DUG);
-    let bad = false;
-    for (let L = y; L <= y + 1 && !bad; L++) {
+    let bad = 0;
+    const down: number[] = [];
+    for (let L = y; L <= y + 1; L++) {
       this.support.unheld(x, L, z, (ux, uz) => {
-        if (w.dig.has(ux, L, uz)) bad = true;
+        if (w.dig.has(ux, L, uz)) down.push(cellKey(ux, L, uz));
       });
+    }
+    if (down.length > 0) bad = 1;
+    // A step that somebody climbs out by is not brought down either: whether it was lately left alone
+    // for that, or would have to be if anybody came to dig it.
+    for (const k of down) {
+      if (this.isStep(k) || (this.cuts(keyX(k), keyY(k), keyZ(k), false) && this.cutWhy === 1)) {
+        bad = 2;
+        break;
+      }
     }
     w.swap(x, y, z, was);
     return bad;
+  }
+
+  /** Was this cell lately left alone because it is somebody's way out? */
+  private isStep(key: number): boolean {
+    return this.time - (this.stepKept.get(key) ?? -1000) < 20;
+  }
+
+  private keepStep(key: number): void {
+    if (this.cutWhy === 1) {
+      if (this.stepKept.size > 600) this.stepKept.clear();
+      this.stepKept.set(key, this.time);
+    }
+    this.keepFor(key);
+  }
+
+  /**
+   * May this cell not be dug yet, for what it would bring down? Marked rock goes before what holds it up -
+   * unless it has been left a good while and nobody could get at it: then down it comes. But a step that
+   * is somebody's way out is never brought down so.
+   */
+  private bars(cell: number, x: number, y: number, z: number): number {
+    if (this.carve.has(cell)) return 0;
+    const l = this.loosens(x, y, z);
+    return l === 2 ? 2 : l === 1 && (this.dropN.get(cell) ?? 0) < PATIENCE ? 1 : 0;
+  }
+
+  /** Left alone for what it would bring down: for a step that is somebody's way out, without that being held against it. */
+  private keepBarred(cell: number, why: number, d: Dwarf): void {
+    if (why === 2) {
+      this.keepFor(cell, 6);
+      this.wantWay(d.x, d.y, d.z);
+    } else this.keepFor(cell, 0, true);
+  }
+
+  /** A step was left standing because it is somebody's way: a ladder is wanted there in its stead. */
+  private wantWay(sx: number, sy: number, sz: number): void {
+    if (this.wayUrgent && this.time - this.wayWant <= 12) return;
+    this.wayWant = this.time;
+    this.wayFrom = cellKey(sx, sy, sz);
+    this.wayUrgent = false;
   }
 
   /** Is there a place one level up that can be stepped to from here, or from right beside here? */
@@ -4215,6 +4328,7 @@ export class Game {
    */
   private cuts(x: number, y: number, z: number, own: boolean): boolean {
     const nav = this.probe, w = this.world;
+    this.cutWhy = 1;
     if (!nav.stands(x, y + 1, z)) return false;
     const n = Math.min(24, nav.steps(x, y + 1, z, false));
     if (own && !nav.floor(x, y, z)) return true;
@@ -4288,20 +4402,38 @@ export class Game {
         others++;
       }
     }
-    if (root < 0) return true;
-    if (others > 0) {
+    const king = this.kingIn ? cellKey(Math.floor(this.king.x), Math.floor(this.king.y + 0.01), Math.floor(this.king.z)) : -1;
+    if (root < 0) {
+      // Nothing but dead ends all round: the places here were a pocket by themselves before - the top of
+      // a lump of rock left hanging, a ledge nobody can get up to. Somebody is cut off if somebody is in
+      // it. If nobody is, it falls apart and nothing is lost - but for what is looked at below.
+      for (const set of sets) {
+        if (set.has(king)) return true;
+        for (const d of this.dwarfs) if (set.has(cellKey(d.x, d.y, d.z))) return true;
+      }
+    } else if (others > 0) {
       this.cutLeft = others;
       const f = nav.find(this.cutX[root], this.cutY[root], this.cutZ[root], this.goalCut, false, 1500);
       this.searchNodes += nav.lastNodes;
       if (!f) return true;
     }
     // And each dead end must be one that nobody is on and nothing is wanted from.
-    const king = this.kingIn ? cellKey(Math.floor(this.king.x), Math.floor(this.king.y + 0.01), Math.floor(this.king.z)) : -1;
     for (let gi = 0; gi < sets.length; gi++) {
       if (big[gi]) continue;
       const set = sets[gi];
       if (set.has(king)) return true;
-      for (const d of this.dwarfs) if (set.has(cellKey(d.x, d.y, d.z))) return true;
+      let on = false;
+      for (const d of this.dwarfs) {
+        if (!set.has(cellKey(d.x, d.y, d.z))) continue;
+        on = true;
+        // One who only stands about there is told to come out, to where the hold goes on: then the rock can go.
+        // (Not the one who is looking for work this moment, nor one who has only just run out of it.)
+        if (root >= 0 && d !== this.seeker && d.idleT >= 3 && !d.task && d.md <= 0 && d.pi >= d.path.length && !d.armed && !d.visitor) {
+          d.outTo = cellKey(this.cutX[root], this.cutY[root], this.cutZ[root]);
+          d.outAt = this.time;
+        }
+      }
+      if (on) return true;
       for (const k of set) {
         const sx = keyX(k), sy = keyY(k), sz = keyZ(k);
         // Whatever is to be built from here, and whatever is stored here, has to be within reach of some
@@ -4313,8 +4445,14 @@ export class Game {
             for (let dz = -1; dz <= 1; dz++) {
               for (let dx = -1; dx <= 1; dx++) {
                 const mx = sx + dx, my = sy + dy, mz = sz + dz;
-                if (sites && this.sites.has(mx, my, mz) && !this.reachOutside(set, mx, my, mz, 2, false)) return true;
-                if (stores && dy <= 1 && this.stores.has(mx, my, mz) && !this.heaps.has(cellKey(mx, my, mz)) && !this.reachOutside(set, mx, my, mz, 1, true)) return true;
+                if (sites && this.sites.has(mx, my, mz) && !this.reachOutside(set, mx, my, mz, 2, false)) {
+                  this.cutWhy = 2;
+                  return true;
+                }
+                if (stores && dy <= 1 && this.stores.has(mx, my, mz) && !this.heaps.has(cellKey(mx, my, mz)) && !this.reachOutside(set, mx, my, mz, 1, true)) {
+                  this.cutWhy = 2;
+                  return true;
+                }
               }
             }
           }
@@ -4323,8 +4461,40 @@ export class Game {
         for (let i = 0; i < REACH.length; i += 3) {
           const mx = sx + REACH[i], my = sy + REACH[i + 1], mz = sz + REACH[i + 2];
           if ((mx === x && my === y && mz === z) || !w.dig.has(mx, my, mz)) continue;
-          if (!this.reachOutside(set, mx, my, mz, 2, false)) return true;
+          // (Rock over a floor is not out of reach where there are ladders to stand under it.)
+          if (!this.reachOutside(set, mx, my, mz, 2, false) && !this.ladderReach(set, mx, my, mz)) {
+            this.cutWhy = 3;
+            return true;
+          }
         }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Could a cell be got at from the top of a ladder stood on a floor that stays, beside it - a ladder no
+   * longer than there are ladders for, on a floor that is not one of a set of places?
+   */
+  private ladderReach(set: Set<number>, mx: number, my: number, mz: number): boolean {
+    const w = this.world, nav = this.probe;
+    let have = this.avail(R_LADDER);
+    for (const q of this.dwarfs) have += q.pack[R_LADDER];
+    if (have <= 0) return false;
+    for (let i = 0; i < 8; i++) {
+      const px = mx + RING_X[i], pz = mz + RING_Z[i];
+      // Where it would stand: with its feet from one above the cell to two below it.
+      for (let py = my + 1; py >= my - 2; py--) {
+        if (!nav.fits(px, py, pz)) continue;
+        // Open under there, all the way down to a floor that stays.
+        let y = py - 1, n = 0;
+        while (n <= have && y > 1 && PASS[w.get(px, y, pz)] === 1) {
+          y--;
+          n++;
+        }
+        if (n === 0 || n > have || SOLID[w.get(px, y, pz)] !== 1 || w.dig.has(px, y, pz)) continue;
+        if (set.has(cellKey(px, y + 1, pz))) continue;
+        return true;
       }
     }
     return false;
@@ -4356,7 +4526,10 @@ export class Game {
   private keepFor(key: number, seconds = 0, drop = false): void {
     const n = (this.keepN.get(key) ?? 0) + 1;
     this.keepN.set(key, n);
-    if (drop) this.dropN.set(key, (this.dropN.get(key) ?? 0) + 1);
+    if (drop) {
+      this.dropN.set(key, (this.dropN.get(key) ?? 0) + 1);
+      this.keepDrop.add(key);
+    } else this.keepDrop.delete(key);
     this.keep.set(key, this.time + (seconds || Math.min(drop ? 30 : 10, 3 * 2 ** (n - 1))));
   }
 
@@ -4365,6 +4538,7 @@ export class Game {
     if (until === undefined) return false;
     if (until > this.time) return true;
     this.keep.delete(key);
+    this.keepDrop.delete(key);
     return false;
   }
 
@@ -4372,21 +4546,315 @@ export class Game {
   private mayDig(sx: number, sy: number, sz: number, x: number, y: number, z: number): boolean {
     const key = cellKey(x, y, z);
     if (this.kept(key)) return false;
-    // A ladder of the dwarfs' own comes down from its foot: by one who stands on the floor there, and not on it.
-    if (key === this.unrig) return sy <= y && (sx !== x || sz !== z) && this.nav.floor(sx, sy, sz);
+    // A ladder of the dwarfs' own comes down from its foot - or from its top, where it goes down into a
+    // place that is left: by one who stands on the floor there, and not on it.
+    // (Or by one who hangs on the foot of the next ladder over it.)
+    if (key === this.unrig) {
+      const above = this.unrigTop && sx === x && sz === z && sy === y + 2 && CLIMB[this.world.get(sx, sy, sz)] === 1;
+      return above || ((this.unrigTop ? sy > y : sy <= y) && (sx !== x || sz !== z) && (this.nav.floor(sx, sy, sz) || CLIMB[this.world.get(sx, sy, sz)] === 1));
+    }
     if (isVoid(this.world.get(x, y, z)) || this.carve.has(key)) return true;
     // Nothing is dug from under rock that is still to be dug and would come down if it were; nor from
     // under rock that wants it to stand on - but for what makes a step up towards it.
-    if (this.wouldDrop(x, y, z) && (this.dropN.get(key) ?? 0) < PATIENCE) {
-      this.keepFor(key, 0, true);
-      return false;
+    if (this.wouldDrop(x, y, z)) {
+      if (this.isStep(key + 65536)) {
+        this.keepFor(key, 6);
+        this.wantWay(sx, sy, sz);
+        return false;
+      }
+      if ((this.dropN.get(key) ?? 0) < PATIENCE) {
+        this.keepFor(key, 0, true);
+        return false;
+      }
     }
     if (!this.stepCut(sx, sy, sz, x, y, z) && this.held(x, y, z) && !this.overhead(sx, sy, sz, x, y, z)) return false;
     if (this.cuts(x, y, z, false)) {
-      this.keepFor(key);
+      this.keepStep(key);
+      // It may be a step that was left to climb out by: then a ladder is wanted there in its stead.
+      this.wantWay(sx, sy, sz);
       return false;
     }
     return true;
+  }
+
+  /**
+   * Every place that can be walked to from one, into `out` - with `shun`, without treading on rock that
+   * is to be dug; with `own`, without the ladders the dwarfs put up themselves. False if there are more
+   * than `cap` of them.
+   */
+  private walkable(from: number, cap: number, shun: boolean, out: Set<number>, own = false): boolean {
+    const nav = this.nav;
+    out.clear();
+    out.add(from);
+    const q = [from];
+    for (let i = 0; i < q.length; i++) {
+      const c = q[i];
+      const n = nav.steps(keyX(c), keyY(c), keyZ(c), false);
+      for (let j = 0; j < n; j++) {
+        if (shun && nav.gone(nav.nx[j], nav.ny[j], nav.nz[j])) continue;
+        const k = cellKey(nav.nx[j], nav.ny[j], nav.nz[j]);
+        if (own && (this.rigged.has(k) || this.rigged.has(k - 65536))) continue;
+        if (out.has(k)) continue;
+        if (out.size >= cap) return false;
+        out.add(k);
+        q.push(k);
+      }
+    }
+    return true;
+  }
+
+  /** Is it shut in a hole it cannot walk out of? Then a ladder is wanted there, before anything else. */
+  private strandCheck(d: Dwarf): void {
+    d.strandAt = this.time;
+    if (d.md > 0 || d.armed || d.visitor || !this.nav.stands(d.x, d.y, d.z)) return;
+    const part = this.wayPart;
+    if (!this.walkable(cellKey(d.x, d.y, d.z), 700, false, part)) return;
+    // Shut in - where there is somebody who is not, to bring a ladder. (A hold that is walled up whole is not shut in.)
+    let out = false;
+    for (const q of this.dwarfs) {
+      if (q !== d && !q.visitor && !part.has(cellKey(q.x, q.y, q.z))) {
+        out = true;
+        break;
+      }
+    }
+    if (!out) return;
+    this.wayWant = this.time;
+    this.wayFrom = cellKey(d.x, d.y, d.z);
+    this.wayUrgent = true;
+  }
+
+  /**
+   * The hole that a step left standing is the way out of: a place with a floor that stays, from which
+   * there will be no walking out when everything that is marked has gone. It is found by walking on
+   * from where the step was got at. The hole is left in `wayPart`. -1 if there is none near.
+   */
+  private holeNear(from: number): number {
+    const nav = this.nav, w = this.world, part = this.wayPart, known = this.wayKnown;
+    known.clear();
+    const seen = new Set<number>([from]);
+    const q = [from];
+    let floods = 0;
+    for (let i = 0; i < q.length && i < 600; i++) {
+      const c = q[i];
+      const x = keyX(c), y = keyY(c), z = keyZ(c);
+      if (!known.has(c) && SOLID[w.get(x, y - 1, z)] === 1 && !w.dig.has(x, y - 1, z) && nav.fits(x, y, z)) {
+        if (++floods > 4) break;
+        if (this.walkable(c, 700, true, part)) return c;
+        // (Part of the hold at large: nothing that is got to from here is a hole.)
+        for (const k of part) known.add(k);
+      }
+      const n = nav.steps(x, y, z, false);
+      for (let j = 0; j < n; j++) {
+        const k = cellKey(nav.nx[j], nav.ny[j], nav.nz[j]);
+        if (!seen.has(k)) {
+          seen.add(k);
+          q.push(k);
+        }
+      }
+    }
+    part.clear();
+    return -1;
+  }
+
+  /**
+   * A ladder near a step that was left standing, that could go on down: one that is made fast to a wall
+   * that stays, and ends in the air over a place that is open under it. The cells it would go on down
+   * through, from the top - the last of them where it would end; or null if there is none near.
+   */
+  private ladderOn(from: number): number[] | null {
+    const nav = this.nav, w = this.world;
+    const seen = new Set<number>([from]);
+    const q = [from];
+    const tried = new Set<number>();
+    for (let i = 0; i < q.length && i < 400; i++) {
+      const c = q[i];
+      const x = keyX(c), z = keyZ(c);
+      let y = keyY(c);
+      // (On a ladder, or stood on the top of one.)
+      if (!CLIMB[w.get(x, y, z)] && CLIMB[w.get(x, y - 1, z)]) y--;
+      if (CLIMB[w.get(x, y, z)]) {
+        while (CLIMB[w.get(x, y - 1, z)]) y--;
+        const foot = cellKey(x, y, z);
+        if (!tried.has(foot)) {
+          tried.add(foot);
+          if (nav.wallStays(x, y, z)) {
+            const col: number[] = [];
+            let floor = false;
+            for (let yy = y - 1; yy > y - 14 && nav.bare(x, yy, z) && nav.wallStays(x, yy, z); yy--) {
+              col.push(cellKey(x, yy, z));
+              const u = w.get(x, yy - 1, z);
+              if (SOLID[u] || CLIMB[u]) {
+                floor = true;
+                break;
+              }
+            }
+            // (One that ends a step over a floor is got on to from there as it is.)
+            if (col.length - (floor ? 1 : 0) >= 1) return col;
+          }
+        }
+      }
+      const m = nav.steps(keyX(c), keyY(c), keyZ(c), false);
+      for (let j = 0; j < m; j++) {
+        const k = cellKey(nav.nx[j], nav.ny[j], nav.nz[j]);
+        if (!seen.has(k)) {
+          seen.add(k);
+          q.push(k);
+        }
+      }
+    }
+    return null;
+  }
+
+  /** (Scratch: where a dwarf with a load stands, as far as it can walk without their own ladders.) */
+  private readonly outPart = new Set<number>();
+  private readonly outFar = new Set<number>();
+
+  /** Is a ladder way wanted, or being made: out of a hole somebody is shut in, or in place of steps that are to go? */
+  private wayLive(): boolean {
+    return this.wayFrom >= 0 && (this.time - this.wayWant < 12 || (this.wayPlan !== null && this.time - this.wayPlanAt < 120));
+  }
+
+  /** It goes to the stores for ladders. */
+  private fetchLadders(d: Dwarf): void {
+    const n = Math.min(DWARF.ladders, this.avail(R_LADDER));
+    const need = new Array(R_COUNT).fill(0);
+    need[R_LADDER] = n;
+    d.res[R_LADDER] = n;
+    this.reserved[R_LADDER] += n;
+    d.task = { kind: 'ladders', cell: -1, need, stage: 0 };
+  }
+
+  /**
+   * A ladder way between a hole and the rest of the hold. Where what is left to dig is the steps that
+   * were left to climb out by, they cannot go while they are the only way: a ladder is set up from the
+   * true floor instead, and then they can. And where somebody is shut in - the rock fell, a ladder came
+   * down - one is brought. The way is one that will still be there when everything marked has gone: it
+   * treads on no rock that is to be dug. One who is in the hole sets it up from below, on the floor; one
+   * who is not hangs it down the wall. Two at a time at most, and the second where the first began.
+   */
+  private ladderWay(d: Dwarf, now = false): boolean {
+    // (Looked for after the work has been looked for in vain, which may have taken all the looking there
+    // is in a step of time: this has its own measure - each dwarf now and then, and one at a time. One who
+    // has just come back with the ladders for it does not wait its turn.)
+    if (d.visitor || this.wayFrom < 0 || (!now && (this.time - d.wayFail < 10 || this.time - this.wayLook < 0.3))) return false;
+    if (d.pack[R_LADDER] <= 0) {
+      if (this.avail(R_LADDER) <= 0) {
+        this.ladderWant = this.time;
+        this.ladderShort = this.time;
+        return false;
+      }
+      if (this.time - d.ladderFail < 40) {
+        this.ladderShort = this.time;
+        return false;
+      }
+    }
+    let at = 0;
+    for (const q of this.dwarfs) if (q !== d && this.time - q.wayT < 25) at++;
+    if (at >= 2) return false;
+    const nav = this.nav, w = this.world, part = this.wayPart;
+    d.wayFail = this.time;
+    this.wayLook = this.time;
+    const here = cellKey(d.x, d.y, d.z);
+    const urgent = this.wayUrgent && this.time - this.wayWant < 12;
+    if (this.wayPlan && this.time - this.wayPlanAt > 120) this.wayPlan = null;
+    if (!urgent) {
+      // The ladder that is there goes on down, before a new one is begun somewhere else: one long ladder
+      // down one wall, as far as the place is open under it.
+      const col = this.ladderOn(this.wayFrom);
+      if (col) {
+        // To its foot as things are - and on down from there, rung by rung. (Not by whatever way leads
+        // to where it will end: that may be the very steps it is to stand in for.)
+        const foot = col[0] + 65536;
+        const f = here === foot ? { path: [] as number[] } : nav.find(d.x, d.y, d.z, (x, y, z) => (cellKey(x, y, z) === foot ? 1 : 0), false, 5000, keyX(foot), keyY(foot), keyZ(foot));
+        this.searchNodes += nav.lastNodes;
+        if (f) {
+          const begun = this.beginWay(d, f.path.concat(col));
+          if (begun !== 0) return begun > 0;
+        }
+      }
+    }
+    // A place to set out from that will stay: not a block that is itself to go.
+    const sound = nav.stands(d.x, d.y, d.z) && !nav.gone(d.x, d.y, d.z);
+    let inside = false, self = false;
+    if (urgent) {
+      // Somebody is shut in: the hole is as far as it can walk. It is one who is not in it that brings the
+      // ladder - unless the one who is in it has ladders of its own: then it sets up its own way out.
+      if (!this.walkable(this.wayFrom, 700, false, part)) {
+        this.wayWant = -1000;
+        return false;
+      }
+      if (part.has(here)) {
+        if (d.pack[R_LADDER] <= 0) return false;
+        self = true;
+      }
+    } else if (sound && this.walkable(here, 700, true, part)) {
+      // It is in the hole itself: there will be no walking out from here when all that is marked has gone.
+      inside = true;
+    } else {
+      // Not in it: the hole that the step last left standing is the way out of.
+      if (!sound || this.holeNear(this.wayFrom) < 0 || part.has(here)) return false;
+    }
+    let goal: GoalFn = (x, y, z) => (part.has(cellKey(x, y, z)) ? 1 : 0);
+    if (self) goal = (x, y, z) => (!part.has(cellKey(x, y, z)) && SOLID[w.get(x, y - 1, z)] === 1 && !w.dig.has(x, y - 1, z) ? 1 : 0);
+    else if (inside) {
+      // From inside: out to a place with a floor, where the steps lead as things are.
+      const real = this.wayReal;
+      this.walkable(here, 2500, false, real);
+      goal = (x, y, z) => {
+        const k = cellKey(x, y, z);
+        return real.has(k) && !part.has(k) && SOLID[w.get(x, y - 1, z)] === 1 ? 1 : 0;
+      };
+    }
+    nav.shun = true;
+    nav.plan = this.wayPlan;
+    const f = nav.find(d.x, d.y, d.z, goal, true, 5000);
+    nav.shun = false;
+    nav.plan = null;
+    this.searchNodes += nav.lastNodes;
+    if (!f) return false;
+    return this.beginWay(d, f.path) > 0;
+  }
+
+  /**
+   * A way that wants ladders is set out on - or the ladders for it are gone for. 1 if the dwarf has
+   * something to do now, -1 if there are not ladders enough for it, 0 if it wants none.
+   */
+  private beginWay(d: Dwarf, path: number[]): number {
+    const nav = this.nav;
+    const rungs: number[] = [];
+    let x = d.x, y = d.y, z = d.z;
+    for (const k of path) {
+      const r = nav.rungFor(x, y, z, keyX(k), keyY(k), keyZ(k));
+      if (r >= 0) rungs.push(r);
+      x = keyX(k);
+      y = keyY(k);
+      z = keyZ(k);
+    }
+    if (rungs.length === 0) return 0;
+    // It is begun only where there are ladders enough to end it: half a ladder is a way to nowhere, and
+    // the ladders in it are wanted for the next half.
+    let have = this.avail(R_LADDER);
+    for (const q of this.dwarfs) have += q.pack[R_LADDER];
+    if (rungs.length > have) {
+      this.ladderWant = this.time;
+      this.ladderShort = this.time;
+      this.ladderMore = rungs.length - have;
+      this.ladderMoreAt = this.time;
+      return -1;
+    }
+    if (!this.wayPlan) {
+      this.wayPlan = new Set(rungs);
+      this.wayPlanAt = this.time;
+    }
+    d.wayFail = -1000;
+    d.wayT = this.time;
+    if (d.pack[R_LADDER] <= 0) {
+      this.fetchLadders(d);
+      return 1;
+    }
+    d.fails = 0;
+    this.go(d, path);
+    return 1;
   }
 
   /**
@@ -4396,12 +4864,36 @@ export class Game {
    */
   private underOk(x: number, y: number, z: number, d: Dwarf): boolean {
     const key = cellKey(x, y - 1, z);
+    this.mustRig = false;
+    this.rigUnder = false;
+    // (A ladder that is to come down is never taken from on top of it.)
+    if (key === this.unrig) return false;
     if (this.carve.has(key)) return true;
+    if (CLIMB[this.world.get(x, y, z)]) {
+      // On a ladder it does not drop with the rock. But it may be what those below get on to the ladder by:
+      // then the ladder goes on down in its place - the rock is cut away, and a ladder hung there at once,
+      // on the wall the ladder is on. Whoever stepped up on to the rock steps across on to that.
+      const stay = this.kept(key) || this.held(x, y - 1, z);
+      if (!stay && !this.cuts(x, y - 1, z, false)) return true;
+      if ((stay ? this.isStep(key) : this.cutWhy === 1) && this.nav.wallStays(x, y - 1, z) && this.time - d.ladderFail >= 40) {
+        if (d.pack[R_LADDER] > 0 || this.avail(R_LADDER) > 0) {
+          this.rigUnder = true;
+          this.wantLadder = d.pack[R_LADDER] <= 0;
+          return true;
+        }
+        this.ladderWant = this.time;
+      }
+      if (!stay) this.keepStep(key);
+      return false;
+    }
     if (this.kept(key) || this.held(x, y - 1, z)) return false;
-    if (CLIMB[this.world.get(x, y, z)]) return true;
     if (!this.cuts(x, y - 1, z, true)) return true;
-    // It would be cut off down there: it has to hang a ladder first.
-    if (this.nav.canRig(x, y, z)) {
+    // It would be cut off down there: it has to hang a ladder first - on a wall that is to stay.
+    this.nav.fast = true;
+    const wall = this.nav.canRig(x, y, z);
+    this.nav.fast = false;
+    if (wall) {
+      this.mustRig = true;
       if (d.pack[R_LADDER] > 0) return true;
       if (this.avail(R_LADDER) > 0) {
         // There are some in the stores: it goes for them first - unless it has just tried, and could not get to them.
@@ -4427,6 +4919,11 @@ export class Game {
         if (this.digOk(tx, ty, tz, d) && this.mayDig(x, y, z, tx, ty, tz)) return cellKey(tx, ty, tz);
       }
       return -1;
+    }
+    if (this.unrig >= 0 && this.unrigTop) {
+      // A ladder that is drawn up by its top, from the brink over it.
+      const ux = keyX(this.unrig), uy = keyY(this.unrig), uz = keyZ(this.unrig);
+      if (y + DWARF.reachDown - 1 === uy && Math.abs(ux - x) <= 1 && Math.abs(uz - z) <= 1 && this.digOk(ux, uy, uz, d) && this.mayDig(x, y, z, ux, uy, uz)) return this.unrig;
     }
     if (!this.world.dig.near(x - 1, y - 1, z - 1, x + 1, y + DWARF.reachUp, z + 1)) return -1;
     const last = REACH.length - 3;
@@ -4694,7 +5191,10 @@ export class Game {
       const other = b.nearest(d.x, d.y, d.z, skip);
       if (other >= 0 && (aim < 0 || near(other, d) < near(aim, d))) aim = other;
     }
+    // (Ladders are put up where they will stay up: on and against nothing that is to be dug.)
+    this.nav.fast = rig;
     const f = aim >= 0 ? this.nav.find(d.x, d.y, d.z, goal, rig, max, keyX(aim), keyY(aim), keyZ(aim), tight) : this.nav.find(d.x, d.y, d.z, goal, rig, max);
+    this.nav.fast = false;
     this.searchNodes += this.nav.lastNodes;
     const log = (this.searchLog[what + (rig ? ' rig' : aim < 0 ? ' all round' : tight ? '' : ' wide')] ??= [0, 0, 0]);
     log[0]++;
@@ -4745,7 +5245,10 @@ export class Game {
     this.sawBusy = busy || this.sawBusy;
     if (this.sawBusy) return null;
     if (d.pack[R_LADDER] <= 0 && (!jobs || this.avail(R_LADDER) <= 0 || this.time - d.ladderFail < 40)) {
-      if (jobs && this.avail(R_LADDER) <= 0) this.ladderWant = this.time;
+      if (jobs && this.avail(R_LADDER) <= 0) {
+        this.ladderWant = this.time;
+        this.ladderShort = this.time;
+      }
       return null;
     }
     f = this.seek(d, goal, true, 5000, what, false, a, b, skip);
@@ -4791,11 +5294,27 @@ export class Game {
       this.structVersion++;
       return;
     }
+    if (this.time - d.strandAt > 6) this.strandCheck(d);
+    if (d.outTo >= 0) {
+      // It was standing about where rock that is to be dug is the only way back: out it comes.
+      const to = d.outTo, fresh = this.time - d.outAt < 8;
+      d.outTo = -1;
+      if (fresh && to !== cellKey(d.x, d.y, d.z)) {
+        const f = this.nav.pathTo(d.x, d.y, d.z, keyX(to), keyY(to), keyZ(to), false, 1500);
+        this.searchNodes += this.nav.lastNodes;
+        if (f && f.path.length > 0) {
+          this.go(d, f.path);
+          return;
+        }
+      }
+    }
     if (d.load >= DWARF.pack) {
       d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
       return;
     }
     if (this.calls.size > 0 && this.answerCall(d)) return;
+    // Somebody is shut in a hole: a ladder is brought, before anything else.
+    if (this.wayUrgent && this.time - this.wayWant < 12 && this.ladderWay(d)) return;
     // Smelting comes first: before anything is dug, built or carried.
     if (this.feedCalls > 0 && this.time - d.feedFail > 8 && this.feedFirst(d)) return;
     // Then arms: to the racks with what is made, and to them for a set when the dwarfs go armed.
@@ -4823,12 +5342,7 @@ export class Game {
       }
       if (f && (this.viaRig || (f.token === 1 && this.wantLadder)) && d.pack[R_LADDER] <= 0) {
         // The way wants ladders, and it has none: it goes for some, and looks again.
-        const n = Math.min(DWARF.ladders, this.avail(R_LADDER));
-        const need = new Array(R_COUNT).fill(0);
-        need[R_LADDER] = n;
-        d.res[R_LADDER] = n;
-        this.reserved[R_LADDER] += n;
-        d.task = { kind: 'ladders', cell: -1, need, stage: 0 };
+        this.fetchLadders(d);
         return;
       }
       if (f) {
@@ -4900,13 +5414,16 @@ export class Game {
         if (missing) this.go(d, []);
         return;
       }
+      // What is left may be the steps that were left to climb out by: then a ladder is set up in their stead.
+      // (And one who has come back with ladders for it goes on with it.)
+      if ((this.time - this.wayWant < 12 || (this.wayPlan !== null && this.time - this.wayPlanAt < 120 && d.pack[R_LADDER] > 0)) && this.ladderWay(d)) return;
       d.fails++;
       // Work that another dwarf has in hand is not work that cannot be got at.
       d.lost = this.sawBusy ? 0 : d.lost + 1;
     }
     d.seen = this.workVersion;
     d.seenAt = this.time;
-    if (d.load > 0 && (d.haulSeen !== this.storeVersion || this.time - d.haulAt > 30)) {
+    if (d.load > 0 && (d.haulSeen !== this.storeVersion || this.time - d.haulAt > 30) && !(d.load === d.pack[R_LADDER] && this.wayLive())) {
       d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
       return;
     }
@@ -5044,7 +5561,11 @@ export class Game {
   // ---- doing it ----------------------------------------------------------------------------------------
 
   private inReach(d: Dwarf, x: number, y: number, z: number): boolean {
-    return Math.abs(x - d.x) <= 1 && Math.abs(z - d.z) <= 1 && y - d.y >= DWARF.reachDown && y - d.y <= DWARF.reachUp + d.up * DWARF.lift;
+    if (Math.abs(x - d.x) > 1 || Math.abs(z - d.z) > 1) return false;
+    const dy = y - d.y;
+    if (dy >= DWARF.reachDown && dy <= DWARF.reachUp + d.up * DWARF.lift) return true;
+    // A ladder is drawn up by its top by one who stands over it: that reaches an arm's length further down.
+    return dy === DWARF.reachDown - 1 && this.unrigTop && cellKey(x, y, z) === this.unrig;
   }
 
   private faceTo(d: Dwarf, x: number, z: number): void {
@@ -5053,9 +5574,13 @@ export class Game {
 
   // ---- ladders of the dwarfs' own ------------------------------------------------------------------------
 
-  /** The foot of the one that is coming down, or -1: for the save. */
+  /** The rung at which the one that is coming down is marked - its foot, or its top - or -1: for the save. */
   get unrigging(): number {
     return this.unrig;
+  }
+
+  get unriggingTop(): boolean {
+    return this.unrig >= 0 && this.unrigTop;
   }
 
   /** From a save: which ladders are the dwarfs' own, and which of them was coming down. */
@@ -5076,7 +5601,7 @@ export class Game {
     }
   }
 
-  restoreRigged(cells: number[], unrig: number): void {
+  restoreRigged(cells: number[], unrig: number, fromTop = false): void {
     const w = this.world;
     for (const k of cells) {
       const id = w.get(keyX(k), keyY(k), keyZ(k));
@@ -5084,6 +5609,7 @@ export class Game {
     }
     if (unrig >= 0 && this.rigged.has(unrig) && w.dig.has(keyX(unrig), keyY(unrig), keyZ(unrig))) {
       this.unrig = unrig;
+      this.unrigTop = fromTop;
       this.unrigAt = this.time;
     }
   }
@@ -5118,65 +5644,115 @@ export class Game {
   }
 
   /**
-   * Could these rungs go, and nobody be cut off by it - nor any place that is still wanted? They lead
-   * from the floor at their foot to whatever can be stepped off them on to, higher up. If that can be
-   * got to from the foot some other way, they are not needed; if it cannot, they are all that leads
-   * there, and may go only if nobody is up there and nothing there is wanted: no work, nothing built to
-   * be used, nothing lying about. A place too big to look all over is taken to be wanted. The answer is
-   * 1 if they may go, 0 if not for now, and 2 if not for as long as the place stays as it is.
+   * Could these rungs go, and nobody be cut off by it - nor any place that is still wanted? Every place
+   * that can be stepped to off them - at their foot, at their top, on the way - is gone over, as far as
+   * one can walk from it without them. If all of it hangs together, they are not needed. If not, they are
+   * all that joins the parts: the biggest part is home (a place too big to look all over is always that),
+   * and they may go only if nobody is in any other part, and nothing there is wanted - no work, nothing
+   * built to be used, nothing lying about. The answer is 1 if they may go, 0 if not for now, and 2 if not
+   * for as long as the place stays as it is. `rungPart` says afterwards which part each place is in, and
+   * `rungHome` which of them is home (-1: there is only one); `rungIdlers` are those who stand about with
+   * nothing to do in a part that is not, and are all that keeps the rungs up.
    */
+  private readonly rungPart = new Map<number, number>();
+  private rungHome = -1;
+  private rungIdlers: Dwarf[] = [];
+
   private spareRungs(rungs: number[]): 0 | 1 | 2 {
-    const nav = this.nav;
+    const nav = this.nav, w = this.world;
     const foot = rungs[0], top = foot + rungs.length * 65536;
     const barred = new Set(rungs);
     barred.add(top);
-    const low = new Set<number>();
+    const part = this.rungPart;
+    part.clear();
+    this.rungHome = -1;
+    this.rungIdlers.length = 0;
+    // Where one steps off them.
     const exits: number[] = [];
-    // Where one steps off them: from the lowest rung, on to the floor at their foot; from the rest, on to what they lead to.
     for (const c of barred) {
       const x = keyX(c), y = keyY(c), z = keyZ(c);
       if (!nav.fits(x, y, z)) continue;
       const n = nav.steps(x, y, z, false);
       for (let i = 0; i < n; i++) {
         const k = cellKey(nav.nx[i], nav.ny[i], nav.nz[i]);
-        if (barred.has(k)) continue;
-        if (c === foot) low.add(k);
-        else exits.push(k);
+        if (!barred.has(k)) exits.push(k);
       }
     }
-    // Each place they lead to is gone over, as far as one can walk from it without them: 1 for what turns
-    // out to lead back to the foot, 2 for what does not.
-    const seen = new Map<number, number>();
+    // The parts: each exit is gone over as far as one can walk from it. One that runs into a part
+    // already gone over is of that part.
+    const cells: number[][] = [];
+    const big: boolean[] = [];
     let looked = 0;
-    const w = this.world;
     for (const e of exits) {
-      if (seen.has(e)) continue;
-      const part = [e];
-      seen.set(e, 0);
-      let back = low.has(e);
-      for (let q = 0; q < part.length && !back; q++) {
-        const c = part[q];
-        if (++looked > 2500) return 2;
+      if (part.has(e)) continue;
+      const idx = cells.length;
+      const mine = [e];
+      part.set(e, idx);
+      let into = -1, over = false;
+      for (let q = 0; q < mine.length && into < 0; q++) {
+        if (++looked > 4000) {
+          over = true;
+          break;
+        }
+        const c = mine[q];
         const n = nav.steps(keyX(c), keyY(c), keyZ(c), false);
         for (let i = 0; i < n; i++) {
           const k = cellKey(nav.nx[i], nav.ny[i], nav.nz[i]);
           if (barred.has(k)) continue;
-          const was = seen.get(k);
-          if (low.has(k) || was === 1) {
-            back = true;
+          const was = part.get(k);
+          if (was === undefined) {
+            part.set(k, idx);
+            mine.push(k);
+          } else if (was !== idx) {
+            into = was;
             break;
           }
-          if (was !== undefined) continue;
-          seen.set(k, 0);
-          part.push(k);
         }
       }
-      for (const c of part) seen.set(c, back ? 1 : 2);
-      if (back) continue;
-      // Nothing leads here but these rungs. Is anybody here - or anything to do, to use or to fetch?
+      if (into >= 0) {
+        for (const c of mine) part.set(c, into);
+        for (const c of mine) cells[into].push(c);
+        continue;
+      }
+      cells.push(mine);
+      big.push(over);
+      // Two places too big to look all over: both are wanted, and these rungs may be all that joins them.
+      if (over && big.indexOf(true) !== idx) return 2;
+      if (over) looked = 0;
+    }
+    // Somebody somewhere below, near by, in no part that was gone over, and shut in where it is - under
+    // a foot that hangs, it may be: for all one knows these rungs are its way back.
+    const lx = keyX(foot), ly = keyY(foot), lz = keyZ(foot), lt = keyY(top);
+    for (const d of this.dwarfs) {
+      if (part.has(cellKey(d.x, d.y, d.z)) || (d.md > 0 && part.has(cellKey(d.fx, d.fy, d.fz)))) continue;
+      if (d.y < lt && d.y > ly - 24 && Math.abs(d.x - lx) <= 8 && Math.abs(d.z - lz) <= 8 && this.walkable(cellKey(d.x, d.y, d.z), 700, false, this.wayReal)) return 0;
+    }
+    if (cells.length <= 1) return 1;
+    let home = big.indexOf(true);
+    if (home < 0) {
+      home = 0;
+      for (let i = 1; i < cells.length; i++) if (cells[i].length > cells[home].length) home = i;
+    }
+    this.rungHome = home;
+    // Nobody in any other part - nor anything to do there, to use or to fetch.
+    let waits = false, lasting = false;
+    const k = this.king;
+    const kingAt = part.get(cellKey(Math.floor(k.x), Math.floor(k.y + 0.01), Math.floor(k.z)));
+    if (kingAt !== undefined && kingAt !== home) return 0;
+    if (this.visitor) {
+      const at = part.get(cellKey(this.visitor.x, this.visitor.y, this.visitor.z));
+      if (at !== undefined && at !== home) return 0;
+    }
+    for (const d of this.dwarfs) {
+      const at = part.get(cellKey(d.x, d.y, d.z)) ?? (d.md > 0 ? part.get(cellKey(d.fx, d.fy, d.fz)) : undefined);
+      if (at === undefined || at === home) continue;
+      if (!d.task && d.md <= 0 && d.pi >= d.path.length && !d.armed) this.rungIdlers.push(d);
+      else waits = true;
+    }
+    for (let p = 0; p < cells.length; p++) {
+      if (p === home) continue;
       let x0 = WX, y0 = WY, z0 = WZ, x1 = 0, y1 = 0, z1 = 0;
-      const here = new Set(part);
-      for (const c of part) {
+      for (const c of cells[p]) {
         const x = keyX(c), y = keyY(c), z = keyZ(c);
         if (x < x0) x0 = x;
         if (x > x1) x1 = x;
@@ -5184,30 +5760,54 @@ export class Game {
         if (y > y1) y1 = y;
         if (z < z0) z0 = z;
         if (z > z1) z1 = z;
-        if (this.heaps.has(c)) return 0;
+        // What lies about there is to be fetched first - and a ladder of their own that stands there is
+        // to come down first: a string of them down into a hole is drawn up from the bottom.
+        if (this.heaps.has(c) || (this.rigged.has(c) && !barred.has(c))) waits = true;
       }
-      for (const d of this.dwarfs) if (here.has(cellKey(d.x, d.y, d.z)) || (d.md > 0 && here.has(cellKey(d.fx, d.fy, d.fz)))) return 0;
-      if (this.visitor && here.has(cellKey(this.visitor.x, this.visitor.y, this.visitor.z))) return 0;
-      const k = this.king;
-      if (k.x >= x0 - 1 && k.x <= x1 + 2 && k.z >= z0 - 1 && k.z <= z1 + 2 && k.y >= y0 - 1 && k.y <= y1 + 2) return 0;
-      if (w.dig.any(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 3, z1 + 1) || this.sites.any(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 3, z1 + 1)) return 0;
+      if (w.dig.any(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 3, z1 + 1) || this.sites.any(x0 - 1, y0 - 1, z0 - 1, x1 + 1, y1 + 3, z1 + 1)) waits = true;
       for (const s of this.structs.values()) {
-        if (s.kind !== 'market' && s.x + s.sx > x0 - 1 && s.x <= x1 + 1 && s.z + s.sz > z0 - 1 && s.z <= z1 + 1 && s.y + s.h > y0 - 1 && s.y <= y1 + 3) return 2;
+        if (s.kind !== 'market' && s.x + s.sx > x0 - 1 && s.x <= x1 + 1 && s.z + s.sz > z0 - 1 && s.z <= z1 + 1 && s.y + s.h > y0 - 1 && s.y <= y1 + 3) lasting = true;
       }
       for (const c of this.lights.keys()) {
         const x = keyX(c), y = keyY(c), z = keyZ(c);
-        if (x >= x0 - 1 && x <= x1 + 1 && z >= z0 - 1 && z <= z1 + 1 && y >= y0 - 1 && y <= y1 + 3) return 2;
+        if (x >= x0 - 1 && x <= x1 + 1 && z >= z0 - 1 && z <= z1 + 1 && y >= y0 - 1 && y <= y1 + 3) lasting = true;
       }
     }
-    return 1;
+    if (lasting) {
+      this.rungIdlers.length = 0;
+      return 2;
+    }
+    if (waits) {
+      this.rungIdlers.length = 0;
+      return 0;
+    }
+    return this.rungIdlers.length > 0 ? 0 : 1;
+  }
+
+  /** A place to take a ladder down from: on a floor beside it, in the part that is home. From its foot (0), from its top (1) - or nowhere (-1). */
+  private rungStand(rungs: number[]): number {
+    const nav = this.nav, part = this.rungPart, home = this.rungHome;
+    const foot = rungs[0], x = keyX(foot), z = keyZ(foot), y = keyY(foot), yTop = y + rungs.length - 1;
+    // (A place that is got to from these rungs as they are - and where they join two parts, one in the
+    // part that is kept: nobody goes down a hole to take away its own way out of it.)
+    const ok = (ax: number, ay: number, az: number): boolean => nav.stands(ax, ay, az) && (home < 0 ? part.has(cellKey(ax, ay, az)) : part.get(cellKey(ax, ay, az)) === home);
+    for (let i = 0; i < 8; i++) {
+      const ax = x + RING_X[i], az = z + RING_Z[i];
+      for (let ly = y; ly >= y - 2; ly--) if (ok(ax, ly, az)) return 0;
+    }
+    for (let i = 0; i < 8; i++) for (let up = 1; up <= 2; up++) if (ok(x + RING_X[i], yTop + up, z + RING_Z[i])) return 1;
+    // Or on the foot of the next ladder over it, where there is a rung's gap between the two.
+    if (CLIMB[this.world.get(x, yTop + 2, z)] === 1 && ok(x, yTop + 2, z)) return 1;
+    return -1;
   }
 
   /**
    * Ladders the dwarfs put up for themselves come down again when the work they were put up for is done:
    * once a second the one that has gone longest unwanted is looked at. It is wanted while anybody is on
-   * it or on the way over it, and while there is anything to dig or to build near it or over it. One
-   * that is spared is marked at its foot, and the next dwarf with nothing better to do takes it down
-   * whole from there, and carries it back to the stores.
+   * it or on the way over it, and while there is anything to dig or to build near it, over it or under
+   * it. One that is spared is marked - at its foot, or at its top where it goes down into a place that
+   * is left - and the next dwarf with nothing better to do takes it down whole from there, and carries
+   * it back to the stores. Those who stand about idle where it leads are called out first.
    */
   private tidyRungs(): void {
     if (this.rigged.size === 0) return;
@@ -5217,16 +5817,17 @@ export class Game {
       // It is coming down. If nobody has got to it in a good while, it is left where it is for now.
       if (this.rigged.has(this.unrig) && w.dig.has(ux, uy, uz) && this.time - this.unrigAt < 90) return;
       if (w.dig.set(ux, uy, uz, false)) this.removals.delete(this.unrig);
-      if (this.rigged.has(this.unrig)) this.rungUse.set(this.unrig, this.time + DWARF.rungLeave);
+      if (this.rigged.has(this.unrig)) this.rungUse.set(this.footOf(this.unrig), this.time + DWARF.rungLeave);
       this.unrig = -1;
       this.planVersion++;
       return;
     }
+    // (The lowest first: a string of them down into a hole is drawn up from the bottom.)
     let pick = -1, since = Infinity;
     for (const key of this.rigged) {
       if (this.rigged.has(key - 65536)) continue;
       const used = this.rungUse.get(key) ?? 0;
-      if (this.time - used >= DWARF.rungIdle && used < since) {
+      if (this.time - used >= DWARF.rungIdle && (pick < 0 || keyY(key) < keyY(pick) || (keyY(key) === keyY(pick) && used < since))) {
         since = used;
         pick = key;
       }
@@ -5234,32 +5835,81 @@ export class Game {
     if (pick < 0) return;
     const rungs = this.rungsOf(pick);
     const x = keyX(pick), y = keyY(pick), z = keyZ(pick), top = y + rungs.length - 1;
-    // Wanted still: by one who is on it, or by work that is reached from it.
-    if (this.onRungs(rungs, null) || w.dig.any(x - 3, y - 1, z - 3, x + 3, top + 12, z + 3) || this.sites.any(x - 3, y - 1, z - 3, x + 3, top + 12, z + 3)) {
+    // Wanted still: by one who is on it, by work that is reached from it - or it is part of a way that is
+    // being made out of a hole.
+    const plan = this.time - this.wayPlanAt < 120 ? this.wayPlan : null;
+    let way = false;
+    if (plan) for (const p of plan) if (keyX(p) === x && keyZ(p) === z) way = true;
+    // (When ladders are short, work near by does not keep one up that leads to none of it.)
+    const short = this.time - this.ladderShort < 60;
+    if (way || this.onRungs(rungs, null) || (!short && (w.dig.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3) || this.sites.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3)))) {
       this.rungUse.set(pick, this.time);
       return;
     }
     const spare = this.spareRungs(rungs);
     if (spare !== 1) {
       this.rungUse.set(pick, this.time + (spare === 2 ? DWARF.rungLeave : DWARF.rungIdle));
+      // Nothing keeps it up but those who stand about where it leads: out they come.
+      if (spare === 0 && this.rungIdlers.length > 0) this.callOut(rungs);
       return;
     }
-    // Somewhere to take it down from: the floor beside its foot.
-    let stand = false;
-    for (let i = 0; i < 8 && !stand; i++) {
-      const ax = x + RING_X[i], az = z + RING_Z[i];
-      for (let ly = y; ly >= y - 2 && !stand; ly--) if (this.nav.stands(ax, ly, az) && this.nav.floor(ax, ly, az)) stand = true;
-    }
-    if (!stand) {
-      this.rungUse.set(pick, this.time + DWARF.rungLeave);
+    // Somewhere to take it down from: the floor beside its foot - or beside its top.
+    const from = this.rungStand(rungs);
+    if (from < 0) {
+      // Nowhere to take it down from by hand. One that hangs over a floor is hooked loose, and picked up there.
+      if (!this.letGo(rungs)) this.rungUse.set(pick, this.time + DWARF.rungLeave);
       return;
     }
-    w.dig.set(x, y, z, true);
-    this.removals.add(pick);
-    this.unrig = pick;
+    const mark = from === 1 ? pick + (rungs.length - 1) * 65536 : pick;
+    w.dig.set(x, keyY(mark), z, true);
+    this.removals.add(mark);
+    this.unrig = mark;
+    this.unrigTop = from === 1;
     this.unrigAt = this.time;
     this.planVersion++;
     this.workVersion++;
+  }
+
+  /**
+   * A ladder of the dwarfs' own that is wanted no more and hangs where nobody can get at it - high on a
+   * wall, when what was stood on to put it up has been dug away: it is let go, and lies on the floor
+   * under it to be carried in. False if there is no floor under it to fall to.
+   */
+  private letGo(rungs: number[]): boolean {
+    const w = this.world, nav = this.nav;
+    const x = keyX(rungs[0]), z = keyZ(rungs[0]);
+    let y = keyY(rungs[0]);
+    if (!PASS[w.get(x, y - 1, z)]) return false;
+    while (y > 2 && y > keyY(rungs[0]) - 60 && PASS[w.get(x, y - 1, z)] && !CLIMB[w.get(x, y - 1, z)]) y--;
+    if (!nav.floor(x, y, z) || !nav.fits(x, y, z)) return false;
+    let n = 0;
+    for (let i = rungs.length - 1; i >= 0; i--) {
+      const k = rungs[i];
+      const id = w.get(keyX(k), keyY(k), keyZ(k));
+      if (!isVoid(id) || (id & 0x7f) !== LADDER) continue;
+      w.set(keyX(k), keyY(k), keyZ(k), AIR | (id & DUG));
+      n++;
+    }
+    if (n > 0) this.layDown(x, y, z, R_LADDER, n);
+    this.planVersion++;
+    return true;
+  }
+
+  /** Those who stand about with nothing to do where a ladder of their own leads, and nowhere else, come out by it: then it can come down. */
+  private callOut(rungs: number[]): void {
+    const nav = this.nav, part = this.rungPart, home = this.rungHome;
+    for (const d of this.rungIdlers) {
+      if (d.task || d.md > 0 || d.pi < d.path.length || d.visitor) continue;
+      // (On rock, that is: the top of the next ladder up is no place to stand about - it would come down again.)
+      const goal: GoalFn = (x, y, z) => (part.get(cellKey(x, y, z)) === home && SOLID[this.world.get(x, y - 1, z)] === 1 && !CLIMB[this.world.get(x, y, z)] && !this.taken(x, y, z, d) ? 1 : 0);
+      const f = nav.find(d.x, d.y, d.z, goal, false, 1500, keyX(rungs[0]), keyY(rungs[0]) + rungs.length, keyZ(rungs[0]));
+      this.searchNodes += nav.lastNodes;
+      if (f && f.path.length > 0) {
+        this.go(d, f.path);
+        d.wait = 0;
+      }
+    }
+    this.rungIdlers.length = 0;
   }
 
   /** A ladder of the dwarfs' own is taken down whole, from its foot: every rung of it, into the bag of the one who does it. */
@@ -5274,8 +5924,10 @@ export class Game {
       this.rungUse.set(key, this.time);
       return;
     }
+    // (From the top down: each rung stands on the one under it.)
     let n = 0;
-    for (const k of rungs) {
+    for (let i = rungs.length - 1; i >= 0; i--) {
+      const k = rungs[i];
       const x = keyX(k), y = keyY(k), z = keyZ(k);
       const id = w.get(x, y, z);
       if (!isVoid(id) || (id & 0x7f) !== LADDER) continue;
@@ -5330,8 +5982,14 @@ export class Game {
         d.wait = 0.4;
         return;
       }
+      // The step under a ladder's foot goes only with a ladder in the bag to hang in its place.
+      if (this.rigUnder && d.pack[R_LADDER] <= 0) {
+        this.dropTask(d);
+        d.wait = 0.5;
+        return;
+      }
       // Where dropping with the rock would cut it off, it makes a ladder fast and hangs on to that.
-      if (!this.carve.has(t.cell) && !CLIMB[this.world.get(d.x, d.y, d.z)] && this.cuts(x, y, z, true)) {
+      if (this.mustRig) {
         if (d.pack[R_LADDER] > 0 && this.nav.canRig(d.x, d.y, d.z)) this.startRig(d, cellKey(d.x, d.y, d.z));
         else {
           this.dropTask(d);
@@ -5344,10 +6002,11 @@ export class Game {
       d.wait = 0.4;
       return;
     }
-    if (!this.carve.has(t.cell) && (this.dropN.get(t.cell) ?? 0) < PATIENCE && this.loosens(x, y, z)) {
+    const barred = this.bars(t.cell, x, y, z);
+    if (barred) {
       // Rock that is still to be dug would come down with it: that goes first - unless it has been left
       // a good while and nobody could get at it. Then down it comes.
-      this.keepFor(t.cell, 0, true);
+      this.keepBarred(t.cell, barred, d);
       this.dropTask(d);
       d.wait = 0.4;
       return;
@@ -5508,6 +6167,7 @@ export class Game {
           // It has its ladders: now for the work they were wanted for.
           this.dropTask(d);
           d.wait = 0;
+          if (this.wayLive()) this.ladderWay(d, true);
           return;
         }
         if (this.searchNodes >= SEARCH_BUDGET) return;
@@ -5537,7 +6197,11 @@ export class Game {
       if (this.searchNodes >= SEARCH_BUDGET) return;
       const f = this.wayTo(d, this.goalSource, 'fetch', this.stores, null, 0, d.fails % 2 === 1, false);
       if (!f) {
-        if (t.kind === 'ladders') d.ladderFail = this.time;
+        if (t.kind === 'ladders') {
+          d.ladderFail = this.time;
+          d.wayT = -1000;
+          this.ladderShort = this.time;
+        }
         this.dropTask(d);
         d.fails++;
         d.lost++;
@@ -5835,7 +6499,10 @@ export class Game {
       this.go(d, f.path);
       return;
     }
-    // Nowhere to take it: it is set down where the dwarf stands, and lies there until there is.
+    // Nowhere to take it. Down where only a ladder of their own leads out, it is carried up out of there
+    // first: what lies about down a hole keeps the ladder to it up.
+    if (this.rigged.size > 0 && d.fails < 2 && this.carryOut(d)) return;
+    // It is set down where the dwarf stands, and lies there until there is somewhere.
     this.unload(d);
     if (this.piles.size === 0) {
       if (!this.saidNoYard) {
@@ -5850,6 +6517,28 @@ export class Game {
     d.haulSeen = this.storeVersion;
     d.haulAt = this.time;
     d.wait = 0.2;
+  }
+
+  /**
+   * One with something to set down, where nothing leads out but a ladder of their own, sets off out of
+   * there by it. False where it stands in the hold at large - or there is no way out at all.
+   */
+  private carryOut(d: Dwarf): boolean {
+    const nav = this.nav, part = this.outPart;
+    const here = cellKey(d.x, d.y, d.z);
+    if (this.rigged.has(here) || this.rigged.has(here - 65536)) return false;
+    if (!this.walkable(here, 700, false, part, true)) return false;
+    const goal: GoalFn = (x, y, z) => {
+      const k = cellKey(x, y, z);
+      return !part.has(k) && !this.rigged.has(k) && !this.rigged.has(k - 65536) && SOLID[this.world.get(x, y - 1, z)] === 1 && !this.taken(x, y, z, d) ? 1 : 0;
+    };
+    const f = nav.find(d.x, d.y, d.z, goal, false, 1500);
+    this.searchNodes += nav.lastNodes;
+    if (!f || f.path.length === 0) return false;
+    // Out of the lesser place into the greater, that is: not up into a loft out of the hold itself.
+    if (this.walkable(f.path[f.path.length - 1], part.size * 2 + 20, false, this.outFar, true)) return false;
+    this.go(d, f.path);
+    return true;
   }
 
   /** The goal of a dwarf tidying up: does something lie next to here that a stockpile has room for? */
@@ -5949,13 +6638,20 @@ export class Game {
     const t = d.task;
     if (d.act === A_RIG) {
       const x = keyX(d.workCell), y = keyY(d.workCell), z = keyZ(d.workCell);
-      if (d.pack[R_LADDER] > 0 && this.nav.canRig(x, y, z)) {
+      if (d.pack[R_LADDER] > 0 && (this.nav.canRig(x, y, z) || (x === d.x && z === d.z && y === d.y && this.nav.canStandRung(x, y, z)))) {
         const here = this.world.get(x, y, z);
         d.pack[R_LADDER]--;
         d.load--;
         this.world.set(x, y, z, LADDER | (here & DUG));
         this.rigged.add(d.workCell);
         this.rungUse.set(this.footOf(d.workCell), this.time);
+        // One more rung of a way out of a hole: it is still being made - until the last of them is up.
+        if (this.wayPlan && this.wayPlan.has(d.workCell)) {
+          this.wayPlanAt = this.time;
+          let whole = true;
+          for (const k of this.wayPlan) if (!CLIMB[this.world.get(keyX(k), keyY(k), keyZ(k))]) whole = false;
+          if (whole) this.wayPlan = null;
+        }
         this.planVersion++;
       }
       d.act = A_IDLE;
@@ -5971,16 +6667,27 @@ export class Game {
       const own = cx === d.x && cz === d.z && cy === d.y - 1;
       if (
         !this.digOk(cx, cy, cz, d) ||
-        !(own ? this.underOk(d.x, d.y, d.z, d) && !this.wantLadder : this.mayDig(d.x, d.y, d.z, cx, cy, cz)) ||
-        (!this.carve.has(t.cell) && (this.dropN.get(t.cell) ?? 0) < PATIENCE && this.loosens(cx, cy, cz))
+        !(own ? this.underOk(d.x, d.y, d.z, d) && !this.wantLadder && !this.mustRig : this.mayDig(d.x, d.y, d.z, cx, cy, cz)) ||
+        this.bars(t.cell, cx, cy, cz)
       ) {
         d.act = A_IDLE;
         this.dropTask(d);
         d.wait = 0.3 + this.rng.next() * 0.4;
         return;
       }
+      const under = own && this.rigUnder;
       this.digCell(d, t.cell);
       d.act = A_IDLE;
+      if (under && d.pack[R_LADDER] > 0 && this.nav.canRig(cx, cy, cz)) {
+        // The ladder goes on down where the step was.
+        const here = this.world.get(cx, cy, cz);
+        d.pack[R_LADDER]--;
+        d.load--;
+        this.world.set(cx, cy, cz, LADDER | (here & DUG));
+        this.rigged.add(t.cell);
+        this.rungUse.set(this.footOf(t.cell), this.time);
+        this.planVersion++;
+      }
       if (d.load >= DWARF.pack) {
         this.dropTask(d);
         d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
@@ -6163,16 +6870,21 @@ export class Game {
       this.giveUp(d);
       return;
     }
+    // A ladder first, where the step wants one - before who is in the way is thought of: one with none to
+    // hang does not change places with whoever is under it, down into a hole.
+    const rung = nav.rungFor(d.x, d.y, d.z, tx, ty, tz);
+    if (rung >= 0) {
+      // (Where it is to go straight up from where it is, the ladder may stand on what it stands on itself.)
+      const rx = keyX(rung), ry = keyY(rung), rz = keyZ(rung);
+      const up = rx === d.x && rz === d.z && ry === d.y;
+      if (d.pack[R_LADDER] > 0 && !d.visitor && (up ? nav.canStandRung(rx, ry, rz) : nav.canRig(rx, ry, rz))) this.startRig(d, rung);
+      else this.giveUp(d);
+      return;
+    }
     // Somebody is there: it does not walk into them.
     const o = this.barred(d, tx, ty, tz);
     if (o) {
       this.bump(d, o, key);
-      return;
-    }
-    const rung = nav.rungFor(d.x, d.y, d.z, tx, ty, tz);
-    if (rung >= 0) {
-      if (d.pack[R_LADDER] > 0 && !d.visitor && nav.canRig(keyX(rung), keyY(rung), keyZ(rung))) this.startRig(d, rung);
-      else this.giveUp(d);
       return;
     }
     d.pi++;
@@ -8540,7 +9252,7 @@ export class Game {
     if (short && this.time - this.lastHint > 120) {
       // Wood that is spoken for is wood on its way to the bench: only none at all is worth saying.
       const wood = this.total[R_WOOD] >= 2 || this.dwarfs.some((d) => d.pack[R_WOOD] >= 2);
-      const what = !bench ? 'bench' : this.time - this.ladderWant < 3 && !wood && this.total[R_LADDER] <= 0 ? 'wood' : '';
+      const what = !bench ? 'bench' : this.time - this.ladderWant < 3 && !wood && (this.total[R_LADDER] <= 0 || this.time - this.ladderMoreAt < 60) ? 'wood' : '';
       if (what) {
         this.lastHint = this.time;
         this.events.push({ type: 'hint', what });

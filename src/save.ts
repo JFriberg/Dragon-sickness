@@ -86,6 +86,8 @@ interface Saved {
   /** Ladders the dwarfs put up for their own work: they come down again when it is done. */
   rigged?: number[];
   unrig?: number;
+  /** It comes down from its top, not from its foot. */
+  unrigTop?: boolean;
   /**
    * The valley folk at their tables in the market: the place, how long each still stays, and its looks -
    * and a 1 after those for one who lies struck down by it. And the stalls that were broken up: the place,
@@ -175,6 +177,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     removals: [...game.removals],
     rigged: [...game.rigged],
     unrig: game.unrigging,
+    unrigTop: game.unriggingTop,
     // (Those on the road are not kept: others come.)
     traders: game.traders
       .filter((t) => !t.raid && (t.state === 1 || t.state === 3 || t.state === 4))
@@ -264,7 +267,7 @@ export function restore(s: Saved): Game {
   for (let k = 0; k < R_COUNT; k++) game.orders[k] = s.orders[k] ?? 0;
   for (const [k, kind, fuel, burn, lit] of s.lights) game.restoreLight(k, { kind, fuel, burn, lit: lit === 1 });
   for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
-  game.restoreRigged(s.rigged ?? [], s.unrig ?? -1);
+  game.restoreRigged(s.rigged ?? [], s.unrig ?? -1, s.unrigTop === true);
   for (const w of s.wrecks ?? []) game.wrecks.set(w[0], w[1]);
   for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4]);
   game.raidDue = s.raidAt ?? -1;
