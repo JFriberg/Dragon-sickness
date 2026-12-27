@@ -169,7 +169,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     // (Those on the road are not kept: others come.)
     traders: game.traders
       .filter((t) => !t.raid && (t.state === 1 || t.state === 3 || t.state === 4))
-      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look] : [t.spot, 0, t.look, 1])),
+      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look, 0, t.deal] : [t.spot, 0, t.look, 1, t.deal])),
     wrecks: [...game.wrecks],
     raidAt: game.raidDue,
     muster: game.muster,
@@ -246,7 +246,7 @@ export function restore(s: Saved): Game {
   for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
   game.restoreRigged(s.rigged ?? [], s.unrig ?? -1);
   for (const w of s.wrecks ?? []) game.wrecks.set(w[0], w[1]);
-  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1);
+  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4]);
   game.raidDue = s.raidAt ?? -1;
   game.muster = s.muster === true;
   game.resetClaims();

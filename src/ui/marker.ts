@@ -6,8 +6,8 @@
 // down arrows) says how deep it is to go, is it shown in the round. The same from above and from inside.
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
-import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { GATES, GATE_Z, GROUND, MARK_SIDE, MARKET, SMELT, STRUCTS, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
+import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
+import { GATES, GATE_Z, GROUND, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
@@ -412,7 +412,7 @@ export class Marker {
       // (One who lies struck down is found where it stood, and on the floor behind that.)
       let [d, at] = this.pass(t.rx, t.ry + 0.2, t.ry + (t.state === 3 ? 0.7 : 2.5), t.rz);
       let near = d < (t.state === 3 ? 1.1 : 0.6);
-      if (!near && t.state === 1 && g.market) {
+      if (!near && t.state === 1 && !t.lone && g.market) {
         const st = g.stall(g.market, t.spot);
         [d, at] = this.pass(st.tx + 0.5, g.market.y + 0.2, g.market.y + 1.3, st.tz + 0.5);
         near = d < 0.8;
@@ -1130,7 +1130,11 @@ export class Marker {
     const th = this.thing;
     if (th?.trader) {
       const s = th.trader.state;
-      if (s === 1) return 'A trader from the valley · click to trade';
+      if (s === 1) {
+        const d = TRADES[th.trader.deal];
+        const deal = d.get === R_GOLD ? `takes ${RES_NAME[d.give].toLowerCase()}, ${d.n} for ${d.m} gold` : `sells ${RES_NAME[d.get].toLowerCase()}, ${d.m} for ${d.n} gold`;
+        return `${th.trader.lone ? 'A travelling merchant' : 'A trader from the valley'} · ${deal} · click to trade`;
+      }
       if (s === 3) return 'A trader from the valley, knocked senseless';
       if (s === 4 || th.trader.bare) return 'A trader from the valley, robbed and beaten';
       return 'A trader from the valley, on the road';

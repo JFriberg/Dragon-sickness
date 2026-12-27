@@ -10,7 +10,7 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
+import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADES, TREE_CFG, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -463,12 +463,12 @@ function useThing(): boolean {
   if (!th) return false;
   if (th.trader) {
     if (th.trader.state === 1) {
-      hud.openTrade();
+      hud.openTrade(th.trader);
       freeMouse();
     } else {
       const s = th.trader.state;
       hud.toast(
-        s === 0 ? 'That trader is still on the way to a table.'
+        s === 0 ? (th.trader.lone ? 'That merchant is still on the road. It stops before the gate.' : 'That trader is still on the way to a table.')
           : s === 3 ? 'That trader is out cold. It will come round when the raiders are gone.'
             : s === 4 || th.trader.bare ? 'That trader has been robbed, and has nothing left to trade.'
               : 'That trader has packed up and is going home.', '', 3);
@@ -710,7 +710,10 @@ function hear(e: GameEvent): void {
       break;
     case 'trader':
       // The first to come is news; after that they come and go.
-      if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come along the road with a barrow.', '', 5);
+      if (e.came && e.lone) {
+        const d = TRADES[e.deal ?? 0];
+        hud.toast(`A travelling merchant has stopped on the road before the gate. Today it takes ${RES_NAME[d.give].toLowerCase()}: ${d.n} for ${d.m} gold. Click it to trade.`, 'good', 9);
+      } else if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come along the road with a barrow.', '', 5);
       break;
     case 'trade':
       sound.chime();

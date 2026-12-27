@@ -252,6 +252,16 @@ export const TRADES: readonly Trade[] = [
   { give: R_GOLD, n: 1, get: R_WOOD, m: 20 },
 ];
 
+/** What each of the TRADES is called, from the dwarfs' side of the table. */
+export const TRADE_NAME = ['Buys rock', 'Buys coal', 'Buys iron', 'Sells wood'] as const;
+
+/**
+ * The merchant who travels the road alone, where there is no market yet: one a day. When in the day it
+ * comes by (as a part of the day), how long it stops before the gate, how far along the road from the
+ * gate's line, and which of the TRADES it does - one a day, in turn. It buys, and sells nothing.
+ */
+export const PEDLAR = { at: 0.04, stay: 360, off: 5, deals: [1, 2, 0] as readonly number[] };
+
 /** A day and a night, in seconds; how much of it is light; and the hour a new game begins at (0 is sunrise). */
 export const DAY = { len: 1500, light: 0.72, start: 0.1 };
 

@@ -3,8 +3,8 @@
 import './hud.css';
 import type { Quality } from '../render/stage';
 import { FINE, RES_KEY, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { ARMS, DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, SMELT, STRUCTS, TRADES, pieceCost } from '../sim/config';
-import type { Game, Struct } from '../sim/game';
+import { ARMS, DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, SMELT, STRUCTS, TRADES, TRADE_NAME, pieceCost } from '../sim/config';
+import type { Game, Struct, Trader } from '../sim/game';
 import { GROUPS, type Marker, type ToolDef, type ToolId } from './marker';
 
 /** What the screen needs to know of the rest, and may ask of it. */
@@ -168,6 +168,11 @@ export class Hud {
   private readonly armsBox: HTMLElement;
   private readonly trade: HTMLElement;
   private readonly tradeRows: HTMLButtonElement[][] = [];
+  private readonly tradeLines: HTMLElement[] = [];
+  private readonly tradeTitle: Text;
+  private readonly tradeNote: Text;
+  /** The trader the panel is open for: its number. */
+  private tradeWith = -1;
   private readonly tradeHave: Text;
   private readonly tradeSay: Text;
   /** The furnace's panel: which furnace it is of, how it stands, and the buttons that are lit for what it is set to. */
@@ -477,7 +482,10 @@ export class Hud {
     // The market: what the traders give and take.
     this.trade = el('div', 'p panel hide');
     this.trade.id = 'trade';
-    this.trade.append(this.panelHead('The market', 'The traders take rock, coal and iron for gold, and sell cut wood.'));
+    const tHead = this.panelHead('A trader from the valley', '');
+    this.tradeTitle = new Text(tHead.querySelector('h3') as HTMLElement);
+    this.tradeNote = new Text(tHead.querySelector('.about') as HTMLElement);
+    this.trade.append(tHead);
     const have = el('div', 'have');
     this.tradeHave = new Text(have, true);
     this.trade.append(have);
@@ -491,7 +499,7 @@ export class Hud {
         const b = el('button', '', text);
         b.onclick = () => {
           link.press();
-          const r = link.game.trade(i, n);
+          const r = link.game.trade(this.tradeWith, n);
           this.tradeSay.set(r.done > 0 ? `Done: ${t.n * r.done} ${SHORT[t.give]} for ${t.m * r.done} ${SHORT[t.get]}.${n < 100000 && r.why ? ' ' + r.why + '.' : ''}` : r.why + '.');
           this.slow = 0;
         };
@@ -499,6 +507,7 @@ export class Hud {
         btns.append(b);
       }
       this.tradeRows.push(row);
+      this.tradeLines.push(line);
       line.append(what, btns);
       this.trade.append(line);
     });
@@ -725,8 +734,17 @@ export class Hud {
     this.slow = 0;
   }
 
-  openTrade(): void {
+  /** Trade with one of the valley folk: each of them deals in one thing. */
+  openTrade(t: Trader): void {
     this.closePanel();
+    this.tradeWith = t.id;
+    const d = TRADES[t.deal];
+    this.tradeTitle.set(`${t.lone ? 'A travelling merchant' : 'A trader from the valley'} · ${TRADE_NAME[t.deal].toLowerCase()}`);
+    this.tradeNote.set(
+      (d.get === R_GOLD ? `This one takes ${SHORT[d.give]} for gold: ${d.n} for ${d.m}.` : `This one sells cut ${SHORT[d.get]}: ${d.m} for ${d.n} gold.`) +
+        (t.lone ? ' It deals in one thing, and tomorrow\'s merchant in another.' : ' Each trader deals in one thing: ask at the other tables for the rest.'),
+    );
+    this.tradeLines.forEach((line, i) => line.classList.toggle('hide', i !== t.deal));
     this.trade.classList.remove('hide');
     this.tradeSay.set('');
     this.slow = 0;
@@ -999,13 +1017,15 @@ export class Hud {
       }
     }
     if (!this.trade.classList.contains('hide')) {
-      const here = g.traders.filter((t) => t.state === 1).length;
+      const who = g.traders.find((t) => t.id === this.tradeWith && !t.raid);
+      const here = !!who && who.state === 1;
+      const d = who ? TRADES[who.deal] : null;
       this.tradeHave.set(
-        [R_ROCK, R_COAL, R_IRON, R_GOLD, R_WOOD].map((k) => `<span class="res"><i style="background:${RES_COLOUR[k]}"></i><b>${g.total[k]}</b> ${SHORT[k]}</span>`).join('') +
-          `<div class="who">${here === 0 ? 'No trader is at a table just now.' : here === 1 ? 'One trader is at a table.' : `${here} traders are at their tables.`}</div>`,
+        (d ? [d.give, d.get] : [R_GOLD]).map((k) => `<span class="res"><i style="background:${RES_COLOUR[k]}"></i><b>${g.total[k]}</b> ${SHORT[k]}</span>`).join('') +
+          `<div class="who">${here ? `It stays ${Math.max(1, Math.ceil(who.t / 60))} min more.` : 'This trader has packed up.'}</div>`,
       );
       TRADES.forEach((t, i) => {
-        const can = here > 0 && g.spare(t.give) >= t.n;
+        const can = here && who.deal === i && g.spare(t.give) >= t.n;
         for (const b of this.tradeRows[i]) b.disabled = !can;
       });
     }

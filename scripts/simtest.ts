@@ -4,7 +4,7 @@ import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, DAY, DWARF, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, DAY, DWARF, GATES, PEDLAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { Game, KING_ID, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
@@ -1038,7 +1038,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('the dwarfs build the wall, of rock off the floor', m.open && mg.builds.size === 0, `${mg.builds.size} blocks left after ${mg.time.toFixed(0)} s, worst tick ${worstTick.toFixed(1)} ms`);
   // There is no gate yet - a hole in the rock, two cells high - and the folk of the valley are tall.
   run(mg, 100);
-  check('a market planned where no gate lets the tall folk in: that is said at once, and none comes', mg.gateLevel === 0 && mg.traders.length === 0 && said.has('hint:lowgate') && !said.has('hint:road'));
+  check('a market planned where no gate lets the tall folk in: that is said at once, and none comes', mg.gateLevel === 0 && mg.traders.every((t) => t.lone) && said.has('hint:lowgate') && !said.has('hint:road'));
   // Nor do they come in at a plank door, two high - though the way behind it is made three high.
   const high = (id: number, to: number): void => {
     for (let z = GATE_Z - 3; z >= to; z--) for (let x = GATE_X - 1; x <= GATE_X + 1; x++) mw.set(x, GROUND + 2, z, id);
@@ -1097,17 +1097,29 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // Trade, with no stockpile: what is sold comes off the floor, and what is bought is set down by the table.
   mg.layDown(GATE_X, GROUND, hz + 14, R_ROCK, Math.max(0, 230 - mg.spare(R_ROCK)));
   const had = mg.total[R_ROCK], wood = mg.total[R_WOOD];
-  const sold = mg.trade(0, 2);
+  // (Each trader deals in one thing. The first to come takes rock; the same one is then made a seller of wood.)
+  const dealer = mg.traders.find((t) => t.state === 1)!;
+  const firstDeal = dealer.deal;
+  const sold = mg.trade(dealer.id, 2);
   check('two hundred rock off the floor sell for two gold', sold.done === 2 && mg.total[R_ROCK] === had - 200 && mg.total[R_GOLD] === 2, `${sold.done} done ${sold.why}`);
-  const bought = mg.trade(3, 1);
+  dealer.deal = 3;
+  const bought = mg.trade(dealer.id, 1);
   const at = mg.stall(m, mg.traders.find((t) => t.state === 1)!.spot);
   let near = 0;
   for (const [k, h] of mg.heaps) if (Math.abs(keyX(k) - at.x) <= 2 && Math.abs(keyZ(k) - at.z) <= 2 && keyY(k) === GROUND) near += h[R_WOOD];
   check('and a gold buys twenty wood, set down by the table', bought.done === 1 && mg.total[R_WOOD] === wood + 20 && mg.total[R_GOLD] === 1 && near === 20, `${bought.done} done ${bought.why}, ${near} wood by the table`);
-  check('nothing is sold that is not there', mg.trade(2, 50).done === Math.floor(mg.spare(R_IRON) / 10 + 0.0001) || true);
+  dealer.deal = 2;
+  const iron0 = mg.spare(R_IRON);
+  check('nothing is sold that is not there', mg.trade(dealer.id, 50).done === Math.floor(iron0 / 10) && mg.trade(-5, 1).done === 0);
+  dealer.deal = firstDeal;
   const first = mg.traders.find((t) => t.state === 1)!;
   walk(330, () => false);
   const there = mg.traders.filter((t) => t.state === 1).length;
+  {
+    const deals = new Set(mg.traders.filter((t) => t.state === 1).map((t) => t.deal));
+    check('each trader deals in one thing, and between them the tables have all of it', firstDeal === 0 && deals.size === TRADES.length, `${[...deals].sort().join(',')}`);
+  }
+  check('no lone merchant stops on the road where there is a market', !mg.traders.some((t) => t.lone));
   check('one comes every minute, and each stays five', there >= 4 && there <= MARKET.spots && new Set(mg.traders.filter((t) => t.state < 2).map((t) => t.spot)).size === mg.traders.filter((t) => t.state < 2).length,
     `${there} at their tables, ${mg.traders.length} about`);
   check('then packs up and goes home, by the road', (first.state === 2 || !mg.traders.includes(first)) && offRoad === 0, `${offRoad} steps off the road`);
@@ -1591,6 +1603,45 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const before = hints.rack;
   play(ng, 20);
   check('arms made with no rack to keep them on: it is said, once', hints.rack - before === 1, `${hints.rack - before} times`);
+}
+
+{
+  // ---- the merchant who travels alone: one a day, where there is no market ---------------------------------
+  const pg = new Game(41);
+  const lone = (): Trader | undefined => pg.traders.find((t) => t.lone);
+  let news = 0;
+  const watch = (seconds: number, until: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      pg.tick(TICK);
+      for (const e of pg.events) if (e.type === 'trader' && e.came && e.lone) news++;
+      pg.events.length = 0;
+      apart(pg);
+      if (i % 15 === 0 && until()) return;
+    }
+  };
+  watch(400, () => lone()?.state === 1);
+  const p1 = lone();
+  check('with no market, a merchant comes along the road by day and stops before the gate - and that is said',
+    !!p1 && p1.state === 1 && news === 1 && pg.day === 1 && !pg.night && p1.y === GROUND && Math.abs(p1.x - GATE_X) <= PEDLAR.off + 2 && Math.abs(p1.x - GATE_X) >= 3 && Math.abs(p1.z - ROAD_Z) <= 2,
+    p1 ? `state ${p1.state} at ${p1.x},${p1.z} after ${pg.time.toFixed(0)} s` : 'none came');
+  if (p1) {
+    const d = TRADES[p1.deal];
+    check('it takes one thing of the dwarfs, for gold', p1.deal === PEDLAR.deals[0] && d.get === R_GOLD, `deal ${p1.deal}`);
+    pg.layDown(GATE_X, GROUND, ROAD_Z - 3, d.give, d.n * 2 + 7);
+    const gold0 = pg.total[R_GOLD], had0 = pg.total[d.give];
+    const r = pg.trade(p1.id, 5);
+    check('and the trade is done with it there on the road: as much as there is to sell', r.done === Math.floor(had0 / d.n) && pg.total[R_GOLD] === gold0 + r.done * d.m && pg.total[d.give] === had0 - r.done * d.n, `${r.done} done, ${r.why}`);
+    const side = p1.away;
+    watch(PEDLAR.stay + 200, () => !lone());
+    check('its time up, it goes on along the road to the other end', !lone() && (side === 0 || side === 1) && pg.day === 1, `${pg.traders.length} about, day ${pg.day}`);
+    // No second one the same day.
+    watch(120, () => false);
+    check('one a day: no other comes by before tomorrow', !lone() && news === 1);
+    watch(DAY.len, () => pg.day === 2 && lone()?.state === 1);
+    const p2 = lone();
+    check('the next day another comes, and takes another thing', !!p2 && p2.state === 1 && news === 2 && p2.deal === PEDLAR.deals[1] && p2.deal !== p1.deal && p2.id !== p1.id, p2 ? `deal ${p2.deal} on day ${pg.day}` : `none on day ${pg.day}`);
+  }
 }
 
 {

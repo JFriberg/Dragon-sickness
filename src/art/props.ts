@@ -651,9 +651,11 @@ function yardFence(): Geo {
 /**
  * A trader's stall: a table two cells wide on trestles, as high as a tall man's hip, under the frame of an
  * awning. Its front, where the custom stands, is towards +z. The trader stands behind its -x half, with the
- * scales and the coin; what is for sale is laid out on the other, before the barrow it came in.
+ * scales and the coin; what it deals in is laid out on the other, before the barrow it came in - rock,
+ * coal or iron that it takes, or the wood it sells (`ware` 0 to 3) - and is cut into the board that hangs
+ * over it.
  */
-function stallTable(): Geo {
+function stallTable(ware: number): Geo {
   const parts: Geo[] = [];
   const pale = { c: C.woodPale, vary: 0.1 };
   // The boards of the top, and a batten under them at either end.
@@ -692,28 +694,69 @@ function stallTable(): Geo {
     parts.push(at(box(0.008, 0.16, 0.008, iron), -0.3 + k * 0.19, 1.42, 0.08));
     parts.push(at(cyl(0.075, 0.05, 0.025, 8, { c: C.bar, metal: 0.8, rough: 0.4 }), -0.3 + k * 0.19, 1.335, 0.08));
   }
-  // What it sells is wood: a pile of logs, and sawn boards beside it.
-  const logAt: [number, number][] = [[-0.16, 0], [0, 0], [0.16, 0], [-0.08, 1], [0.08, 1], [0, 2]];
-  logAt.forEach(([z, row], i) => {
-    const log = cyl(0.078, 0.078, 0.62, 7, { c: i % 2 ? 0x7a5a3a : 0x6a4c30, vary: 0.1 }).rotateZ(X90);
-    parts.push(at(log, 0.58, 1.14 + row * 0.136, z - 0.02));
-    for (const e of [-1, 1]) parts.push(at(cyl(0.064, 0.064, 0.006, 7, { c: 0xa5855f, vary: 0.1 }).rotateZ(X90), 0.58 + e * 0.312, 1.14 + row * 0.136, z - 0.02));
-  });
-  for (let i = 0; i < 6; i++) parts.push(at(box(0.15, 0.045, 0.6, { c: i % 2 ? 0xa98658 : 0x97764c, vary: 0.1 }), 0.1 + (i % 2) * 0.012, 1.083 + i * 0.046, 0.0));
-  // Under it: a crate with more of the same, and a sack.
+  const rr = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
+  const coalSkin = (i: number): Skin => (i % 5 === 0 ? { c: 0x2c2e36, metal: 0.6, rough: 0.25 } : { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 });
+  const barSkin = (i: number): Skin => ({ c: i % 2 ? 0x7a828e : 0x6a717c, metal: 0.85, rough: 0.38 });
+  // The crate under the table, and a sack beside it.
   for (const k of [-1, 1]) {
     parts.push(at(box(0.5, 0.36, 0.035, wood), 0.42, 0.19, k * 0.2));
     parts.push(at(box(0.035, 0.36, 0.38, wood), 0.42 + k * 0.235, 0.19, 0));
   }
   parts.push(at(box(0.5, 0.03, 0.42, woodD), 0.42, 0.02, 0));
-  for (let i = 0; i < 3; i++) parts.push(at(cyl(0.07, 0.07, 0.44, 6, { c: 0x6a4c30, vary: 0.1 }).rotateZ(0.3 - i * 0.3), 0.32 + i * 0.1, 0.36, -0.06 + i * 0.06));
   parts.push(at(ball(0.2, { c: 0x9a8a66, vary: 0.1 }, 7, 5).scale(1, 1.15, 0.9), -0.4, 0.22, -0.05));
   parts.push(at(cyl(0.05, 0.09, 0.1, 6, { c: 0x9a8a66, vary: 0.1 }), -0.4, 0.47, -0.05));
-  // A board on two cords from the front rail, with a tree cut into it: wood is sold here.
+  // The board on two cords from the front rail.
   parts.push(at(box(0.36, 0.26, 0.03, pale), 0.47, 2.22, 0.43));
   for (const k of [-1, 1]) parts.push(at(box(0.012, 0.12, 0.012, { c: 0xc8b890 }), 0.47 + k * 0.14, 2.4, 0.43));
-  parts.push(at(cone(0.085, 0.15, 3, { c: 0x3e5a36, vary: 0.06 }).scale(1, 1, 0.12), 0.47, 2.25, 0.447));
-  parts.push(at(box(0.03, 0.07, 0.012, woodD), 0.47, 2.15, 0.447));
+  if (ware === 3) {
+    // What it sells is wood: a pile of logs, and sawn boards beside it.
+    const logAt: [number, number][] = [[-0.16, 0], [0, 0], [0.16, 0], [-0.08, 1], [0.08, 1], [0, 2]];
+    logAt.forEach(([z, row], i) => {
+      const log = cyl(0.078, 0.078, 0.62, 7, { c: i % 2 ? 0x7a5a3a : 0x6a4c30, vary: 0.1 }).rotateZ(X90);
+      parts.push(at(log, 0.58, 1.14 + row * 0.136, z - 0.02));
+      for (const e of [-1, 1]) parts.push(at(cyl(0.064, 0.064, 0.006, 7, { c: 0xa5855f, vary: 0.1 }).rotateZ(X90), 0.58 + e * 0.312, 1.14 + row * 0.136, z - 0.02));
+    });
+    for (let i = 0; i < 6; i++) parts.push(at(box(0.15, 0.045, 0.6, { c: i % 2 ? 0xa98658 : 0x97764c, vary: 0.1 }), 0.1 + (i % 2) * 0.012, 1.083 + i * 0.046, 0.0));
+    for (let i = 0; i < 3; i++) parts.push(at(cyl(0.07, 0.07, 0.44, 6, { c: 0x6a4c30, vary: 0.1 }).rotateZ(0.3 - i * 0.3), 0.32 + i * 0.1, 0.36, -0.06 + i * 0.06));
+    // A tree, cut into the board.
+    parts.push(at(cone(0.085, 0.15, 3, { c: 0x3e5a36, vary: 0.06 }).scale(1, 1, 0.12), 0.47, 2.25, 0.447));
+    parts.push(at(box(0.03, 0.07, 0.012, woodD), 0.47, 2.15, 0.447));
+  } else if (ware === 0) {
+    // It takes rock: what it has had of the dwarfs today lies in a heap on the boards, and in the crate.
+    const lay: [number, number, number, number][] = [[0.3, 0, -0.14, 1.0], [0.62, 0, -0.1, 1.15], [0.44, 0, 0.16, 0.95], [0.74, 0, 0.17, 0.85], [0.16, 0, 0.12, 0.7], [0.46, 0.17, 0.0, 0.9], [0.62, 0.16, 0.06, 0.7]];
+    lay.forEach(([x, y, z, s], i) => parts.push(at(boulder(0.26 * s, 0.19 * s, 0.23 * s, 5, i + 31, rawSkin(i)).rotateY(i * 1.3), x, 1.06 + 0.095 * s + y, z)));
+    for (let i = 0; i < 4; i++) parts.push(at(boulder(0.2, 0.15, 0.18, 5, i + 41, rawSkin(i + 2)).rotateY(i * 2.1), 0.3 + (i % 2) * 0.22, 0.36 + (i > 1 ? 0.07 : 0), -0.08 + (i > 1 ? 0.14 : 0)));
+    // A block of rock, cut into the board.
+    parts.push(at(boulder(0.2, 0.15, 0.03, 5, 9, { c: 0x77736b, vary: 0.1 }), 0.47, 2.215, 0.447));
+  } else if (ware === 1) {
+    // It takes coal: a shallow tray of it on the boards, heaped, and more in the crate.
+    parts.push(at(box(0.74, 0.03, 0.56, woodD), 0.47, 1.075, 0));
+    for (const k of [-1, 1]) {
+      parts.push(at(box(0.74, 0.09, 0.03, wood), 0.47, 1.12, k * 0.28));
+      parts.push(at(box(0.03, 0.09, 0.56, wood), 0.47 + k * 0.37, 1.12, 0));
+    }
+    for (let i = 0; i < 30; i++) {
+      const a = i * 2.4, d = Math.sqrt(rr(i, 3)) * 0.3;
+      const x = 0.47 + Math.cos(a) * d * 1.05, z = Math.sin(a) * d * 0.8;
+      parts.push(at(ico(0.062 + rr(i, 5) * 0.036, 0, coalSkin(i)), x, 1.13 + (0.3 - d) * 0.42 * (0.6 + rr(i, 7) * 0.5), z));
+    }
+    for (let i = 0; i < 8; i++) parts.push(at(ico(0.07 + rr(i, 9) * 0.03, 0, coalSkin(i + 3)), 0.26 + (i % 4) * 0.105, 0.37 + (i > 3 ? 0.06 : 0), -0.1 + ((i * 3) % 4) * 0.07));
+    // A black lump, cut into the board.
+    parts.push(at(ico(0.1, 0, { c: 0x17181c, vary: 0.1, rough: 0.5 }).scale(1, 0.9, 0.16), 0.47, 2.215, 0.447));
+  } else {
+    // It takes iron: the bars are stacked crosswise on the boards, and there are more in the crate.
+    for (let row = 0; row < 3; row++) {
+      for (let i = 0; i < 3 - (row > 1 ? 1 : 0); i++) {
+        const bar = taper(box(0.5, 0.07, 0.112, barSkin(i + row), 0.008), 0.9, 0.72);
+        if (row % 2) bar.rotateY(X90);
+        const o = (i - (row > 1 ? 0.5 : 1)) * 0.15;
+        parts.push(at(bar, 0.47 + (row % 2 ? o : 0), 1.095 + row * 0.072, row % 2 ? 0 : o));
+      }
+    }
+    for (let i = 0; i < 3; i++) parts.push(at(taper(box(0.42, 0.07, 0.11, barSkin(i), 0.008), 0.9, 0.72).rotateZ(0.5), 0.3 + i * 0.12, 0.33, -0.08 + i * 0.07));
+    // A bar, cut into the board.
+    parts.push(at(taper(box(0.24, 0.085, 0.03, { c: 0x6a717c, metal: 0.85, rough: 0.38 }, 0.006), 0.8, 1), 0.47, 2.21, 0.447));
+  }
   return model(parts, { dist: 0.3, strength: 0.6, ground: 0 });
 }
 
@@ -1326,7 +1369,8 @@ export interface PropLib {
   /** What shows in a furnace's bins and on its slab, by how much of it there is (see `forgeGoods`). */
   forgeGoods: { coal: THREE.BufferGeometry[]; ore: THREE.BufferGeometry[]; rock: THREE.BufferGeometry[]; bars: THREE.BufferGeometry[]; blocks: THREE.BufferGeometry[] };
   yard: THREE.BufferGeometry;
-  table: THREE.BufferGeometry;
+  /** A trader's table, by what it deals in: rock, coal, iron, wood. */
+  tables: THREE.BufferGeometry[];
   awning: THREE.BufferGeometry;
   barrow: THREE.BufferGeometry;
   /** The same three after a robbery, in the same frames; and the star over one who was knocked down. */
@@ -1392,7 +1436,7 @@ export function propLib(): PropLib {
     forge: [forge(false), forge(true)],
     forgeGoods: forgeGoods(),
     yard: yardFence(),
-    table: stallTable(),
+    tables: [0, 1, 2, 3].map(stallTable),
     awning: stallAwning(),
     barrow: barrow(),
     tableWreck: stallWreck(),

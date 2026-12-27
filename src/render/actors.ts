@@ -282,7 +282,7 @@ export class ActorsView {
   private leafShake = 0;
   /** How much of a stride each of them is taking: its legs stop when it has to wait. */
   private readonly gait = new Map<number, number>();
-  private readonly tables: Batch;
+  private readonly tables: Batch[];
   private readonly folk: Batch[];
   // What the dwarfs have built that is bigger than a cell: how each kind of it is drawn.
   private readonly looks = new Map<StructKind, WorkLook>();
@@ -390,7 +390,7 @@ export class ActorsView {
     this.rocks = new Batch(rock, 170, mat, g);
     const lib = propLib();
     this.barrows = new Batch(lib.barrow, 8, mat, g);
-    this.tables = new Batch(lib.table, 8, mat, g);
+    this.tables = lib.tables.map((t) => new Batch(t, 8, mat, g));
     this.awnings = new Batch(lib.awning, 8, mat, g);
     this.tableWrecks = new Batch(lib.tableWreck, 8, mat, g);
     this.awningWrecks = new Batch(lib.awningWreck, 8, mat, g);
@@ -398,7 +398,7 @@ export class ActorsView {
     this.stars = new Batch(lib.star, 24, mat, g);
     this.folk = [
       this.vBody, this.vTrim, this.vHead, ...this.vOvers, ...this.vHairs, ...this.vFaces, ...this.vHats, this.vArm, this.vHand, this.vLeg, this.vBoot,
-      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.barrows, this.tables, this.awnings,
+      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.barrows, ...this.tables, this.awnings,
       this.tableWrecks, this.awningWrecks, this.barrowWrecks, this.stars,
     ];
     {
@@ -801,7 +801,8 @@ export class ActorsView {
     const raid = t.raid;
     const L = villagerLook(t.look, raid);
     const down = !raid && (t.state === 3 || t.state === 4);
-    const walking = raid ? (t.state !== 6 && t.state !== 8) || t.md > 0 : !down && t.state !== 1;
+    // (One who travels alone has no stall: it stands by its barrow, the shafts in its hands.)
+    const walking = raid ? (t.state !== 6 && t.state !== 8) || t.md > 0 : !down && (t.state !== 1 || t.lone);
     const bare = !raid && t.bare;
     // Where the wheel of its barrow is: on the way ahead of it, round the corner and down the step first.
     const wx = t.owx + (t.wx - t.owx) * alpha, wy = t.owy + (t.wy - t.owy) * alpha, wz = t.owz + (t.wz - t.owz) * alpha;
@@ -953,7 +954,7 @@ export class ActorsView {
         this.stars.add(mO, 1, 1, 1, STAR);
       }
     }
-    if (bare || !game.market) return;
+    if (bare || raid) return;
     if (walking) {
       // The barrow goes before: its shafts in the trader's hands, its wheel on the ground where the wheel
       // is - nose down over a step, nose up onto one - and it rocks a little on that one wheel.
@@ -962,7 +963,7 @@ export class ActorsView {
       const up = 0.02 + 0.7126 - (0.78 * ct + 1.1 * st), fwd = 1.2 - 1.1448 - 0.78 * st + 1.1 * ct;
       mO.makeRotationFromEuler(eT.set(tip, yaw, Math.sin(ph) * 0.03 * pace, 'YXZ')).setPosition(px + sy * fwd, py + up, pz + cy * fwd);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
-    } else if (!game.wrecks.has(t.spot)) {
+    } else if (game.market && !game.wrecks.has(t.spot)) {
       // Its stall before it, two cells wide, under an awning of its own colour: half of it before the trader,
       // and half before the barrow, which is set down at its elbow. (Broken up, it is drawn with the wrecks.)
       const st = game.stall(game.market, t.spot);
@@ -970,7 +971,7 @@ export class ActorsView {
       // Under the cudgels it jumps at every blow.
       const jolt = this.stallJolt(game, t, time);
       mO.makeRotationFromEuler(eT.set(jolt * 0.05, st.face, jolt * 0.035, 'YXZ')).setPosition(st.tx + 0.5 + fc * 0.5, game.market.y, st.tz + 0.5 - fs * 0.5);
-      this.tables.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      this.tables[t.deal & 3].add(mO, this.lit[0], this.lit[1], this.lit[2]);
       this.awnings.add(mO, this.lit[0], this.lit[1], this.lit[2], L.cloth);
       mO.makeRotationFromEuler(eT.set(0, st.face + 0.1, -jolt * 0.06, 'YXZ')).setPosition(st.x + 0.5 + fc - fs * 0.62, game.market.y, st.z + 0.5 - fs - fc * 0.62);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
