@@ -210,6 +210,15 @@ export class Sound {
     this.tone(660, 0.05, 0.05, 'triangle', 1.3);
   }
 
+  /** A coin struck at the mint: the die coming down, and the ring of the gold. Only near by. */
+  coin(near: number): void {
+    if (near <= 0.45) return;
+    const k = ((near - 0.45) / 0.55) ** 2;
+    this.burst(900, 1.5, 0.05, 0.1 * k, 'lowpass');
+    this.tone(2900 + Math.random() * 500, 0.16, 0.035 * k, 'sine', 0.985, 0.03);
+    this.tone(4350 + Math.random() * 600, 0.1, 0.014 * k, 'sine', 0.99, 0.03);
+  }
+
   /** A bar out of the furnace. */
   hiss(near: number): void {
     if (near <= 0.02) return;

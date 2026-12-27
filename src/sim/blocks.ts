@@ -94,9 +94,27 @@ export const R_LANTERN = 7;
 export const R_LADDER = 8;
 /** Rock that has been burnt in the furnace: pale stone, for building what is to look well. */
 export const R_STONE = 9;
-export const R_COUNT = 10;
-export const RES_NAME = ['Rock', 'Coal', 'Iron ore', 'Iron', 'Gold', 'Wood', 'Torches', 'Lanterns', 'Ladders', 'Stone'] as const;
-export const RES_KEY = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder', 'stone'] as const;
+/**
+ * Gold as it is dug. It goes through the gold furnace and comes out in nuggets, and the mint strikes
+ * coins of those: `R_GOLD` is the coin, which is what the traders take.
+ */
+export const R_GOLD_ORE = 10;
+export const R_NUGGET = 11;
+/** What is made at the armourer's bench, and kept on the weapon racks until a dwarf takes it up. */
+export const R_ARMOUR = 12;
+export const R_SHIELD = 13;
+export const R_SPEAR = 14;
+export const R_COUNT = 15;
+export const RES_NAME = [
+  'Rock', 'Coal', 'Iron ore', 'Iron', 'Gold coins', 'Wood', 'Torches', 'Lanterns', 'Ladders', 'Stone', 'Gold ore', 'Gold nuggets', 'Suits of armour', 'Shields', 'Spears',
+] as const;
+export const RES_KEY = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder', 'stone', 'goldore', 'nugget', 'armour', 'shield', 'spear'] as const;
+/**
+ * How many of a thing go where one of anything else goes: in a dwarf's arms, and on a place in a
+ * stockpile. Coins are small, and are carried by the chestful.
+ */
+export const BULK = new Int32Array(R_COUNT).fill(1);
+BULK[R_GOLD] = 50;
 
 // ---- what each id is like ----------------------------------------------------------------------------
 // Tables over the whole byte, so that a lookup needs no masking.
@@ -184,7 +202,7 @@ YIELD[STONE] = R_ROCK;
 YIELD[RUBBLE] = R_ROCK;
 YIELD[COAL] = R_COAL;
 YIELD[IRON] = R_ORE;
-YIELD[GOLD] = R_GOLD;
+YIELD[GOLD] = R_GOLD_ORE;
 YIELD[BLOCK] = R_ROCK;
 YIELD[PILLAR] = R_ROCK;
 for (let d = 0; d < 4; d++) YIELD[STAIRS + d] = R_ROCK;

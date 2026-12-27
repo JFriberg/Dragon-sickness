@@ -1,5 +1,5 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
-import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
+import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
 import { GATE_X, GATE_Z, GROUND, TICK } from './sim/config';
 import type { Game } from './sim/game';
 
@@ -128,6 +128,38 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     for (let y = deep; y < GROUND; y++) w.set(sx, y, sz, LADDER | DUG);
     open(g, GATE_X - 4, deep, sz - 3, GATE_X + 4, deep + 2, sz - 1);
     g.markDig({ x0: GATE_X - 4, y0: deep, z0: sz - 12, x1: GATE_X + 4, y1: deep + 2, z1: sz - 4 });
+  } else if (name === 'gold' || name === 'works') {
+    // The works of fire and gold in one high hall: the three furnaces and the mint, and stores for all of
+    // them. In `gold` they are planned, for the dwarfs to build; in `works` they stand from the start.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10, top = GROUND + 8;
+    open(g, GATE_X - 8, GROUND, hz - 16, GATE_X + 8, top, hz);
+    for (const px of [-4, 4]) for (let y = GROUND; y <= top; y++) w.set(GATE_X + px, y, hz - 4, PILLAR);
+    for (const px of [-5, 4]) {
+      for (let y = GROUND; y <= top; y++) for (let q = 0; q < 4; q++) w.set(GATE_X + px + (q & 1), y, hz - 12 + (q >> 1), PILLAR_BIG + q);
+    }
+    g.unlocked = true;
+    g.reach = 26;
+    yard(g, GATE_X - 6, hz - 3, 3);
+    g.stock(R_COAL, 50);
+    g.stock(R_ROCK, 110);
+    g.stock(R_ORE, 14);
+    g.stock(R_GOLD_ORE, 16);
+    g.stock(R_NUGGET, 2);
+    g.stock(R_IRON, 20);
+    g.stock(R_WOOD, 8);
+    g.stock(R_TORCH, 6);
+    g.stock(R_LANTERN, 8);
+    for (const [lx, lz] of [[-8, -3], [8, -3], [-8, -13], [8, -13], [-3, -16], [3, -16]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    // The gold furnace against the back wall; the mint along the west wall; the stone and iron furnaces against the east.
+    // (Each is planned by a cell of its front row: the rest of it runs back from there.)
+    g.planStruct('goldforge', GATE_X - 1, GROUND, hz - 13, 2);
+    g.planStruct('mint', GATE_X - 7, GROUND, hz - 9, 0);
+    g.planStruct('kiln', GATE_X + 7, GROUND, hz - 6, 1);
+    g.planStruct('furnace', GATE_X + 7, GROUND, hz - 10, 1);
+    if (name === 'works') for (const s of g.structs.values()) if (!s.built) g.raise(s);
   } else if (name === 'hall' || name === 'town') {
     // A way in, a hall on pillars, lights, stores, a bench and a furnace: cut by hand, then lived in a while.
     open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);

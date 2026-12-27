@@ -10,7 +10,7 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME } from './sim/blocks';
-import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
+import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WY } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -477,7 +477,8 @@ function useThing(): boolean {
   }
   const s = th.struct;
   if (!s) return false;
-  if (s.kind === 'furnace') hud.openFurnace(s);
+  if (!s.built) return false;
+  if (SMELT[s.kind]) hud.openFurnace(s);
   else if (s.kind === 'bench') hud.openBench();
   else return false;
   freeMouse();
@@ -659,12 +660,18 @@ function hear(e: GameEvent): void {
     case 'smelt':
       sound.hiss(0.35);
       break;
+    case 'coin':
+      sound.coin(nearness(e.x, e.y, e.z));
+      break;
     case 'works': {
       sound.place(Math.max(0.4, nearness(e.x, e.y, e.z)));
       const said: Record<string, string> = {
         yard: 'A stockpile is fenced and ready: what lies about is carried into it.',
         bench: 'The workbench is built. Click it, with nothing in hand, to order torches, lanterns and ladders.',
-        furnace: 'The furnace is built. It burns by itself when it has ore and coal; click it to bank it.',
+        furnace: 'The iron furnace is built. It burns by itself when it has ore and coal; click it to bank it.',
+        kiln: 'The stone furnace is built. It burns rock into stone when it has rock and coal; click it to bank it.',
+        goldforge: 'The gold furnace is built. It melts gold ore into nuggets when it has ore and coal; click it to bank it.',
+        mint: 'The mint is built. It strikes each nugget of gold into four hundred coins, by itself; click it to stop it.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;
@@ -674,8 +681,11 @@ function hear(e: GameEvent): void {
       break;
     case 'furnace':
       sound.hiss(Math.max(0.3, nearness(e.x, e.y, e.z)));
-      if (e.what === 'mode') hud.toast(e.mode ? 'The furnace is set to burn rock into stone.' : 'The furnace is set to smelt ore into iron.', '', 4);
-      else hud.toast(e.on ? `The furnace is lit: it burns when it has ${e.mode ? 'rock' : 'ore'} and coal.` : 'The furnace is banked: it burns nothing until it is lit again.', '', 4);
+      if (e.kind === 'mint') hud.toast(e.on ? 'The mint is set to work: it strikes coins while it has nuggets.' : 'The mint is stopped: nothing is struck until it is set to work again.', '', 4);
+      else {
+        const name = STRUCTS[e.kind].name.toLowerCase();
+        hud.toast(e.on ? `The ${name} is lit: it burns when it has ${RES_NAME[SMELT[e.kind]!.in].toLowerCase()} and coal.` : `The ${name} is banked: it burns nothing until it is lit again.`, '', 4);
+      }
       break;
     case 'craft':
       sound.place(0.25);
@@ -700,6 +710,7 @@ function hear(e: GameEvent): void {
       else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Fell trees for it (6), or buy it of the traders at a market.', 'bad', 10);
       else if (e.what === 'yard') hud.toast('There is no stockpile: what is dug is set down where the dwarfs stand. A Stockpile under the mountain (3, then 4) gathers it.', '', 10);
       else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
+      else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
       else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley are twice as tall as a dwarf, and the way in is too low for them. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Gate (5).`, 'bad', 12);
       else hud.toast('The traders find no way to the market. They are twice as tall as a dwarf: they want a way three cells high from the gate to its way in.', 'bad', 10);
       break;

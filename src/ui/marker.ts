@@ -6,14 +6,14 @@
 // down arrows) says how deep it is to go, is it shown in the round. The same from above and from inside.
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
-import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { GATES, GATE_Z, GROUND, MARK_SIDE, MARKET, STRUCTS, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
+import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
+import { GATES, GATE_Z, GROUND, MARK_SIDE, MARKET, SMELT, STRUCTS, TREE_CFG, WX, WY, WZ, cellKey, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate'
+  | 'none' | 'dig' | 'up' | 'down' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint'
   | 'torch' | 'lantern' | 'ladder' | 'remove' | 'cancel' | 'fell';
 
 export interface ToolDef {
@@ -82,13 +82,16 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Construct',
-    hint: 'The bigger works. Under the mountain: a bench, a furnace, the market, a stockpile. And in the way in, a gate.',
+    hint: 'The bigger works. Under the mountain: a bench, the furnaces and the mint, the market, a stockpile. And in the way in, a gate.',
     tools: [
       { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
-      { id: 'furnace', name: 'Furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, every half minute.', struct: 'furnace', colour: GREEN, how: 'works' },
+      { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
       { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high - turn it with the wheel, and click again. Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
       { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
       { id: 'gate', name: 'Gate', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
+      { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
+      { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high - turn it with the wheel, and click again. It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
+      { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high - turn it with the wheel, and click again. It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
     ],
   },
   {
@@ -1068,11 +1071,18 @@ export class Marker {
     }
     if (th?.struct) {
       const s = th.struct;
-      if (s.kind === 'furnace') {
-        const stone = s.mode === 1;
-        const state = s.lit ? `burning ${stone ? 'rock into stone' : 'ore into iron'}` : s.on ? `lit, and waiting for ${stone ? 'rock' : 'ore'} and coal` : 'banked';
-        const holds = stone ? `${s.rock} rock, ${s.coal} coal, ${s.stone} stone` : `${s.ore} ore, ${s.coal} coal, ${s.iron} ${s.iron === 1 ? 'bar' : 'bars'}`;
-        return `Furnace · ${state} · ${holds} · click to see to it`;
+      const def = SMELT[s.kind];
+      if (!s.built) {
+        // What has been brought of what it is built of.
+        const parts = STRUCTS[s.kind].cost.map(([k, n]) => `${Math.min(n, s.got[k])} of ${n} ${RES_NAME[k].toLowerCase()}`);
+        return `${STRUCTS[s.kind].name}, to be built · ${parts.join(', ')} brought`;
+      }
+      if (def) {
+        const mint = def.perCoal === 0;
+        const inn = RES_NAME[def.in].toLowerCase(), out = RES_NAME[def.out].toLowerCase();
+        const state = s.lit ? (mint ? 'striking coins' : `burning ${inn}`) : s.on ? `${mint ? 'ready' : 'lit'}, and waiting for ${mint ? inn : `${inn} and coal`}` : mint ? 'stopped' : 'banked';
+        const holds = `${s.held} ${inn}${mint ? '' : `, ${s.coal} coal`}, ${s.made} ${out}`;
+        return `${STRUCTS[s.kind].name} · ${state} · ${holds} · click to see to it`;
       }
       if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
       return 'Stockpile';

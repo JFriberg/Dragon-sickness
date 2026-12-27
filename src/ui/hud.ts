@@ -2,8 +2,8 @@
 // dwarfs say to their king.
 import './hud.css';
 import type { Quality } from '../render/stage';
-import { FINE, RES_KEY, RES_NAME, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, STRUCTS, TRADES, pieceCost } from '../sim/config';
+import { FINE, RES_KEY, RES_NAME, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
+import { DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, SMELT, STRUCTS, TRADES, pieceCost } from '../sim/config';
 import type { Game, Struct } from '../sim/game';
 import { GROUPS, type Marker, type ToolDef, type ToolId } from './marker';
 
@@ -44,10 +44,20 @@ export interface Saying {
   y: number;
 }
 
-const RES_COLOUR = ['#6f6e6c', '#1c1d22', '#8a4a2c', '#7b8390', '#f6b21a', '#8a6642', '#e8842a', '#ffd27a', '#a5825a', '#bdb7ab'];
-const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_GOLD, R_WOOD];
+const RES_COLOUR = ['#6f6e6c', '#1c1d22', '#8a4a2c', '#7b8390', '#f6b21a', '#8a6642', '#e8842a', '#ffd27a', '#a5825a', '#bdb7ab', '#a98a3c', '#ffd95a', '#8f9aa6', '#6f7c8c', '#b59a6c'];
+const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD];
+/** Gold, from the rock to the coin: the ore and the nuggets are shown once there are any. */
+const GOLDS = [R_GOLD_ORE, R_NUGGET, R_GOLD];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
-const SHORT = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torches', 'lanterns', 'ladders', 'stone'];
+const SHORT = ['rock', 'coal', 'ore', 'iron', 'coins', 'wood', 'torches', 'lanterns', 'ladders', 'stone', 'gold ore', 'nuggets', 'armour', 'shields', 'spears'];
+/** What a furnace turns out, as it is said of the one in hand. */
+const ONE: Record<string, string> = { kiln: 'A stone', furnace: 'A bar of iron', goldforge: 'A nugget of gold', mint: 'A coin' };
+const FORGE_HEAD: Record<string, [string, string]> = {
+  kiln: ['The stone furnace', 'It burns rock into stone - pale, and what the finer pieces are built of: one in twenty seconds, four to a coal. The dwarfs see to it before any other work.'],
+  furnace: ['The iron furnace', 'It smelts iron ore: a bar of iron of one ore and one coal, in a minute. The dwarfs see to it before any other work.'],
+  goldforge: ['The gold furnace', 'It melts gold ore down into nuggets: one of one ore and one coal, in a minute. The mint strikes coins of them.'],
+  mint: ['The mint', 'It strikes coins of gold nuggets: four hundred of one, a coin a second. It burns no coal.'],
+};
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -147,7 +157,12 @@ export class Hud {
   private readonly forgeState: Text;
   private readonly forgeHold: Text;
   private readonly forgeFire: HTMLButtonElement[] = [];
-  private readonly forgeMode: HTMLButtonElement[] = [];
+  private forgeTitle!: HTMLElement;
+  private forgeAbout!: HTMLElement;
+  private forgeWhat!: HTMLElement;
+  private forgeWhatSmall!: HTMLElement;
+  private readonly resBox: HTMLElement[] = [];
+  private seenGold = false;
   private readonly says: HTMLElement;
   private readonly bubbles = new Map<number, { e: HTMLElement; text: string }>();
   private readonly meters = new Map<number, { e: HTMLElement; fill: HTMLElement; part: number }>();
@@ -177,13 +192,17 @@ export class Hud {
       r.append(sw, n, el('span', '', SHORT[k]));
       into.append(r);
       this.res[k] = new Text(n);
+      this.resBox[k] = r;
     };
     const stores = el('div', 'p');
     for (const k of RAW) store(k, stores);
+    const golds = el('div', 'p');
+    golds.title = 'Gold: dug as ore, melted into nuggets in the gold furnace, struck into coins at the mint';
+    for (const k of GOLDS) store(k, golds);
     this.made = el('div', 'p');
     this.made.title = 'Made at the workbench';
     for (const k of MADE) store(k, this.made);
-    top.append(stores, this.made);
+    top.append(stores, golds, this.made);
 
     const folkBox = el('div', 'p stat');
     const folkBtn = el('button', '', '');
@@ -362,40 +381,37 @@ export class Hud {
     });
     root.append(this.bench);
 
-    // The furnace: lit or banked, and what it burns.
+    // A furnace, or the mint: lit or banked. Which it is, and what is said of it, is put in when it is opened.
     this.forge = el('div', 'p panel hide');
     this.forge.id = 'forge';
-    this.forge.append(this.panelHead('The furnace', 'It burns coal: ore into bars of iron, or rock into stone - pale, and what the finer pieces are built of. The dwarfs see to it before any other work.'));
+    const fHead = this.panelHead('The furnace', '');
+    this.forgeTitle = fHead.querySelector('h3')!;
+    this.forgeAbout = fHead.querySelector('p.about')!;
+    this.forge.append(fHead);
     const fState = el('div', 'have');
     this.forgeState = new Text(fState, true);
     this.forge.append(fState);
-    const choice = (title: string, about: string, into: HTMLButtonElement[], opts: readonly (readonly [string, string, (s: Struct) => void])[]): void => {
+    {
       const line = el('div', 'line');
       const what = el('div', 'what');
-      what.append(el('b', '', title), el('small', '', about));
+      this.forgeWhat = el('b', '', 'The fire');
+      this.forgeWhatSmall = el('small', '', 'lit, or banked to rest');
+      what.append(this.forgeWhat, this.forgeWhatSmall);
       const btns = el('span', 'btns');
-      for (const [text, tip, act] of opts) {
-        const b = el('button', '', text);
-        b.title = tip;
+      for (const on of [true, false]) {
+        const b = el('button', '', on ? 'Lit' : 'Banked');
         b.onclick = () => {
           link.press();
-          if (this.forgeOf) act(this.forgeOf);
+          const s = this.forgeOf;
+          if (s && s.on !== on) link.game.toggleFurnace(s);
           this.slow = 0;
         };
-        into.push(b);
+        this.forgeFire.push(b);
         btns.append(b);
       }
       line.append(what, btns);
       this.forge.append(line);
-    };
-    choice('The fire', 'lit, or banked to rest', this.forgeFire, [
-      ['Lit', 'Light it: it burns while it has coal and something to burn', (s) => { if (!s.on) link.game.toggleFurnace(s); }],
-      ['Banked', 'Bank the fire: nothing is burnt, and the dwarfs leave it be', (s) => { if (s.on) link.game.toggleFurnace(s); }],
-    ]);
-    choice('It burns', 'one or the other', this.forgeMode, [
-      ['Ore into iron', `One ore and one coal make a bar, every ${FURNACE_CFG.smelt} seconds`, (s) => link.game.setFurnaceMode(s, 0)],
-      ['Rock into stone', `One coal burns ${FURNACE_CFG.rockBatch} rock into ${FURNACE_CFG.rockBatch} stone, every ${FURNACE_CFG.smelt} seconds`, (s) => link.game.setFurnaceMode(s, 1)],
-    ]);
+    }
     const fHold = el('div', 'say hold');
     this.forgeHold = new Text(fHold, true);
     this.forge.append(fHold);
@@ -648,7 +664,20 @@ export class Hud {
 
   openFurnace(s: Struct): void {
     this.closePanel();
+    const mint = s.kind === 'mint';
+    const [title, about] = FORGE_HEAD[s.kind] ?? FORGE_HEAD.furnace;
+    this.forgeTitle.textContent = title;
+    this.forgeAbout.textContent = about;
+    this.forgeWhat.textContent = mint ? 'The press' : 'The fire';
+    this.forgeWhatSmall.textContent = mint ? 'at work, or stopped' : 'lit, or banked to rest';
+    this.forgeFire[0].textContent = mint ? 'At work' : 'Lit';
+    this.forgeFire[1].textContent = mint ? 'Stopped' : 'Banked';
+    this.forgeFire[0].title = mint ? 'Set it to work: it strikes coins while it has nuggets' : 'Light it: it burns while it has coal and something to burn';
+    this.forgeFire[1].title = mint ? 'Stop it: nothing is struck, and the dwarfs leave it be' : 'Bank the fire: nothing is burnt, and the dwarfs leave it be';
     this.forgeOf = s;
+    // What the last one opened held is not shown for this one: it is filled in at the next frame.
+    this.forgeState.set('');
+    this.forgeHold.set('');
     this.forge.classList.remove('hide');
     this.slow = 0;
   }
@@ -724,7 +753,9 @@ export class Hud {
     // A door for the hole: the first of the gates. It is said for a while, and then left to the player.
     if (g.gateLevel === 0 && !g.gatePlan && g.dug > 60 && g.dug < 500) return `Nothing shuts the way in. <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>, has a <em>${GATES[1].name.toLowerCase()}</em> built of ${costOf(GATES[1].cost)} — <em>Gather</em> <kbd>6</kbd> fells trees for it.`;
     if (!built('bench') && g.dug > 90) return 'A <em>Workbench</em> — <kbd>3</kbd>, then <kbd>1</kbd> — makes torches and lanterns of iron, and ladders of wood.';
-    if (!built('furnace') && g.total[R_ORE] > 0) return 'There is ore in the stores. A <em>Furnace</em> — <kbd>3</kbd>, then <kbd>2</kbd> — makes iron of ore and coal.';
+    if (!built('furnace') && g.total[R_ORE] > 0) return 'There is ore in the stores. An <em>Iron furnace</em> — <kbd>3</kbd>, then <kbd>2</kbd> — makes iron of ore and coal.';
+    if (!built('goldforge') && g.total[R_GOLD_ORE] > 0) return 'There is gold ore in the stores. A <em>Gold furnace</em> — <kbd>3</kbd>, then <kbd>7</kbd>, in a room four cells by four and eight high — melts it into nuggets.';
+    if (!built('mint') && g.total[R_NUGGET] > 0) return 'There are nuggets of gold in the stores. A <em>Mint</em> — <kbd>3</kbd>, then <kbd>8</kbd> — strikes each of them into 400 coins.';
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Wood comes from the trees out of doors: <em>Gather</em> <kbd>6</kbd>, then click a tree or drag across a stand of them.';
     if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Rock to spare? The folk of the valley pay gold for it at a market - but they are twice as tall as a dwarf, and come in by nothing lower than a <em>${GATES[GATE.tall].name.toLowerCase()}</em>: <em>Construct</em> <kbd>3</kbd>, then <em>Gate</em> <kbd>5</kbd>.`;
     if (!g.market && g.total[R_ROCK] >= 150) return 'Rock to spare? A <em>Market</em> — <kbd>3</kbd>, then <kbd>3</kbd>, in a hall dug for it under the mountain, 20 by 20 and 5 high — brings traders who pay gold for it, and sell wood.';
@@ -757,7 +788,11 @@ export class Hud {
     this.slow -= dt;
     if (this.slow > 0) return;
     this.slow = 0.2;
-    for (let k = 0; k < R_COUNT; k++) this.res[k].set(String(g.total[k]));
+    for (let k = 0; k < R_COUNT; k++) this.res[k]?.set(String(g.total[k]));
+    // Ore and nuggets of gold are not spoken of until there are some.
+    if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
+    this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
+    this.resBox[R_NUGGET]?.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
     this.made.classList.toggle('hide', !g.hasBench && g.total[R_TORCH] + g.total[R_LANTERN] + g.total[R_LADDER] === 0);
     this.folkN.set(`${g.dwarfs.length} / ${DWARF.max} dwarfs`);
     this.depth.set(`<span>deepest</span><b>${g.deepest}</b>`);
@@ -825,27 +860,28 @@ export class Hud {
       const s = this.forgeOf;
       if (!s || g.structs.get(s.id) !== s || !s.built || s.remove) this.closePanel();
       else {
-        const stone = s.mode === 1;
-        const held = stone ? s.rock : s.ore, out = stone ? s.stone : s.iron;
-        const left = Math.max(1, Math.ceil(FURNACE_CFG.smelt - s.t));
-        const lacks = held === 0 && s.coal === 0 ? `${stone ? 'rock' : 'ore'} and coal` : held === 0 ? (stone ? 'rock' : 'ore') : 'coal';
+        const def = SMELT[s.kind]!;
+        const mint = def.perCoal === 0;
+        const left = Math.max(1, Math.ceil(def.time - s.t));
+        const dry = !mint && s.coal === 0 && s.heat === 0;
+        const lacks = s.held === 0 && dry ? `${SHORT[def.in]} and coal` : s.held === 0 ? SHORT[def.in] : 'coal';
         this.forgeState.set(
           !s.on
-            ? '<span class="who">Banked: the fire is covered, and nothing is burnt.</span>'
+            ? `<span class="who">${mint ? 'Stopped: nothing is struck.' : 'Banked: the fire is covered, and nothing is burnt.'}</span>`
             : s.lit
-              ? `<span class="who"><b class="lit">Burning.</b> ${stone ? `${Math.min(FURNACE_CFG.rockBatch, s.rock)} stone` : 'A bar of iron'} in ${left} s.</span>`
-              : out >= FURNACE_CFG.plate
-                ? '<span class="who">Lit, but its plate is full: it waits to be cleared.</span>'
-                : `<span class="who">Lit, and waiting for ${lacks}.</span>`,
+              ? mint
+                ? `<span class="who"><b class="lit">Striking.</b> A coin a second: ${left} more of the nugget in hand.</span>`
+                : `<span class="who"><b class="lit">Burning.</b> ${ONE[s.kind]} in ${left} s.</span>`
+              : s.made >= def.plate
+                ? `<span class="who">${mint ? 'Its chest is full' : 'Lit, but its plate is full'}: it waits to be cleared.</span>`
+                : `<span class="who">${mint ? 'Ready' : 'Lit'}, and waiting for ${lacks}.</span>`,
         );
         this.forgeFire[0].classList.toggle('on', s.on);
         this.forgeFire[1].classList.toggle('on', !s.on);
-        this.forgeMode[0].classList.toggle('on', !stone);
-        this.forgeMode[1].classList.toggle('on', stone);
         const res = (k: number, n: number, of: number): string => `<span class="res${n === 0 ? ' none' : ''}"><i style="background:${RES_COLOUR[k]}"></i><b>${n}</b>${of > 0 ? `/${of}` : ''} ${SHORT[k]}</span>`;
         this.forgeHold.set(
-          `<div class="row"><em>In it</em>${res(R_COAL, s.coal, FURNACE_CFG.hopper)}${res(R_ORE, s.ore, FURNACE_CFG.hopper)}${res(R_ROCK, s.rock, FURNACE_CFG.rockHopper)}</div>` +
-            `<div class="row"><em>On its plate</em>${res(R_IRON, s.iron, 0)}${res(R_STONE, s.stone, 0)}</div>`,
+          `<div class="row"><em>In it</em>${mint ? '' : res(R_COAL, s.coal, FURNACE_CFG.hopper)}${res(def.in, s.held, def.hold)}</div>` +
+            `<div class="row"><em>${mint ? 'In its chest' : 'On its plate'}</em>${res(def.out, s.made, 0)}</div>`,
         );
       }
     }

@@ -3,7 +3,7 @@
 // Only what differs from the mountain as it is made from its seed is written down: the chunks that have
 // been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
 // who is where with what.
-import { R_COUNT } from './sim/blocks';
+import { R_COUNT, R_ROCK, R_STONE } from './sim/blocks';
 import { CHUNKS, CS, CX, CZ, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
 import { Game } from './sim/game';
 
@@ -63,8 +63,17 @@ interface Saved {
   fells: number[][];
   builds: [number, PieceId, number][];
   carve: number[][];
-  /** The works: stockpiles, benches, furnaces and the market, planned or standing. */
-  structs: { kind: StructKind; x: number; y: number; z: number; dir: number; built: boolean; remove: boolean; ore: number; coal: number; iron: number; t: number; on: boolean; open: boolean; mode?: number; rock?: number; stone?: number }[];
+  /**
+   * The works: stockpiles, benches, furnaces, the mint and the market, planned or standing. Of a furnace
+   * or the mint, `ore` is what it holds of what goes in it and `iron` what lies made on its plate,
+   * whatever those are; `heat` is how many more the coal last burnt pays for; and `got` is what has been
+   * brought to build a thing that is not built yet. `mode`, `rock` and `stone` are in games saved when
+   * one furnace did two things: it is an iron furnace now, and the rock and stone in it are set down by it.
+   */
+  structs: {
+    kind: StructKind; x: number; y: number; z: number; dir: number; built: boolean; remove: boolean; ore: number; coal: number; iron: number; t: number; on: boolean; open: boolean;
+    heat?: number; got?: number[]; mode?: number; rock?: number; stone?: number;
+  }[];
   /** What has been asked for at the workbench, by kind. */
   orders: number[];
   lights: number[][];
@@ -141,7 +150,10 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     fells: [...game.fells],
     builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
     carve: [...game.carve],
-    structs: [...game.structs.values()].map((t) => ({ kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.ore, coal: t.coal, iron: t.iron, t: t.t, on: t.on, open: t.open, mode: t.mode, rock: t.rock, stone: t.stone })),
+    structs: [...game.structs.values()].map((t) => ({
+      kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.held, coal: t.coal, iron: t.made, t: t.t, on: t.on, open: t.open,
+      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }),
+    })),
     orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
     removals: [...game.removals],
@@ -202,9 +214,18 @@ export function restore(s: Saved): Game {
     game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
   }
   // The works first: what lies in a stockpile is put back into it after.
-  for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on, t.mode ?? 0, t.rock ?? 0, t.stone ?? 0).open = t.open;
+  for (const t of s.structs) game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on, t.heat ?? 0, t.got ?? null).open = t.open;
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
   for (const [k, ...n] of s.heaps ?? []) game.restoreHeap(k, n);
+  // A furnace of the days when one furnace burnt rock as well: it smelts iron now, and nothing else. What
+  // it held of rock, and the stone on its plate, is set down beside it - and it is said, once.
+  let split = false;
+  for (const t of s.structs) {
+    if (t.kind !== 'furnace' || t.mode === undefined) continue;
+    if (t.built && (t.mode === 1 || (t.rock ?? 0) > 0 || (t.stone ?? 0) > 0)) split = true;
+    game.layDown(t.x, t.y, t.z, R_ROCK, t.rock ?? 0);
+    game.layDown(t.x, t.y, t.z, R_STONE, t.stone ?? 0);
+  }
   for (const [k, done] of s.fells ?? []) game.restoreFell(k, done);
   for (const [k, piece, id] of s.builds) game.restorePlan(k, piece, id);
   for (const [k, id] of s.carve) game.carve.set(k, id);
@@ -217,6 +238,8 @@ export function restore(s: Saved): Game {
   game.raidDue = s.raidAt ?? -1;
   game.resetClaims();
   game.events.length = 0;
+  // Said last, so that it is heard: all that was said while the game was put together is dropped.
+  if (split) game.events.push({ type: 'hint', what: 'furnaces' });
   return game;
 }
 

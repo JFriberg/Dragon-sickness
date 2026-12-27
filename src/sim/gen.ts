@@ -360,7 +360,7 @@ export class Gen {
       return;
     }
     const wantCave = y0 < GROUND - 40 && top >= MAGMA_TOP + 4;
-    const wantGold = y0 < GROUND - 110;
+    const wantGold = y0 < GROUND - GOLD_FROM;
     const cave = this.fCave, coal = this.fCoal, iron = this.fIron, gold = this.fGold;
     for (let lz = 0, i = 0; lz < LN; lz++) {
       const gz = z0 + lz * LAT;
@@ -393,9 +393,13 @@ export class Gen {
       const ay = ly >> 2, fy = (ly & 3) * 0.25;
       const depth = GROUND - y;
       const caveT = wantCave && y < GROUND - 40 ? this.caveLevel(y) : 2;
-      const coalT = 0.72 + 0.03 * smoothstep(450, 900, depth);
-      const ironT = depth < 12 ? 2 : 0.735 - 0.02 * smoothstep(100, 500, depth);
-      const goldT = depth < 110 || !wantGold ? 2 : 0.775 - 0.045 * smoothstep(110, 900, depth);
+      // The further down, the richer: every seam is found oftener, and runs wider, the deeper it lies.
+      // (Quickly at first - forty levels down is already better ground than the first hall - and then more slowly.)
+      const rich = depth <= 0 ? 0 : 1 - Math.exp(-depth / 180);
+      const coalT = 0.722 - 0.042 * rich;
+      const ironT = depth < 12 ? 2 : 0.737 - 0.047 * rich;
+      // Gold shows first forty levels down, in veins a hand wide; far below, it runs in seams.
+      const goldT = depth < GOLD_FROM || !wantGold ? 2 : 0.797 - 0.062 * (1 - Math.exp(-(depth - GOLD_FROM) / 250));
       const nearGate = depth < 90;
       for (let lz = 0; lz < CS; lz++) {
         const z = z0 + lz;
@@ -465,18 +469,17 @@ export class Gen {
         }
       }
     }
-    // Two seams the first tunnel is sure to find.
-    if (cy === (GROUND >> 5)) {
-      for (const [sx, sy, sz, id] of STARTERS) {
-        for (let dy = -3; dy <= 3; dy++) {
-          for (let dz = -4; dz <= 4; dz++) {
-            for (let dx = -4; dx <= 4; dx++) {
-              const x = sx + dx, y = sy + dy, z = sz + dz;
-              if (x < x0 || y < y0 || z < z0 || x >= x0 + CS || y >= y0 + CS || z >= z0 + CS) continue;
-              if (dx * dx + dy * dy * 2 + dz * dz > 10.5) continue;
-              const i = ((y - y0) * CS + (z - z0)) * CS + (x - x0);
-              if (out[i] === STONE) out[i] = id;
-            }
+    // Two seams the first tunnel is sure to find - and, under the first halls, the first of the gold.
+    for (const [sx, sy, sz, id, size] of STARTERS) {
+      if (sy + 4 < y0 || sy - 4 >= y0 + CS) continue;
+      for (let dy = -3; dy <= 3; dy++) {
+        for (let dz = -4; dz <= 4; dz++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            const x = sx + dx, y = sy + dy, z = sz + dz;
+            if (x < x0 || y < y0 || z < z0 || x >= x0 + CS || y >= y0 + CS || z >= z0 + CS) continue;
+            if (dx * dx + dy * dy * 2 + dz * dz > size) continue;
+            const i = ((y - y0) * CS + (z - z0)) * CS + (x - x0);
+            if (out[i] === STONE) out[i] = id;
           }
         }
       }
@@ -484,9 +487,16 @@ export class Gen {
   }
 }
 
-const STARTERS: readonly (readonly [number, number, number, number])[] = [
-  [GATE_X - 8, GROUND + 2, GATE_Z - 16, COAL],
-  [GATE_X + 9, GROUND + 1, GATE_Z - 24, IRON],
+/** How many levels below the gate the first gold lies. */
+export const GOLD_FROM = 40;
+
+/** Seams that are sure to be there: where the middle of each is, what it is of, and how big it is. */
+const STARTERS: readonly (readonly [number, number, number, number, number])[] = [
+  [GATE_X - 8, GROUND + 2, GATE_Z - 16, COAL, 10.5],
+  [GATE_X + 9, GROUND + 1, GATE_Z - 24, IRON, 10.5],
+  [GATE_X + 5, GROUND - GOLD_FROM - 5, GATE_Z - 30, GOLD, 2.6],
+  [GATE_X - 11, GROUND - GOLD_FROM - 9, GATE_Z - 44, GOLD, 2.6],
+  [GATE_X + 18, GROUND - GOLD_FROM - 14, GATE_Z - 22, GOLD, 3.2],
 ];
 
 /** Depths, below the gate, at which the great caverns lie. */

@@ -7,9 +7,10 @@ import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, ti
 import { box } from '../art/kit';
 import { DRESSED } from '../art/stone';
 import { flatOf, flatten, propLib, type PropGeo } from '../art/props';
+import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
-import { COAL, GOLD, IRON, OPAQUE, PILLAR, R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, RAID, TICK, cellKey, keyX, keyY, keyZ } from '../sim/config';
+import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
+import { FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, PILE, RAID, SMELT, TICK, cellKey, keyX, keyY, keyZ, type StructKind } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -133,7 +134,9 @@ const GOODS: readonly (readonly [number, number, number])[] = [
   [R_STONE, LOAD.stone, LOAD.stone],
   [R_COAL, LOAD.coal, LOAD.coalFull],
   [R_ORE, LOAD.ore, LOAD.oreFull],
-  [R_GOLD, LOAD.gold, LOAD.goldFull],
+  [R_GOLD_ORE, LOAD.gold, LOAD.goldFull],
+  [R_NUGGET, LOAD.nugget, LOAD.nugget],
+  [R_GOLD, LOAD.coins, LOAD.coins],
   [R_IRON, LOAD.iron, LOAD.iron],
   [R_WOOD, LOAD.wood, LOAD.wood],
 ];
@@ -149,6 +152,19 @@ function loadOf(pack: readonly number[]): number {
   }
   return best;
 }
+
+/**
+ * How one kind of the works is drawn: as it stands cold and as it stands at work, and what shows in it by
+ * how much there is - its coal, what goes into it, and what has come out.
+ */
+interface WorkLook {
+  cold: Batch;
+  hot: Batch;
+  coal: Batch[];
+  inn: Batch[];
+  out: Batch[];
+}
+const mPress = new THREE.Matrix4();
 
 /** A shape to show while marking: a box given by its lowest corner and its size, in cells and parts of cells. */
 export interface Slab {
@@ -176,20 +192,18 @@ const slabLevel = (n: number, steps: readonly number[]): number => {
   for (let i = 0; i < steps.length; i++) if (n >= steps[i]) k = i;
   return k;
 };
-const BAR_STEPS = [1, 2, 3, 5, 9], BLOCK_STEPS = [1, 2, 4, 7, 12];
-/** What shows at a furnace, as one number: its bins, left and right (right +4 when it is rock), and its slab (+8 when it is stone). */
-function forgeShows(s: Struct): number {
-  const coal = binLevel(s.coal, FURNACE_CFG.hopper);
-  // The right-hand bin holds what the furnace is set to burn - or what is left in it of the other.
-  const rock = s.mode === 1 ? s.rock > 0 || s.ore <= 0 : s.ore <= 0 && s.rock > 0;
-  const right = rock ? binLevel(s.rock, FURNACE_CFG.rockHopper) + (s.rock > 0 ? 4 : 0) : binLevel(s.ore, FURNACE_CFG.hopper);
-  const stone = s.mode === 1 ? s.stone > 0 || s.iron <= 0 : s.iron <= 0 && s.stone > 0;
-  const slab = stone ? slabLevel(s.stone, BLOCK_STEPS) + 1 + (s.stone > 0 ? 8 : 0) : slabLevel(s.iron, BAR_STEPS) + 1;
-  return coal + right * 8 + slab * 64;
+/** How much lies on a furnace's plate, or in the mint's chest, before the next of the five heaps is shown: by the kind of work. */
+const OUT_STEPS: Partial<Record<StructKind, readonly number[]>> = { furnace: [1, 2, 3, 5, 9], kiln: [1, 2, 4, 7, 12], goldforge: [1, 2, 4, 7, 10], mint: [1, 60, 150, 280, 400] };
+/** What shows at a furnace or the mint, as one number: its coal (0..3), what it holds of what goes in it (0..3), and what it has made (0..5). */
+function workShows(s: Struct): number {
+  const def = SMELT[s.kind];
+  if (!def) return 0;
+  const coal = def.perCoal > 0 ? binLevel(s.coal, FURNACE_CFG.hopper) : 0;
+  return coal + binLevel(s.held, def.hold) * 4 + (slabLevel(s.made, OUT_STEPS[s.kind]!) + 1) * 16;
 }
 function fullness(kind: number, n: number): number {
   if (kind === R_TORCH || kind === R_LANTERN || kind === R_LADDER) return n <= 2 ? 0 : n <= 5 ? 1 : n <= 11 ? 2 : 3;
-  return Math.min(3, Math.max(0, Math.ceil((n / PILE) * 4) - 1));
+  return Math.min(3, Math.max(0, Math.ceil((n / (PILE * BULK[kind])) * 4) - 1));
 }
 
 export class ActorsView {
@@ -242,13 +256,15 @@ export class ActorsView {
   private readonly gait = new Map<number, number>();
   private readonly tables: Batch;
   private readonly folk: Batch[];
-  // What the dwarfs have built that is bigger than a cell.
-  private readonly benches: Batch;
-  private readonly forges: Batch[];
-  /** What is in a furnace's bins and on its slab: coal, ore, rock, bars, blocks - each by how much. */
-  private readonly forgeGoods: Batch[][];
+  // What the dwarfs have built that is bigger than a cell: how each kind of it is drawn.
+  private readonly looks = new Map<StructKind, WorkLook>();
+  private readonly workBatches: Batch[] = [];
+  /** The same, as it is shown while it is only planned. */
+  private readonly ghostGeo = new Map<StructKind, THREE.BufferGeometry>();
   private forgeSeen = 0;
-  private readonly yards: Batch;
+  /** The arm of each mint's press, which swings: the mint, and the light that falls on it. */
+  private readonly mintArms: Batch;
+  private readonly mintAt: { s: Struct; lit: [number, number, number] }[] = [];
   private seenStruct = -1;
   private structAge = 0;
   /** The king is not drawn: the camera is in his head. */
@@ -344,11 +360,30 @@ export class ActorsView {
       this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.barrows, this.tables, this.awnings,
       this.tableWrecks, this.awningWrecks, this.barrowWrecks, this.stars,
     ];
-    this.benches = new Batch(lib.bench, 4, mat, g);
-    this.forges = lib.forge.map((f) => new Batch(f, 4, mat, g));
-    const fg = lib.forgeGoods;
-    this.forgeGoods = [fg.coal, fg.ore, fg.rock, fg.bars, fg.blocks].map((row) => row.map((geo) => new Batch(geo, 4, mat, g)));
-    this.yards = new Batch(lib.yard, 4, mat, g);
+    {
+      const wl = worksLib(), fg = lib.forgeGoods;
+      const mk = (geo: THREE.BufferGeometry): Batch => {
+        const b = new Batch(geo, 4, mat, g);
+        this.workBatches.push(b);
+        return b;
+      };
+      const plain = (kind: StructKind, geo: THREE.BufferGeometry): void => {
+        const b = mk(geo);
+        this.looks.set(kind, { cold: b, hot: b, coal: [], inn: [], out: [] });
+        this.ghostGeo.set(kind, geo);
+      };
+      plain('bench', lib.bench);
+      plain('yard', lib.yard);
+      // The iron furnace and the stone furnace have the same bins before them: the coal in them is one model.
+      const coal = fg.coal.map(mk);
+      const forge = lib.forge.map(mk), kiln = wl.kiln.map(mk), gold = wl.goldForge.map(mk), mint = mk(wl.mint);
+      this.looks.set('furnace', { cold: forge[0], hot: forge[1], coal, inn: fg.ore.map(mk), out: fg.bars.map(mk) });
+      this.looks.set('kiln', { cold: kiln[0], hot: kiln[1], coal, inn: fg.rock.map(mk), out: fg.blocks.map(mk) });
+      this.looks.set('goldforge', { cold: gold[0], hot: gold[1], coal: wl.goldForgeGoods.coal.map(mk), inn: wl.goldForgeGoods.ore.map(mk), out: wl.goldForgeGoods.nuggets.map(mk) });
+      this.looks.set('mint', { cold: mint, hot: mint, coal: [], inn: wl.mintGoods.nuggets.map(mk), out: wl.mintGoods.coins.map(mk) });
+      this.ghostGeo.set('furnace', lib.forge[0]).set('kiln', wl.kiln[0]).set('goldforge', wl.goldForge[0]).set('mint', wl.mint);
+      this.mintArms = new Batch(wl.mintArm, 2, mat, g);
+    }
     for (let k = 0; k < lib.piles.length; k++) this.piles.push(lib.piles[k].map((geo) => new Batch(geo, 16, mat, g)));
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
     this.preview = new Boxes(512, flatMaterial([1, 1, 1, 1], { instanced: true, grid: true, depthTest: false }), g, 20);
@@ -957,8 +992,9 @@ export class ActorsView {
     }
     const lib = propLib();
     for (const s of game.structs.values()) {
-      if (s.built || s.kind === 'market') continue;
-      const g = flatOf(s.kind === 'bench' ? lib.bench : s.kind === 'furnace' ? lib.forge[0] : lib.yard);
+      const geo = this.ghostGeo.get(s.kind);
+      if (s.built || !geo) continue;
+      const g = flatOf(geo);
       list.push({ g, x: s.x + s.sx / 2, y: s.y, z: s.z + s.sz / 2, a: FRONT_TURN[s.dir] });
       total += g.n;
     }
@@ -995,46 +1031,61 @@ export class ActorsView {
 
   /** The works that stand: each where it is, turned the way its front faces, in the light that falls before it. */
   private rebuildStructs(game: Game): void {
-    const all = [this.benches, ...this.forges, this.yards];
-    const count = [0, 0, 0, 0];
-    const slot = (s: Struct): number => (s.kind === 'bench' ? 0 : s.kind === 'furnace' ? (s.lit ? 2 : 1) : s.kind === 'yard' ? 3 : -1);
-    for (const s of game.structs.values()) if (s.built && slot(s) >= 0) count[slot(s)]++;
-    all.forEach((b, i) => {
-      b.reserve(count[i]);
-      b.begin();
-    });
-    for (const row of this.forgeGoods) for (const b of row) {
-      b.reserve(count[1] + count[2]);
+    let n = 0;
+    for (const s of game.structs.values()) if (s.built && this.looks.has(s.kind)) n++;
+    // There are never many of them: every model has room for as many as there are works.
+    for (const b of this.workBatches) {
+      b.reserve(n);
       b.begin();
     }
     this.forgeSeen = 0;
+    this.mintAt.length = 0;
     for (const s of game.structs.values()) {
-      const k = slot(s);
-      if (!s.built || k < 0) continue;
+      const look = this.looks.get(s.kind);
+      if (!s.built || !look) continue;
       const cx = s.x + s.sx / 2, cz = s.z + s.sz / 2;
+      const fire = s.lit && (SMELT[s.kind]?.perCoal ?? 0) > 0;
       if (s.kind === 'yard') this.lightAt(Math.floor(cx), s.y, Math.floor(cz));
       else {
         // The light that falls on its face: read a step out in front of it.
         const deep = (FRONT_X[s.dir] !== 0 ? s.sx : s.sz) / 2 + 0.5;
         this.lightAt(Math.floor(cx + FRONT_X[s.dir] * deep), s.y, Math.floor(cz + FRONT_Z[s.dir] * deep));
         // A furnace that burns is never dark to look at.
-        if (k === 2) this.lit[1] = Math.max(this.lit[1], 0.75);
+        if (fire) this.lit[1] = Math.max(this.lit[1], 0.75);
       }
       mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(cx, s.y, cz);
-      all[k].add(mO, this.lit[0], this.lit[1], this.lit[2]);
-      if (s.kind === 'furnace') {
-        // What lies in its bins and on its slab, in the light of its own mouth.
-        const shows = forgeShows(s);
-        this.forgeSeen = this.forgeSeen * 31 + shows + 1;
-        const coal = shows & 7, right = (shows >> 3) & 7, slab = shows >> 6;
-        const warm = Math.max(this.lit[1], k === 2 ? 0.75 : 0);
-        if (coal) this.forgeGoods[0][coal - 1].add(mO, this.lit[0], warm, this.lit[2]);
-        if (right & 3) this.forgeGoods[right & 4 ? 2 : 1][(right & 3) - 1].add(mO, this.lit[0], warm, this.lit[2]);
-        if (slab & 7) this.forgeGoods[slab & 8 ? 4 : 3][(slab & 7) - 1].add(mO, this.lit[0], warm, this.lit[2]);
-      }
+      (s.lit ? look.hot : look.cold).add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (s.kind === 'mint') this.mintAt.push({ s, lit: [this.lit[0], this.lit[1], this.lit[2]] });
+      if (!SMELT[s.kind]) continue;
+      // What lies in its bins and on its slab, in the light of its own mouth.
+      const shows = workShows(s);
+      this.forgeSeen = (this.forgeSeen * 31 + shows + 1) | 0;
+      const coal = shows & 3, inn = (shows >> 2) & 3, out = shows >> 4;
+      if (coal && look.coal.length) look.coal[coal - 1].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (inn && look.inn.length) look.inn[inn - 1].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (out && look.out.length) look.out[out - 1].add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
-    for (const b of all) b.end();
-    for (const row of this.forgeGoods) for (const b of row) b.end();
+    for (const b of this.workBatches) b.end();
+  }
+
+  /** The press of each mint: a stroke a second while it works - the arm swung round, the die driven down - and back up. */
+  private drawPresses(game: Game): void {
+    const arms = this.mintArms;
+    arms.reserve(this.mintAt.length);
+    arms.begin();
+    for (const { s, lit } of this.mintAt) {
+      let swing = 0;
+      if (s.lit) {
+        // The die is down as the second turns, which is when the coin is counted.
+        const p = (game.time + 0.76) % 1;
+        swing = p < 0.24 ? (p / 0.24) * (p / 0.24) : p < 0.32 ? 1 : 1 - smooth((p - 0.32) / 0.68);
+      }
+      mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(s.x + s.sx / 2, s.y, s.z + s.sz / 2);
+      mPress.makeRotationY(-swing * 2.5).setPosition(MINT_PRESS.x, MINT_ARM.y - swing * MINT_ARM.drop, MINT_PRESS.z);
+      mO.multiply(mPress);
+      arms.add(mO, lit[0], lit[1], lit[2]);
+    }
+    arms.end();
   }
 
   /** With the mountain cut open, what is marked for digging just under the cut is drawn on the cut itself. */
@@ -1188,12 +1239,13 @@ export class ActorsView {
     }
     // A furnace shows what is in it: again as soon as that looks different.
     let shows = 0;
-    for (const s of game.structs.values()) if (s.built && s.kind === 'furnace') shows = shows * 31 + forgeShows(s) + 1;
+    for (const s of game.structs.values()) if (s.built && SMELT[s.kind]) shows = (shows * 31 + workShows(s) + 1) | 0;
     if (structs || this.structAge > 2.5 || shows !== this.forgeSeen) {
       this.seenStruct = game.structVersion;
       this.structAge = 0;
       this.rebuildStructs(game);
     }
+    this.drawPresses(game);
     this.pileAge += dt;
     // (And what lies about is drawn only near the eye: again when the eye has gone some way.)
     const moved = game.heaps.size > 0 && this.heapAt.distanceToSquared(this.eye) > 144;

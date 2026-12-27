@@ -35,7 +35,7 @@ export interface DwarfParts {
   pickBack: Geo;
   /** A ladder strapped upright behind the bag. */
   ladderBack: Geo;
-  /** What it carries in its arms, by `LOAD`: baskets of coal, ore and gold, an ingot of iron, rock, stone, logs. */
+  /** What it carries in its arms, by `LOAD`: baskets of coal, ore and gold ore, an ingot of iron, rock, stone, logs, a nugget of gold, a coffer of coin. */
   loads: Geo[];
   /** The lantern at its belt, about the ring it hangs by. */
   lantern: Geo;
@@ -57,7 +57,7 @@ export const JOINT = {
 };
 
 /** What a dwarf can have in its arms: the place of each in `DwarfParts.loads`. A basket is a little full, or heaped. */
-export const LOAD = { coal: 0, coalFull: 1, ore: 2, oreFull: 3, gold: 4, goldFull: 5, iron: 6, rock: 7, stone: 8, wood: 9 } as const;
+export const LOAD = { coal: 0, coalFull: 1, ore: 2, oreFull: 3, gold: 4, goldFull: 5, iron: 6, rock: 7, stone: 8, wood: 9, nugget: 10, coins: 11 } as const;
 
 /**
  * How each of them is carried: how high its underside is and how far before the dwarf its middle, as it
@@ -78,6 +78,8 @@ export const CARRY: readonly Carry[] = [
   { y: 0.47, z: 0.33, hold: -0.98, roll: 0.14, shoulder: false },
   { y: 0.49, z: 0.33, hold: -0.98, roll: 0.16, shoulder: false },
   { y: 1.005, z: 0, hold: -2.3, roll: 0, shoulder: true },
+  { y: 0.535, z: 0.34, hold: -1.02, roll: 0.2, shoulder: false },
+  { y: 0.5, z: 0.33, hold: -0.98, roll: 0.16, shoulder: false },
 ];
 
 let parts: DwarfParts | null = null;
@@ -327,7 +329,11 @@ export function dwarfParts(): DwarfParts {
     const g = boulder(0.14 + rr(i, 5) * 0.04, 0.11 + rr(i, 6) * 0.03, 0.12 + rr(i, 7) * 0.04, 4, i + 3, { c: i % 3 === 0 ? 0x6a6660 : i % 3 === 1 ? 0x93502e : 0x7a4228, vary: 0.16 });
     return i % 3 === 0 ? topTint(g, 0x9aa0aa, 0.5, 2) : g;
   };
-  const goldLump = (i: number): Geo => ico(0.06 + rr(i, 5) * 0.022, 0, { c: i % 2 ? 0xf6b21a : 0xe09a12, metal: 0.9, rough: 0.3, glow: 0.12 });
+  // Gold ore: grey rock, the yellow of the gold showing in it.
+  const goldLump = (i: number): Geo => {
+    const g = boulder(0.14 + rr(i, 5) * 0.04, 0.11 + rr(i, 6) * 0.03, 0.12 + rr(i, 7) * 0.04, 4, i + 51, { c: i % 3 === 0 ? 0x5a5650 : i % 3 === 1 ? 0x6e6248 : 0x4e4a44, vary: 0.14 });
+    return i % 2 === 0 ? topTint(g, 0xf2b62c, 0.75, 1.6) : g;
+  };
   // Iron: one great ingot, laid across both forearms.
   // (Dark, blue-grey and heavy: cast in a mould, narrower at the top, with the mark of the mould along it.)
   const ingot = model(
@@ -350,7 +356,24 @@ export function dwarfParts(): DwarfParts {
   });
   for (const z of [-0.2, 0.22]) logParts.push(at(torus(0.135, 0.012, 9, 4, { c: 0x8a7a54 }).rotateX(Math.PI / 2), 0.31, 1.1, z));
   const logs = model(logParts, { dist: 0.12, strength: 0.45, ground: null });
-  const loads = [basketOf(false, coalLump), basketOf(true, coalLump), basketOf(false, oreLump), basketOf(true, oreLump), basketOf(false, goldLump), basketOf(true, goldLump), ingot, rockLoad, stoneLoad, logs];
+  // A nugget of gold: as much as both hands will hold, with a smaller one on it.
+  const au = (i: number) => ({ c: i % 2 ? 0xf6b21a : 0xe09a12, metal: 0.92, rough: 0.3, glow: 0.2, vary: 0.1 });
+  const nuggetLoad = model([at(boulder(0.25, 0.16, 0.19, 7, 73, au(0)), -0.02, 0.61, 0.34), at(boulder(0.15, 0.1, 0.13, 6, 75, au(1)), 0.07, 0.715, 0.335)], { dist: 0.1, strength: 0.5, ground: null });
+  // Coin: a coffer of oak bound with iron, open, heaped with it.
+  const coffer: Geo[] = [at(box(0.4, 0.2, 0.27, { c: 0x6e4f33, vary: 0.1 }, 0.012), 0, 0.6, 0.33)];
+  for (const x of [-0.12, 0.12]) coffer.push(at(box(0.05, 0.21, 0.28, ironDark), x, 0.6, 0.33));
+  coffer.push(at(box(0.36, 0.035, 0.23, { c: 0xdd9a10, metal: 0.9, rough: 0.33, glow: 0.18 }), 0, 0.71, 0.33));
+  for (let i = 0; i < 14; i++) {
+    const c = cyl(0.034, 0.034, 0.01, 7, { c: i % 3 === 0 ? 0xffd04a : i % 3 === 1 ? 0xf6b21a : 0xe9a418, metal: 0.95, rough: 0.26, glow: 0.24 });
+    c.rotateX((rr(i, 2) - 0.5) * 0.9).rotateZ((rr(i, 3) - 0.5) * 0.9);
+    const dx = (rr(i, 4) - 0.5) * 0.3, dz = (rr(i, 5) - 0.5) * 0.17;
+    coffer.push(at(c, dx, 0.735 + 0.03 * Math.max(0, 1 - Math.hypot(dx / 0.15, dz / 0.09)), 0.33 + dz));
+  }
+  const coinLoad = model(coffer, { dist: 0.12, strength: 0.45, ground: null });
+  const loads = [
+    basketOf(false, coalLump), basketOf(true, coalLump), basketOf(false, oreLump), basketOf(true, oreLump), basketOf(false, goldLump), basketOf(true, goldLump),
+    ingot, rockLoad, stoneLoad, logs, nuggetLoad, coinLoad,
+  ];
 
   // The lantern: an iron frame with horn panes, and a flame in it. It hangs from the origin.
   const glass = { c: 0xffc45e, glow: 1.25, vary: 0 };

@@ -1,13 +1,13 @@
 // The game itself: the mountain, the dwarfs, what they have been told to do, and what they have laid by.
 // Nothing in here knows about the screen; it can be run headless (scripts/simtest.ts).
 import {
-  AIR, BLOCK, BUSH, CAVERN, CLIMB, DIGGABLE, DUG, FINE, GATEWORK, GATE_SHUT, GRASS, HARD, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
+  AIR, BLOCK, BULK, BUSH, CAVERN, CLIMB, DIGGABLE, DUG, FINE, GATEWORK, GATE_SHUT, GRASS, HARD, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
   PILLAR_BIG, RES_NAME, RUBBLE, RUNE, R_COAL, R_COUNT, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STAIR_DX,
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, START_KIT, STRUCTS, TRADES, TREE_CFG,
-  WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type StructKind,
+  DAY, DWARF, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, PIECES, PILE, RAID, RECIPES, ROAD_Z, SMELT, START_KIT, STRUCTS, TRADES,
+  TREE_CFG, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
 import { RNG } from './rng';
@@ -239,17 +239,18 @@ export interface Struct {
   built: boolean;
   /** To be taken down. */
   remove: boolean;
-  // A furnace: what is in it, bars on its plate, how far the bar in hand has got, and whether it is lit.
-  ore: number;
+  /** What has been brought to build it of, so far: a big thing takes more than one dwarf's load. */
+  got: number[];
+  // A furnace, or the mint (see `SMELT`): how much it holds of what goes in, its coal, what lies made on
+  // its plate, how far the one in hand has got, and how many more the coal last burnt will pay for.
+  held: number;
   coal: number;
-  iron: number;
+  made: number;
   t: number;
+  heat: number;
+  /** Lit: it works whenever it has what it needs. Banked, it does nothing. */
   on: boolean;
-  /** What it is set to burn: 0 ore, into iron; 1 rock, into stone. And the rock in it, and the stone on its plate. */
-  mode: number;
-  rock: number;
-  stone: number;
-  /** Burning now. */
+  /** Working now. */
   lit: boolean;
   /** A market: the cells of its wall, and whether the wall stands. A bench: when it was last worked at. */
   walls: number[];
@@ -305,14 +306,16 @@ export type GameEvent =
   | { type: 'dawn'; robbed: boolean }
   | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' }
   | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' }
-  | { type: 'smelt' }
-  | { type: 'furnace'; on: boolean; mode: number; what: 'on' | 'mode'; x: number; y: number; z: number }
+  | { type: 'smelt'; kind: StructKind }
+  /** The mint has struck a coin, there. */
+  | { type: 'coin'; x: number; y: number; z: number }
+  | { type: 'furnace'; on: boolean; kind: StructKind; x: number; y: number; z: number }
   | { type: 'craft'; out: number }
   | { type: 'market'; open: boolean }
   | { type: 'trader'; came: boolean }
   | { type: 'trade'; give: number; n: number; get: number; m: number }
   | { type: 'hail'; id: number; name: string; text: string }
-  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' }
+  | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' | 'furnaces' }
   | { type: 'out'; x: number; y: number; z: number }
   | { type: 'full' }
   | { type: 'felled'; x: number; y: number; z: number }
@@ -1192,7 +1195,14 @@ export class Game {
     let n = 0;
     for (const p of this.piles.values()) if (p.kind === kind) n += p.n;
     for (const h of this.heaps.values()) n += h[kind];
+    // And what a furnace has run out on to its plate, or the mint has struck: it lies there for the taking.
+    for (const s of this.structs.values()) if (s.made > 0 && SMELT[s.kind]?.out === kind) n += s.made;
     return n;
+  }
+
+  /** How much of a kind one place in a stockpile takes. */
+  private pileCap(kind: number): number {
+    return PILE * BULK[kind];
   }
 
   /** How much of a kind can be traded away at once: what lies in the stockpiles or on the floor, and is promised to nobody. */
@@ -1209,11 +1219,11 @@ export class Game {
       if (p.n === 0) bare++;
       else {
         if (p.kind === R_ROCK) stone++;
-        if (p.kind === kind) n += PILE - p.n;
+        if (p.kind === kind) n += this.pileCap(kind) - p.n;
       }
     }
     if (kind === R_ROCK) bare = Math.max(0, Math.min(bare, Math.ceil(cells / 2) - stone));
-    return n + bare * PILE;
+    return n + bare * this.pileCap(kind);
   }
 
   /** Put things straight into the stockpiles. Says how many found room. */
@@ -1221,8 +1231,8 @@ export class Game {
     let left = n;
     for (const p of this.piles.values()) {
       if (left <= 0) break;
-      if (p.closing || p.n === 0 || p.kind !== kind || p.n >= PILE) continue;
-      const k = Math.min(left, PILE - p.n);
+      if (p.closing || p.n === 0 || p.kind !== kind || p.n >= this.pileCap(kind)) continue;
+      const k = Math.min(left, this.pileCap(kind) - p.n);
       p.n += k;
       left -= k;
     }
@@ -1235,7 +1245,7 @@ export class Game {
           this.stoneCells++;
         }
         p.kind = kind;
-        p.n = Math.min(left, PILE);
+        p.n = Math.min(left, this.pileCap(kind));
         left -= p.n;
       }
     }
@@ -1274,6 +1284,17 @@ export class Game {
       }
       for (const key of gone) this.heapGone(key);
     }
+    if (left > 0) {
+      for (const s of this.structs.values()) {
+        if (left <= 0) break;
+        if (s.made <= 0 || SMELT[s.kind]?.out !== kind) continue;
+        const k = Math.min(left, s.made);
+        s.made -= k;
+        left -= k;
+        if (s.made === 0) this.eachBase(s, (px, pz) => this.stores.set(px, s.y, pz, false));
+        this.structVersion++;
+      }
+    }
     const took = n - left;
     if (took > 0) {
       this.total[kind] -= took;
@@ -1295,7 +1316,22 @@ export class Game {
 
   private give(d: Dwarf, kind: number, n: number): void {
     d.pack[kind] += n;
-    d.load += n;
+    this.weigh(d);
+  }
+
+  /** How much a dwarf has in its arms, counted anew: coins go fifty to the place of one of anything else. */
+  private weigh(d: Dwarf): void {
+    let n = 0;
+    for (let k = 0; k < R_COUNT; k++) if (d.pack[k] > 0) n += BULK[k] === 1 ? d.pack[k] : Math.ceil(d.pack[k] / BULK[k]);
+    d.load = n;
+  }
+
+  /** How many more of a kind a dwarf can take up. */
+  private roomIn(d: Dwarf, kind: number): number {
+    const b = BULK[kind];
+    if (b === 1) return Math.max(0, DWARF.pack - d.load);
+    const others = d.load - Math.ceil(d.pack[kind] / b);
+    return Math.max(0, (DWARF.pack - others) * b - d.pack[kind]);
   }
 
   // ---- what lies about -----------------------------------------------------------------------------------
@@ -1932,7 +1968,7 @@ export class Game {
     const across = dir >= 2;
     const s: Struct = {
       id: this.nextId++, kind, x, y, z, sx: across ? def.w : def.d, sz: across ? def.d : def.w, h: def.h, dir, key: cellKey(x, y, z),
-      built: false, remove: false, ore: 0, coal: 0, iron: 0, t: 0, on: true, mode: 0, rock: 0, stone: 0, lit: false, walls: [], open: false, used: -1000,
+      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, used: -1000,
     };
     this.structs.set(s.id, s);
     if (kind === 'market') this.market = s;
@@ -2011,13 +2047,15 @@ export class Game {
   private raze(s: Struct): void {
     const w = this.world;
     if (s.kind === 'yard') this.eachBase(s, (x, z) => this.dropPile(cellKey(x, s.y, z)));
-    if (s.kind === 'furnace') {
-      // What lay on its plate, and what was in it unburnt, is set down where it stood.
-      this.total[R_IRON] -= s.iron;
-      this.total[R_STONE] -= s.stone;
-      const left: [number, number][] = [[R_IRON, s.iron], [R_STONE, s.stone], [R_ORE, s.ore], [R_ROCK, s.rock], [R_COAL, s.coal]];
+    const def = SMELT[s.kind];
+    if (def) {
+      // What lay on its plate, and what was in it unburnt, is set down where it stood. (Of a nugget that
+      // the mint has begun on, what is struck is struck: the rest of it is lost.)
+      this.total[def.out] -= s.made;
+      const whole = def.gives > 1 && s.t > 0 ? s.held - 1 : s.held;
+      const left: [number, number][] = [[def.out, s.made], [def.in, whole], [R_COAL, s.coal]];
       for (const [kind, n] of left) if (n > 0) this.layDown(s.x, s.y, s.z, kind, n);
-      s.iron = s.stone = s.ore = s.rock = s.coal = 0;
+      s.made = s.held = s.coal = s.t = s.heat = 0;
     }
     for (let cy = s.y; cy < s.y + s.h; cy++) {
       this.eachBase(s, (cx, cz) => {
@@ -2031,6 +2069,13 @@ export class Game {
 
   /** Forget something: a plan given up, or what has just been taken down. */
   private dropStruct(s: Struct): void {
+    // What had been brought to build it of is set down where it was to stand.
+    if (!s.built) {
+      for (let k = 0; k < R_COUNT; k++) {
+        if (s.got[k] > 0) this.layDown(s.x, s.y, s.z, k, s.got[k]);
+        s.got[k] = 0;
+      }
+    }
     for (let cy = s.y; cy < s.y + s.h; cy++) this.eachBase(s, (cx, cz) => this.structAt.delete(cellKey(cx, cy, cz)));
     this.eachBase(s, (x, z) => {
       this.sites.set(x, s.y, z, false);
@@ -2045,74 +2090,81 @@ export class Game {
     this.workVersion++;
   }
 
-  /** A furnace is lit or is not: one cell of it glows. */
+  /** A furnace burns or does not: one cell of it glows. (The mint works without fire.) */
   private setLit(s: Struct, lit: boolean): void {
     if (s.lit === lit) return;
     s.lit = lit;
-    const id = this.world.get(s.x, s.y + 1, s.z);
-    if (isWorks(id)) this.world.set(s.x, s.y + 1, s.z, (lit ? WORKS_LIT : WORKS) | (id & DUG));
+    if (SMELT[s.kind]?.perCoal) {
+      for (const [x, y, z] of this.glowCells(s)) {
+        const id = this.world.get(x, y, z);
+        if (isWorks(id)) this.world.set(x, y, z, (lit ? WORKS_LIT : WORKS) | (id & DUG));
+      }
+    }
     this.structVersion++;
-  }
-
-  /** Bank a furnace's fire, or light it again. */
-  toggleFurnace(s: Struct): void {
-    if (s.kind !== 'furnace' || !s.built) return;
-    s.on = !s.on;
-    if (!s.on) this.setLit(s, false);
-    this.siteCells(s, s.remove || this.furnaceCalls(s));
-    this.events.push({ type: 'furnace', on: s.on, mode: s.mode, what: 'on', x: s.x, y: s.y, z: s.z });
-    this.structVersion++;
-    this.workVersion++;
-  }
-
-  /** Set a furnace to smelt ore into iron (0), or to burn rock into stone (1). What is in it of the other stays in it. */
-  setFurnaceMode(s: Struct, mode: number): void {
-    if (s.kind !== 'furnace' || !s.built || s.mode === mode) return;
-    s.mode = mode;
-    s.t = 0;
-    this.siteCells(s, s.remove || this.furnaceCalls(s));
-    this.events.push({ type: 'furnace', on: s.on, mode, what: 'mode', x: s.x, y: s.y, z: s.z });
-    this.structVersion++;
-    this.workVersion++;
-  }
-
-  /** Does a furnace burn, as things are: lit, with something to burn and coal to burn it with, and room on its plate? */
-  private burning(s: Struct): boolean {
-    return s.on && s.coal > 0 && (s.mode ? s.rock > 0 && s.stone < FURNACE_CFG.plate : s.ore > 0 && s.iron < FURNACE_CFG.plate);
-  }
-
-  /** Might a furnace want a dwarf: it runs low of what it burns or of coal, or its plate wants clearing? */
-  private furnaceCalls(s: Struct): boolean {
-    if (!s.on) return false;
-    const held = s.mode ? s.rock : s.ore, out = s.mode ? s.stone : s.iron;
-    return held <= FURNACE_CFG.feedAt || s.coal <= FURNACE_CFG.feedAt || out >= FURNACE_CFG.clearAt;
   }
 
   /**
-   * What a furnace wants of a dwarf who comes to it: so much of what it burns, and so much coal - nothing
+   * The cells of a furnace that give light while it burns. Of one two cells by two, a corner of it, a cell
+   * up; of the gold furnace, the two cells of its mouth, in the middle of its front.
+   */
+  private glowCells(s: Struct): [number, number, number][] {
+    if (s.sx <= 2 && s.sz <= 2) return [[s.x, s.y + 1, s.z]];
+    const out: [number, number, number][] = [];
+    for (const m of [1, 2]) {
+      if (s.dir === 0) out.push([s.x + s.sx - 1, s.y + 1, s.z + m]);
+      else if (s.dir === 1) out.push([s.x, s.y + 1, s.z + m]);
+      else if (s.dir === 2) out.push([s.x + m, s.y + 1, s.z + s.sz - 1]);
+      else out.push([s.x + m, s.y + 1, s.z]);
+    }
+    return out;
+  }
+
+  /** Bank a furnace's fire, or light it again; stop the mint, or set it going. */
+  toggleFurnace(s: Struct): void {
+    const def = SMELT[s.kind];
+    if (!def || !s.built) return;
+    s.on = !s.on;
+    if (!s.on) this.setLit(s, false);
+    this.siteCells(s, s.remove || this.furnaceCalls(s, def));
+    this.events.push({ type: 'furnace', on: s.on, kind: s.kind, x: s.x, y: s.y, z: s.z });
+    this.structVersion++;
+    this.workVersion++;
+  }
+
+  /** Does it work, as things are: lit, with something in it and coal to burn it with (if it burns any), and room on its plate? */
+  private burning(s: Struct, def: SmeltDef): boolean {
+    return s.on && s.held > 0 && s.made < def.plate && (def.perCoal === 0 || s.heat > 0 || s.coal > 0);
+  }
+
+  /** Might it want a dwarf: it runs low of what goes in it or of coal, or its plate wants clearing? */
+  private furnaceCalls(s: Struct, def: SmeltDef): boolean {
+    if (!s.on) return false;
+    return s.held <= Math.min(FURNACE_CFG.feedAt, def.hold - 1) || (def.perCoal > 0 && s.coal <= FURNACE_CFG.feedAt) || s.made >= def.clearAt;
+  }
+
+  /**
+   * What it wants of a dwarf who comes to it: so much of what goes in it, and so much coal - nothing
    * of either, where it is only its plate that wants clearing. Null if it wants nobody.
    */
   private feedNeed(s: Struct, d: Dwarf): number[] | null {
-    if (!s.on || s.remove || !s.built) return null;
-    const stone = s.mode === 1;
-    const kind = stone ? R_ROCK : R_ORE, held = stone ? s.rock : s.ore, out = stone ? s.stone : s.iron;
-    const cap = stone ? FURNACE_CFG.rockHopper : FURNACE_CFG.hopper;
-    const have = d.pack[kind] + this.avail(kind), coal = d.pack[R_COAL] + this.spareCoal();
+    const def = SMELT[s.kind];
+    if (!def || !s.on || s.remove || !s.built) return null;
+    const have = d.pack[def.in] + this.avail(def.in), coal = def.perCoal ? d.pack[R_COAL] + this.spareCoal() : 0;
     const need = new Array(R_COUNT).fill(0);
     let any = false;
     // It is fed when either side runs low - but only if there is, or will be, both to burn; and not while its plate is full.
-    if (out < FURNACE_CFG.plate && held + have > 0 && s.coal + coal > 0) {
-      if (held <= FURNACE_CFG.feedAt && have > 0) {
-        need[kind] = Math.min(stone ? FURNACE_CFG.rockBring : FURNACE_CFG.bring, cap - held, have, DWARF.pack);
+    if (s.made < def.plate && s.held + have > 0 && (def.perCoal === 0 || s.coal + s.heat + coal > 0)) {
+      if (s.held <= Math.min(FURNACE_CFG.feedAt, def.hold - 1) && have > 0) {
+        need[def.in] = Math.min(def.bring, def.hold - s.held, have, DWARF.pack);
         any = true;
       }
-      if (s.coal <= FURNACE_CFG.feedAt && coal > 0) {
-        need[R_COAL] = Math.max(0, Math.min(FURNACE_CFG.bring, FURNACE_CFG.hopper - s.coal, coal, DWARF.pack - need[kind]));
+      if (def.perCoal > 0 && s.coal <= FURNACE_CFG.feedAt && coal > 0) {
+        need[R_COAL] = Math.max(0, Math.min(FURNACE_CFG.bring, FURNACE_CFG.hopper - s.coal, coal, DWARF.pack - need[def.in]));
         any = any || need[R_COAL] > 0;
       }
     }
     // What has gathered on its plate is carried off to the stores.
-    if (out >= FURNACE_CFG.clearAt) any = true;
+    if (s.made >= def.clearAt) any = true;
     return any ? need : null;
   }
 
@@ -2122,8 +2174,9 @@ export class Game {
    */
   private feedFirst(d: Dwarf): boolean {
     for (const s of this.structs.values()) {
-      if (s.kind !== 'furnace' || !s.built || s.remove || !s.on || this.claims.has(s.key)) continue;
-      if (!this.furnaceCalls(s)) continue;
+      const def = SMELT[s.kind];
+      if (!def || !s.built || s.remove || !s.on || this.claims.has(s.key)) continue;
+      if (!this.furnaceCalls(s, def)) continue;
       const need = this.feedNeed(s, d);
       if (!need) continue;
       if (this.searchNodes >= SEARCH_BUDGET) return false;
@@ -3582,6 +3635,31 @@ export class Game {
   }
 
   /**
+   * What a dwarf brings to something that is to be built: all of it, if it is no more than one can carry;
+   * of a big thing, a load of what is still wanting. Null while the stores cannot find even that.
+   */
+  private worksNeed(s: Struct, d: Dwarf): number[] | null {
+    const need = new Array(R_COUNT).fill(0);
+    let room = DWARF.pack, left = 0, short = false;
+    for (const [k, n] of STRUCTS[s.kind].cost) {
+      const want = n - s.got[k];
+      if (want <= 0) continue;
+      left += want;
+      const have = d.pack[k] + this.avail(k);
+      const take = Math.min(want, room, have);
+      if (have < want) short = true;
+      need[k] = take;
+      room -= take;
+    }
+    if (left === 0) return need;
+    // A thing one dwarf can carry all of is not begun on until there is all of it.
+    let all = 0;
+    for (const [, n] of STRUCTS[s.kind].cost) all += n;
+    if (all <= DWARF.pack) return short ? null : need;
+    return room < DWARF.pack ? need : null;
+  }
+
+  /**
    * Is there something that wants doing at this cell, that this dwarf can do from (sx, sy, sz)?
    * 0 no, 2 set a piece, 3 feed a furnace, 4 fill a light, 5 build something big, 7 take it down, 8 work at the bench.
    */
@@ -3597,12 +3675,9 @@ export class Game {
     if (s) {
       // Whoever works at it stands outside it.
       if (this.structAt.get(cellKey(sx, sy, sz)) === s) return 0;
-      if (!s.built) {
-        for (const [kind, n] of STRUCTS[s.kind].cost) if (d.pack[kind] + this.avail(kind) < n) return 0;
-        return 5;
-      }
+      if (!s.built) return this.worksNeed(s, d) ? 5 : 0;
       if (s.remove) return s.kind === 'yard' && !this.yardEmpty(s) ? 0 : 7;
-      if (s.kind === 'furnace') return this.feedNeed(s, d) ? 3 : 0;
+      if (SMELT[s.kind]) return this.feedNeed(s, d) ? 3 : 0;
       if (s.kind === 'bench') return this.pickRecipe(d) >= 0 ? 8 : 0;
       return 0;
     }
@@ -3703,7 +3778,7 @@ export class Game {
             }
           }
         }
-      } else if (s.kind === 'furnace' && ((s.iron > 0 && need[R_IRON] > d.pack[R_IRON]) || (s.stone > 0 && need[R_STONE] > d.pack[R_STONE]))) {
+      } else if (s.made > 0 && SMELT[s.kind] && need[SMELT[s.kind]!.out] > d.pack[SMELT[s.kind]!.out]) {
         this.hit = s.key;
         return 1;
       }
@@ -3728,7 +3803,7 @@ export class Game {
           const k = cellKey(px, s.y, pz);
           const p = this.piles.get(k);
           if (!p || p.closing) continue;
-          if (p.n > 0 && p.n < PILE && d.pack[p.kind] > 0) {
+          if (p.n > 0 && p.n < this.pileCap(p.kind) && d.pack[p.kind] > 0) {
             this.hit = k;
             return 1;
           }
@@ -3942,7 +4017,8 @@ export class Game {
           for (const [k, n] of pieceCost(plan.piece, plan.id)) need[k] = n;
         } else if (f.token === 5) {
           task.kind = 'works';
-          for (const [k, n] of STRUCTS[this.structAt.get(cell)!.kind].cost) need[k] = n;
+          const want = this.worksNeed(this.structAt.get(cell)!, d);
+          if (want) for (let k = 0; k < R_COUNT; k++) need[k] = want[k];
         } else if (f.token === 10) {
           task.kind = 'timber';
           const want = this.gateNeed(d);
@@ -4534,14 +4610,13 @@ export class Game {
       return;
     }
     const f = this.structAt.get(key);
-    if (f && f.kind === 'furnace') {
-      // Off its plate: bars, or stone.
-      for (const k of [R_IRON, R_STONE]) {
-        const on = k === R_IRON ? f.iron : f.stone;
-        const n = Math.min(need[k] - d.pack[k], on);
-        if (n <= 0) continue;
-        if (k === R_IRON) f.iron -= n;
-        else f.stone -= n;
+    const def = f && SMELT[f.kind];
+    if (f && def) {
+      // Off its plate: bars, stone, nuggets - or coins out of the mint's chest.
+      const k = def.out;
+      const n = Math.min(need[k] - d.pack[k], f.made, this.roomIn(d, k));
+      if (n > 0) {
+        f.made -= n;
         this.total[k] -= n;
         this.give(d, k, n);
         const r = Math.min(d.res[k], n);
@@ -4550,7 +4625,7 @@ export class Game {
         this.storeVersion++;
         this.structVersion++;
       }
-      if (f.iron + f.stone === 0) this.eachBase(f, (px, pz) => this.stores.set(px, f.y, pz, false));
+      if (f.made === 0) this.eachBase(f, (px, pz) => this.stores.set(px, f.y, pz, false));
     }
   }
 
@@ -4638,13 +4713,19 @@ export class Game {
       d.act = A_BUILD;
       d.work =
         t.kind === 'build' ? PIECES[this.builds.get(t.cell)!.piece].work
-        : t.kind === 'works' ? STRUCTS[this.structAt.get(t.cell)!.kind].work
+        : t.kind === 'works' ? this.worksTime(this.structAt.get(t.cell)!, d)
         : t.kind === 'craft' ? RECIPES[t.recipe ?? 0].work
         : t.kind === 'timber' ? GATE.work
         : t.kind === 'raze' ? 2.5
         : 0.8;
       t.stage = 2;
     }
+  }
+
+  /** How long a dwarf is at something that is being built: the whole of the building if this load is the last of it, a moment if not. */
+  private worksTime(s: Struct, d: Dwarf): number {
+    for (const [k, n] of STRUCTS[s.kind].cost) if (s.got[k] + d.pack[k] < n) return 1.2;
+    return STRUCTS[s.kind].work;
   }
 
   private finishSupply(d: Dwarf, t: Task): void {
@@ -4709,18 +4790,22 @@ export class Game {
         d.work = 0.5;
         return;
       }
-      const cost = STRUCTS[s.kind].cost;
-      for (const [k, n] of cost) {
-        if (d.pack[k] < n) {
-          this.dropTask(d);
-          return;
-        }
+      // What it brought goes into it; and when all of it is there, it stands.
+      let left = 0;
+      for (const [k, n] of STRUCTS[s.kind].cost) {
+        const give = Math.max(0, Math.min(d.pack[k], n - s.got[k]));
+        d.pack[k] -= give;
+        s.got[k] += give;
+        left += n - s.got[k];
       }
-      for (const [k, n] of cost) {
-        d.pack[k] -= n;
-        d.load -= n;
-      }
+      this.weigh(d);
       this.dropTask(d);
+      this.planVersion++;
+      if (left > 0) {
+        this.workVersion++;
+        return;
+      }
+      s.got.fill(0);
       this.raise(s);
       this.events.push({ type: 'works', x: s.x, y: s.y, z: s.z, kind: s.kind });
       return;
@@ -4757,31 +4842,27 @@ export class Game {
       return;
     } else if (t.kind === 'feed') {
       const f = this.structAt.get(key);
-      if (f && f.kind === 'furnace') {
-        const ore = Math.max(0, Math.min(d.pack[R_ORE], need[R_ORE], FURNACE_CFG.hopper - f.ore));
-        const rock = Math.max(0, Math.min(d.pack[R_ROCK], need[R_ROCK], FURNACE_CFG.rockHopper - f.rock));
-        const coal = Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], FURNACE_CFG.hopper - f.coal));
-        f.ore += ore;
-        f.rock += rock;
+      const def = f && SMELT[f.kind];
+      if (f && def) {
+        const put = Math.max(0, Math.min(d.pack[def.in], need[def.in], def.hold - f.held));
+        const coal = def.perCoal ? Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], FURNACE_CFG.hopper - f.coal)) : 0;
+        f.held += put;
         f.coal += coal;
-        d.pack[R_ORE] -= ore;
-        d.pack[R_ROCK] -= rock;
+        d.pack[def.in] -= put;
         d.pack[R_COAL] -= coal;
-        d.load -= ore + rock + coal;
+        this.weigh(d);
         // And what has gathered on its plate goes with the one who fed it, to be laid by in the stores.
-        for (const k of [R_IRON, R_STONE]) {
-          const on = k === R_IRON ? f.iron : f.stone;
-          if (on < FURNACE_CFG.clearAt) continue;
-          const n = Math.min(on, DWARF.pack - d.load);
-          if (n <= 0) continue;
-          if (k === R_IRON) f.iron -= n;
-          else f.stone -= n;
-          this.total[k] -= n;
-          this.give(d, k, n);
-          this.storeVersion++;
+        if (f.made >= def.clearAt) {
+          const n = Math.min(f.made, this.roomIn(d, def.out));
+          if (n > 0) {
+            f.made -= n;
+            this.total[def.out] -= n;
+            this.give(d, def.out, n);
+            this.storeVersion++;
+          }
         }
-        if (f.iron + f.stone === 0) this.eachBase(f, (px, pz) => this.stores.set(px, f.y, pz, false));
-        this.siteCells(f, f.remove || this.furnaceCalls(f));
+        if (f.made === 0) this.eachBase(f, (px, pz) => this.stores.set(px, f.y, pz, false));
+        this.siteCells(f, f.remove || this.furnaceCalls(f, def));
         this.structVersion++;
       }
     } else if (t.kind === 'fuel') {
@@ -4849,11 +4930,11 @@ export class Game {
         }
         p.kind = k;
       }
-      const n = Math.min(d.pack[k], PILE - p.n);
+      const n = Math.min(d.pack[k], this.pileCap(k) - p.n);
       p.n += n;
       this.total[k] += n;
       d.pack[k] -= n;
-      d.load -= n;
+      this.weigh(d);
       this.storeVersion++;
       this.workVersion++;
       if (d.load <= 0) this.dropTask(d);
@@ -4950,7 +5031,7 @@ export class Game {
       // What is worth most first; and only what there is room for in a stockpile.
       for (let k = R_COUNT - 1; k >= 0 && d.load < DWARF.pack; k--) {
         if (h[k] <= 0 || !this.room[k]) continue;
-        this.give(d, k, this.pickUp(t.cell, k, DWARF.pack - d.load));
+        this.give(d, k, this.pickUp(t.cell, k, this.roomIn(d, k)));
       }
     }
     this.dropTask(d);
@@ -6156,7 +6237,7 @@ export class Game {
       if (p.n === 0) bare = true;
       else {
         if (p.kind === R_ROCK) stone++;
-        if (p.n < PILE) this.room[p.kind] = 1;
+        if (p.n < this.pileCap(p.kind)) this.room[p.kind] = 1;
       }
     }
     this.stoneCells = stone;
@@ -6212,7 +6293,7 @@ export class Game {
       if (t.built || t.kind === 'market') continue;
       let paid = true;
       for (const [kind, n] of STRUCTS[t.kind].cost) {
-        if (this.total[kind] >= n) continue;
+        if (this.total[kind] >= n - t.got[kind]) continue;
         paid = false;
         lack |= 1 << kind;
       }
@@ -6243,31 +6324,45 @@ export class Game {
     this.feedCalls = 0;
     for (const s of this.structs.values()) {
       if (!s.built || s.kind === 'market') continue;
-      if (s.kind === 'furnace') {
-        if (this.burning(s)) {
-          s.t += 1;
-          if (s.t >= FURNACE_CFG.smelt) {
-            s.t = 0;
+      const def = SMELT[s.kind];
+      if (def) {
+        if (this.burning(s, def)) {
+          // The fire is fed as it wants it: a coal pays for so many.
+          if (def.perCoal > 0 && s.heat <= 0) {
             s.coal--;
-            if (s.mode) {
-              // One coal burns a batch of rock into as much stone.
-              const n = Math.min(FURNACE_CFG.rockBatch, s.rock);
-              s.rock -= n;
-              s.stone += n;
-              this.total[R_STONE] += n;
-            } else {
-              s.ore--;
-              s.iron++;
-              this.total[R_IRON]++;
+            s.heat = def.perCoal;
+          }
+          s.t += 1;
+          let made = 0;
+          // Where many come of one - coins of a nugget - they come one at a time, as it is worked through.
+          if (def.gives > 1 && s.t % (def.time / def.gives) === 0) {
+            made = 1;
+            this.events.push({ type: 'coin', x: s.x + (s.sx >> 1), y: s.y, z: s.z + (s.sz >> 1) });
+          }
+          if (s.t >= def.time) {
+            s.t = 0;
+            s.held--;
+            if (def.perCoal > 0) s.heat--;
+            if (def.gives === 1) made = 1;
+            this.events.push({ type: 'smelt', kind: s.kind });
+          }
+          if (made > 0) {
+            const was = s.made;
+            s.made += made;
+            this.total[def.out] += made;
+            if (was === 0) {
+              this.eachBase(s, (x, z) => this.stores.set(x, s.y, z, true));
+              this.storeVersion++;
             }
-            this.eachBase(s, (x, z) => this.stores.set(x, s.y, z, true));
-            this.storeVersion++;
-            this.structVersion++;
-            this.events.push({ type: 'smelt' });
+            // Something is made: whoever wants it may come for it. (The mint's coins, a coin a second, nobody waits for.)
+            if (def.gives === 1) {
+              this.storeVersion++;
+              this.structVersion++;
+            }
           }
         }
-        this.setLit(s, this.burning(s));
-        const calls = this.furnaceCalls(s);
+        this.setLit(s, this.burning(s, def));
+        const calls = this.furnaceCalls(s, def);
         if (calls && !this.claims.has(s.key)) this.feedCalls++;
         this.siteCells(s, s.remove || calls);
       } else if (s.kind === 'bench') {
@@ -6495,8 +6590,10 @@ export class Game {
         return t.stage === 0 ? 'Fetching timber for the gate' : 'Building the gate';
       case 'raze':
         return 'Taking down';
-      case 'feed':
-        return 'Feeding the furnace';
+      case 'feed': {
+        const s = this.structAt.get(t.cell);
+        return s && s.kind === 'mint' ? 'Bringing nuggets to the mint' : 'Feeding the furnace';
+      }
       case 'fuel':
         return 'Filling a light';
       case 'craft':
@@ -6536,10 +6633,8 @@ export class Game {
     const d = this.makeDwarf(x, y, z);
     d.name = name;
     d.look = look;
-    for (let k = 0; k < R_COUNT; k++) {
-      d.pack[k] = pack[k] ?? 0;
-      d.load += d.pack[k];
-    }
+    for (let k = 0; k < R_COUNT; k++) d.pack[k] = pack[k] ?? 0;
+    this.weigh(d);
     this.dwarfs.push(d);
     return d;
   }
@@ -6580,19 +6675,21 @@ export class Game {
     this.lights.set(key, l);
   }
 
-  /** For reading a game back: something big, planned or standing. Its cells are in the world already. */
-  restoreStruct(kind: StructKind, x: number, y: number, z: number, dir: number, built: boolean, remove: boolean, ore: number, coal: number, iron: number, t: number, on: boolean, mode = 0, rock = 0, stone = 0): Struct {
+  /**
+   * For reading a game back: something big, planned or standing. Its cells are in the world already.
+   * `held` is what it holds of what goes in it, `made` what lies on its plate.
+   */
+  restoreStruct(kind: StructKind, x: number, y: number, z: number, dir: number, built: boolean, remove: boolean, held: number, coal: number, made: number, t: number, on: boolean, heat = 0, got: number[] | null = null): Struct {
     const s = this.newStruct(kind, x, y, z, dir);
-    s.mode = mode;
-    s.rock = rock;
-    s.stone = stone;
     s.built = built;
     s.remove = remove;
-    s.ore = ore;
+    s.held = held;
     s.coal = coal;
-    s.iron = iron;
+    s.made = made;
     s.t = t;
+    s.heat = heat;
     s.on = on;
+    if (got && !built) for (let k = 0; k < R_COUNT; k++) s.got[k] = Math.max(0, got[k] ?? 0);
     if (kind === 'market') {
       this.planWalls(s);
     } else if (!built) {
@@ -6603,11 +6700,14 @@ export class Game {
         this.stores.set(px, y, pz, true);
         if (!remove) this.yardCells.set(px, y, pz, true);
       });
-    } else if (kind === 'furnace') {
-      this.total[R_IRON] += iron;
-      this.total[R_STONE] += stone;
-      if (iron + stone > 0) this.eachBase(s, (px, pz) => this.stores.set(px, y, pz, true));
-      s.lit = (this.world.get(x, y + 1, z) & 0x7f) === WORKS_LIT;
+    } else if (SMELT[kind]) {
+      const def = SMELT[kind]!;
+      this.total[def.out] += made;
+      if (made > 0) this.eachBase(s, (px, pz) => this.stores.set(px, y, pz, true));
+      if (def.perCoal > 0) {
+        const [gx, gy, gz] = this.glowCells(s)[0];
+        s.lit = (this.world.get(gx, gy, gz) & 0x7f) === WORKS_LIT;
+      } else s.lit = this.burning(s, def);
     }
     this.structVersion++;
     return s;

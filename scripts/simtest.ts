@@ -1,11 +1,13 @@
 // Plays the game without a screen and checks that it does what it should: `npm run simtest`.
+import { readFileSync } from 'node:fs';
 import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
-  R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
+  R_GOLD_ORE, R_NUGGET, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { DAY, DWARF, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, RAID, ROAD_Z, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ } from '../src/sim/config';
-import { Game, KING_ID, type Dwarf, type Mover, type Trader } from '../src/sim/game';
-import { FACE_HALF, FACE_HIGH, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
+import { DAY, DWARF, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SMELT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { Game, KING_ID, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
+import { FACE_HALF, FACE_HIGH, GOLD_FROM, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
+import { demo } from '../src/demo';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
 import { restore, snapshot, type CameraState } from '../src/save';
 import { SCENES, measure } from './traffic';
@@ -252,10 +254,12 @@ check('nor a workbench, a furnace or the market', g.planStruct('bench', GATE_X -
 
 // ---- rooms off the tunnel: a stockpile, lights, masonry, a furnace, a bench --------------------------------
 const tz = zBack - 6;
-// A room four by four for the stockpile; one four high for the furnace; and a low one for the bench.
+// A room four by four for the stockpile; one four high for the iron furnace; a low one for the bench; and
+// one two high for the stone furnace, further in.
 g.markDig({ x0: GATE_X + 2, y0: GROUND, z0: tz + 1, x1: GATE_X + 5, y1: GROUND + 2, z1: tz + 4 });
 g.markDig({ x0: GATE_X + 2, y0: GROUND, z0: tz - 4, x1: GATE_X + 4, y1: GROUND + 3, z1: tz - 2 });
 g.markDig({ x0: GATE_X - 4, y0: GROUND, z0: tz - 4, x1: GATE_X - 2, y1: GROUND + 2, z1: tz - 2 });
+g.markDig({ x0: GATE_X - 4, y0: GROUND, z0: tz - 7, x1: GATE_X - 2, y1: GROUND + 1, z1: tz - 6 });
 worst = run(g, 500, () => w.dig.total === 0);
 check('rooms are dug - one four high, from the top down, off blocks left to stand on', w.dig.total === 0, `${w.dig.total} left, worst tick ${worst.toFixed(1)} ms`);
 check('and nothing is left standing in them', isVoid(w.get(GATE_X + 3, GROUND, tz - 3)) && isVoid(w.get(GATE_X + 4, GROUND + 3, tz - 4)) && isVoid(w.get(GATE_X + 5, GROUND, tz + 4)));
@@ -306,13 +310,13 @@ const ladders = (): number => have(g, R_LADDER);
 run(g, 120, () => ladders() >= 4);
 check('two ladders are made at the bench, of four wood', ladders() === 4 && have(g, R_WOOD) === 4, `${ladders()} ladders`);
 
-// Ore for the furnace: some is set down on the floor by it, and bars come out - one every half minute.
+// Ore for the iron furnace: some is set down on the floor by it, and bars come out - one a minute.
 g.layDown(GATE_X, GROUND, tz - 3, R_ORE, 6);
 let ironBefore = g.total[R_IRON];
-run(g, 60, () => furnace.ore > 0 && furnace.coal > 0);
+run(g, 60, () => furnace.held > 0 && furnace.coal + furnace.heat > 0);
 const fed = g.time;
-run(g, 150, () => g.total[R_IRON] >= ironBefore + 2);
-check('the furnace makes a bar of iron every half minute', g.total[R_IRON] >= ironBefore + 2 && g.time - fed > 55 && g.time - fed < 75, `iron ${ironBefore} -> ${g.total[R_IRON]} in ${(g.time - fed).toFixed(0)} s`);
+run(g, 200, () => g.total[R_IRON] >= ironBefore + 2);
+check('the iron furnace makes a bar of iron of one ore and one coal, in a minute', g.total[R_IRON] >= ironBefore + 2 && g.time - fed > 115 && g.time - fed < 135, `iron ${ironBefore} -> ${g.total[R_IRON]} in ${(g.time - fed).toFixed(0)} s`);
 check('and glows while it burns', furnace.lit && warmOf(w.lightAt(furnace.x - 1, GROUND + 1, furnace.z)) >= 12, `warm ${warmOf(w.lightAt(furnace.x - 1, GROUND + 1, furnace.z))}`);
 g.toggleFurnace(furnace);
 ironBefore = g.total[R_IRON];
@@ -325,45 +329,51 @@ check('and lit again, it carries on', furnace.on && g.total[R_IRON] > ironBefore
 // Smelting comes before digging and building: with a great deal marked to dig, ore that turns up is still
 // taken to the furnace at once - and all of it is melted, and the bars are laid by in the stores.
 {
-  run(g, 200, () => furnace.ore === 0 && g.dwarfs.every((d) => d.load === 0));
-  const bars0 = have(g, R_IRON) ;
+  run(g, 400, () => furnace.held === 0 && g.dwarfs.every((d) => d.load === 0));
+  const bars0 = have(g, R_IRON);
   g.markDig({ x0: GATE_X - 13, y0: GROUND, z0: tz + 1, x1: GATE_X - 2, y1: GROUND + 2, z1: tz + 1 });
   g.layDown(GATE_X, GROUND, tz - 3, R_ORE, 14);
   g.layDown(GATE_X, GROUND, tz - 2, R_COAL, 30);
   const t0 = g.time;
-  run(g, 60, () => furnace.ore >= 4);
-  check('ore is taken to the furnace before anything is dug or built', furnace.ore >= 4 && g.time - t0 < 30 && w.dig.total > 12, `${furnace.ore} ore in it after ${(g.time - t0).toFixed(0)} s, ${w.dig.total} cells still to dig`);
+  run(g, 60, () => furnace.held >= 4);
+  check('ore is taken to the furnace before anything is dug or built', furnace.held >= 4 && g.time - t0 < 30 && w.dig.total > 12, `${furnace.held} ore in it after ${(g.time - t0).toFixed(0)} s, ${w.dig.total} cells still to dig`);
   let seen = 0;
-  run(g, 700, () => {
-    seen = Math.max(seen, furnace.iron);
-    return have(g, R_ORE) === 0 && furnace.ore === 0 && !furnace.lit;
+  run(g, 1300, () => {
+    seen = Math.max(seen, furnace.made);
+    return have(g, R_ORE) === 0 && furnace.held === 0 && !furnace.lit;
   });
-  check('all the ore is melted', have(g, R_ORE) === 0 && furnace.ore === 0 && have(g, R_IRON) === bars0 + 14, `${have(g, R_ORE)} ore left, iron ${bars0} -> ${have(g, R_IRON)} after ${(g.time - t0).toFixed(0)} s`);
+  check('all the ore is melted', have(g, R_ORE) === 0 && furnace.held === 0 && have(g, R_IRON) === bars0 + 14, `${have(g, R_ORE)} ore left, iron ${bars0} -> ${have(g, R_IRON)} after ${(g.time - t0).toFixed(0)} s`);
   run(g, 60, () => g.dwarfs.every((d) => d.pack[R_IRON] === 0));
   const stored = [...g.piles.values()].reduce((a, p) => a + (p.kind === R_IRON ? p.n : 0), 0);
-  check('and its plate is cleared: the bars are laid by in the stockpile', seen >= FURNACE_CFG.clearAt && furnace.iron < FURNACE_CFG.clearAt && stored >= FURNACE_CFG.clearAt, `most on the plate ${seen}, ${furnace.iron} on it now, ${stored} in the stockpile`);
+  const clearAt = SMELT.furnace!.clearAt;
+  check('and its plate is cleared: the bars are laid by in the stockpile', seen >= clearAt && furnace.made < clearAt && stored >= clearAt, `most on the plate ${seen}, ${furnace.made} on it now, ${stored} in the stockpile`);
   run(g, 400, () => w.dig.total === 0);
 }
 
-// Rock is burnt into stone: set to it, the furnace is fed rock, and one coal burns four of it.
+// Rock is burnt into stone in a furnace of its own: built in the low room, fed rock and coal, and what it
+// makes is there to build with. (How much it burns, and how fast, is measured further on, where nobody feeds it.)
+const kilnRock = have(g, R_ROCK);
+check('a stone furnace wants two by two, two high', g.planStruct('kiln', GATE_X - 3, GROUND, tz - 4, 0) !== '' && g.planStruct('kiln', GATE_X - 3, GROUND, tz - 7, 0) === '' && g.total[R_STONE] === 0);
+const kiln = [...g.structs.values()].find((s) => s.kind === 'kiln')!;
+run(g, 200, () => kiln.built);
+check('it is built of six rock', kiln.built && kiln.sx === 2 && kiln.sz === 2 && kiln.h === 2 && have(g, R_ROCK) + kiln.held === kilnRock - 6 && base(w.get(kiln.x + 1, GROUND + 1, kiln.z + 1)) === WORKS,
+  `rock ${kilnRock} -> ${have(g, R_ROCK)}, with ${kiln.held} in it`);
 {
-  const rock0 = have(g, R_ROCK), coalIn = furnace.coal;
-  g.setFurnaceMode(furnace, 1);
-  check('a furnace is set to burn rock into stone', furnace.mode === 1 && g.total[R_STONE] === 0);
-  run(g, 60, () => furnace.rock > 0 && furnace.coal > 0);
-  const t0 = g.time, coal0 = furnace.coal;
-  check('it is fed rock', furnace.rock >= FURNACE_CFG.rockBatch && furnace.coal > 0, `${furnace.rock} rock and ${furnace.coal} coal in it (it had ${coalIn} coal)`);
-  run(g, 60, () => g.total[R_STONE] >= FURNACE_CFG.rockBatch);
-  check('and makes stone of it: four for one coal, in half a minute', g.total[R_STONE] === FURNACE_CFG.rockBatch && g.time - t0 > 25 && g.time - t0 < 40 && furnace.coal <= coal0 - 1 + FURNACE_CFG.bring && have(g, R_ROCK) <= rock0 - FURNACE_CFG.rockBatch,
-    `${g.total[R_STONE]} stone after ${(g.time - t0).toFixed(0)} s, rock ${rock0} -> ${have(g, R_ROCK)}`);
-  run(g, 200, () => have(g, R_STONE) >= 12);
+  run(g, 120, () => kiln.held > 0 && kiln.coal + kiln.heat > 0);
+  const t0 = g.time;
+  check('it is fed rock and coal', kiln.held > 0 && kiln.coal + kiln.heat > 0 && furnace.held === 0, `${kiln.held} rock and ${kiln.coal} coal in it`);
+  run(g, 160, () => g.total[R_STONE] >= 4);
+  check('and makes stone of it', g.total[R_STONE] >= 4 && g.time - t0 > 75 && g.time - t0 < 125 && kiln.lit, `${g.total[R_STONE]} stone after ${(g.time - t0).toFixed(0)} s`);
+  run(g, 500, () => have(g, R_STONE) >= 12);
+  // It is banked for what follows, so that what there is of rock and of stone can be counted.
+  g.toggleFurnace(kiln);
+  run(g, 30, () => g.dwarfs.every((d) => !d.task));
   // What is built of stone is built of stone, and is pale; what is built of rock stays rock.
   const bx = GATE_X - 1, bz = tz - 1;
-  const stone0 = have(g, R_STONE), rock1 = have(g, R_ROCK) + furnace.rock;
-  g.setFurnaceMode(furnace, 0);
+  const stone0 = have(g, R_STONE), rock1 = have(g, R_ROCK) + kiln.held;
   g.planBuild('block', { x0: bx, y0: GROUND + 2, z0: bz, x1: bx, y1: GROUND + 2, z1: bz }, 0, true);
   run(g, 120, () => g.builds.size === 0);
-  check('a block of stone is built of stone', w.get(bx, GROUND + 2, bz) === (BLOCK | FINE) && isFine(w.get(bx, GROUND + 2, bz)) && have(g, R_STONE) === stone0 - 1 && have(g, R_ROCK) + furnace.rock === rock1,
+  check('a block of stone is built of stone', w.get(bx, GROUND + 2, bz) === (BLOCK | FINE) && isFine(w.get(bx, GROUND + 2, bz)) && have(g, R_STONE) === stone0 - 1 && have(g, R_ROCK) + kiln.held === rock1,
     `block ${w.get(bx, GROUND + 2, bz)}, stone ${stone0} -> ${have(g, R_STONE)}`);
   g.markRemove({ x0: bx, y0: GROUND + 2, z0: bz, x1: bx, y1: GROUND + 2, z1: bz });
   run(g, 120, () => isVoid(w.get(bx, GROUND + 2, bz)));
@@ -1297,6 +1307,179 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     gw.get(GATE_X, GROUND + 5, GATE_Z - 1) === RUNE && gw.get(GATE_X, GROUND - 1, GATE_Z - 1) === GATEWORK && Math.abs(gg.doorX - (GATE_X + 0.5)) < 0.01);
   check('shut while it was built, it is shut when it stands: all of the new way is barred',
     gg.gateShut && base(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT && base(gw.get(GATE_X - 1, GROUND, GATE_Z - 1)) === GATE_SHUT && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)));
+}
+
+// ---- the furnaces and the mint, to the second ---------------------------------------------------------------
+{
+  // Each is walled up in a room of its own deep in the rock, where nobody comes: so that what goes in, what
+  // comes out and when can be counted.
+  const sg = new Game(13);
+  const sw = sg.world;
+  const y = GROUND - 30, z = GATE_Z - 60;
+  const shut = (kind: StructKind, x: number): Struct => {
+    const def = STRUCTS[kind];
+    // A room just its size, and a row of cells before it: its front faces +z.
+    for (let cy = y; cy < y + def.h; cy++) for (let cz = z - def.d; cz <= z; cz++) for (let cx = x; cx < x + def.w; cx++) sw.set(cx, cy, cz, AIR | DUG);
+    const why = sg.planStruct(kind, x + ((def.w - 1) >> 1), y, z - 1, 2);
+    const s = [...sg.structs.values()].find((t) => t.kind === kind)!;
+    if (why || !s) throw new Error(`the ${kind} will not stand: ${why}`);
+    sg.raise(s);
+    return s;
+  };
+  const kiln = shut('kiln', GATE_X - 20), iron = shut('furnace', GATE_X - 12), gold = shut('goldforge', GATE_X - 4), mint = shut('mint', GATE_X + 6);
+  check('the stone furnace is two by two and two high; the gold furnace four by four and eight high; the mint six wide, two deep and two high',
+    kiln.sx === 2 && kiln.sz === 2 && kiln.h === 2 && iron.sx === 2 && iron.sz === 2 && iron.h === 4 && gold.sx === 4 && gold.sz === 4 && gold.h === 8 && mint.sx === 6 && mint.sz === 2 && mint.h === 2 &&
+    base(sw.get(gold.x + 3, y + 7, gold.z + 3)) === WORKS && base(sw.get(mint.x + 5, y + 1, mint.z + 1)) === WORKS);
+  const gold0 = sg.total[R_GOLD];
+  kiln.held = 9;
+  kiln.coal = 3;
+  iron.held = 3;
+  iron.coal = 3;
+  gold.held = 2;
+  gold.coal = 2;
+  mint.held = 1;
+  const works = [kiln, iron, gold, mint];
+  const was = works.map(() => 0);
+  const when: number[][] = works.map(() => []);
+  const t0 = sg.time;
+  let at100 = -1, at399 = -1, lit = true;
+  run(sg, 404, () => {
+    const t = sg.time - t0;
+    works.forEach((s, i) => {
+      for (; was[i] < s.made; was[i]++) if (s !== mint) when[i].push(t);
+    });
+    if (t > 5 && t < 55 && !works.every((s) => s.lit)) lit = false;
+    if (at100 < 0 && t >= 100) at100 = mint.made;
+    if (at399 < 0 && t >= 399) at399 = mint.made;
+    return false;
+  });
+  const every = (times: number[], n: number, gap: number): boolean => times.length === n && times.every((t, i) => Math.abs(t - (i + 1) * gap) <= 1.6);
+  const say = (times: number[]): string => times.map((t) => t.toFixed(0)).join(' ');
+  check('all four work while they have what they need', lit);
+  check('a stone takes twenty seconds, and one coal burns four of them', every(when[0], 9, 20) && kiln.held === 0 && kiln.coal === 0 && kiln.heat === 3 && sg.total[R_STONE] === 9 && !kiln.lit, `stone at ${say(when[0])} s; ${kiln.coal} coal left, paid for ${kiln.heat} more`);
+  check('a bar of iron takes a minute, one ore and one coal', every(when[1], 3, 60) && iron.held === 0 && iron.coal === 0 && iron.heat === 0 && iron.made === 3 && !iron.lit, `iron at ${say(when[1])} s`);
+  check('a nugget of gold takes a minute, one gold ore and one coal', every(when[2], 2, 60) && gold.held === 0 && gold.coal === 0 && gold.made === 2 && sg.total[R_NUGGET] === 2 && !gold.lit, `nuggets at ${say(when[2])} s`);
+  check('the mint strikes a coin a second, and burns nothing', at100 >= 99 && at100 <= 101 && at399 >= 398 && at399 <= 400 && mint.coal === 0, `${at100} coins after 100 s, ${at399} after 399 s`);
+  check('and one nugget gives four hundred coins', mint.made === 400 && mint.held === 0 && sg.total[R_GOLD] === gold0 + 400 && !mint.lit, `${mint.made} coins, ${mint.held} nuggets left in it`);
+}
+
+// ---- gold: dug as ore, melted into nuggets, struck into coin ------------------------------------------------
+{
+  // A hall with the stores for it, and the three furnaces and the mint planned in it: five dwarfs build them, and work them.
+  const dg = new Game(7);
+  demo(dg, 'gold', 0);
+  const of = (kind: StructKind): Struct => [...dg.structs.values()].find((s) => s.kind === kind)!;
+  const forge = of('goldforge'), mint = of('mint');
+  check('a hall holds all four', !!forge && !!mint && !!of('kiln') && !!of('furnace') && forge.h === 8, [...dg.structs.values()].map((s) => s.kind).join(' '));
+  const cost = STRUCTS.goldforge.cost.reduce((a, c) => a + c[1], 0);
+  let part = 0, loads = 0, last = 0;
+  run(dg, 900, () => {
+    const got = forge.got.reduce((a, b) => a + b, 0);
+    if (!forge.built && got > last) {
+      loads++;
+      part = Math.max(part, got);
+    }
+    last = got;
+    return [...dg.structs.values()].every((s) => s.built);
+  });
+  check('the gold furnace is more than one dwarf can carry: it is built a load at a time', forge.built && cost > DWARF.pack && loads >= 3 && part > 0 && part < cost, `${cost} to bring, seen brought in ${loads} loads, ${part} there at the most before it stood`);
+  check('and all four stand', [...dg.structs.values()].every((s) => s.built), `after ${dg.time.toFixed(0)} s`);
+  let nuggets = 0, carried = 0, heaviest = 0, coins = 0;
+  const pileOf = (kind: number): number => [...dg.piles.values()].reduce((a, p) => Math.max(a, p.kind === kind ? p.n : 0), 0);
+  run(dg, 1500, () => {
+    nuggets = Math.max(nuggets, forge.made);
+    coins = Math.max(coins, mint.made);
+    for (const d of dg.dwarfs) {
+      carried = Math.max(carried, d.pack[R_GOLD]);
+      heaviest = Math.max(heaviest, d.load);
+    }
+    return pileOf(R_GOLD) >= 400 && nuggets > 0;
+  });
+  check('gold ore is taken to the gold furnace, and comes out as nuggets', nuggets > 0 && have(dg, R_GOLD_ORE) < 16, `${nuggets} on its table at the most, ${have(dg, R_GOLD_ORE)} of 16 ore left`);
+  check('nuggets are taken to the mint, and come out as coin', coins >= 400 && dg.total[R_GOLD] >= 400, `${coins} in its chest at the most, ${dg.total[R_GOLD]} coins in all`);
+  check('coin is carried four hundred at a time: fifty go where one of anything else does', carried === 400 && heaviest <= DWARF.pack, `${carried} coins in one pair of arms, ${heaviest} of ${DWARF.pack} places taken at the most`);
+  check('and laid by in the stockpile, where three thousand lie in one place', pileOf(R_GOLD) >= 400 && PILE * 50 === 3000, `${pileOf(R_GOLD)} in a place`);
+  // Written down and read back while they are all at work, it is as it was.
+  const again = reread(dg);
+  const same = (a: Struct, b: Struct | undefined): boolean => !!b && a.kind === b.kind && a.held === b.held && a.coal === b.coal && a.made === b.made && a.t === b.t && a.heat === b.heat && a.on === b.on && a.built === b.built;
+  const there = [...again.structs.values()];
+  check('a game with all of them at work is saved and read back as it was', [...dg.structs.values()].every((s) => same(s, there.find((t) => t.kind === s.kind && t.x === s.x && t.z === s.z))) && again.total.every((n, k) => n === dg.total[k]),
+    `${there.length} works; coins ${dg.total[R_GOLD]} and ${again.total[R_GOLD]}`);
+}
+
+// ---- what lies in the rock, by depth ------------------------------------------------------------------------
+{
+  const og = new Game(7, false);
+  const ow = og.world;
+  // How much of the rock is coal, iron and gold about a depth: a sample of cells well inside the mountain, in parts of a thousand.
+  const about = (depth: number): number[] => {
+    const n = [0, 0, 0];
+    let all = 0;
+    for (let cy = GROUND - depth - 4; cy < GROUND - depth + 4; cy++) {
+      for (let cz = 50; cz < 130; cz += 2) for (let cx = 70; cx < 190; cx += 2) {
+        const id = ow.real(cx, cy, cz);
+        all++;
+        if (id === COAL) n[0]++;
+        else if (id === IRON) n[1]++;
+        else if (id === GOLD) n[2]++;
+      }
+    }
+    return n.map((v) => (v / all) * 1000);
+  };
+  const high = about(22), under = about(64), deep = about(600);
+  const show = (v: number[]): string => v.map((x) => x.toFixed(1)).join('/');
+  check('there is no gold in the first forty levels', GOLD_FROM === 40 && high[2] === 0 && high[0] > 0 && high[1] > 0, `coal/iron/gold in a thousand cells, 22 down: ${show(high)}`);
+  check('under forty, small veins of gold begin', under[2] > 0 && under[2] < 12, `64 down: ${show(under)}`);
+  check('and the deeper, the more there is of everything', deep[0] > high[0] * 1.3 && deep[1] > high[1] * 1.5 && deep[2] > under[2] * 2, `600 down: ${show(deep)}`);
+  check('three small veins of gold lie sure, a little under forty levels down behind the gate',
+    ow.real(GATE_X + 5, GROUND - 45, GATE_Z - 30) === GOLD && ow.real(GATE_X - 11, GROUND - 49, GATE_Z - 44) === GOLD && ow.real(GATE_X + 18, GROUND - 54, GATE_Z - 22) === GOLD);
+}
+
+// ---- a game saved when one furnace did two things -----------------------------------------------------------
+{
+  interface OldStruct { kind: string; ore: number; coal: number; iron: number; heat?: number; got?: number[]; mode?: number; rock?: number; stone?: number }
+  const snap = structuredClone(snapshot(g, CAM));
+  const f = (snap.structs as OldStruct[]).find((t) => t.kind === 'furnace')!;
+  delete f.heat;
+  delete f.got;
+  f.mode = 1;
+  f.ore = 2;
+  f.coal = 4;
+  f.iron = 1;
+  f.rock = 5;
+  f.stone = 3;
+  const old = restore(snap);
+  const of = [...old.structs.values()].find((s) => s.kind === 'furnace')!;
+  check('a furnace saved when it burnt rock as well is an iron furnace: its ore, its coal and its bars are as they were', of.built && of.held === 2 && of.coal === 4 && of.made === 1 && of.on, `${of.held} ore, ${of.coal} coal, ${of.made} bars`);
+  check('the rock and the stone that were in it lie on the floor by it', loose(old, R_ROCK) === loose(g, R_ROCK) + 5 && loose(old, R_STONE) === loose(g, R_STONE) + 3 && old.total[R_ROCK] === g.total[R_ROCK] + 5 && old.total[R_STONE] === g.total[R_STONE] + 3,
+    `rock on the floor ${loose(g, R_ROCK)} -> ${loose(old, R_ROCK)}, stone ${loose(g, R_STONE)} -> ${loose(old, R_STONE)}`);
+  check('and it is said, once', old.events.some((e) => e.type === 'hint' && e.what === 'furnaces') && !reread(old).events.some((e) => e.type === 'hint' && e.what === 'furnaces'));
+}
+
+// ---- a game saved by the version before this one --------------------------------------------------------------
+{
+  // As that version wrote it, 560 seconds into a game with a market: one furnace then did for iron and for
+  // stone, and this one was set to stone, with ore still in it; and there were ten kinds of goods, where
+  // there are fifteen now. (The cells of the world are written as base64 in the file, and as bytes in a save.)
+  const raw = JSON.parse(readFileSync(new URL('./fixtures/save-5-town.json', import.meta.url), 'utf8'));
+  for (const c of [...raw.chunks, ...raw.marks]) c.d = new Uint8Array(Buffer.from(c.d, 'base64'));
+  const og = restore(raw);
+  const told = og.events.some((e) => e.type === 'hint' && e.what === 'furnaces');
+  const want = [102, 14, 14, 10, 9, 16, 0, 0, 2, 88, 0, 0, 0, 0, 0];
+  check('a game saved by the last version is read: its dwarfs, its stores and its market are as they were',
+    og.dwarfs.length === 5 && og.total.length === R_COUNT && want.every((n, k) => og.total[k] === n) && og.dwarfs.every((d) => d.pack.length === R_COUNT && d.pack.every((n) => Number.isFinite(n))) && !!og.market && og.market.open,
+    `stores ${[...og.total].join(' ')}`);
+  const of = [...og.structs.values()].find((s) => s.kind === 'furnace')!;
+  check('its furnace, which was burning rock, is an iron furnace with the ore and coal it had', of.built && of.held === 8 && of.coal === 4 && of.made === 0 && of.on, `${of.held} ore, ${of.coal} coal, ${of.made} bars`);
+  check('the rock and stone that were in it lie by it, and it is said', loose(og, R_ROCK) === 8 && loose(og, R_STONE) === 7 && told, `${loose(og, R_ROCK)} rock and ${loose(og, R_STONE)} stone on the floor`);
+  const iron0 = og.total[R_IRON];
+  let sound = true;
+  run(og, 300, () => {
+    for (let k = 0; k < R_COUNT; k++) if (!Number.isFinite(og.total[k]) || og.total[k] < 0) sound = false;
+    return false;
+  });
+  check('and it plays on: the furnace smelts its ore, and what lay by it is carried to the stockpile', sound && og.total[R_IRON] >= iron0 + 4 && og.heaps.size === 0 && og.total[R_ROCK] === 102 && og.total[R_STONE] === 88,
+    `iron ${iron0} -> ${og.total[R_IRON]}, ${og.heaps.size} heaps left`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

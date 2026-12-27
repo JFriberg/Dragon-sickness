@@ -240,7 +240,7 @@ function pillarBig(foot: boolean, head: boolean): Geo {
 
 /** The greys of rock as it comes out of the mountain. */
 const RAW = [0x5f5e5d, 0x6a6865, 0x545352, 0x625f5b, 0x57595c];
-const rawSkin = (i: number): Skin => ({ c: RAW[((i % RAW.length) + RAW.length) % RAW.length], vary: 0.09 });
+export const rawSkin = (i: number): Skin => ({ c: RAW[((i % RAW.length) + RAW.length) % RAW.length], vary: 0.09 });
 
 /** How far a solid reaches a given way. */
 function reach(c: Convex, nx: number, ny: number, nz: number): number {
@@ -399,11 +399,39 @@ function stairs(): Geo {
 // Each stands about the middle of its floor, with its front towards +z.
 
 /** Iron bars over an opening that looks towards +z: so wide, so high, with its middle at (x, y, z). */
-function grate(x: number, y: number, z: number, w: number, h: number, bars: number): Geo[] {
+export function grate(x: number, y: number, z: number, w: number, h: number, bars: number): Geo[] {
   const out: Geo[] = [];
   for (let i = 0; i < bars; i++) out.push(at(box(0.035, h, 0.035, iron), x - w / 2 + ((i + 0.5) * w) / bars, y, z));
   out.push(at(box(w + 0.06, 0.045, 0.045, iron), x, y, z));
   return out;
+}
+
+/**
+ * What stands before the mouth of a furnace two cells wide: the slab its work is run out on, and a bin to
+ * either side of that - coal in the left as one faces it, what it burns in the right. The bins lean
+ * against whatever stands behind them at z = 0.41, to 0.94 high. (What lies in them is `forgeGoods`.)
+ */
+export function hearthFront(dark: Skin): Geo[] {
+  const parts: Geo[] = [];
+  // The slab: a block of stone before the mouth, with a plate of iron let into its top.
+  parts.push(at(box(0.74, 0.25, 0.52, dark, 0.02), 0, 0.345, 0.7));
+  parts.push(at(box(0.66, 0.03, 0.44, { c: C.ironDark, metal: 0.7, rough: 0.6, vary: 0.06 }), 0, 0.482, 0.7));
+  for (const sx of [-1, 1]) parts.push(at(box(0.03, 0.03, 0.46, iron), sx * 0.345, 0.5, 0.7));
+  // The bins: two cheeks of stone that slope down from the stack, a low kerb in front bound with iron.
+  const cheek = (x: number, w: number): Geo => {
+    // From 0.94 high against the stack to 0.44 at the kerb.
+    const c = Convex.box(w, 0.72, 0.57);
+    const l = Math.hypot(0.57, 0.5);
+    c.cut(0, 0.57 / l, 0.5 / l, (0.57 * 0.36 + 0.5 * -0.285) / l);
+    c.move(x, 0.58, 0.695);
+    return c.geo(dark);
+  };
+  for (const sx of [-1, 1]) {
+    parts.push(cheek(sx * 0.935, 0.07), cheek(sx * 0.43, 0.06));
+    parts.push(at(box(0.5, 0.2, 0.06, dark, 0.012), sx * 0.68, 0.32, 0.95));
+    parts.push(at(box(0.52, 0.03, 0.075, iron), sx * 0.68, 0.435, 0.95));
+  }
+  return parts;
 }
 
 /**
@@ -447,25 +475,7 @@ function forge(lit: boolean): Geo {
   parts.push(at(box(0.2, 0.1, 0.05, hot), 0, 0.6, 0.535));
   parts.push(at(box(0.14, 0.04, 0.2, iron).rotateX(0.3), 0, 0.555, 0.62));
   parts.push(at(box(0.06, 0.012, 0.2, hot).rotateX(0.3), 0, 0.582, 0.625));
-  // The slab the bars come out on: a block of stone before the mouth, with a plate of iron let into its top.
-  parts.push(at(box(0.74, 0.25, 0.52, dark, 0.02), 0, 0.345, 0.7));
-  parts.push(at(box(0.66, 0.03, 0.44, { c: C.ironDark, metal: 0.7, rough: 0.6, vary: 0.06 }), 0, 0.482, 0.7));
-  for (const sx of [-1, 1]) parts.push(at(box(0.03, 0.03, 0.46, iron), sx * 0.345, 0.5, 0.7));
-
-  // The bins: two cheeks of stone that slope down from the stack, a low kerb in front bound with iron.
-  const cheek = (x: number, w: number): Geo => {
-    // From 0.94 high against the stack to 0.44 at the kerb.
-    const c = Convex.box(w, 0.72, 0.57);
-    const l = Math.hypot(0.57, 0.5);
-    c.cut(0, 0.57 / l, 0.5 / l, (0.57 * 0.36 + 0.5 * -0.285) / l);
-    c.move(x, 0.58, 0.695);
-    return c.geo(dark);
-  };
-  for (const sx of [-1, 1]) {
-    parts.push(cheek(sx * 0.935, 0.07), cheek(sx * 0.43, 0.06));
-    parts.push(at(box(0.5, 0.2, 0.06, dark, 0.012), sx * 0.68, 0.32, 0.95));
-    parts.push(at(box(0.52, 0.03, 0.075, iron), sx * 0.68, 0.435, 0.95));
-  }
+  parts.push(...hearthFront(dark));
 
   // Vents in the sides and the back; and smaller ones higher up, on every side. Each is made looking
   // towards +z so far out, turned to its side, and slid along to the middle of the stack.
@@ -488,7 +498,7 @@ function forge(lit: boolean): Geo {
  * What lies in a bin of the furnace, as much as there is of it (1 a little, 3 full): a heap against the
  * stack that slopes down to the kerb. Modelled in the right-hand bin; `left` turns it over into the other.
  */
-function binFill(level: number, left: boolean, base: number, lump: (i: number) => Geo): Geo {
+export function binFill(level: number, left: boolean, base: number, lump: (i: number) => Geo): Geo {
   const back = [0.42, 0.6, 0.8][level - 1], front = [0.29, 0.35, 0.44][level - 1];
   const x0 = 0.465, x1 = 0.895, z0 = 0.412, z1 = 0.915;
   const parts: Geo[] = [];
@@ -1111,8 +1121,9 @@ function grown(g: Geo, sway: number): PropGeo {
 // ---- stores ------------------------------------------------------------------------------------------
 
 /**
- * What lies on one place in a stockpile, at four stages of fullness, for each kind of thing: stone, coal,
- * ore, iron, gold, wood, torches, lanterns, ladders. All of it keeps within its own cell.
+ * What lies on one place in a stockpile, at four stages of fullness, for each kind of thing, in the order
+ * of the kinds (see `R_ROCK` and the rest): rock, coal, ore, iron, coin, wood, torches, lanterns, ladders,
+ * stone, gold ore, nuggets. All of it keeps within its own cell.
  */
 function piles(): Geo[][] {
   const stage = (all: Geo[], counts: number[]): Geo[] => counts.map((n) => model(all.slice(0, n).map((g) => g.clone()), { dist: 0.16, strength: 0.6, ground: 0 }));
@@ -1166,8 +1177,36 @@ function piles(): Geo[][] {
     const g = boulder(0.2 + r(i, 5) * 0.07, 0.15 + r(i, 6) * 0.05, 0.18 + r(i, 7) * 0.06, 4, i + 3, { c: i % 3 === 0 ? 0x6a6660 : i % 3 === 1 ? 0x93502e : 0x7a4228, vary: 0.16 });
     return i % 4 === 0 ? topTint(g, 0x9aa0aa, 0.5, 2) : g;
   });
-  // Gold: nuggets, and a scatter of coin over them.
-  const goldAll = heap(24, (i) => (i % 3 === 2 ? cyl(0.06, 0.06, 0.018, 8, { c: 0xffd04a, metal: 0.95, rough: 0.25, glow: 0.2 }) : ico(0.07 + r(i, 5) * 0.04, 0, { c: i % 2 ? 0xf6b21a : 0xe09a12, metal: 0.9, rough: 0.3, glow: 0.14, vary: 0.1 })), 0.09);
+  // Coin: struck gold, counted into stacks that lean on one another - a few at first, then a hoard of them, with loose coin spilt between.
+  const coinAll: Geo[] = [];
+  const coinSkin = (i: number): Skin => ({ c: i % 3 === 0 ? 0xffd04a : i % 3 === 1 ? 0xf6b21a : 0xe9a418, metal: 0.95, rough: 0.26, glow: 0.2 });
+  {
+    // Stacks stand on rings about the middle: the first few are low, the later ones taller and further in.
+    const spots: [number, number][] = [[0, 0]];
+    for (let k = 0; k < 6; k++) spots.push([Math.cos(k * 1.047 + 0.3) * 0.15, Math.sin(k * 1.047 + 0.3) * 0.15]);
+    for (let k = 0; k < 10; k++) spots.push([Math.cos(k * 0.628 + 0.1) * 0.29, Math.sin(k * 0.628 + 0.1) * 0.29]);
+    // Outermost first, so that a small hoard is a ring of low stacks and a great one is a heap that rises to its middle.
+    const order = [16, 11, 8, 13, 3, 9, 5, 15, 1, 12, 7, 14, 2, 10, 4, 6, 0];
+    order.forEach((si, n) => {
+      const [x, z] = spots[si];
+      const ring = si === 0 ? 0 : si < 7 ? 1 : 2;
+      const h = [0.34, 0.25, 0.13][ring] * (0.8 + r(n, 3) * 0.4);
+      const lean = (r(n, 4) - 0.5) * 0.16;
+      coinAll.push(at(cyl(0.052, 0.052, h, 9, coinSkin(n)).rotateZ(lean), x, h / 2, z));
+      // The milled edges of the coins in it: a dark line here and there down the stack.
+      coinAll.push(at(cyl(0.0535, 0.0535, 0.006, 9, { c: 0xa87410, metal: 0.9, rough: 0.4 }).rotateZ(lean), x, h * (0.3 + r(n, 5) * 0.4), z));
+      // And a coin or two lying loose by it.
+      const a = r(n, 6) * 6.28, d = 0.09 + r(n, 7) * 0.04;
+      coinAll.push(at(cyl(0.05, 0.05, 0.012, 9, coinSkin(n + 1)).rotateX((r(n, 8) - 0.5) * 0.5), Math.max(-0.4, Math.min(0.4, x + Math.cos(a) * d)), 0.012 + ring * 0.004, Math.max(-0.4, Math.min(0.4, z + Math.sin(a) * d))));
+    });
+  }
+  // Gold ore: grey rock shot through with the yellow of it.
+  const goldOreAll = heap(24, (i) => {
+    const g = boulder(0.2 + r(i, 5) * 0.07, 0.15 + r(i, 6) * 0.05, 0.18 + r(i, 7) * 0.06, 4, i + 51, { c: i % 3 === 0 ? 0x5a5650 : i % 3 === 1 ? 0x6e6248 : 0x4e4a44, vary: 0.14 });
+    return i % 2 === 0 ? topTint(g, 0xf2b62c, 0.75, 1.6) : g;
+  });
+  // Nuggets: gold run out of the furnace in lumps the size of a fist.
+  const nuggetAll = heap(18, (i) => boulder(0.15 + r(i, 5) * 0.05, 0.1 + r(i, 6) * 0.04, 0.13 + r(i, 7) * 0.05, 5, i + 71, { c: i % 2 ? 0xf6b21a : 0xe09a12, metal: 0.92, rough: 0.3, glow: 0.16, vary: 0.1 }), 0.085);
 
   // Iron: bars with sloped sides, each layer laid across the one under it.
   const barAll: Geo[] = [];
@@ -1226,7 +1265,8 @@ function piles(): Geo[][] {
     stage(coalAll, quarters(coalAll.length)),
     stage(oreAll, quarters(oreAll.length)),
     stage(barAll, quarters(barAll.length)),
-    stage(goldAll, quarters(goldAll.length)),
+    // Three pieces to a stack: the stack, the line down it, and a loose coin.
+    stage(coinAll, [3 * 3, 3 * 7, 3 * 12, coinAll.length]),
     // Stakes, then logs with their two ends: three pieces a log.
     stage(woodAll, [4 + 3 * 4, 4 + 3 * 9, 4 + 3 * 14, woodAll.length]),
     // The tub, then torches of two pieces each.
@@ -1236,6 +1276,12 @@ function piles(): Geo[][] {
     // Six pieces a ladder.
     stage(ladderAll, [6, 12, 24, ladderAll.length]),
     stage(stoneAll, quarters(stoneAll.length)).map(paleGeo),
+    stage(goldOreAll, quarters(goldOreAll.length)),
+    stage(nuggetAll, quarters(nuggetAll.length)),
+    // Arms are kept on the weapon racks; what of them lies in a stockpile is shown as bars of iron, laid by.
+    stage(barAll, quarters(barAll.length)),
+    stage(barAll, quarters(barAll.length)),
+    stage(barAll, quarters(barAll.length)),
   ];
 }
 

@@ -1,6 +1,6 @@
 // Sizes and tunables of the simulation. Free of DOM and rendering code, so the game can be played headless
 // (see scripts/simtest.ts).
-import { R_COAL, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ROCK, R_STONE, R_TORCH, R_WOOD } from './blocks';
+import { R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD } from './blocks';
 
 /** A chunk is a cube this many cells a side. */
 export const CS = 32;
@@ -163,23 +163,11 @@ export const TREE_CFG = {
 };
 
 export const FURNACE_CFG = {
-  /** Ore and coal the furnace holds, and bars that lie on its plate before it stops. */
+  /** Coal a furnace holds. */
   hopper: 10,
-  plate: 20,
-  /** Seconds a bar: one ore and one coal make one. */
-  smelt: 30,
-  /** It is fed when either falls to this; and how much of each is brought at a time. */
+  /** It is fed when what it burns, or its coal, falls to this; and so much coal is brought at a time. */
   feedAt: 4,
   bring: 4,
-  /**
-   * Burning rock into stone: so much rock it holds, so much is brought at a time, and so much goes
-   * through at one firing - which takes one coal and as long as a bar does.
-   */
-  rockHopper: 20,
-  rockBring: 8,
-  rockBatch: 4,
-  /** What lies on its plate is carried off to the stores by whoever feeds it, when there is this much of it. */
-  clearAt: 8,
 };
 
 /** What is made at the workbench: what of, how long one takes, and how many are made at a time. */
@@ -347,7 +335,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint';
 
 export interface StructDef {
   kind: StructKind;
@@ -363,8 +351,39 @@ export interface StructDef {
 export const STRUCTS: Record<StructKind, StructDef> = {
   yard: { kind: 'yard', name: 'Stockpile', w: 4, d: 4, h: 1, cost: [[R_ROCK, 4]], work: 3, blurb: 'A stone fence, four cells by four, under the mountain. What lies about is carried here.' },
   bench: { kind: 'bench', name: 'Workbench', w: 2, d: 1, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Torches, lanterns and ladders are made here.' },
-  furnace: { kind: 'furnace', name: 'Furnace', w: 2, d: 2, h: 4, cost: [[R_ROCK, 8]], work: 6, blurb: 'Burns coal: ore into bars of iron, or rock into pale stone.' },
+  furnace: { kind: 'furnace', name: 'Iron furnace', w: 2, d: 2, h: 4, cost: [[R_ROCK, 8]], work: 6, blurb: 'Smelts iron ore: a bar of iron of one ore and one coal, in a minute.' },
+  kiln: { kind: 'kiln', name: 'Stone furnace', w: 2, d: 2, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Burns rock into pale stone: one in twenty seconds, four to a coal.' },
+  goldforge: { kind: 'goldforge', name: 'Gold furnace', w: 4, d: 4, h: 8, cost: [[R_ROCK, 40], [R_IRON, 6]], work: 12, blurb: 'Four by four, and eight high. Melts gold ore into nuggets: one of one ore and one coal, in a minute.' },
+  mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
+};
+
+/**
+ * A work that turns one thing into another by itself, once it is fed: the three furnaces, and the mint.
+ */
+export interface SmeltDef {
+  /** What goes in, and what comes out. */
+  in: number;
+  out: number;
+  /** Seconds one takes, and how many come of one. Where many come of one, they come one at a time, evenly. */
+  time: number;
+  gives: number;
+  /** How much of what goes in it holds, and how much is brought at a time. */
+  hold: number;
+  bring: number;
+  /** How many it turns out for one coal: none, if it burns no coal. */
+  perCoal: number;
+  /** How much lies on its plate before it stops; and when there is this much it is carried off to the stores. */
+  plate: number;
+  clearAt: number;
+  /** What it is said to be doing. */
+  verb: string;
+}
+export const SMELT: Partial<Record<StructKind, SmeltDef>> = {
+  kiln: { in: R_ROCK, out: R_STONE, time: 20, gives: 1, hold: 20, bring: 8, perCoal: 4, plate: 20, clearAt: 8, verb: 'Burning' },
+  furnace: { in: R_ORE, out: R_IRON, time: 60, gives: 1, hold: 10, bring: 4, perCoal: 1, plate: 20, clearAt: 8, verb: 'Smelting' },
+  goldforge: { in: R_GOLD_ORE, out: R_NUGGET, time: 60, gives: 1, hold: 10, bring: 4, perCoal: 1, plate: 12, clearAt: 4, verb: 'Melting' },
+  mint: { in: R_NUGGET, out: R_GOLD, time: 400, gives: 400, hold: 6, bring: 4, perCoal: 0, plate: 4000, clearAt: 400, verb: 'Striking' },
 };
 
 /** The most cells one stroke of the marker takes. */
