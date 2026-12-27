@@ -306,12 +306,26 @@ export const GATES: readonly GateDef[] = [
 /** Those who come by night to rob the market. */
 export const RAID = {
   n: 3,
-  /** Seconds after nightfall that they set out along the road, and between one and the next. */
+  /**
+   * Of the nights there is a market to rob: on this part of them they come to the gate, whether it is shut
+   * or not; on this part they keep to the woods, and come only if they see it standing open; on the rest
+   * nobody comes at all.
+   */
+  door: 0.4,
+  lurk: 0.4,
+  /** Where in the woods they come out of: so far to one side of the gate's line, and so far out from it. */
+  wood: { dx: 21, dz: 33 },
+  /**
+   * Before a shut gate they stand a cell out from its leaves, not in the doorway - and are drawn stepping
+   * in so far to beat on them.
+   */
+  lean: 0.34,
+  /** Seconds after nightfall that they set out, and between one and the next. */
   after: 45,
   gap: 2.5,
   walk: 3,
   /** Seconds they are at a shut gate, beating on it and shouting; and seconds they are at it in a market with nobody in it. */
-  linger: 25,
+  linger: 48,
   rob: 18,
   /** A blow at the gate, this often; and one of them shouts something this often. */
   bangEvery: 1.15,

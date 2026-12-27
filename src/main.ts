@@ -637,7 +637,7 @@ function hear(e: GameEvent): void {
     case 'raid':
       if (e.what === 'come') {
         sound.warn();
-        hud.toast(game.gateShut ? 'Raiders are coming up the road. The gate is shut.' : 'Raiders are coming up the road - and the gate stands open!', 'bad', 9);
+        hud.toast(game.gateShut ? 'Raiders are coming out of the woods. The gate is shut.' : 'Raiders are coming out of the woods - and the gate stands open!', 'bad', 9);
       } else if (e.what === 'shut') hud.toast('The raiders stand before a shut gate.', '', 6);
       else if (e.what === 'in') {
         sound.warn();
@@ -648,6 +648,10 @@ function hear(e: GameEvent): void {
       } else if (e.what === 'robbed') hud.toast('The market has been robbed, and none will come to trade tomorrow.', 'bad', 9);
       else if (e.what === 'woke') hud.toast('The traders come round, robbed and beaten. They are going home without their barrows - and they will tell the valley why.', 'bad', 11);
       else if (e.what === 'opened') hud.toast('The raiders have thrown the gate open on their way out.', 'bad', 7);
+      else if (e.what === 'forced') {
+        sound.warn();
+        hud.toast('The gate was opened with raiders at it - and they have their feet in it!', 'bad', 8);
+      }
       else hud.toast('The raiders have gone off empty-handed.', 'good', 7);
       break;
     case 'blow': {

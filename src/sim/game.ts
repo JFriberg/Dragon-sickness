@@ -199,6 +199,8 @@ export interface Trader extends Mover {
   lone: boolean;
   /** Of one who travels alone: the end of the road it goes on to. */
   away: number;
+  /** Of one who came out of the woods by night: the place among the trees it came from, and goes back to. A cell key, or -1. */
+  home: number;
   /** Whom it is going for: a trader's number, or -1. */
   aim: number;
   /** Seconds to its next blow. For a trader, seconds since it was struck down, or since it came round. */
@@ -229,6 +231,11 @@ export interface Trader extends Mover {
 
 /** The king's number, where he is counted among those who stand in the way. */
 export const KING_ID = -7;
+
+/** What those who rob do on a night, by the throw of the dice: 1 they come to the gate, 2 they keep to the woods, 0 nobody comes. */
+export function raidPlan(r: number): number {
+  return r < RAID.door ? 1 : r < RAID.door + RAID.lurk ? 2 : 0;
+}
 
 /**
  * One who can be walked into: where it stands, how wide it is, and what comes of walking into it - 0 it
@@ -340,7 +347,7 @@ export type GameEvent =
   | { type: 'timber'; level: number }
   | { type: 'dusk'; market: boolean; kept: boolean }
   | { type: 'dawn'; robbed: boolean }
-  | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' }
+  | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' | 'forced' }
   | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' }
   | { type: 'smelt'; kind: StructKind }
   /** The mint has struck a coin, there. */
@@ -676,6 +683,10 @@ export class Game {
   robbed = false;
   /** When those who rob set out, or -1; how many of them are still to come; and which end of the road they come from. */
   private raidAt = -1;
+  /** What they do tonight: nothing, come to the gate, or keep to the woods and come only if it stands open. */
+  raidMode = 0;
+  /** For the checks, and to show it: what they do every night, whatever the dice say. -1 leaves it to the dice. */
+  raidFix = -1;
   private raidLeft = 0;
   private raidSide = 0;
   /** What has been said of them this night, a bit for each thing, so that it is said once. */
@@ -1052,7 +1063,14 @@ export class Game {
     this.bar(shut);
     this.events.push({ type: 'gate', shut, by });
     // Shut on one of the valley folk who was on its way out: back to its table it goes, to wait.
-    if (shut) for (const t of this.traders) if (!t.raid && !t.bare && t.state === 2 && t.z < GATE_Z - 1) this.turnBack(t);
+    if (!shut) return;
+    for (const t of this.traders) {
+      if (t.raid || t.bare || t.lone) continue;
+      if (t.state === 2 && t.z < GATE_Z - 1) this.turnBack(t);
+      // One who was still on its way here sees it shut from afar, and turns for home where it is - not
+      // under the gate itself, among whoever else stands before it.
+      else if (t.state === 0 && t.z >= GATE_Z) this.sendHome(t);
+    }
   }
 
   /** The leaves stand in the way through the gate, or they do not. */
@@ -1082,7 +1100,8 @@ export class Game {
     }
     this.raidSaid = 0;
     this.raidLeft = 0;
-    this.raidAt = market ? this.time + RAID.after : -1;
+    this.raidMode = !market ? 0 : this.raidFix >= 0 ? this.raidFix : raidPlan(this.rng.next());
+    this.raidAt = this.raidMode ? this.time + RAID.after : -1;
     this.raidSide = this.rng.int(2);
     if (this.gateKept) this.gateWant = this.gateShut ? -1 : 1;
     this.events.push({ type: 'dusk', market, kept: this.gateKept });
@@ -3401,6 +3420,12 @@ export class Game {
     const key = m.path[m.pi];
     const dx = keyX(key) - m.x, dz = keyZ(key) - m.z;
     if (dx === 0 && dz === 0) return false;
+    // One who is going the same way - about to step where this one's way goes too - is not slipped past:
+    // the two would go on side by side, in each other, and never be clear. It is followed.
+    if (o !== this.kingM && o.pi < o.path.length) {
+      const next = o.path[o.pi];
+      for (let i = m.pi; i < m.path.length && i < m.pi + 4; i++) if (m.path[i] === next) return false;
+    }
     // Somewhere to come out at: the first cell of its way that the other is not in has to be free.
     const theirs = this.cellsOf(o, this.cellsB);
     let out = -1;
@@ -3716,6 +3741,9 @@ export class Game {
     if (long) {
       // The king is given a moment to step aside of his own accord.
       if (king && this.kingIn && waited < DWARF.pardon) return;
+      // A dwarf who is about to take a step is given a moment to take it: there is no slipping past one
+      // who sets off just as it is passed.
+      if (m.tall && going && !o.tall && !king && waited < 1.2) return;
       if (this.slipPast(m, o)) return;
       // Hemmed in by one with nothing to do: that one makes room.
       if (idle && this.stepAside(o as Dwarf, true, m)) return;
@@ -6140,6 +6168,7 @@ export class Game {
 
   set raidDue(at: number) {
     this.raidAt = at;
+    if (at >= 0 && !this.raidMode) this.raidMode = 1;
   }
 
   /** From a save: one of the valley folk at its table in the market, with so long still to stay. */
@@ -6153,7 +6182,7 @@ export class Game {
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look, spot, deal, lone: false, away: 0, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
+      look, spot, deal, lone: false, away: 0, home: -1, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
@@ -6219,7 +6248,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, home: -1, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -6272,7 +6301,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot: -1, deal: PEDLAR.deals[(this.day - 1) % PEDLAR.deals.length], lone: true, away: 1 - side, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot: -1, deal: PEDLAR.deals[(this.day - 1) % PEDLAR.deals.length], lone: true, away: 1 - side, home: -1, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -6317,29 +6346,66 @@ export class Game {
   // ---- those who come by night ---------------------------------------------------------------------------
 
   /** Say a thing about those who rob, once a night. */
-  private sayRaid(what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke', bit: number): void {
+  private sayRaid(what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' | 'forced', bit: number): void {
     if (this.raidSaid & bit) return;
     this.raidSaid |= bit;
     this.events.push({ type: 'raid', what });
   }
 
-  /** One of them sets out along the road, for a place before the gate. Says whether it did. */
+  /** Where one of them stands before the gate, when it has come up to it. */
+  private raidPost(i: number): [number, number, number] {
+    return [GATE_X + i - 1, GROUND, GATE_Z + 2];
+  }
+
+  /**
+   * One of them comes out of the woods on one bank of the valley - each from a place of its own among the
+   * trees. On a night they come to the gate it sets out for a place before it at once; on a night they
+   * keep to the woods it stands there and watches the gate. Says whether it came.
+   */
   private sendRaider(i: number): boolean {
-    const side = this.raidSide;
-    const at: [number, number, number] = [GATE_X + i - 1, GROUND, GATE_Z + 2];
-    const way = this.wayIn(side, at[0], at[1], at[2], true);
-    if (!way || this.endTaken(way.from, way.path)) return false;
-    const from = way.from;
+    const side = this.raidSide, gen = this.world.gen, nav = this.nav;
+    const at = this.raidPost(i);
+    const wx = GATE_X + (side ? 1 : -1) * (RAID.wood.dx + i * 2), wz = GATE_Z + RAID.wood.dz + (i % 2) * 3;
+    let from = nav.nearestStand(wx, gen.heightAt(wx, wz), wz, 6);
+    let path: number[] | null = null;
+    if (from && !this.occ.has(cellKey(from[0], from[1], from[2]))) {
+      nav.head = MARKET.head;
+      const f = nav.pathTo(from[0], from[1], from[2], at[0], at[1], at[2], false, 60000);
+      nav.head = 2;
+      path = f ? f.path : null;
+    }
+    let home = -1;
+    if (from && path) home = cellKey(from[0], from[1], from[2]);
+    else {
+      // There is no way down from the woods: along the road, then.
+      const way = this.wayIn(side, at[0], at[1], at[2], true);
+      if (!way || this.endTaken(way.from, way.path)) return false;
+      from = way.from;
+      path = way.path;
+    }
+    const lurk = this.raidMode === 2 && home >= 0;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, state: 5, raid: true, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
+      look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home, state: lurk ? 10 : 5, raid: true, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 1 + i * 0.4, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false,
       wx: from[0] + 0.5, wy: from[1], wz: from[2] + 0.5, owx: from[0] + 0.5, owy: from[1], owz: from[2] + 0.5,
       x: from[0], y: from[1], z: from[2], fx: from[0], fy: from[1], fz: from[2], mt: 0, md: 0,
       rx: from[0] + 0.5, ry: from[1], rz: from[2] + 0.5, ox: from[0] + 0.5, oy: from[1], oz: from[2] + 0.5,
-      face: side ? -Math.PI / 2 : Math.PI / 2, path: [], pi: 0,
+      face: Math.atan2(GATE_X - from[0], GATE_Z - from[2]), path: [], pi: 0,
     };
     this.traders.push(t);
-    this.go(t, way.path);
+    if (!lurk) this.go(t, path);
+    return true;
+  }
+
+  /** One who kept to the woods has seen the gate standing open: it comes for it. False if there is no way. */
+  private breakCover(t: Trader): boolean {
+    const at = this.raidPost(t.spot);
+    this.nav.head = MARKET.head;
+    const f = this.nav.pathTo(t.x, t.y, t.z, at[0], at[1], at[2], false, 60000);
+    this.nav.head = 2;
+    if (!f) return false;
+    t.state = 5;
+    this.go(t, f.path);
     return true;
   }
 
@@ -6360,14 +6426,25 @@ export class Game {
     // By the gate, or not at all: they know of no other way in.
     if (!f || !f.path.some((k) => this.inGate(keyX(k), keyY(k), keyZ(k)))) return false;
     t.state = 7;
+    t.sx = t.sz = 0;
     this.go(t, f.path);
     this.sayRaid('in', 2);
     return true;
   }
 
-  /** Off down the road again, the way it came. */
+  /** Off again, the way it came: back into the woods - or down the road, if it came by that. */
   private raidOut(t: Trader): void {
     t.state = 9;
+    t.sx = t.sz = 0;
+    if (t.home >= 0) {
+      this.nav.head = MARKET.head;
+      const f = this.nav.pathTo(t.x, t.y, t.z, keyX(t.home), keyY(t.home), keyZ(t.home), false, 60000);
+      this.nav.head = 2;
+      if (f) {
+        this.go(t, f.path, false);
+        return;
+      }
+    }
     this.go(t, this.wayOut(t, this.raidSide), false);
   }
 
@@ -6378,6 +6455,22 @@ export class Game {
     for (const t of this.traders) if (!t.raid && t.state < 2) this.sendHome(t);
     this.structVersion++;
     this.sayRaid('robbed', 4);
+  }
+
+  /** Is a dwarf going through the shut gate this moment - in the very doorway, the leaves pushed open for it? */
+  private gatePassed(): boolean {
+    for (const d of this.dwarfs) {
+      if (d.visitor) continue;
+      if (this.inGate(d.x, d.y, d.z) || (d.md > 0 && this.inGate(d.fx, d.fy, d.fz))) return true;
+    }
+    return false;
+  }
+
+  /** Is there anything for it beyond the gate: a market, and a gate high enough for one as tall as it is? */
+  private raidWay(t: Trader): boolean {
+    const m = this.market;
+    if (!m || !m.open || this.gateLevel < GATE.tall) return false;
+    return t.z >= GATE_Z;
   }
 
   /** Before the gate, and it is shut - or there is no way on from it: it stays a while, and makes itself heard. */
@@ -6414,10 +6507,12 @@ export class Game {
       const { x0, x1 } = this.gateSpan();
       const x = x0 + t.spot;
       if (x <= x1) {
-        if (t.x === x && t.z === GATE_Z && t.y === GROUND) t.job = 5;
-        else if (!this.inWay(t, x, GROUND, GATE_Z)) {
+        // Up to the leaves - a cell out from them: before the doorway, not in it.
+        const z = GATE_Z + 1;
+        if (t.x === x && t.z === z && t.y === GROUND) t.job = 5;
+        else if (!this.inWay(t, x, GROUND, z)) {
           this.nav.head = MARKET.head;
-          const f = this.nav.pathTo(t.x, t.y, t.z, x, GROUND, GATE_Z, false, 4000);
+          const f = this.nav.pathTo(t.x, t.y, t.z, x, GROUND, z, false, 4000);
           this.nav.head = 2;
           if (f && f.path.length > 0 && f.path.length <= 6) {
             this.go(t, f.path);
@@ -6562,9 +6657,26 @@ export class Game {
     t.wy = t.owy = t.ry;
     t.wz = t.owz = t.rz;
     const m = this.market;
+    if (t.state === 10) {
+      // In the woods, watching the gate. If it stands open, they come for it; with the day they are gone.
+      if (!this.night || !m || !m.open) return false;
+      t.face = Math.atan2(GATE_X - t.x, GATE_Z - t.z);
+      t.hit -= dt;
+      if (t.hit <= 0) {
+        t.hit = 1;
+        if (!this.gateShut && this.gateLevel >= GATE.tall && this.breakCover(t)) this.sayRaid('come', 32);
+      }
+      return true;
+    }
     if (t.state === 6) {
-      // Before the gate, and it is shut: if it opens while they are at it, in they go.
+      // Before the gate, and it is shut: if it opens while they are at it, in they go - whether it is
+      // the king who opens it, or a dwarf who pushes it open for a moment to go through.
       t.t -= dt;
+      if (this.gateShut && t.z <= GATE_Z + 3 && this.raidWay(t) && this.gatePassed()) {
+        this.setGate(false, 'raiders');
+        this.gateWant = -1;
+        this.sayRaid('forced', 64);
+      }
       if (!this.gateShut && this.raidIn(t)) return true;
       if (t.t <= 0) {
         this.sayRaid('gone', 8);
@@ -7129,7 +7241,8 @@ export class Game {
       this.raidNext = this.time + RAID.gap;
       if (this.sendRaider(RAID.n - this.raidLeft)) {
         this.raidLeft--;
-        this.sayRaid('come', 32);
+        // (Those who keep to the woods are not news until they come out of them.)
+        if (this.raidMode !== 2) this.sayRaid('come', 32);
       } else this.raidLeft = 0;
     }
     this.half += dt;

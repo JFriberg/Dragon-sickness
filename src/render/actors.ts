@@ -283,6 +283,8 @@ export class ActorsView {
   /** How much of a stride each of them is taking: its legs stop when it has to wait. */
   private readonly gait = new Map<number, number>();
   private readonly tables: Batch[];
+  /** How far each of those who beat on the gate has stepped in towards it: eased. */
+  private readonly lunge = new Map<number, number>();
   private readonly folk: Batch[];
   // What the dwarfs have built that is bigger than a cell: how each kind of it is drawn.
   private readonly looks = new Map<StructKind, WorkLook>();
@@ -796,13 +798,19 @@ export class ActorsView {
    * beside it - or flat on its back behind it, or on its way home without it. And those who come by night.
    */
   private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
-    const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha, py = t.oy + (t.ry - t.oy) * alpha;
+    // One who beats on the gate stands a cell out from it, and steps in to reach it.
+    const reach = t.raid && t.state === 6 && t.job === 5 && t.md <= 0 ? RAID.lean : 0;
+    const was = this.lunge.get(t.id) ?? 0;
+    const lunge = was + (reach - was) * Math.min(1, dt * 5);
+    if (lunge > 0.001 || reach > 0) this.lunge.set(t.id, lunge);
+    else if (was > 0) this.lunge.delete(t.id);
+    const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha - lunge, py = t.oy + (t.ry - t.oy) * alpha;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const raid = t.raid;
     const L = villagerLook(t.look, raid);
     const down = !raid && (t.state === 3 || t.state === 4);
     // (One who travels alone has no stall: it stands by its barrow, the shafts in its hands.)
-    const walking = raid ? (t.state !== 6 && t.state !== 8) || t.md > 0 : !down && (t.state !== 1 || t.lone);
+    const walking = raid ? (t.state !== 6 && t.state !== 8 && t.state !== 10) || t.md > 0 : !down && (t.state !== 1 || t.lone);
     const bare = !raid && t.bare;
     // Where the wheel of its barrow is: on the way ahead of it, round the corner and down the step first.
     const wx = t.owx + (t.wx - t.owx) * alpha, wy = t.owy + (t.wy - t.owy) * alpha, wz = t.owz + (t.wz - t.owz) * alpha;

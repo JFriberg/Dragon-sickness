@@ -5,7 +5,7 @@ import {
   R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
 import { ARMS, BODY, DAY, DWARF, GATES, PEDLAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
-import { Game, KING_ID, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
+import { Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { FACE_HALF, FACE_HIGH, GOLD_FROM, Gen, PEAK_TOP, PEAK_X, PEAK_Z } from '../src/sim/gen';
 import { demo } from '../src/demo';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
@@ -54,7 +54,7 @@ function apart(g: Game): void {
           const d = Math.hypot(a.rx + (t.wx - a.rx) * f - o.rx, a.rz + (t.wz - a.rz) * f - o.rz);
           if (d < 0.45 && process.env.NEAR) {
             const od = o as Dwarf;
-            console.log(`BARROW ${d.toFixed(2)} f ${f} at ${g.time.toFixed(2)} seed ${g.seed}: ${od.name}#${od.id} at ${od.x},${od.y},${od.z} from ${od.fx},${od.fz} md ${od.md.toFixed(2)}/${od.mt.toFixed(2)} task ${od.task?.kind} act ${od.act} pass ${od.pass} wait ${od.wait.toFixed(2)} pushT ${od.pushT.toFixed(2)} | trader#${a.id} state ${t.state} at ${a.x},${a.y},${a.z} from ${a.fx},${a.fz} md ${a.md.toFixed(2)}/${a.mt.toFixed(2)} r ${a.rx.toFixed(2)},${a.rz.toFixed(2)} wheel ${t.wx.toFixed(2)},${t.wz.toFixed(2)} b ${[t.b1, t.b2, t.b3, t.b4, t.b5].map((k) => k < 0 ? '-' : `${k & 255},${(k >> 8) & 255}`).join(' ')} pass ${a.pass} bump ${(a as unknown as { bumpT?: number }).bumpT}`);
+            console.log(`BARROW ${d.toFixed(2)} f ${f} at ${g.time.toFixed(2)} seed ${g.seed}: ${od.name}#${od.id} at ${od.x},${od.y},${od.z} from ${od.fx},${od.fz} md ${od.md.toFixed(2)}/${od.mt.toFixed(2)} task ${od.task?.kind} act ${od.act} pass ${od.pass} wait ${(od.wait ?? 0).toFixed(2)} tall ${od.tall} raid ${(od as unknown as Trader).raid} state ${(od as unknown as Trader).state} | trader#${a.id} state ${t.state} at ${a.x},${a.y},${a.z} from ${a.fx},${a.fz} md ${a.md.toFixed(2)}/${a.mt.toFixed(2)} r ${a.rx.toFixed(2)},${a.rz.toFixed(2)} wheel ${t.wx.toFixed(2)},${t.wz.toFixed(2)} b ${[t.b1, t.b2, t.b3, t.b4, t.b5].map((k) => k < 0 ? '-' : `${k & 255},${(k >> 8) & 255}`).join(' ')} pass ${a.pass} bump ${(a as unknown as { bumpT?: number }).bumpT}`);
           }
           if (d < nearBarrow) {
             nearBarrow = d;
@@ -67,7 +67,7 @@ function apart(g: Game): void {
       const b = all[j] as Dwarf;
       if (a.stun > 0 || b.stun > 0) continue;
       const d = Math.hypot(a.rx - b.rx, a.ry + (a.lifted ?? 0) - b.ry - (b.lifted ?? 0), a.rz - b.rz);
-      if (d < 0.3 && process.env.NEAR) {
+      if (d < (Number(process.env.NEAR) || 0.3) && process.env.NEAR) {
         const say = (m: Dwarf): string => { const t = m as unknown as Trader; return `${m.name ?? 'trader'}#${m.id} tall ${m.tall} raid ${t.raid} bare ${t.bare} state ${t.state} visitor ${m.visitor} at ${m.x},${m.y},${m.z} from ${m.fx},${m.fz} md ${m.md.toFixed(2)} mt ${m.mt.toFixed(2)} path ${m.path.length - m.pi} pass ${m.pass} side ${m.side}`; };
         console.log(`NEAR ${d.toFixed(2)} at ${g.time.toFixed(2)}: ${say(a)} | ${say(b)}`);
       }
@@ -1167,12 +1167,17 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('the king shuts the gate with his own hand, and only where he stands at it', !farOff && atIt && !mg.gateShut);
   mg.king.z = hz + 30.5;
   said.clear();
+  // (What they do on a night is thrown for. Here it is fixed: they come to the gate.)
+  mg.raidFix = 1;
   nightfall();
   walk(RAID.after + RAID.gap * RAID.n + 8, () => raiders().length === RAID.n);
-  check('with a market, three come up the road in the night - and that is said', mg.night && raiders().length === 3 && said.has('dusk') && said.has('raid:come'), `${raiders().length} about`);
+  check('with a market, three come in the night - and that is said', mg.night && raiders().length === 3 && said.has('dusk') && said.has('raid:come'), `${raiders().length} about`);
+  check('they come out of the woods, not along the road: each from a place among the trees, beyond the road',
+    raiders().every((t) => t.home >= 0 && keyZ(t.home) > ROAD_Z + 8 && Math.abs(keyX(t.home) - GATE_X) > 12) && new Set(raiders().map((t) => t.home)).size === 3,
+    raiders().map((t) => (t.home < 0 ? 'the road' : `${keyX(t.home)},${keyZ(t.home)}`)).join(' / '));
   const atTables = mg.traders.filter((t) => t.state === 1);
   walk(260, () => mg.robbed);
-  check('the gate standing open, they go in and rob the market', mg.robbed && said.has('raid:in') && said.has('raid:robbed') && raiders().every((t) => t.z < GATE_Z), `${raiders().map((t) => t.state).join(',')}`);
+  check('the gate standing open, they go in and rob the market', mg.robbed && said.has('raid:in') && said.has('raid:robbed') && raiders().every((t) => t.z < GATE_Z || t.state === 9), `${raiders().map((t) => `${t.state}@${t.x},${t.z}`).join(' ')}`);
   // (Whoever came to its table while they were on the road is among them.)
   const struck = mg.traders.filter((t) => !t.raid && t.state === 3);
   check('whoever was trading there is struck down, and lies by its stall', atTables.length > 0 && atTables.every((t) => t.state === 3) && said.has('raid:struck') && said.has('blow'), `${atTables.length} were at their tables: ${atTables.map((t) => t.state).join(',')}`);
@@ -1194,7 +1199,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     for (const t of struck) if (t.sayT > 0 && t.say) words.add(t.say);
     return raiders().length === 0 && struck.every((t) => !mg.traders.includes(t));
   });
-  check('and they make off down the road', raiders().length === 0 && !mg.gateShut, `${raiders().length} still about`);
+  check('and they make off, back into the woods', raiders().length === 0 && !mg.gateShut, `${raiders().length} still about`);
   check('when those are gone the traders come round, and say what they think of it', !upEarly && said.has('raid:woke') && words.size >= 2, `${upEarly ? 'up too soon; ' : ''}${[...words].join(' / ')}`);
   check('and go home without their barrows', struck.every((t) => t.bare && !mg.traders.includes(t)), `${struck.filter((t) => mg.traders.includes(t)).length} still about`);
   daybreak();
@@ -1210,15 +1215,20 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // They beat on it and shout for a while.
   said.delete('blow');
   const shouts = new Set<string>();
-  let atLeaves = 0;
+  let atLeaves = 0, stoodBack = 0, inDoor = 0;
   const since = mg.time;
   walk(200, () => {
     for (const t of raiders()) if (t.sayT > 0 && t.say) shouts.add(t.say);
-    atLeaves = Math.max(atLeaves, raiders().filter((t) => t.job === 5 && t.z === GATE_Z).length);
+    const at = raiders().filter((t) => t.job === 5 && t.z === GATE_Z + 1);
+    atLeaves = Math.max(atLeaves, at.length);
+    // Where they stand to do it: how far before the leaves, once they have settled there.
+    if (at.length > 0) stoodBack = Math.max(stoodBack, Math.min(...at.map((t) => t.rz - RAID.lean - GATE_Z)));
+    for (const t of raiders()) if (t.z <= GATE_Z) inDoor++;
     return raiders().every((t) => t.state !== 6);
   });
   const stayed = mg.time - since;
-  check('they beat on it and shout for a while', said.has('blow') && shouts.size >= 2 && atLeaves >= 2 && stayed > RAID.linger - 12 && mg.gateShut, `${atLeaves} at the leaves, ${shouts.size} things shouted, ${stayed.toFixed(0)} s`);
+  check('they beat on it and shout for a good while', said.has('blow') && shouts.size >= 2 && atLeaves >= 2 && stayed > 36 && RAID.linger >= 45 && mg.gateShut, `${atLeaves} at the leaves, ${shouts.size} things shouted, ${stayed.toFixed(0)} s`);
+  check('close to the leaves, and before them: not in the doorway', stoodBack >= 1.1 && stoodBack <= 1.25 && inDoor === 0, `${stoodBack.toFixed(2)} cells before the leaves, as they are drawn`);
   walk(200, () => raiders().length === 0);
   check('and go off empty-handed', raiders().length === 0 && !mg.robbed && said.has('raid:gone') && !said.has('raid:robbed') && mg.gateShut, `${raiders().length} still about`);
   daybreak();
@@ -1233,6 +1243,68 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   walk(400, () => raiders().length === 0);
   check('shut in, they open the gate themselves on their way out', raiders().length === 0 && !mg.gateShut && said.has('raid:opened') && mg.robbed, `${raiders().length} still about, gate ${mg.gateShut ? 'shut' : 'open'}`);
   daybreak();
+  {
+    // The gate is shut, and they are at it - and a dwarf pushes it open for a moment to go out: they have their feet in it.
+    mg.setGate(true);
+    said.clear();
+    nightfall();
+    walk(RAID.after + 140, () => raiders().some((t) => t.job === 5));
+    const held = mg.gateShut && !said.has('raid:forced') && raiders().some((t) => t.job === 5);
+    // (One of them is on its way out, and has come as far as the doorway: the leaves are pushed open for it.)
+    const goer = mg.dwarfs.find((d) => !d.task && d.md <= 0 && !d.visitor) ?? mg.dwarfs[0];
+    setAt(goer, GATE_X, GROUND, GATE_Z - 1);
+    mg.resetClaims();
+    const sent = mg.gateShut;
+    walk(3, () => said.has('raid:forced'));
+    check('a dwarf pushes the shut gate open for a moment with them at it: they are in', held && sent && said.has('raid:forced') && !mg.gateShut, `${held ? 'held' : 'not held'}, ${sent ? 'sent' : 'no way'}, gate ${mg.gateShut ? 'shut' : 'open'}`);
+    walk(300, () => mg.robbed);
+    check('and the market is robbed for it', mg.robbed && said.has('raid:in'));
+    walk(400, () => raiders().length === 0);
+    daybreak();
+    // A night they keep to the woods: with the gate shut they are seen among the trees, and never come near.
+    mg.raidFix = 2;
+    mg.setGate(true);
+    said.clear();
+    nightfall();
+    walk(RAID.after + 60, () => raiders().length === 3);
+    let nearest = 999;
+    walk(240, () => {
+      for (const t of raiders()) nearest = Math.min(nearest, t.z - GATE_Z);
+      return false;
+    });
+    check('on a night they keep to the woods, they stand among the trees and watch a shut gate - and do not come', raiders().length === 3 && raiders().every((t) => t.state === 10) && nearest > 20 && !said.has('raid:come') && !said.has('raid:shut'), `${raiders().length} about, nearest ${nearest} cells from the gate`);
+    // It is opened: now they come.
+    mg.setGate(false);
+    walk(160, () => said.has('raid:come') && raiders().some((t) => t.z < GATE_Z + 12));
+    const came = said.has('raid:come');
+    walk(300, () => mg.robbed);
+    check('they see it standing open, and come for it', came && mg.robbed && said.has('raid:in'), `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}`);
+    walk(400, () => raiders().length === 0);
+    daybreak();
+    // The same, and it stays shut all night: with the day they are gone, and nothing has happened.
+    mg.setGate(true);
+    said.clear();
+    nightfall();
+    walk(RAID.after + 60, () => raiders().length === 3);
+    const lurked = raiders().length === 3;
+    daybreak();
+    walk(4, () => false);
+    check('kept shut till morning, and they are gone with the dark', lurked && raiders().length === 0 && !mg.robbed && !said.has('raid:come'), `${raiders().length} still about`);
+    // A night nobody comes at all.
+    mg.raidFix = 0;
+    mg.setGate(false);
+    said.clear();
+    nightfall();
+    walk(RAID.after + 150, () => false);
+    check('and there are nights nobody comes, though the gate stands open', mg.night && raiders().length === 0 && !mg.robbed && !said.has('raid:come'));
+    daybreak();
+    // How the nights fall out: four in ten to the gate, four in ten in the woods, two in ten nothing.
+    const n = [0, 0, 0];
+    for (let i = 0; i < 10000; i++) n[raidPlan((i + 0.5) / 10000)]++;
+    check('four nights in ten they come to the gate, four they keep to the woods, two they stay away', n[1] === 4000 && n[2] === 4000 && n[0] === 2000 && RAID.door === 0.4 && RAID.lurk === 0.4, n.join('/'));
+    mg.raidFix = 1;
+    mg.setGate(false);
+  }
   // The dwarfs keep the gate: one runs to shut it at nightfall, and one opens it at daybreak.
   mg.keepGate(true);
   said.clear();
