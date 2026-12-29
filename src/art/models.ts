@@ -6,10 +6,16 @@
 // of that name) is built in code as it always was.
 import * as THREE from 'three';
 import type { Geo } from './kit';
-// Every file of models there is: the address of each, as the build names it.
-const FILES: Record<string, string> = Object.fromEntries(
-  Object.entries(import.meta.glob('./models/*.bin', { eager: true, query: '?url', import: 'default' }) as Record<string, string>).map(([path, url]) => [path.slice('./models/'.length, -'.bin'.length), url]),
-);
+// Every file of models there is: the address of each, as the build names it. (Outside the build - where the
+// simulation is run by itself and nothing is drawn - there are none, and everything is as it is built in code.)
+function found(): Record<string, string> {
+  try {
+    return import.meta.glob('./models/*.bin', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
+const FILES: Record<string, string> = Object.fromEntries(Object.entries(found()).map(([path, url]) => [path.slice('./models/'.length, -'.bin'.length), url]));
 
 interface PartHead {
   name: string;
