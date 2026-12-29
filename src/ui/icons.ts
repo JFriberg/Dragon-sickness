@@ -1,0 +1,127 @@
+// Small pictures that stand where words stood: one for each thing in the stores, one for each group of
+// tools, and a few for the buttons. All are drawn here, in a square of 24, so that nothing has to be fetched.
+
+/** A picture in its own colours. */
+const pic = (body: string): string => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+/** A picture drawn in line, in the colour of the words about it. */
+const line = (body: string): string => `<svg class="ic ln" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+
+const EDGE = 'stroke="rgba(255,255,255,0.4)" stroke-width="1" stroke-linejoin="round"';
+const LUMP = 'M4 16l3-8 6-3 6 4 1 7-5 4H8z';
+const DOTS = (c: string): string => `<circle cx="9" cy="11" r="1.6" fill="${c}"/><circle cx="14.5" cy="9.5" r="1.4" fill="${c}"/><circle cx="13" cy="15" r="1.7" fill="${c}"/>`;
+const SHIELD = 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z';
+const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/>';
+
+/** What is in the stores, by its number there (see `RES_NAME`). */
+export const RES_ICON: readonly string[] = [
+  // rock
+  pic(`<path d="${LUMP}" fill="#8f8d89" ${EDGE}/><path d="M7 8l5 4 7-3M12 12l-1 8" fill="none" stroke="rgba(0,0,0,0.3)"/>`),
+  // coal
+  pic(`<path d="${LUMP}" fill="#1c1d22" stroke="#8a8c96" stroke-width="1" stroke-linejoin="round"/><path d="M8 9l4 3 6-2" fill="none" stroke="#6a6c78"/>`),
+  // iron ore
+  pic(`<path d="${LUMP}" fill="#6f6e6c" ${EDGE}/>${DOTS('#d06a3a')}`),
+  // iron
+  pic(`<path d="M7 8h10l4 9H3z" fill="#8d96a3" ${EDGE}/><path d="M7 8h10l-1.5 3h-7z" fill="#c3cad3"/>`),
+  // coins
+  pic(`<ellipse cx="12" cy="16" rx="8" ry="4" fill="#b57f0a"/><ellipse cx="12" cy="13" rx="8" ry="4" fill="#d99a12"/><ellipse cx="12" cy="10" rx="8" ry="4" fill="#f6b21a" stroke="#ffe08a" stroke-width="1"/>`),
+  // wood
+  pic(`<rect x="3" y="8" width="16" height="8" rx="4" fill="#8a6642" ${EDGE}/><circle cx="17" cy="12" r="4" fill="#cfa877" stroke="#6d4f31" stroke-width="1"/><circle cx="17" cy="12" r="1.5" fill="none" stroke="#6d4f31"/>`),
+  // torch
+  pic(`<path d="M10.5 12h3l-.7 9h-1.6z" fill="#8a6642"/><path d="M12 2c3 3 4.5 5 4.5 7.5a4.5 4.5 0 0 1-9 0c0-2 1-3.2 2-4.2 0 1.2.8 2 1.3 2.2 0-2 .2-3.5 1.2-5.5z" fill="#e8842a" stroke="#ffd27a" stroke-width="0.8"/>`),
+  // lantern
+  pic(`<path d="M9 7a3 3 0 0 1 6 0" fill="none" stroke="#b9b3a4" stroke-width="1.4"/><rect x="7" y="7" width="10" height="13" rx="2" fill="#3b352c" stroke="#b9b3a4" stroke-width="1"/><rect x="9.5" y="9.5" width="5" height="8" rx="1" fill="#ffd27a"/>`),
+  // ladder
+  pic(`<path d="M8 3v18M16 3v18M8 7h8M8 12h8M8 17h8" fill="none" stroke="#b8946a" stroke-width="2" stroke-linecap="round"/>`),
+  // stone
+  pic(`<rect x="3" y="6" width="18" height="12" rx="1" fill="#bdb7ab" ${EDGE}/><path d="M3 12h18M12 6v6M8 12v6M16 12v6" fill="none" stroke="#7d776c"/>`),
+  // gold ore
+  pic(`<path d="${LUMP}" fill="#6f6e6c" ${EDGE}/>${DOTS('#ffd95a')}`),
+  // nugget
+  pic(`<path d="M5 14c0-4 3-7 7.5-7S19 9 19 12.5 16 18 11.5 18 5 17 5 14z" fill="#ffd95a" stroke="#b8860b" stroke-width="1"/><path d="M9 11c1-1.5 3-2 5-1.5" fill="none" stroke="#fff3b0" stroke-width="1.2" stroke-linecap="round"/>`),
+  // armour
+  pic(`<path d="M5 14a7 7 0 0 1 14 0v4h-4v-4h-2v6h-2v-6H9v4H5z" fill="#8f9aa6" ${EDGE}/>`),
+  // shield
+  pic(`<path d="${SHIELD}" fill="#6f7c8c" ${EDGE}/><path d="M12 6v12M7.5 10h9" fill="none" stroke="#c3cad3" stroke-width="1.2"/>`),
+  // spear
+  pic(`<path d="M4 20L15 9" fill="none" stroke="#b59a6c" stroke-width="2" stroke-linecap="round"/><path d="M13.5 6.5L21 3l-3.5 7.5z" fill="#cfd6de" ${EDGE}/>`),
+];
+
+/** The groups of tools, in the order of the menu. */
+export const GROUP_ICON: readonly string[] = [
+  // dig: a pick
+  line('<path d="M4 10c5-5 11-5 16 0M12 6.3L6 20"/>'),
+  // build: laid blocks
+  line('<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 12h18M9 5v7M15 12v7"/>'),
+  // construct: a hammer
+  line('<path d="M13.5 3.5l7 7-3 3-7-7zM12 9l-8 8 3 3 8-8"/>'),
+  // place: a flame
+  line('<path d="M12 3c4 4 5.5 6 5.5 9.5a5.5 5.5 0 0 1-11 0c0-2.3 1-4 2.3-5.2 0 1.8.9 2.9 1.9 3.2 0-3 .2-4.700 1.3-7.5z"/>'),
+  // clear: a cross
+  line('<path d="M6 6l12 12M18 6L6 18"/>'),
+  // gather: a tree
+  line('<path d="M12 3l6 8h-3.500l4.500 6H5l4.500-6H6zM12 17v4"/>'),
+  // arms: a shield
+  line(`<path d="${SHIELD}"/><path d="M12 7v10M8 11h8"/>`),
+  // hold: a chest
+  line('<path d="M4 10a8 5 0 0 1 16 0v9H4zM4 12h16M12 11v4"/>'),
+];
+
+/** The buttons. */
+export const ICON = {
+  crown: line('<path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z"/>'),
+  eye: line('<path d="M2 12s4-6.500 10-6.500S22 12 22 12s-4 6.500-10 6.500S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'),
+  cut: line('<path d="M12 4l9 5-9 5-9-5zM3 14l9 5 9-5"/>'),
+  lock: line(`${LOCK}<path d="M8 11V8a4 4 0 0 1 8 0v3"/>`),
+  unlock: line(`${LOCK}<path d="M8 11V7a4 4 0 0 1 7.600-1.700"/>`),
+  moon: line('<path d="M20 14.500A8.500 8.500 0 1 1 9.500 4a6.500 6.500 0 0 0 10.500 10.500z"/>'),
+  sound: line('<path d="M4 9h4l5-4v14l-5-4H4zM16.500 9a4.500 4.500 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/>'),
+  mute: line('<path d="M4 9h4l5-4v14l-5-4H4zM16.500 9.500l5 5M21.500 9.500l-5 5"/>'),
+  folk: line('<circle cx="12" cy="7.500" r="3.500"/><path d="M5 21c0-5 3-8 7-8s7 3 7 8"/>'),
+  depth: line('<path d="M12 4v15M6 13l6 6 6-6"/>'),
+  hammer: GROUP_ICON[2],
+  clock: line('<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'),
+  save: line('<path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/>'),
+  plus: line('<path d="M12 5v14M5 12h14"/>'),
+  mouse: line('<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>'),
+} as const;
+
+/** The tools, each by its name in the menu (see `ToolId`). */
+export const TOOL_ICON: Readonly<Record<string, string>> = {
+  // digging
+  dig: line('<path d="M3 12h11M10 8l4 4-4 4M19 4v16"/>'),
+  up: line('<path d="M3 20h5v-5h5v-5h5V5h3"/>'),
+  down: line('<path d="M3 5h5v5h5v5h5v5h3"/>'),
+  hand: GROUP_ICON[0],
+  // building
+  block: line('<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>'),
+  pillar: line('<path d="M6 4h12M6 20h12M9.5 4v16M14.5 4v16"/>'),
+  bigpillar: line('<path d="M3 4h18M3 20h18M6.5 4v16M12 4v16M17.5 4v16"/>'),
+  stairs: line('<path d="M3 20v-4h5v-4h5V8h5V4h3v16z"/>'),
+  // the works
+  bench: line('<path d="M3 9h18M5 9v11M19 9v11M5 15h14"/>'),
+  furnace: line('<path d="M5 21V9l7-5 7 5v12zM9 21v-5a3 3 0 0 1 6 0v5"/>'),
+  market: line('<path d="M3 10l2-5h14l2 5M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 13v7h14v-7"/>'),
+  yard: line('<rect x="3" y="12" width="8" height="8"/><rect x="13" y="12" width="8" height="8"/><rect x="8" y="4" width="8" height="8"/>'),
+  gate: line('<path d="M4 21V11a8 8 0 0 1 16 0v10M12 3v18M3 21h18"/>'),
+  kiln: line('<path d="M4 21v-7a8 8 0 0 1 16 0v7zM9 21v-4h6v4"/>'),
+  goldforge: line('<path d="M6 9h12l-2 11H8zM4 9h16M10 3c0 1.5 1 1.5 1 3M14 3c0 1.5-1 1.5-1 3"/>'),
+  mint: line('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/>'),
+  // what is placed
+  torch: RES_ICON[6],
+  lantern: RES_ICON[7],
+  ladder: RES_ICON[8],
+  meet: line('<path d="M5 7h10v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM15 10h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2"/>'),
+  // clearing
+  remove: line('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+  cancel: line('<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>'),
+  // gathering
+  fell: line('<path d="M5 20L14.5 8.5M13 4l7 7c-3 2-6 2-8 0s-1-5 1-7z"/>'),
+  // arms
+  smithy: line('<path d="M4 8h13a4 4 0 0 0 4-1v2c-1 3-4 4-7 4v3h3v3H7v-3h3v-3C7 13 5 11 4 8z"/>'),
+  rack: line('<path d="M3 20h18M6 20V5M18 20V5M6 9h12M10 9v8M14 9v8"/>'),
+  kingrack: ICON.crown,
+  // the hold
+  hoard: RES_ICON[4],
+  door: line('<path d="M6 21V4h12v17M4 21h16M15 12v2"/>'),
+  ingate: line('<path d="M4 21V4h16v17M2 21h20M12 4v17M9.5 12v2M14.5 12v2"/>'),
+};

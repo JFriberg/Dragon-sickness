@@ -309,8 +309,8 @@ export class OrbitRig {
     if (input.key('KeyE')) this.goalYaw += dt * 1.5;
     const lowest = cut !== null ? 0.3 : -1.05;
     if (input.down[2]) {
-      this.goalYaw -= input.dx * 0.0052;
-      this.goalPitch += input.dy * 0.0042;
+      this.goalYaw -= input.dx * 0.0052 * input.sens;
+      this.goalPitch += input.dy * 0.0042 * input.sens;
     }
     this.goalPitch = clamp(this.goalPitch, lowest, 1.45);
     if (input.down[1]) {
@@ -655,8 +655,8 @@ export class KingRig {
    */
   update(dt: number, input: Input, world: World, look: boolean, arrows: boolean): void {
     if (look && (input.locked || input.down[2])) {
-      this.yaw -= input.dx * 0.0026;
-      this.pitch = clamp(this.pitch - input.dy * 0.0026, -1.45, 1.45);
+      this.yaw -= input.dx * 0.0026 * input.sens;
+      this.pitch = clamp(this.pitch - input.dy * 0.0026 * input.sens, -1.45, 1.45);
     }
     if (input.key('ArrowLeft')) this.yaw += dt * 2.0;
     if (input.key('ArrowRight')) this.yaw -= dt * 2.0;

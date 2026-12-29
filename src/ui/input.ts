@@ -13,6 +13,15 @@ export class Input {
   notch = 0;
   /** Buttons held: 0 left, 1 middle, 2 right. */
   readonly down = [false, false, false];
+  /** How far a turn of the hand turns the camera, and how much a turn of the wheel counts for: 1 is as the game was made. */
+  sens = 1;
+  scroll = 1;
+  /**
+   * What each button of the mouse does, by the button as the browser numbers it (0 left, 1 middle, 2 right):
+   * 0 the main one, that marks and clicks; 1 the one that drags the ground; 2 the one that turns the camera
+   * and steps back. Everything else in the game reads buttons by what they do, not by which they are.
+   */
+  readonly map = [0, 1, 2];
   /** The cursor is over the view and not over a panel. */
   over = false;
   /** The cursor is captured, and the mouse turns the camera. */
@@ -77,29 +86,31 @@ export class Input {
         this.y = e.clientY - r.top;
       }
       this.over = true;
-      this.down[e.button] = true;
+      const b = this.map[e.button];
+      this.down[b] = true;
       try {
         el.setPointerCapture(e.pointerId);
       } catch {
         // A pointer that is already gone cannot be captured, and need not be.
       }
-      this.onPress?.(e.button);
+      this.onPress?.(b);
       e.preventDefault();
     });
     el.addEventListener('pointerup', (e) => {
       if (e.button > 2) return;
-      this.down[e.button] = false;
-      this.onRelease?.(e.button);
+      const b = this.map[e.button];
+      this.down[b] = false;
+      this.onRelease?.(b);
     });
     el.addEventListener('pointercancel', () => this.down.fill(false));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener(
       'wheel',
       (e) => {
-        this.wheel += Math.sign(e.deltaY) * Math.min(3, Math.max(1, Math.abs(e.deltaY) / 100));
+        this.wheel += Math.sign(e.deltaY) * Math.min(3, Math.max(1, Math.abs(e.deltaY) / 100)) * this.scroll;
         // In pixels a click of a wheel is a hundred or so; in lines, three; a touchpad sends many small ones.
         const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 100 : e.deltaY;
-        this.notch += Math.abs(px) >= 50 ? Math.sign(px) : px / 100;
+        this.notch += (Math.abs(px) >= 50 ? Math.sign(px) : px / 100) * this.scroll;
         e.preventDefault();
       },
       { passive: false },
@@ -111,6 +122,12 @@ export class Input {
     document.addEventListener('pointerlockerror', () => {
       this.refusals++;
     });
+  }
+
+  /** Say which button of the mouse does each thing: for each of the three things, in the order above, its button. */
+  bind(buttons: readonly number[]): void {
+    for (let what = 0; what < 3; what++) this.map[buttons[what]] = what;
+    this.down.fill(false);
   }
 
   key(...codes: string[]): boolean {

@@ -673,7 +673,7 @@ export class Marker {
   private strike(say: boolean): void {
     const g = this.game;
     if (!g.kingIn) {
-      if (say) this.onApply?.(0, 'hand', 'Only the king digs with his own pick: be him first (Tab), under the mountain');
+      if (say) this.onApply?.(0, 'hand', 'be the king first (Tab), under the mountain');
       return;
     }
     const hit = this.pick();
@@ -919,7 +919,7 @@ export class Marker {
     const base: Box = { x0, y0, z0, x1, y1, z1 };
     const sides = a.ny !== 0 ? `${x1 - x0 + 1} × ${z1 - z0 + 1}` : `${a.nx !== 0 ? z1 - z0 + 1 : x1 - x0 + 1} × ${y1 - y0 + 1}`;
     const cells = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
-    this.tip = this.phase === 2 ? 'Scroll, or press ↑ ↓, for how far · click to mark · right-click takes it back' : '';
+    this.tip = this.phase === 2 ? 'Scroll for depth · click' : '';
     if (def.how === 'steps') {
       const sl = this.slope();
       const n = this.phase === 2 ? (this.tool === 'up' ? d : -d) : 0;
@@ -928,7 +928,7 @@ export class Marker {
       if (this.phase !== 2) this.label = `${def.name} · ${size}`;
       else {
         this.label = `${def.name} · ${d} step${d === 1 ? '' : 's'} · ${size}`;
-        this.tip = `Scroll ${this.tool === 'up' ? 'up' : 'down'} (or press ${this.tool === 'up' ? '↑' : '↓'}) for more steps · click to mark · right-click takes it back`;
+        this.tip = `Scroll ${this.tool === 'up' ? 'up' : 'down'} for steps · click`;
       }
     } else if (def.how === 'flight') {
       // Each step, and the masonry it stands on.
@@ -943,7 +943,7 @@ export class Marker {
       if (this.phase !== 2) this.label = `Stairs of ${of} · ${f.width} wide`;
       else {
         this.label = `Stairs of ${of} · ${f.n} step${f.n === 1 ? '' : 's'} · ${f.width} wide`;
-        this.tip = 'Scroll up (or press ↑) for more steps · click to mark · right-click takes it back';
+        this.tip = 'Scroll up for steps · click';
       }
     } else if (def.how === 'area') {
       const n = this.trees(x0, z0, x1, z1).length;
@@ -1202,8 +1202,8 @@ export class Marker {
     dot(-0.17, -1.62, 0.14, strong);
     dot(0.33, -1.45, 0.12, strong);
     dot(-0.33, -1.45, 0.12, strong);
-    this.label = band > 0 ? `The king and ${band} under arms · ${places} abreast${rear > 0 ? `, ${rear} behind` : ''}` : 'The king goes there';
-    this.tip = o.ang !== o.ang ? 'Let go to send him · pull the cursor to say which way to face' : 'Let go to send him · right button takes it back';
+    this.label = band > 0 ? `The king + ${band} · ${places} abreast${rear > 0 ? `, ${rear} behind` : ''}` : 'Send the king';
+    this.tip = o.ang !== o.ang ? 'Pull to face · let go' : 'Let go to send';
     this.actors.setPreview(shapes, 0.62, 0.8, 1.0, 0.24);
   }
 
@@ -1228,14 +1228,14 @@ export class Marker {
       this.hover = null;
       const gm = this.game, next = gm.nextGate;
       if (!next || gm.gatePlan) {
-        this.label = next ? `${next.name} · being built` : 'The great gate stands';
-        this.tip = next ? 'The dwarfs are bringing what it wants · Clear (5), Cancel orders, across the gate takes it back' : 'There is none greater to build';
+        this.label = next ? `${next.name} · building` : 'The great gate stands';
+        this.tip = next ? '' : '';
         this.actors.setPreview([], 0, 0, 0);
         return;
       }
       const sp = gm.gateSpan(next.level);
       this.label = `${next.name} · ${next.w} wide × ${next.h} high · ${gateCost(next.level)}`;
-      this.tip = 'Click, or press Enter, to have it built';
+      this.tip = 'Click to build';
       this.actors.setPreview([onFace(0, 0, 1, sp.x0, GROUND, GATE_Z - 1, sp.x1, GROUND + sp.h - 1, GATE_Z - 1)], r, g, b, 0.26);
       return;
     }
@@ -1250,8 +1250,8 @@ export class Marker {
         return;
       }
       const why = this.game.hoardWhy(hit.x, hit.y + 1, hit.z);
-      this.label = why ? `${def.name} · ${why}` : `${def.name} · ${HOARD.cell} coins to a place, and it grows from here`;
-      this.tip = why ? '' : 'Click to begin it here';
+      this.label = why ? `${def.name} · ${why}` : `${def.name}`;
+      this.tip = why ? '' : 'Click to place';
       this.actors.setPreview([onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], why ? 0.5 : r, why ? 0.5 : g, why ? 0.5 : b, why ? 0.12 : 0.3);
       return;
     }
@@ -1269,7 +1269,7 @@ export class Marker {
       const { site, dir } = this.doorSite(def.struct!, hit);
       const ok = !site.why;
       this.label = ok ? `${def.name} · ${sd.w} wide × ${sd.h} high · ${sd.cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ')}` : `${def.name} · ${site.why}`;
-      this.tip = ok ? 'Click to have it hung here' : '';
+      this.tip = ok ? 'Click to place' : '';
       const across = dir >= 2;
       const sheet: Slab = across ? { x: site.x, y: site.y, z: site.z + 0.44, sx: site.sx, sy: site.h, sz: 0.12 } : { x: site.x + 0.44, y: site.y, z: site.z, sx: 0.12, sy: site.h, sz: site.sz };
       this.actors.setPreview(ok ? [sheet] : [onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], ok ? r : 0.5, ok ? g : 0.5, ok ? b : 0.5, ok ? 0.3 : 0.12);
@@ -1287,7 +1287,7 @@ export class Marker {
         const x = k & 255, z = (k >> 8) & 255, y = k >> 16;
         const done = Math.min(1, gm.kingDigT / gm.kingDigOf);
         this.label = `The king digs · ${Math.round(done * 100)}%`;
-        this.tip = 'Hold the button to go on to the next block · walk away to leave it';
+        this.tip = 'Hold to keep digging';
         const shapes: Slab[] = [];
         if (hit && hit.x === x && hit.y === y && hit.z === z) shapes.push(onFace(hit.nx, hit.ny, hit.nz, x, y, z, x, y, z));
         else shapes.push({ x: x - 0.01, y: y - 0.01, z: z - 0.01, sx: 1.02, sy: 1.02, sz: 1.02 });
@@ -1298,14 +1298,14 @@ export class Marker {
         this.actors.setPreview([], 0, 0, 0);
         return;
       }
-      const why = gm.kingIn ? gm.kingDigWhy(hit.x, hit.y, hit.z) : 'Only the king digs with his own pick: be him first (Tab)';
+      const why = gm.kingIn ? gm.kingDigWhy(hit.x, hit.y, hit.z) : 'be the king first (Tab)';
       if (why) {
         this.label = `King's pick · ${why}`;
         this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], 0.5, 0.5, 0.5, 0.12);
         return;
       }
       this.label = "King's pick";
-      this.tip = 'Click to dig this block yourself';
+      this.tip = 'Click to dig';
       this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], r, g, b, 0.3);
       // The button held down: on to the next, as each is done.
       if (this.input.down[0]) this.strike(false);
@@ -1330,7 +1330,7 @@ export class Marker {
         const { site } = this.setDown(def.struct!, hit, dir);
         const sd = STRUCTS[def.struct!];
         this.label = site.why ? `${def.name} · ${site.why}` : `${def.name} · ${sd.w} wide × ${sd.d} deep × ${sd.h} high`;
-        this.tip = site.why ? '' : 'Click to set it down · then the wheel turns it';
+        this.tip = site.why ? '' : 'Click · then scroll to turn';
         this.actors.setPreview(this.worksShapes(site, dir, def.struct!, false, site.why ? RED : GREEN), r, g, b, 0.24);
         return;
       }
@@ -1339,10 +1339,10 @@ export class Marker {
         const tr = this.tree;
         if (tr && !this.game.fells.has(cellKey(tr.x, tr.y, tr.z))) {
           this.label = `${def.name} · ${TREE_CFG.wood} wood`;
-          this.tip = 'Click to mark this tree · or drag across the ground for all that stand there';
+          this.tip = 'Click a tree · or drag across many';
           this.actors.setPreview(this.trees(tr.x, tr.z, tr.x, tr.z), r, g, b, 0.2);
         } else {
-          if (tr) this.label = `${def.name} · this one is marked already`;
+          if (tr) this.label = `${def.name} · marked`;
           this.actors.setPreview([onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], r, g, b, 0.26);
         }
         return;
@@ -1350,7 +1350,7 @@ export class Marker {
       if (this.tool === 'bigpillar') {
         const q = this.quad(hit);
         const ok = this.quadOk(q.x, hit.y + 1, q.z);
-        if (!ok) this.label = 'Great pillar · it wants a clear, level floor two cells by two';
+        if (!ok) this.label = 'Great pillar · needs a clear, level 2 × 2 floor';
         this.actors.setPreview([onFace(0, 1, 0, q.x, hit.y, q.z, q.x + 1, hit.y, q.z + 1)], ok ? r : RED[0], ok ? g : RED[1], ok ? b : RED[2], 0.26);
         return;
       }
@@ -1405,7 +1405,7 @@ export class Marker {
       const { site, dir } = this.site();
       const sd = STRUCTS[def.struct!];
       this.label = site.why ? `${def.name} · ${site.why}` : `${def.name} · ${sd.w} wide × ${sd.d} deep × ${sd.h} high`;
-      this.tip = 'Scroll, or press ↑ ↓, to turn it · click to build it there · right-click takes it back';
+      this.tip = 'Scroll to turn · click to build';
       this.actors.setPreview(this.worksShapes(site, dir, def.struct!, true, site.why ? RED : GREEN), r, g, b, 0.2);
       return;
     }
@@ -1430,43 +1430,43 @@ export class Marker {
       const s = th.trader.state;
       if (s === 1) {
         const d = TRADES[th.trader.deal];
-        const deal = d.get === R_GOLD ? `takes ${RES_NAME[d.give].toLowerCase()}, ${d.n} for ${d.m} gold` : `sells ${RES_NAME[d.get].toLowerCase()}, ${d.m} for ${d.n} gold`;
-        return `${th.trader.lone ? 'A travelling merchant' : 'A trader from the valley'} · ${deal} · click to trade`;
+        const deal = d.get === R_GOLD ? `${d.n} ${RES_NAME[d.give].toLowerCase()} → ${d.m} gold` : `${d.n} gold → ${d.m} ${RES_NAME[d.get].toLowerCase()}`;
+        return `${th.trader.lone ? 'Merchant' : 'Trader'} · ${deal}`;
       }
-      if (s === 3) return 'A trader from the valley, knocked senseless';
-      if (s === 4 || th.trader.bare) return 'A trader from the valley, robbed and beaten';
-      return 'A trader from the valley, on the road';
+      if (s === 3) return 'Trader · out cold';
+      if (s === 4 || th.trader.bare) return 'Trader · robbed';
+      return 'Trader · on the road';
     }
     if (th?.struct) {
       const s = th.struct;
       const def = SMELT[s.kind];
       if (!s.built) {
         // What has been brought of what it is built of.
-        const parts = STRUCTS[s.kind].cost.map(([k, n]) => `${Math.min(n, s.got[k])} of ${n} ${RES_NAME[k].toLowerCase()}`);
-        return `${STRUCTS[s.kind].name}, to be built · ${parts.join(', ')} brought`;
+        const parts = STRUCTS[s.kind].cost.map(([k, n]) => `${Math.min(n, s.got[k])}/${n} ${RES_NAME[k].toLowerCase()}`);
+        return `${STRUCTS[s.kind].name} · ${parts.join(' · ')}`;
       }
       if (def) {
         const mint = def.perCoal === 0;
         const inn = RES_NAME[def.in].toLowerCase(), out = RES_NAME[def.out].toLowerCase();
         const state = s.lit ? (mint ? 'striking coins' : `burning ${inn}`) : s.on ? `${mint ? 'ready' : 'lit'}, and waiting for ${mint ? inn : `${inn} and coal`}` : mint ? 'stopped' : 'banked';
         const holds = `${s.held} ${inn}${mint ? '' : `, ${s.coal} coal`}, ${s.made} ${out}`;
-        return `${STRUCTS[s.kind].name} · ${state} · ${holds} · click to see to it`;
+        return `${STRUCTS[s.kind].name} · ${state} · ${holds}`;
       }
-      if (s.kind === 'bench') return 'Workbench · click to say what is to be made';
-      if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'} · click to ${s.on ? 'open' : 'shut'} it`;
-      if (s.kind === 'smithy') return "Armourer's bench · click to say what is to be made";
+      if (s.kind === 'bench') return 'Workbench';
+      if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'}`;
+      if (s.kind === 'smithy') return "Armourer's bench";
       if (s.kind === 'meet') {
         const n = this.game.gatheredAt(s);
-        if (this.game.meetRoom(s) === 0) return 'Gathering place · no room to stand about it: it wants open floor beside it';
-        return `Gathering place · ${n === 0 ? 'nobody here: all have work' : n === 1 ? 'one stands about here' : `${n} stand about here`}`;
+        if (this.game.meetRoom(s) === 0) return 'Gathering place · no open floor beside it';
+        return `Gathering place · ${n}`;
       }
-      if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} of armour, ${s.arms[1]} ${s.arms[1] === 1 ? 'shield' : 'shields'}, ${s.arms[2]} ${s.arms[2] === 1 ? 'spear' : 'spears'} · click to see to it`;
+      if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} armour · ${s.arms[1]} shields · ${s.arms[2]} spears`;
       if (s.kind === 'kingrack') {
         const g = this.game;
-        if (g.muster) return "King's rack · the king is under arms · click to stand down";
+        if (g.muster) return "King's rack · under arms";
         const lacks = ['armour', 'shield', 'spear'].filter((_, i) => s.arms[i] < 1);
         const said = lacks.length === 3 ? 'armour, shield and spear' : lacks.join(' and ');
-        return lacks.length === 0 ? "King's rack · his armour, shield and spear stand ready · click to call to arms" : `King's rack · wants his ${said} · click to see to it`;
+        return lacks.length === 0 ? "King's rack · ready" : `King's rack · wants ${said}`;
       }
       return 'Stockpile';
     }
@@ -1475,7 +1475,7 @@ export class Marker {
     const id = h.id;
     const name = BLOCK_NAME[id & 0x7f] ?? (isVoid(id) ? '' : 'Rock');
     const depth = GROUND - h.y;
-    const where = depth > 0 ? `${depth} below the way in` : depth < 0 ? `${-depth} above the way in` : 'level with the way in';
+    const where = depth > 0 ? `−${depth}` : depth < 0 ? `+${-depth}` : '±0';
     const mark = this.game.world.dig.has(h.x, h.y, h.z) ? ' · marked' : '';
     return `${name || 'Open'} · ${where}${mark}`;
   }

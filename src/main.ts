@@ -1,5 +1,6 @@
 // Dragon-sickness: where everything is put together and set going.
 import * as THREE from 'three';
+import { loadModels } from './art/models';
 import { propLib } from './art/props';
 import { Sound } from './audio';
 import { demo } from './demo';
@@ -27,14 +28,32 @@ interface Prefs {
   quality: Quality;
   sound: boolean;
   lamp: boolean;
+  /** How far the mouse turns the camera and the wheel counts, against how the game was made. */
+  sens: number;
+  scroll: number;
+  /** Which button of the mouse marks and clicks, which drags the ground, and which turns the camera: 0 left, 1 middle, 2 right. */
+  buttons: number[];
+  /** How loud the music is, and everything else: nought to one. */
+  music: number;
+  volume: number;
+  /** What the king is called, in every game; empty, and each game names its own. */
+  kingName: string;
 }
 function readPrefs(): Prefs {
-  const p: Prefs = { quality: 'medium', sound: true, lamp: true };
+  const p: Prefs = { quality: 'medium', sound: true, lamp: true, sens: 1, scroll: 1, buttons: [0, 1, 2], music: 0.6, volume: 0.6, kingName: '' };
+  const within = (v: unknown, lo: number, hi: number, d: number): number => (typeof v === 'number' && v === v ? Math.min(hi, Math.max(lo, v)) : d);
   try {
     const s = JSON.parse(localStorage.getItem('dragon-sickness-prefs') ?? '{}') as Partial<Prefs>;
     if (s.quality === 'low' || s.quality === 'medium' || s.quality === 'high') p.quality = s.quality;
     if (typeof s.sound === 'boolean') p.sound = s.sound;
     if (typeof s.lamp === 'boolean') p.lamp = s.lamp;
+    p.sens = within(s.sens, 0.2, 3, 1);
+    p.scroll = within(s.scroll, 0.2, 3, 1);
+    p.music = within(s.music, 0, 1, 0.6);
+    p.volume = within(s.volume, 0, 1, 0.6);
+    // Each of the three buttons, once.
+    if (Array.isArray(s.buttons) && s.buttons.length === 3 && [0, 1, 2].every((b) => s.buttons!.includes(b))) p.buttons = [...s.buttons];
+    if (typeof s.kingName === 'string') p.kingName = s.kingName.trim().slice(0, 24);
   } catch {
     // Nothing kept, or nothing that can be read: the defaults will do.
   }
@@ -53,14 +72,23 @@ function keepPrefs(): void {
 
 const stage = new Stage(canvas, prefs.quality);
 const input = new Input(canvas);
+input.sens = prefs.sens;
+input.scroll = prefs.scroll;
+input.bind(prefs.buttons);
 const sound = new Sound();
 sound.on = prefs.sound;
+sound.music = prefs.music;
+sound.volume = prefs.volume;
 const orbit = new OrbitRig();
 const king = new KingRig();
 /** Tests and pictures are made without taking hold of the mouse. */
 const noLock = params.has('nolock');
 
+// What is made in Blender is read before anything is drawn (`&models=0`: everything as it is built in code).
+if (params.get('models') !== '0') await loadModels();
+
 let game = new Game(Number(params.get('seed') ?? 7));
+if (prefs.kingName) game.king.name = prefs.kingName;
 let view = new TerrainView(game.world, propLib(), stage.def.detail);
 let actors = new ActorsView(game.world);
 let marker = new Marker(game, actors, stage.camera, input, canvas);
@@ -79,6 +107,11 @@ const link: HudLink = {
   quality: prefs.quality,
   sound: prefs.sound,
   lamp: prefs.lamp,
+  sens: prefs.sens,
+  scroll: prefs.scroll,
+  buttons: prefs.buttons,
+  music: prefs.music,
+  volume: prefs.volume,
   locked: false,
   canLock: !noLock,
   seenInside: false,
@@ -107,6 +140,39 @@ const link: HudLink = {
     prefs.lamp = link.lamp = on;
     keepPrefs();
   },
+  setSens(v) {
+    prefs.sens = link.sens = input.sens = v;
+    keepPrefs();
+  },
+  setScroll(v) {
+    prefs.scroll = link.scroll = input.scroll = v;
+    keepPrefs();
+  },
+  setButton(what, button) {
+    // Whatever had that button takes the one this gives up: each button does one thing.
+    const b = prefs.buttons, other = b.indexOf(button);
+    if (other === what) return;
+    b[other] = b[what];
+    b[what] = button;
+    input.bind(b);
+    keepPrefs();
+  },
+  setMusic(v) {
+    prefs.music = link.music = v;
+    keepPrefs();
+    sound.setMusic(v);
+  },
+  setVolume(v) {
+    prefs.volume = link.volume = v;
+    keepPrefs();
+    sound.setVolume(v);
+  },
+  setKingName(name) {
+    const n = name.trim().slice(0, 24);
+    prefs.kingName = n;
+    keepPrefs();
+    if (n) game.king.name = n;
+  },
   save() {
     void save(true);
   },
@@ -134,15 +200,15 @@ function wire(): void {
       const def = GATES[game.gatePlan.level];
       const short = def.cost.filter(([k, c]) => game.total[k] < c).map(([k]) => RES_NAME[k].toLowerCase());
       hud.toast(
-        `The ${def.name.toLowerCase()} is to be built: the dwarfs bring ${gateCost(def.level)} to the way in.` +
-          (short.length ? ` There is not ${short.join(' or ')} enough yet${short.includes('wood') ? ' - Gather (6) fells trees' : ''}${short.includes('iron') ? ' - a furnace makes iron of ore and coal' : ''}.` : ''),
+        `${def.name}: ${gateCost(def.level)}` +
+          (short.length ? ` · short of ${short.join(', ')}` : ''),
         short.length ? '' : 'good', 9);
     } else if (spared > 0 && tool !== 'cancel' && tool !== 'remove') {
-      hud.toast('The rock about the way in is left standing: the gate is set in it, and the next is cut out of it - Construct (3), then Entrance gate (5).', n > 0 ? '' : 'bad', 8);
+      hud.toast('The rock at the way in stays: the gate is set in it.', n > 0 ? '' : 'bad', 8);
     } else if (n > 0) {
       // Nothing to say: the mark on the rock says it.
     } else if (why) hud.toast(why + '.', 'bad', 4);
-    else if (tool !== 'none') hud.toast(tool === 'cancel' ? 'Nothing there to take back.' : 'Nothing there that this can be done to.', '', 3);
+    else if (tool !== 'none') hud.toast(tool === 'cancel' ? 'Nothing to cancel.' : 'Nothing to do there.', '', 3);
   };
 }
 wire();
@@ -160,10 +226,10 @@ function wireOrders(): void {
     const band = game.muster ? game.bandOf().length : 0;
     if (band > 0 && !saidBlock) {
       saidBlock = true;
-      hud.toast('The king goes, and those under arms with him: where he stops out of doors they close up into a block, two deep, shields before them. Press, pull and let go to say which way it faces.', '', 11);
+      hud.toast('Press and pull to say which way the block faces.', '', 11);
     } else if (!saidOrder && band === 0) {
       saidOrder = true;
-      hud.toast('Out of doors the king goes where you click, with nothing in hand. Click the way in to bring him home.', '', 8);
+      hud.toast('Click the way in to bring the king home.', '', 8);
     }
   };
 }
@@ -193,6 +259,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   stage.scene.remove(view.group, actors.group);
   view.dispose();
   game = g;
+  if (prefs.kingName) g.king.name = prefs.kingName;
   view = new TerrainView(g.world, propLib(), stage.def.detail);
   actors = new ActorsView(g.world);
   marker = new Marker(g, actors, stage.camera, input, canvas);
@@ -245,7 +312,7 @@ async function save(say: boolean): Promise<void> {
   if (!kept && !say) return;
   const ok = await saveGame(game, cameraState());
   if (ok && say) hud.toast('Saved.', 'good', 2.5);
-  if (!ok && (say || !saveFailed)) hud.toast('This browser would not keep the game.', 'bad');
+  if (!ok && (say || !saveFailed)) hud.toast('Could not save.', 'bad');
   saveFailed = !ok;
 }
 
@@ -337,17 +404,17 @@ function enterKing(atDoor: boolean, walked = false): void {
     // He is out on the land before the mountain: he is the king again where he comes in, not where he stands.
     if (atDoor) return;
     const why = game.kingGoal === cellKey(Math.floor(game.doorX), GROUND, GATE_Z - 1) ? '' : game.kingHome();
-    sayAway(why && why !== 'in' ? why : 'The king is out of doors: he walks back to the way in, and there you are him again.');
+    sayAway(why && why !== 'in' ? why : 'The king is walking back in.');
     return;
   }
   if (mouth && !walked) {
     // He waits in the mouth of his own tunnel: the way back to him is there.
     if (atDoor) {
-      sayAway('The king is not at the gate. He waits in the mouth of the tunnel he walked out of: bring the camera up close to it.');
+      sayAway('The king waits at his tunnel: bring the camera close.');
       return;
     }
     if (!byMouth(false)) {
-      sayAway('The king waits in the mouth of the tunnel he walked out of. Bring the camera up close to it to be him again.');
+      sayAway('The king waits at his tunnel: bring the camera close.');
       return;
     }
   }
@@ -431,7 +498,7 @@ function leaveKing(byDoor: boolean, byMouth = false): void {
     startBlend(Math.min(2.2, 1 + far / 50));
     if (!saidMouth) {
       saidMouth = true;
-      hud.toast('Out of doors the king stays where he is, and the camera goes on. Bring it back up close to him to be him again.', '', 8);
+      hud.toast('The king waits here: bring the camera close to be him again.', '', 8);
     }
   } else if (byDoor || kingByDoor()) {
     // On out of the gate the way he was looking, and up: the land before the mountain opens out.
@@ -475,28 +542,28 @@ function toggleGate(): void {
     }
   }
   if (game.gateLevel === 0) {
-    hud.toast(`There is no gate to shut: the way in is a hole in the rock. Construct (3), then Entrance gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
+    hud.toast('No gate yet: Construct (3), Entrance gate (5).', 'bad', 7);
     return;
   }
   if (game.workGate()) return;
   hud.toast(
     link.mode === 'king'
-      ? 'The king is not at the gate. He has to go there to shut it or open it - or have the dwarfs keep it (K).'
-      : 'The king stands too far from the gate to shut it or open it. Be the king (Tab) and go there - or have the dwarfs keep it (K).',
+      ? 'The king must be at the gate - or have the dwarfs keep it (K).'
+      : 'The king must be at the gate - or have the dwarfs keep it (K).',
     'bad', 7);
 }
 
 /** Have the dwarfs keep the gate - shut at nightfall, open at daybreak - or not. */
 function toggleKeep(): void {
   if (game.gateLevel === 0) {
-    hud.toast(`There is no gate to keep: the way in is a hole in the rock. Construct (3), then Entrance gate (5), has a ${GATES[1].name.toLowerCase()} built.`, 'bad', 7);
+    hud.toast('No gate yet: Construct (3), Entrance gate (5).', 'bad', 7);
     return;
   }
   game.keepGate(!game.gateKept);
   hud.toast(
     game.gateKept
-      ? 'The dwarfs keep the gate: at nightfall the nearest of them runs to shut it, and one opens it at daybreak.'
-      : 'Nobody keeps the gate: it is as the king leaves it.',
+      ? 'The dwarfs keep the gate by night.'
+      : 'Nobody keeps the gate.',
     '', 7);
 }
 
@@ -520,10 +587,10 @@ function useThing(): boolean {
     } else {
       const s = th.trader.state;
       hud.toast(
-        s === 0 ? (th.trader.lone ? 'That merchant is still on the road. It stops before the gate.' : 'That trader is still on the way to a table.')
-          : s === 3 ? 'That trader is out cold. It will come round when the raiders are gone.'
-            : s === 4 || th.trader.bare ? 'That trader has been robbed, and has nothing left to trade.'
-              : 'That trader has packed up and is going home.', '', 3);
+        s === 0 ? (th.trader.lone ? 'Still on the road.' : 'Still on the road.')
+          : s === 3 ? 'Out cold.'
+            : s === 4 || th.trader.bare ? 'Robbed: nothing to trade.'
+              : 'Going home.', '', 3);
     }
     sound.click();
     return true;
@@ -639,7 +706,7 @@ function hear(e: GameEvent): void {
         sound.rumble(nearness(e.x, e.y, e.z));
         if (game.time - lastFallSaid > 12) {
           lastFallSaid = game.time;
-          hud.toast('The roof is coming down! Rock needs something under it within four cells: leave walls, or build pillars.', 'bad', 9);
+          hud.toast('The roof is coming down! Leave walls, or build pillars.', 'bad', 9);
         }
       }
       break;
@@ -648,21 +715,21 @@ function hear(e: GameEvent): void {
       break;
     case 'cavern':
       sound.chime();
-      hud.toast('The dwarfs have broken through into a cavern.', 'good');
+      hud.toast('A cavern!', 'good');
       break;
     case 'knock':
       sound.knock();
       break;
     case 'join':
       sound.chime();
-      hud.toast(`${e.name} has joined you.`, 'good');
+      hud.toast(`${e.name} joined.`, 'good');
       break;
     case 'left':
-      hud.toast(`${e.name} has gone back down the road.`);
+      hud.toast(`${e.name} left.`);
       break;
     case 'unlock':
       sound.chime();
-      hud.toast('Ten cells in: you can go inside. Bring the camera up close to the way in, or press Tab.', 'good', 10);
+      hud.toast('You can go inside: Tab.', 'good', 10);
       break;
     case 'timber':
       // A load of what the gate wants is set down at it.
@@ -672,52 +739,52 @@ function hear(e: GameEvent): void {
       sound.chime();
       hud.toast(
         e.level === 1
-          ? `The ${GATES[1].name.toLowerCase()} stands. The king shuts and opens it (G, at the door) - or the dwarfs keep it by night (K). It is too low for the folk of the valley: no trader comes in by it.`
+          ? `${GATES[1].name} built. Too low for traders.`
           : e.level === 2
-            ? `The ${GATES[2].name.toLowerCase()} stands, three cells high: the folk of the valley can come in by it with their barrows - and so can those who rob markets by night.`
-            : `The ${GATES[3].name.toLowerCase()} stands: oak bound with iron, in a frame of carved stone.`,
+            ? `${GATES[2].name} built: traders can come in.`
+            : `${GATES[3].name} built.`,
         'good', 12);
       break;
     case 'gate':
       sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
       if (e.by === 'raiders') break;
-      if (e.by) hud.toast(e.shut ? `${e.by} has shut the gate for the night.` : `${e.by} has opened the gate: it is day.`, '', 5);
-      else hud.toast(e.shut ? 'The gate is shut. The dwarfs still push through it; nobody else comes in or goes out.' : 'The gate stands open.', '', 4);
+      if (e.by) hud.toast(e.shut ? `${e.by} shut the gate.` : `${e.by} opened the gate.`, '', 5);
+      else hud.toast(e.shut ? '' : '', '', 4);
       break;
     case 'dusk':
       if (e.market) {
         sound.warn();
         hud.toast(
           game.gateShut
-            ? 'Night falls. There are those who rob markets by night: the gate is shut, and should stay so until morning.'
+            ? 'Night: keep the gate shut.'
             : e.kept
-              ? 'Night falls, and there are those who rob markets by night. A dwarf is running to shut the gate.'
-              : 'Night falls, and there are those who rob markets by night. Shut the gate (G, at the gate) - or have the dwarfs keep it (K).',
+              ? 'Night: a dwarf is shutting the gate.'
+              : 'Night: shut the gate (G) against raiders.',
           game.gateShut ? '' : 'bad', 10);
-      } else hud.toast('Night falls.', '', 4);
+      } else hud.toast('', '', 4);
       break;
     case 'dawn':
-      hud.toast(e.robbed ? 'Day breaks. No trader will come today: word of the robbery has gone down the valley.' : 'Day breaks.', e.robbed ? 'bad' : '', e.robbed ? 9 : 4);
+      hud.toast(e.robbed ? 'No traders today: word of the robbery is out.' : '', e.robbed ? 'bad' : '', e.robbed ? 9 : 4);
       break;
     case 'raid':
       if (e.what === 'come') {
         sound.warn();
-        hud.toast(game.gateShut ? 'Raiders are coming out of the woods. The gate is shut.' : 'Raiders are coming out of the woods - and the gate stands open!', 'bad', 9);
-      } else if (e.what === 'shut') hud.toast('The raiders stand before a shut gate.', '', 6);
+        hud.toast(game.gateShut ? 'Raiders! The gate is shut.' : 'Raiders - and the gate is open!', 'bad', 9);
+      } else if (e.what === 'shut') hud.toast('', '', 6);
       else if (e.what === 'in') {
         sound.warn();
-        hud.toast('The raiders are in at the gate, and making for the market!', 'bad', 8);
+        hud.toast('Raiders are inside!', 'bad', 8);
       } else if (e.what === 'struck') {
         sound.warn();
-        hud.toast('The raiders are beating the traders down, and breaking up their stalls!', 'bad', 8);
-      } else if (e.what === 'robbed') hud.toast('The market has been robbed, and none will come to trade tomorrow.', 'bad', 9);
-      else if (e.what === 'woke') hud.toast('The traders come round, robbed and beaten. They are going home without their barrows - and they will tell the valley why.', 'bad', 11);
-      else if (e.what === 'opened') hud.toast('The raiders have thrown the gate open on their way out.', 'bad', 7);
+        hud.toast('Raiders are wrecking the market!', 'bad', 8);
+      } else if (e.what === 'robbed') hud.toast('Market robbed: no trade tomorrow.', 'bad', 9);
+      else if (e.what === 'woke') hud.toast('', 'bad', 11);
+      else if (e.what === 'opened') hud.toast('The raiders threw the gate open.', 'bad', 7);
       else if (e.what === 'forced') {
         sound.warn();
-        hud.toast('The gate was opened with raiders at it - and they have their feet in it!', 'bad', 8);
+        hud.toast('Raiders forced the gate!', 'bad', 8);
       }
-      else hud.toast('The raiders have gone off empty-handed.', 'good', 7);
+      else hud.toast('The raiders left empty-handed.', 'good', 7);
       break;
     case 'blow': {
       // Under the mountain a blow carries; at the gate it is heard from the hall behind it.
@@ -738,17 +805,17 @@ function hear(e: GameEvent): void {
     case 'works': {
       sound.place(Math.max(0.4, nearness(e.x, e.y, e.z)));
       const said: Record<string, string> = {
-        door: 'The door is hung, and shut. Click it with nothing in hand - or press G beside it - to open it or shut it. Your own folk go through it either way.',
-        ingate: 'The inner gate is hung, and shut. Click it with nothing in hand - or press G beside it - to open it or shut it. Your own folk go through it either way.',
-        yard: 'A stockpile is fenced and ready: what lies about is carried into it.',
-        bench: 'The workbench is built. Click it, with nothing in hand, to order torches, lanterns and ladders.',
-        furnace: 'The iron furnace is built. It burns by itself when it has ore and coal; click it to bank it.',
-        kiln: 'The stone furnace is built. It burns rock into stone when it has rock and coal; click it to bank it.',
-        goldforge: 'The gold furnace is built. It melts gold ore into nuggets when it has ore and coal; click it to bank it.',
-        mint: 'The mint is built. It strikes each nugget of gold into four hundred coins, by itself; click it to stop it.',
-        smithy: "The armourer's bench is built. Click it, with nothing in hand, to order suits of armour, great shields and spears.",
-        rack: 'A weapon rack stands. What arms there are will be carried to it; click it to have the dwarfs take them up.',
-        meet: 'The gathering place stands: a cask, under a sign. Dwarfs with nothing to do come to it - to talk, smoke and drink - and leave it when there is work.',
+        door: 'Door hung: click it, or G beside it.',
+        ingate: 'Inner gate hung: click it, or G beside it.',
+        yard: 'Stockpile ready.',
+        bench: 'Workbench built: click it to order.',
+        furnace: 'Iron furnace built.',
+        kiln: 'Stone furnace built.',
+        goldforge: 'Gold furnace built.',
+        mint: 'Mint built.',
+        smithy: "Armourer's bench built: click it to order.",
+        rack: 'Weapon rack built.',
+        meet: 'Gathering place built.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;
@@ -757,14 +824,14 @@ function hear(e: GameEvent): void {
       sound.door(Math.max(0.35, nearness(e.x, e.y, e.z)), e.shut);
       break;
     case 'razed':
-      hud.toast(`The ${STRUCTS[e.kind].name.toLowerCase()} has been taken down.`, '', 4);
+      hud.toast(`${STRUCTS[e.kind].name} taken down.`, '', 4);
       break;
     case 'furnace':
       sound.hiss(Math.max(0.3, nearness(e.x, e.y, e.z)));
-      if (e.kind === 'mint') hud.toast(e.on ? 'The mint is set to work: it strikes coins while it has nuggets.' : 'The mint is stopped: nothing is struck until it is set to work again.', '', 4);
+      if (e.kind === 'mint') hud.toast(e.on ? '' : '', '', 4);
       else {
         const name = STRUCTS[e.kind].name.toLowerCase();
-        hud.toast(e.on ? `The ${name} is lit: it burns when it has ${RES_NAME[SMELT[e.kind]!.in].toLowerCase()} and coal.` : `The ${name} is banked: it burns nothing until it is lit again.`, '', 4);
+        hud.toast(e.on ? '' : '', '', 4);
       }
       break;
     case 'craft':
@@ -776,8 +843,8 @@ function hear(e: GameEvent): void {
     case 'muster':
       if (e.on) sound.horn();
       hud.toast(
-        e.on ? 'The king goes armed, and his dwarfs with him: each there is a set for takes armour, shield and spear from the racks. Under arms they do no work - they follow the king.'
-          : 'At ease: the king lays his arms by, and the dwarfs carry theirs back to the racks and go to their work.', '', 9);
+        e.on ? 'To arms!'
+          : 'At ease.', '', 9);
       break;
     case 'thrust':
       sound.stab(Math.max(0.2, nearness(e.x, e.y, e.z)));
@@ -791,8 +858,8 @@ function hear(e: GameEvent): void {
     case 'wall':
       sound.wall(e.on);
       hud.toast(
-        e.on ? 'Shields up: they stand and go as a wall. It is slow - but a blow from in front does next to nothing, and the ranks thrust in their turn at whoever comes within reach of the spears.'
-          : 'Shields down: they march. Quick on their feet, and half as safe.', '', 7);
+        e.on ? ''
+          : '', '', 7);
       break;
     case 'kingin':
       // He has walked in under the mountain: the one who plays is him again.
@@ -800,59 +867,59 @@ function hear(e: GameEvent): void {
       break;
     case 'fell':
       sound.thud(Math.max(0.3, nearness(e.x, e.y, e.z)));
-      if (e.who === 0) hud.toast(e.king ? 'The king is down! He will be on his feet again in a moment - if they leave him be.' : 'A dwarf of the block is down. It will be on its feet again in a moment.', 'bad', 6);
+      if (e.who === 0) hud.toast(e.king ? 'The king is down!' : 'A dwarf is down.', 'bad', 6);
       // (Counted here: the game counts them at the start of a tick, and this one fell in the middle of it.)
-      else if (!game.traders.some((t) => t.raid && t.dead <= 0)) hud.toast(e.who === 2 ? 'The last of the goblins lies on the ground.' : 'The last of the raiders lies on the ground.', 'good', 6);
+      else if (!game.traders.some((t) => t.raid && t.dead <= 0)) hud.toast(e.who === 2 ? 'The goblins are beaten.' : 'The raiders are beaten.', 'good', 6);
       break;
     case 'goblins':
       if (e.what === 'come') {
         sound.warn();
         sound.chitter();
-        hud.toast(`Goblins! ${e.n} of them are coming out of the woods: they have smelt the gold, and the way in stands open.`, 'bad', 10);
-      } else if (e.what === 'shut') hud.toast('The goblins find the way in shut against them.', '', 6);
+        hud.toast(`${e.n} goblins are coming for the gold!`, 'bad', 10);
+      } else if (e.what === 'shut') hud.toast('', '', 6);
       else if (e.what === 'in') {
         sound.chitter();
-        hud.toast('The goblins are in, and running for the gold!', 'bad', 8);
-      } else if (e.what === 'stole') hud.toast(`The goblins are off into the woods with ${e.n} coins.`, 'bad', 9);
-      else hud.toast('The goblins are gone, and have taken nothing.', 'good', 7);
+        hud.toast('Goblins are inside!', 'bad', 8);
+      } else if (e.what === 'stole') hud.toast(`Goblins stole ${e.n} coins.`, 'bad', 9);
+      else hud.toast('The goblins left with nothing.', 'good', 7);
       break;
     case 'hoard':
       if (e.on) {
         sound.chime();
-        hud.toast('A hoard is begun: the dwarfs heap the coins there, and when the place is full the heap spreads over the floor round it.', 'good', 8);
-      } else hud.toast('The hoard is no more: its coins lie loose where they were heaped.', '', 5);
+        hud.toast('Hoard begun.', 'good', 8);
+      } else hud.toast('Hoard removed.', '', 5);
       break;
     case 'market':
       if (e.open) {
         sound.chime();
-        if (game.gateLevel >= GATE.tall) hud.toast('The market wall stands. Traders will come along the road and in by the gate: click one, with nothing in hand, to trade.', 'good', 10);
-        else hud.toast(`The market wall stands - but no trader will come to it: the folk of the valley stand a head and more over a dwarf, and will not stoop in at so low a way with their barrows. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
-      } else hud.toast('The market is no more.', '', 4);
+        if (game.gateLevel >= GATE.tall) hud.toast('Market open: click a trader to trade.', 'good', 10);
+        else hud.toast(`Market built - but traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5).`, 'bad', 12);
+      } else hud.toast('Market removed.', '', 4);
       break;
     case 'trader':
       // The first to come is news; after that they come and go.
       if (e.came && e.lone) {
         const d = TRADES[e.deal ?? 0];
-        hud.toast(`A travelling merchant has stopped on the road before the gate. Today it takes ${RES_NAME[d.give].toLowerCase()}: ${d.n} for ${d.m} gold. Click it to trade.`, 'good', 9);
-      } else if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come along the road with a barrow.', '', 5);
+        hud.toast(`A merchant at the gate: ${d.n} ${RES_NAME[d.give].toLowerCase()} for ${d.m} gold.`, 'good', 9);
+      } else if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come.', '', 5);
       break;
     case 'trade':
       sound.chime();
-      hud.toast(`${e.n} ${RES_NAME[e.give].toLowerCase()} for ${e.m} ${RES_NAME[e.get].toLowerCase()}.`, 'good', 3);
+      hud.toast(`${e.n} ${RES_NAME[e.give].toLowerCase()} → ${e.m} ${RES_NAME[e.get].toLowerCase()}`, 'good', 3);
       break;
     case 'hint':
-      if (e.what === 'bench') hud.toast('Torches, lanterns and ladders are made at a workbench, and there is none: Construct (3), then Workbench (1).', 'bad', 10);
-      else if (e.what === 'wood') hud.toast('The dwarfs want ladders, and there is no wood to make them of. Fell trees for it (6), or buy it of the traders at a market.', 'bad', 10);
-      else if (e.what === 'yard') hud.toast('There is no stockpile: what is dug is set down where the dwarfs stand. A Stockpile under the mountain (3, then 4) gathers it.', '', 10);
-      else if (e.what === 'gate') hud.toast('A trader found the gate shut and turned back. None comes in while it is shut.', 'bad', 8);
-      else if (e.what === 'coins') hud.toast('Coins are not kept in a stockpile any more: they lie beside it. Begin a hoard for them - Hold (8), then Hoard (1).', '', 12);
-      else if (e.what === 'hoard') hud.toast('Coins lie on the floor where they were set down, and there is no hoard to heap them in: Hold (8), then Hoard (1) - on a floor under the mountain.', '', 11);
-      else if (e.what === 'rack') hud.toast("Arms are made, and there is no rack to keep them on: Arms (7), then Weapon rack (2) for the dwarfs' - and King's rack (3) for his own.", '', 10);
-      else if (e.what === 'arms') hud.toast("The king's armour, shield and spear stand on his rack. Click the king's rack to call to arms.", 'good', 10);
-      else if (e.what === 'blockway') hud.toast('Somebody stands in the way of the block, and it does not march through them. Send it round, or wait for them to pass.', '', 7);
-      else if (e.what === 'furnaces') hud.toast('The furnace smelts iron now, and nothing else: rock is burnt into stone in a Stone furnace - Construct (3), then 6. What rock and stone was in it lies beside it.', '', 14);
-      else if (e.what === 'lowgate') hud.toast(`No trader will come to the market: the folk of the valley stand a head and more over a dwarf, and will not stoop in at so low a way with their barrows. Build the ${GATES[GATE.tall].name.toLowerCase()}: Construct (3), then Entrance gate (5).`, 'bad', 12);
-      else hud.toast('The traders find no way to the market. They stand a head and more over a dwarf, and push loaded barrows: they want a way three cells high from the gate to its way in.', 'bad', 10);
+      if (e.what === 'bench') hud.toast('No workbench: Construct (3), Workbench (1).', 'bad', 10);
+      else if (e.what === 'wood') hud.toast('No wood for ladders: fell trees (6).', 'bad', 10);
+      else if (e.what === 'yard') hud.toast('No stockpile: Construct (3), Stockpile (4).', '', 10);
+      else if (e.what === 'gate') hud.toast('A trader found the gate shut.', 'bad', 8);
+      else if (e.what === 'coins') hud.toast('Coins want a hoard: Hold (8), Hoard (1).', '', 12);
+      else if (e.what === 'hoard') hud.toast('Coins want a hoard: Hold (8), Hoard (1).', '', 11);
+      else if (e.what === 'rack') hud.toast('Arms want a rack: Arms (7), Weapon rack (2).', '', 10);
+      else if (e.what === 'arms') hud.toast("The king's arms are ready: click his rack.", 'good', 10);
+      else if (e.what === 'blockway') hud.toast('The block is stopped: send it round.', '', 7);
+      else if (e.what === 'furnaces') hud.toast('Rock is burnt in a Stone furnace now: Construct (3), 6.', '', 14);
+      else if (e.what === 'lowgate') hud.toast(`Traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5).`, 'bad', 12);
+      else hud.toast('Traders need a way three cells high to the market.', 'bad', 10);
       break;
     case 'chop':
       sound.chop(nearness(e.x, e.y, e.z));
@@ -862,21 +929,21 @@ function hear(e: GameEvent): void {
       break;
     case 'felled':
       sound.thud(Math.max(0.25, nearness(e.x, e.y, e.z)));
-      if (game.felled === 1) hud.toast(`A tree is down: ${TREE_CFG.wood} wood lies where it stood.`, 'good', 6);
+      if (game.felled === 1) hud.toast(`+${TREE_CFG.wood} wood`, 'good', 6);
       break;
     case 'out':
       if (game.time - lastOutSaid > 40) {
         lastOutSaid = game.time;
-        hud.toast('A light has burned out for want of coal.', 'bad');
+        hud.toast('A light is out of coal.', 'bad');
       }
       break;
     case 'full':
       sound.warn();
-      hud.toast('The stockpiles are full: what is dug is set down on the floor until there is room. Another Stockpile (3, then 4) makes some.', 'bad', 8);
+      hud.toast('Stockpiles full: build another (3, 4).', 'bad', 8);
       break;
     case 'depth':
       sound.chime();
-      hud.toast(`${e.depth} levels under the way in.`, 'good');
+      hud.toast(`Depth ${e.depth}`, 'good');
       break;
   }
 }
@@ -1045,7 +1112,7 @@ function frame(now: number): void {
     if (fpsSlow > 6) {
       autoDropped = true;
       link.setQuality(link.quality === 'high' ? 'medium' : 'low');
-      hud.toast('The picture has been made plainer to keep it smooth. It can be changed back under ☰.', '', 9);
+      hud.toast('Picture quality lowered: ☰ changes it back.', '', 9);
     }
   }
 }
@@ -1090,7 +1157,7 @@ function markKing(show: boolean): void {
   if (off !== kingMarkOff) {
     kingMarkOff = off;
     kingMark.classList.toggle('off', off);
-    kingMarkText.textContent = off ? 'The king waits that way' : 'The king waits here';
+    kingMarkText.textContent = 'The king';
   }
   kingMark.classList.toggle('near', byMouth(false));
   kingMark.style.transform = `translate(${(cx + dx).toFixed(1)}px, ${(cy + dy).toFixed(1)}px)`;
@@ -1239,7 +1306,7 @@ if (params.has('play') || params.has('demo')) {
       if (!resume) return;
       void loadGame().then((s) => {
         if (s) setGame(s.game, s.camera);
-        else hud.toast('The saved game could not be read. This is a new one.', 'bad');
+        else hud.toast('Save unreadable: this is a new game.', 'bad');
       });
     });
   });

@@ -3,6 +3,7 @@
 // cell facing +z, its middle at the origin, on the floor. The mug is made to be held in a dwarf's fist
 // (about the shoulder of the arm that holds it), the pipe to be held in its teeth (about its neck).
 import { ball, box, cyl, lathe, model, tube, type Geo, type Skin } from './kit';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 
@@ -131,7 +132,9 @@ export function meetLib(): MeetLib {
 
   const puff = model([ball(0.05, smoke, 6, 5)], false);
 
-  lib = { cask, mug: held, pipe, puff };
+  // Made in Blender (art/blender/carry.py); what is built above stands in for any part that has not come.
+  const m = (name: string, g: Geo): Geo => made('meet', name, g);
+  lib = { cask: m('cask', cask), mug: m('mug', held), pipe: m('pipe', pipe), puff: m('puff', puff) };
   return lib;
 }
 

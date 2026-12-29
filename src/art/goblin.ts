@@ -4,6 +4,7 @@
 // each about the joint it turns on. A figure faces +z and stands with its feet at the origin.
 import * as THREE from 'three';
 import { ball, box, cone, cyl, lathe, model, torus, type Geo, type Skin } from './kit';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 

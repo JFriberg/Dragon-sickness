@@ -1,0 +1,54 @@
+# Shapes made in Blender
+
+The figures of the game are modelled here, as scripts that Blender runs, and are looked at in Blender while
+they are made. The game reads what the scripts write: `src/art/models/<name>.bin`, read by `src/art/models.ts`.
+Nothing is kept in a `.blend` file: the script is the model.
+
+| File | |
+|---|---|
+| `dskit.py` | The kit: shapes (`loft`, `tube`, `box`, `ball`, `cyl`, `torus`, `rock`), skins, paint, `part()` which puts pieces together and works shade into their colours, and `export()` |
+| `dwarf.py` | The dwarf: trunk, gear, head, three hats, three beards, arm, hand, leg, pack, tools, ladder, lantern, and the hood of one who has come up the road |
+
+## Making and changing a model
+
+In Blender (5.x), in the Python console or through the Blender MCP:
+
+```python
+import sys, importlib
+sys.path.insert(0, r'<this folder>')
+import dskit, dwarf
+importlib.reload(dskit); importlib.reload(dwarf)
+dskit.studio()          # lights and a grey room, once
+dwarf.build()           # every part, in the collection `parts`
+dwarf.lineup()          # whole dwarfs side by side, dyed as the game dyes them, in `preview`
+dskit.show('parts', True); dwarf.export()   # writes src/art/models/dwarf.bin
+```
+
+Then `npm run dev`: the game draws what was written. `&models=0` in the address draws everything as it is
+built in code, to set the two side by side.
+
+## What a model must keep to
+
+- **The game's own measures.** x to the figure's left hand as it faces us, y up, z towards the one who looks;
+  a metre is a metre. The kit turns this into Blender's axes and back.
+- **The same parts about the same joints** as the file in `src/art` that names them (`DwarfParts` and `JOINT`
+  in `dwarf.ts`): the game turns each part on its joint, and lays armour over arms, legs and head.
+- **What is dyed is modelled pale.** Tunic, mantle, sleeves and the cloth hood take the dwarf's colour, beards
+  the colour of its hair: they are white and greys here, and the game multiplies.
+- **Colour on the points, not in pictures.** A part has no texture: every point has a colour and its skin's
+  three values (rough, metal, glow), so the whole crowd draws with one material.
+- **A part that is missing is built in code**, as before: a model can be brought over a part at a time.
+
+## Working on one family while others work on theirs
+
+Every family has its own script, its own group of parts in Blender and its own file of models: `goblin.py`,
+`villager.py`, `carry.py` (what is carried, and the gathering place), `arms.py`, and so on. A script clears and
+shows only its own group. To look at what it made without anything else in the picture:
+
+```python
+dskit.shot('arms', r'<repo>\shots\arms.png', view=(0.45, 0.35, 1.0))     # a whole group
+dskit.shot(['arms.shield', 'arms.helm'], r'<repo>\shots\shield.png')      # or some objects
+```
+
+In the game, a part is taken from a file with `made('<file>', '<part>', <the part as built in code>)`
+(`src/art/models.ts`): every `models/*.bin` is found by itself.
