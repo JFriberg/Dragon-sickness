@@ -130,13 +130,15 @@ export function goblinParts(): GoblinParts {
   for (const [x, y, z] of [[-0.02, 0.82, -0.24], [0.03, 0.81, -0.22], [0, 0.83, -0.27]]) sack.push(at(cyl(0.022, 0.022, 0.008, 6, coin).rotateX(0.6), x, y, z));
 
   const ao = { dist: 0.3, strength: 0.6, ground: null };
+  // The figure itself is made in Blender (art/blender/goblin.py); what is built above stands in for any part that has not come.
+  const m = (name: string, g: Geo): Geo => made('goblin', name, g);
   parts = {
-    body: model(body, ao),
-    head: model(head, { dist: 0.25, strength: 0.55, ground: null }),
-    arm: model(arm, false),
-    leg: model(leg, false),
-    knife: model(knife, false),
-    sack: model(sack, ao),
+    body: m('body', model(body, ao)),
+    head: m('head', model(head, { dist: 0.25, strength: 0.55, ground: null })),
+    arm: m('arm', model(arm, false)),
+    leg: m('leg', model(leg, false)),
+    knife: m('knife', model(knife, false)),
+    sack: m('sack', model(sack, ao)),
   };
   return parts;
 }
