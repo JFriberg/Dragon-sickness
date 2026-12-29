@@ -6,7 +6,7 @@
 # Everything is modelled about the middle of its place's floor, y = 0 the floor, and keeps within its place as
 # the shapes built in code do. The looks of the coins say their count, as hoard.ts tells it: up to ten every coin
 # is there; from twenty to a hundred a stack of ten for every ten; from two hundred a heap, with a stack at its
-# foot for every hundred.
+# foot for every hundred. In the treasury chest every coin is there whatever their number: see `pile`.
 #
 # These are drawn by the hundred, the gold by the thousand: what can never be seen (from above the floor, however
 # the thing is turned about the upright) is taken out of each part before it is written - see `cull`.
@@ -552,11 +552,12 @@ def coin(i, seg=8, rim=True, r=COIN_R, h=COIN_H, turn=0.0):
     return [band(i, r, h, seg, turn), face(i, r, h, seg, turn, rim)]
 
 
-def stack(n, i, lean=0.05, r=COIN_R, h=COIN_H, seg=7, per=1, rim=True):
+def stack(n, i, lean=0.05, r=COIN_R, h=COIN_H, seg=7, per=1, rim=True, slip=1.0):
     """
     A stack of `n` coins standing on the origin, every coin of it to be seen by its edge. Here and there one has
     slipped on the one under it; the top one has slipped further; and the whole of it leans - the coins sliding,
-    each still lying flat. With `per`, so many coins to each edge that is drawn (for tall stacks seen from far).
+    each still lying flat. With `per`, so many coins to each edge that is drawn (for tall stacks seen from far);
+    with `slip`, how far they slip, as a part of what they do on the floor.
     """
     ps = []
     turn, ox, oz = rh(i, 6) * TAU, 0.0, 0.0
@@ -566,8 +567,8 @@ def stack(n, i, lean=0.05, r=COIN_R, h=COIN_H, seg=7, per=1, rim=True):
         m = min(per, body - k)
         if g and (g + i) % 3 == 0:
             ps.append(face(i + g - 1, r, y, seg, turn, False).at(ox, 0, oz))
-            ox += (rh(i + g, 7) - 0.5) * 0.012
-            oz += (rh(i + g, 8) - 0.5) * 0.012
+            ox += (rh(i + g, 7) - 0.5) * 0.012 * slip
+            oz += (rh(i + g, 8) - 0.5) * 0.012 * slip
             turn += 0.4 + rh(i + g, 9)
         ps.append(band(i + g, r, h * m, seg, turn).at(ox, y, oz))
         y += h * m
@@ -575,7 +576,7 @@ def stack(n, i, lean=0.05, r=COIN_R, h=COIN_H, seg=7, per=1, rim=True):
         g += 1
     if n >= 3:
         ps.append(face(i + g - 1, r, y, seg, turn, False).at(ox, 0, oz))
-        ps += each(coin(i + 1, seg, rim, r, h, turn + 0.7), lambda q: q.at(ox + (rh(i, 4) - 0.5) * 0.02, y, oz + (rh(i, 5) - 0.5) * 0.02))
+        ps += each(coin(i + 1, seg, rim, r, h, turn + 0.7), lambda q: q.at(ox + (rh(i, 4) - 0.5) * 0.02 * slip, y, oz + (rh(i, 5) - 0.5) * 0.02 * slip))
     else:
         ps.append(face(i + g - 1, r, y, seg, turn, rim).at(ox, 0, oz))
     a, t = rh(i, 1) * TAU, lean * (0.35 + rh(i, 2) * 0.65)
@@ -864,7 +865,7 @@ def chest():
     ps.append(ball(0.014, Skin(0x2a1c10, edge=0), sub=1).scale(1, 1.5, 0.5).at(0, 0.19, 0.221))
     # The lid, back on its hinges: half a barrel, hooped, its hollow to the front.
     lid = [arch(0.2, 0.18, -0.31, 0.31, 0, math.pi, 6, chest_wood)]
-    lid.append(flip(arch(0.181, 0.17, -0.3, 0.3, 0, math.pi, 6, chest_wood.but(c=0x4a2f18))))
+    lid.append(arch(0.181, 0.17, -0.3, 0.3, 0, math.pi, 6, chest_wood.but(c=0x4a2f18)))
     for x in (-0.24, 0.24):
         lid.append(arch(0.207, 0.176, x - 0.025, x + 0.025, 0, math.pi, 6, brass))
     ps += each(lid, lambda g: g.at(0, 0, 0.2).rot('x', -2.0).at(0, 0.305, -0.2))
@@ -880,13 +881,18 @@ def chest():
 # ---- the treasury chest -----------------------------------------------------------------------------------------------
 #
 # The one chest the hoard is begun in: two places long. It is modelled about the middle of the two, its length
-# along x and its front to +z, the floor at y = 0. Its lid stands open at the back; what is in it is a part of
-# its own (`trove`), which the game lifts from the chest's floor to its brim as it fills.
+# along x and its front to +z, the floor at y = 0. Its lid stands open at the back. What is in it is not a part
+# of it: the game stands the coin in it, counted out - see `pile` and `chest_slots`.
+#
+# It is closed whichever way it is looked into: the king stands over it and looks down into it and up into its
+# lid, so nothing of it is left out for being seen only from below (`all_round`).
 
 TR_L, TR_D, TR_H = 1.72, 0.7, 0.56  # long, deep, and high to the brim
 TR_Z = 0.11  # how far forward of the middle it stands, to leave the open lid its room behind
 TR_WALL = 0.05
-TR_FLOOR = 0.09  # the floor inside it, above the ground
+# The floor inside it, above the ground: a chest with a deep foot. Two stacks of ten on one another come to just
+# under its brim, so that it is seen to be full when it is.
+TR_FLOOR = 0.2
 oak = Skin(0x6b4424, rough=0.88, vary=0.16)
 oak_in = Skin(0x3a2616, rough=0.95, vary=0.08, edge=0.3)
 tr_iron = Skin(0x34373d, metal=0.8, rough=0.5, vary=0.05)
@@ -947,7 +953,8 @@ def treasury():
     for k in range(n):
         a0, a1 = math.pi * k / n, math.pi * (k + 1) / n
         lid.append(arch(r, r - 0.045, -hl - 0.01, hl + 0.01, a0 + 0.008, a1 - 0.008, 1, oak).tone(0.88 + rr(k, 59) * 0.22))
-    lid.append(flip(arch(r - 0.044, r - 0.05, -hl, hl, 0, math.pi, n, oak_in)))
+    # (Its hollow, dark: the inner face of a lining that lies against the planks.)
+    lid.append(arch(r - 0.044, r - 0.05, -hl, hl, 0, math.pi, n, oak_in))
     for x in straps:
         lid.append(arch(r + 0.012, r - 0.02, x - 0.0425, x + 0.0425, 0, math.pi, n, tr_iron))
     # (Its ends, closed.)
@@ -968,22 +975,55 @@ def treasury():
     return each(ps, lambda g: g.at(0, 0, TR_Z))
 
 
-def trove():
-    """What is in the chest: coin from wall to wall, heaped along the middle of it, and a few stones. Its foot is at y = 0."""
-    il, idp = TR_L - TR_WALL * 2 - 0.02, TR_D - TR_WALL * 2 - 0.02
-    ps = [box(il, 0.03, idp, deep).tone(0.8).at(0, -0.015, 0)]
-    for i, (x, rad, h) in enumerate(((-0.5, 0.27, 0.15), (0.0, 0.29, 0.19), (0.52, 0.27, 0.16))):
-        ps += each(mound(rad, h, 20, 7 + i * 3, seg=9, coin_seg=6, proud=4, wob=0.04), lambda g: g.scale(1.12, 1, 0.98).at(x, 0, 0))
-    # Coin lying flat between the heaps and into the corners.
-    for k in range(26):
-        x, z = (rr(k, 61) - 0.5) * (il - 0.1), (rr(k, 67) - 0.5) * (idp - 0.08)
-        if min(abs(x + 0.5), abs(x), abs(x - 0.52)) < 0.2 and abs(z) < 0.2:
-            continue
-        ps += each(coin(k, 6, True, turn=k * 1.3), lambda q: q.rot('z', (rr(k, 71) - 0.5) * 0.5).at(x, 0.006, z))
-    ps.append(jewel(0xff4a55, 0.034, 0.8).at(0.2, 0.125, 0.08))
-    ps.append(jewel(0x4d8dff, 0.03, 0.8).at(-0.3, 0.1, -0.05))
-    ps.append(jewel(0x3fd28a, 0.028, 0.8).at(0.62, 0.13, 0.03))
-    return each(ps, lambda g: g.at(0, 0, TR_Z))
+# ---- the coin in the chest ---------------------------------------------------------------------------------------------
+#
+# What lies in the chest is counted out, as the coin on the floor is: a stack of ten for every ten, and one stack
+# of what is over. Every coin of it is there, and not one besides. The stacks stand in rows on the floor of the
+# chest, then on one another; `pile{n}` is a stack of n, made to stand true on another.
+
+PILE_COLS, PILE_ROWS = 12, 4  # the stacks of one layer: so many along the chest, so many across it
+PILE_DX, PILE_DZ = 0.132, 0.14  # and how far apart they stand
+PILE_UP = 10 * COIN_H  # a stack of ten, high
+CHEST_HOLDS = 1000
+
+
+def pile(n):
+    """A stack of n coins, one to ten, to stand in the chest: upright (it may have another on it), its coins slipped only a little."""
+    return stack(n, n * 3 + 1, lean=0.0, slip=0.6)
+
+
+def chest_slots():
+    """
+    Where the stacks of ten stand in the chest, in the order they are put there: (x, y, z) about the middle of the
+    chest's floor, y above it. A layer spreads out from the middle; the next is begun on it before its corners are
+    full, so that what is in the chest is always a little heaped - and at a thousand coins it is two layers from
+    wall to wall, just under the brim, and four stacks more that stand over it in the middle.
+    (The same as `chestSlots` in src/art/hoard.ts: it is the game that stands them.)
+    """
+    slots = []
+    for level in range(3):
+        for row in range(PILE_ROWS):
+            for col in range(PILE_COLS):
+                x, z = (col - (PILE_COLS - 1) / 2) * PILE_DX, (row - (PILE_ROWS - 1) / 2) * PILE_DZ
+                far = math.sqrt((x / 0.75) * (x / 0.75) + (z / 0.25) * (z / 0.25))
+                slots.append((level + far * 0.9, x, level * PILE_UP, z))
+    slots.sort(key=lambda s: s[0])
+    return [(x, y, z) for _, x, y, z in slots[: CHEST_HOLDS // 10]]
+
+
+def chest_with(n, at=(0.0, 0.0, 0.0), tag='a'):
+    """For looking at: the chest with n coins in it, as the game stands them. Gives the names of what it put up."""
+    names = [dskit.stand('stores.pre.%s.treasury' % tag, 'stores.treasury', at, group=PRE).name]
+    slots = chest_slots()
+    n = min(n, CHEST_HOLDS)
+    tens_, over = divmod(n, 10)
+    for i in range(tens_ + (1 if over else 0)):
+        x, y, z = slots[i]
+        k = 10 if i < tens_ else over
+        turn = rr(i, 3) * TAU
+        jx, jz = (rr(i, 5) - 0.5) * 0.012, (rr(i, 7) - 0.5) * 0.012
+        names.append(dskit.stand('stores.pre.%s.p%d' % (tag, i), 'stores.pile%d' % k, (at[0] + x + jx, at[1] + TR_FLOOR + y, at[2] + z + jz + TR_Z), turn=(0, turn, 0), group=PRE).name)
+    return names
 
 
 def sword():
@@ -1045,8 +1085,9 @@ def parts():
     d['gem'] = (gem, dict(ao=None, edge=0, ground=None, cut=False))
     d['goldbar'] = (gold_bar, dict(ao=(0.05, 0.4), edge=0.45, ground=None))
     d['chest'] = (chest, dict(ao=(0.12, 0.5), edge=0.4, ground=None))
-    d['treasury'] = (treasury, dict(ao=(0.2, 0.55), edge=0.4))
-    d['trove'] = (trove, dict(ao=(0.1, 0.5), edge=0.4, ground=None))
+    d['treasury'] = (treasury, dict(ao=(0.2, 0.55), edge=0.4, all_round=True))
+    for n in range(1, 11):
+        d['pile%d' % n] = (lambda n=n: pile(n), dict(ao=(0.05, 0.4), edge=0.4, ground=None))
     d['sword'] = (sword, dict(ao=(0.05, 0.4), edge=0.45, ground=None, all_round=True))
     d['dish'] = (dish, dict(ao=(0.05, 0.35), edge=0.4, ground=None, all_round=True))
     d['glint'] = (glint, dict(ao=None, edge=0, ground=None, cut=False))

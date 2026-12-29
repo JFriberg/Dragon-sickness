@@ -49,10 +49,19 @@ RAW = (0x5f5e5d, 0x6a6865, 0x545352, 0x625f5b, 0x57595c)
 DRESSED_TONES = (0x5a5958, 0x686766, 0x4f4e4d)
 
 
+# A furnace is made three times over, by its fire (`lit`): 0 cold - its fire banked, its coals black; 1 at work -
+# its coals red, flames over them, and everything the fire heats aglow; 2 lit and waiting (for something to
+# burn, or for its keeper) - its coals red, and nothing more.
+COLD, WORKING, WAITING = 0, 1, 2
+
+
 def fires(lit):
-    """The fire of a furnace, lit or cold: the bed of it, its heart, and iron that it has heated."""
-    if lit:
+    """The fire of a furnace, by its state: the back of it, its heart, and iron that it has heated."""
+    if lit == WORKING:
         return dict(fire=Skin(0xff5a14, glow=2.1, edge=0, ao=0), core=Skin(0xffd66e, glow=2.9, edge=0, ao=0), hot=Skin(0xff8a2a, glow=1.3, edge=0, ao=0))
+    if lit == WAITING:
+        # Only what the coals light: a dull red on the stone behind them. Nothing is hot enough to show it.
+        return dict(fire=Skin(0x6e1806, glow=0.5, edge=0, ao=0.3), core=Skin(0x241a14, rough=1.0, edge=0.2), hot=Skin(0x1b1512, rough=1.0, edge=0.2))
     return dict(fire=Skin(0x1b1512, rough=1.0, edge=0.2), core=Skin(0x241a14, rough=1.0, edge=0.2), hot=Skin(0x1b1512, rough=1.0, edge=0.2))
 
 
@@ -204,9 +213,13 @@ def vent(w, h, sk, bars):
 
 
 def ember(i, lit, size=1.0):
+    """A coal of the fire: black when it is cold; red when it is lit; and white-hot, some of them, when it is at work."""
     s = (0.075 + rr(i, 5) * 0.04) * size
-    if lit:
+    if lit == WORKING:
         sk = (Skin(0xff5a14, glow=2.1, flat=True, edge=0, ao=0, vary=0.2), Skin(0xffd66e, glow=2.9, flat=True, edge=0, ao=0), Skin(0xa82808, glow=0.9, flat=True, edge=0, ao=0.3, vary=0.3))[i % 3]
+    elif lit == WAITING:
+        # Red, and steady: nothing of it bright enough to be drawn as flame.
+        sk = (Skin(0xf03a10, glow=1.35, flat=True, edge=0, ao=0, vary=0.15), Skin(0xff5a1c, glow=1.45, flat=True, edge=0, ao=0, vary=0.1), Skin(0xa01c08, glow=0.95, flat=True, edge=0, ao=0.2, vary=0.25))[i % 3]
     else:
         sk = (Skin(0x15161a, rough=0.6, flat=True, vary=0.25), Skin(0x4b4844, rough=1.0, flat=True, vary=0.15), Skin(0x0c0d10, rough=0.6, flat=True, vary=0.25))[i % 3]
     return rock(s, s * 0.75, s, sk, seed=i + 5, sub=1, rough=0.3).rot('y', rr(i, 3) * 6)
@@ -300,7 +313,7 @@ def forge_pieces(lit):
     ps.append(box(0.58, 0.02, 0.1, bed).at(0, 0.705, 0.48))
     for i in range(6):
         ps.append(ember(i, lit, 0.85).at(-0.23 + i * 0.092, 0.74 + rr(i, 8) * 0.02, 0.465 + rr(i, 9) * 0.03))
-    if lit:
+    if lit == WORKING:
         for x, s in ((-0.17, 1.0), (0.02, 1.35), (0.18, 0.9)):
             ps.append(flame(x, 0.74, 0.455, s, F['core'], lean=x * 4).scale(1, 1, 0.5).at(0, 0, 0.228))
     ps += grate(0, 0.98, 0.5, 0.58, 0.56, 5)
@@ -357,7 +370,7 @@ def kiln_pieces(lit):
     # The flue: a short collar on the crown, open, with the heat of the fire in its throat.
     ps.append(loft([(1.45, 0.25, 0.25), (1.75, 0.19, 0.19)], dark, seg=10, steps=1, caps='none').at(0, 0, ZC))
     ps.append(loft([(1.73, 0.2, 0.2), (1.745, 0.245, 0.245), (1.8, 0.245, 0.245), (1.8, 0.16, 0.16)], body, seg=10, steps=1, caps='none').at(0, 0, ZC))
-    inner = loft([(1.68, 0.14, 0.14), (1.8, 0.16, 0.16)], Skin(0x8a2a08, glow=0.7, edge=0, ao=0) if lit else soot, seg=10, steps=1, caps='none')
+    inner = loft([(1.68, 0.14, 0.14), (1.8, 0.16, 0.16)], Skin(0x8a2a08, glow=0.7, edge=0, ao=0) if lit == WORKING else soot, seg=10, steps=1, caps='none')
     inner.f = [tuple(reversed(q)) for q in inner.f]
     ps.append(inner.at(0, 0, ZC))
     ps.append(cyl(0.142, 0.142, 0.01, F['hot'], seg=10).at(0, 1.685, ZC))
@@ -385,7 +398,7 @@ def kiln_pieces(lit):
     ps.append(back)
     for i in range(5):
         ps.append(ember(i + 3, lit, 0.85).at(-0.19 + i * 0.095, 0.52 + rr(i, 8) * 0.02, 0.45 + rr(i, 9) * 0.02))
-    if lit:
+    if lit == WORKING:
         for x, s in ((-0.13, 0.9), (0.03, 1.25), (0.15, 0.8)):
             ps.append(flame(x, 0.52, 0, s, F['core'], lean=x * 4).scale(1, 1, 0.45).at(0, 0, 0.447))
     ps += grate(0, 0.72, 0.475, 0.5, 0.44, 4)
@@ -406,8 +419,9 @@ def gold_pieces(lit):
     hearth: a crucible stands in there over the fire, and the gold runs from its lip down a spout to the casting
     table. Coal lies in the trough to the left as one faces it, gold ore in the one to the right."""
     F = fires(lit)
-    leaf = Skin(0xe2a620, metal=0.92, rough=0.3, glow=0.6 if lit else 0.22)
-    melt = Skin(0xffc83a, glow=2.4, edge=0, ao=0) if lit else Skin(0x4a3a18, metal=0.6, rough=0.6)
+    work = lit == WORKING
+    leaf = Skin(0xe2a620, metal=0.92, rough=0.3, glow=0.6 if work else 0.22)
+    melt = Skin(0xffc83a, glow=2.4, edge=0, ao=0) if work else Skin(0x4a3a18, metal=0.6, rough=0.6)
     ps = []
 
     def O(rows, sk, caps='none'):
@@ -430,10 +444,10 @@ def gold_pieces(lit):
     for k, (r, y) in enumerate(((0.72, 5.58), (0.68, 6.05), (0.64, 6.52))):
         oct_course(ps, r, y, 0.48, GZ, body, k + 9, n=1, t=0.1)
     ps.append(O([(0.62, 6.98), (0.88, 7.32), (0.88, 7.52), (0.7, 7.54), (0.7, 7.74), (0.58, 7.74)], dark))
-    throat = O([(0.5, 7.42), (0.58, 7.74)], Skin(0x8a2a08, glow=0.6, edge=0, ao=0) if lit else soot)
+    throat = O([(0.5, 7.42), (0.58, 7.74)], Skin(0x8a2a08, glow=0.6, edge=0, ao=0) if work else soot)
     throat.f = [tuple(reversed(q)) for q in throat.f]
     ps.append(throat)
-    ps.append(O([(0.5, 7.42), (0.5, 7.43)], Skin(0xffa53a, glow=1.5, edge=0, ao=0) if lit else soot, 'top'))
+    ps.append(O([(0.5, 7.42), (0.5, 7.43)], Skin(0xffa53a, glow=1.5, edge=0, ao=0) if work else soot, 'top'))
     # Gold let into the two cornices, and into the lip of the crown.
     for r, y0, y1 in ((1.212, 3.57, 3.66), (0.962, 5.45, 5.53), (0.892, 7.38, 7.46)):
         ps.append(O([(r - 0.012, y0 - 0.01), (r, y0), (r, y1), (r - 0.012, y1 + 0.01)], leaf))
@@ -486,8 +500,8 @@ def gold_pieces(lit):
         ps.append(stone(0.495, 0.1, 0.66, body, 124 + i, bevel=0.014).at((i - 1) * 0.5, 2.53, 0.83))
     # Within: the back of the hearth, black with soot and red where the fire is against it; the fire on its bed,
     # tongues of it standing up the back and round the crucible; and the crucible on a block over it.
-    ps.append(box(1.0, 2.06, 0.03, Skin(0x3a1206, glow=0.5, edge=0, ao=0.6) if lit else soot).at(0, 1.29, 0.72))
-    if lit:
+    ps.append(box(1.0, 2.06, 0.03, Skin(0x3a1206, glow=0.5, edge=0, ao=0.6) if work else Skin(0x260b04, glow=0.28, edge=0, ao=0.6) if lit else soot).at(0, 1.29, 0.72))
+    if work:
         m = 8
         glow = [(-0.45, 0.4), (0.45, 0.4)] + [(math.cos(i / m * PI) * 0.45, 1.01 + math.sin(i / m * PI) * 0.28) for i in range(m + 1)]
         ps.append(prism(glow, 0.01, Skin(0xc8380a, glow=1.15, edge=0, ao=0)).at(0, 0, 0.736).tint(0x3a1206, 0.9, lambda v: (v[:, 1] - 0.75) / 0.55))
@@ -496,12 +510,12 @@ def gold_pieces(lit):
     for i in range(12):
         side = -1 if i % 2 else 1
         ps.append(ember(i + 11, lit, 1.1).at(side * (0.27 + rr(i, 2) * 0.16), 0.42 + rr(i, 8) * 0.02, 0.8 + (i // 2) * 0.066))
-    if lit:
+    if work:
         for fx, fz, fs in ((-0.36, 0.84, 1.5), (0.36, 0.85, 1.35), (-0.2, 0.8, 1.8), (0.19, 0.8, 1.7), (-0.42, 0.93, 2.3), (0.42, 0.95, 2.0), (-0.3, 1.04, 0.8), (0.32, 1.05, 0.9)):
             ps.append(flame(fx, 0.4, fz, fs, F['fire'], lean=-fx * 3))
     pot = Skin(0x2b2d33, metal=0.75, rough=0.55)
     ps.append(loft([(0, 0.15, 0.15), (0.1, 0.29, 0.29), (0.32, 0.33, 0.33), (0.335, 0.325, 0.325), (0.335, 0.3, 0.3)], pot, seg=12, steps=1, caps='bottom').soft(50).at(0, 0.74, 0.95))
-    inside = loft([(0.24, 0.285, 0.285), (0.335, 0.3, 0.3)], pot.but(c=0x3a2a1c if lit else 0x1c1d20, edge=0), seg=12, steps=1, caps='none')
+    inside = loft([(0.24, 0.285, 0.285), (0.335, 0.3, 0.3)], pot.but(c=0x3a2a1c if work else 0x1c1d20, edge=0), seg=12, steps=1, caps='none')
     inside.f = [tuple(reversed(q)) for q in inside.f]
     ps.append(inside.at(0, 0.74, 0.95))
     ps.append(torus(0.325, 0.022, iron, seg=12, sides=4).at(0, 0.95, 0.95))
@@ -513,7 +527,7 @@ def gold_pieces(lit):
         ps.append(box(0.04, 0.24, 0.04, iron).at(s * 0.36, 0.38, 1.15))
     # The spout: an iron channel from the lip of the crucible down to the casting table.
     spout = [box(0.1, 0.02, 0.46, iron), box(0.02, 0.045, 0.46, iron).at(-0.05, 0.012, 0), box(0.02, 0.045, 0.46, iron).at(0.05, 0.012, 0)]
-    if lit:
+    if work:
         spout.append(box(0.06, 0.014, 0.45, melt).at(0, 0.014, 0))
     ps += each(spout, lambda g: g.rot('x', 0.46).at(0, 0.955, 1.42))
     # The casting table: a block of stone with a plate of iron on it, hollowed for the gold to set in.
@@ -805,10 +819,10 @@ def makers():
     big = dict(ao=(0.5, 0.75), edge=0.35, ground=0.0)
     lie = dict(ao=(0.14, 0.55), edge=0.35)
     m = {}
-    for lit in (0, 1):
-        m['forge%d' % lit] = (lambda lit=lit: forge_pieces(bool(lit)), big)
-        m['kiln%d' % lit] = (lambda lit=lit: kiln_pieces(bool(lit)), big)
-        m['gold%d' % lit] = (lambda lit=lit: gold_pieces(bool(lit)), dict(ao=(0.45, 0.6), edge=0.35, ground=0.0))
+    for lit in (COLD, WORKING, WAITING):
+        m['forge%d' % lit] = (lambda lit=lit: forge_pieces(lit), big)
+        m['kiln%d' % lit] = (lambda lit=lit: kiln_pieces(lit), big)
+        m['gold%d' % lit] = (lambda lit=lit: gold_pieces(lit), dict(ao=(0.45, 0.6), edge=0.35, ground=0.0))
     m['mint'] = (mint_pieces, dict(ao=(0.5, 0.7), edge=0.35, ground=0.0))
     m['mintArm'] = (mint_arm_pieces, dict(ao=(0.2, 0.5), edge=0.4))
     for lv in (1, 2, 3):

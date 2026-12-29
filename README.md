@@ -30,16 +30,22 @@ Out of doors you look through a camera that keeps low and near: the mountain is 
 over you. It is the camera of [Tidehold](https://github.com/JFriberg/tidehold): it looks at a
 point on the ground and circles, pans and zooms about it, and it follows what it is asked for
 smoothly. Rough ground does not shake it, because what it goes by is the ground with the bumps
-smoothed out. Nothing that grows stops it: a tree in the way of what you look at is drawn seen
-through. Only the mountain itself brings it nearer. Under the mountain you are a dwarf, the king,
-and see with his eyes. For now he looks like any of the others.
+smoothed out. Nothing that grows stops it, and only the mountain itself brings it nearer. Trees
+are drawn whole; with *See through trees at the mouse* ticked in the menu, those round the
+cursor are drawn seen through. Under the mountain you are a dwarf, the king, and see with his
+eyes. For now he looks like any of the others.
 
 | | Out of doors | Under the mountain |
 |---|---|---|
 | Move | `W` `A` `S` `D` or the arrows; or drag the ground with the middle button | `W` `A` `S` `D` walk, `Shift` runs - not in armour |
-| Turn | `Q` swings the camera round to the left, `E` to the right; or drag with the right button | the mouse: click the view once and it is held; `Esc` lets it go |
+| Turn | `Q` swings the camera round to the left, `E` to the right; or drag with the left button | the mouse: click the view once and it is held; `Esc` lets it go |
 | Closer | the wheel: it goes towards what the cursor is on | |
 | The other view | bring the camera up close to the way in, or `Tab`; or send the king in at the way in | walk out of doors, or `Tab` |
+
+**The two mouse buttons change places with the view.** Out of doors the left button turns the
+camera, and the right one does the work: it marks, clicks and sends the king. As the king it is
+the other way round: the left button marks and digs, and the right takes a step back. Where
+this page says *click*, it is the button that does the work.
 
 Going in is open once the tunnel is ten cells deep. The camera then goes in by the way in - the
 hole in the rock, or the gate that has been built in it - through the king who stands there, and
@@ -78,19 +84,23 @@ head. Every dwarf carries a lantern, and so does the king (`L` puts his out).
 
 ### Marking
 
-Everything is done by marking; the dwarfs do the work. The tools are in eight groups. A number
-opens a group, and a number again picks a tool from it: `1` `1` digs. `0`, or `Esc`, goes back.
+Everything is done by marking; the dwarfs do the work. The tools are in five groups. A number
+opens a group, and a number again picks a tool from it: `1` `1` digs. `§` - the key left of
+`1` - goes one step back, and so does the button that does not mark; `Esc` goes all the way
+back. With nothing to go back from, `Esc` opens **the menu**: picture, sound, mouse, game and
+keys. `Esc` again, or a click beside it, puts it away.
 
-| | `1` | `2` | `3` | `4` | `5` | `6` | `7` | `8` |
-|---|---|---|---|---|---|---|---|---|
-| `1` **Dig** | Flat | Up stairs | Down stairs | King's pick | | | | |
-| `2` **Build** | Block | Pillar | Great pillar | Stairs | of rock or stone | | | |
-| `3` **Construct** | Workbench | Iron furnace | Market | Stockpile | Entrance gate | Stone furnace | Gold furnace | Mint |
-| `4` **Place** | Torch | Lantern | Ladder | Gathering place | | | | |
-| `5` **Clear** | Take down | Cancel orders | | | | | | |
-| `6` **Gather** | Fell trees | | | | | | | |
-| `7` **Arms** | Armourer's bench | Weapon rack | King's rack | | | | | |
-| `8` **Hold** | Hoard | Door | Inner gate | | | | | |
+| | the tools, from `1` on |
+|---|---|
+| `1` **Dig** | Flat, Up stairs, Down stairs |
+| `2` **Blocks** | Block, Pillar, Great pillar, Stairs - of rock or of stone |
+| `3` **Build** | Workbench, Iron furnace, Market, Stockpile, Entrance gate, Stone furnace, Gold furnace, Mint, Torch, Lantern, Ladder, Mead barrel, Treasury chest |
+| `4` **Arms** | Armourer's bench, Weapon rack, King's rack |
+| `5` **Hold** | Door, Inner gate |
+
+At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, wood, and
+gold ore and nuggets once there are any. Torches, lanterns, ladders and arms are not counted
+there, and neither is coin. A thing that a plan is waiting for is marked with a red ground.
 
 With a tool in hand:
 
@@ -98,15 +108,16 @@ With a tool in hand:
    point at and what you drag is shown flat, on the face of the rock;
 2. **scroll**, or press `↑` and `↓`, for how deep it goes (with `Shift`, five at a time). Now it
    is shown in the round, faintly. Moving the mouse changes nothing;
-3. **click**, or press `Enter`, to mark it. The right button takes it back.
+3. **click**, or press `Enter`, to mark it. The other button, or `§`, takes it back.
 
 It works the same from outside, as the king, and on the face of a cut. As the king the mouse is
 held, so what is pointed at is the middle of the view: hold the button and turn his head to drag.
 
-- **King's pick** is the king's own, and marks nothing: as the king, with it in hand, a click
-  on a cell of rock sets him digging it himself - one cell at a time, within the reach a dwarf
-  has, and a little slower than a dwarf would be. It is for the day he has walked into a place
-  with no way out of it.
+- **The king's pick** is the king's own, and marks nothing: as the king, with nothing in hand,
+  press on a cell of rock within his reach and **hold the button down**. He digs it himself, a
+  little slower than a dwarf would, and a bar over the rock goes from 0 to 100. Let go and he
+  stops; hold on and he goes on to the next cell that is pointed at. It is for the day he has
+  walked into a place with no way out of it.
 - **Up stairs** and **Down stairs** are marked like Flat. Scroll up for more steps climbing, one
   for every cell they go in; scroll down for steps going down. The steps are left in the rock.
 - **Pillar** and **Great pillar** (two cells by two) are planned from the floor to the roof by
@@ -119,8 +130,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - In the Build group `5` changes what the pieces are built of: **rock**, as it was dug, or
   **stone**, which is rock burnt in the stone furnace. Every piece comes in both.
 - **The works** - the workbench, the three furnaces, the mint, the stockpile, the market, the
-  armourer's bench and the weapon rack - are set down by a click on a floor, turned with the
-  wheel, and confirmed by a second click. They are shown green where there is room, and say
+  armourer's bench and the weapon rack - are set down by **one click** on a floor; `R` turns
+  them before it. They are shown green where there is room, and say
   why where there is not: the cells that are in the way are shown red. Pointed at a wall, they
   stand with their back against it. What is as wide as it is deep keeps its place as it is
   turned, and only its way in goes round. All of them stand **under the mountain only**:
@@ -132,19 +143,20 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   mountain: a door in a way one cell wide and two high, an inner gate in one two wide and
   three high. There has to be rock, or something built, to either side and overhead. See
   [Doors](#what-to-know).
-- **Hoard** is begun by one click on a floor under the mountain: that is where the coin is
-  heaped from then on. See [The hoard](#what-to-know).
-- **Gathering place** is set down by one click on a floor under the mountain.
-- **Fell trees** is in hand as soon as `6` is pressed. Click a tree, by its stem or its crown,
-  or drag across the ground for every tree that stands there - up a slope as well as on the
-  level: the stretch is shown on the ground as it lies. There is no depth to it.
-  **Cancel orders**, pointed at a marked tree, lets it off.
+- **Treasury chest** is set down by one click on a floor under the mountain, two cells long:
+  that is where the coin is kept from then on. See [The hoard](#what-to-know).
+- **Mead barrel** is set down by one click on a floor under the mountain.
+- **Trees** are felled with nothing in hand: click a tree, by its stem or its crown, and it is
+  marked to come down. A click on a marked tree lets it off.
 - A **Ladder** marked on a wall is planned from there down to the floor: one that hangs in the
   air takes nobody anywhere. Drag up the wall for a longer one.
-- With **nothing in hand**, a click on a furnace or the mint says whether it is at work, a
-  click on a workbench or the armourer's bench says what is to be made there, a click on a
-  weapon rack says whether the dwarfs go armed, a click on a trader trades, a click on a door
-  opens or shuts it, and out of doors a click on the ground sends the king there.
+- With **nothing in hand**, a click on a furnace or the mint lights it or banks it, a click on
+  a workbench or the armourer's bench says what is to be made there, a click on a weapon rack
+  says whether the dwarfs go armed, a click on the treasury chest counts its coins, a click on
+  a trader trades, a click on a door opens or shuts it, and out of doors a click on the ground
+  sends the king there. A click on an order takes it back, and a click on a torch, a ladder or
+  a built piece takes it down; `Shift`-click takes down one of the works. **One click does
+  it**: nothing is asked twice.
 
 `Enter` also welcomes whoever knocks.
 
@@ -170,7 +182,13 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **The roof.** Rock over a hollow holds four cells out from a wall, or from a column that
   stands on something. Dig wider than that and it comes down, a piece at a time, until what is
   left is an arch that holds. A built pillar under it carries it two cells further, a great
-  pillar four. Rock that falls lands as rubble, and is marked to be cleared.
+  pillar four. Rock that falls lands as rubble, and is marked to be cleared - **before
+  anything new is dug**. On one of the works - a stockpile, a bench, a furnace - it does not
+  stay: it rolls off, and lies loose beside it to be carried in. Rock that is marked to be dug
+  is dug before what holds it up; but if nobody can get a pick at it where it is, what holds it
+  is dug all the same, and down it comes like any other roof.
+- **Loads.** A dwarf does not set down what it carries to do a piece of work: the load goes up
+  on a shoulder, out of the way of the hand that works.
 - **Light.** It is dark under the mountain. Every dwarf carries a lantern at the belt, which
   lights the rock some twenty cells round and costs nothing. Torches and lanterns on the walls
   burn coal: a torch one piece in eight minutes, a lantern one in sixteen. The dwarfs keep them
@@ -199,7 +217,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   stands at the mouth and tends the fire. Keeping a furnace, and the work at the benches, come
   before digging and building: to get more digging done, bank a furnace or ask less of a
   bench. A thing that costs more than a dwarf can carry is built a load at a time. A click
-  opens a furnace's panel: lit or banked.
+  lights a furnace or banks it, and its coals show which: **red** when it is lit, **black**
+  when it is banked, and with **flames** over them while it is at work.
 - **Seams that show.** Coal and ore that lie open in what has been dug are dug out by dwarfs
   who have nothing else to do, a few cells at a time, where it can be done without bringing
   anything down. *Cancel orders* over such a seam leaves it in the rock.
@@ -208,16 +227,21 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   holds six nuggets, burns nothing, and strikes one coin a second: four hundred from a nugget,
   in four hundred seconds. A coin counts from the moment it is struck. Coin is what the market
   counts in, and is carried fifty to the place of one of anything else.
-- **The hoard.** Coin is not kept in a stockpile: it is heaped on the floor. *Hold*, then
-  *Hoard*, on a floor under the mountain, says where; until then it lies loose where it was set
-  down. A place holds five hundred coins, and shows how many it has - every coin to be
-  counted up to ten, stacks of ten up to a hundred, a poured heap that fills its place from
-  two hundred on: twenty-three looks in all. When a place is full the dwarfs fill the nearest
-  floor beside it, and the heap spreads; where it has spread it lies as one sea of gold,
+- **The hoard.** Coin is not kept in a stockpile: it is kept in the **treasury chest**. *Build*,
+  then *Treasury chest*, on a floor under the mountain, says where; until then it lies loose
+  where it was set down. The chest is two cells long and holds a thousand coins, and **every
+  coin in it is there to be counted, and none besides**: stacks of ten side by side, the last
+  of them as high as the coins left over, layer on layer until it is full to the brim. Nobody
+  walks through it: the king is stopped by it, and the dwarfs go round. The coins are not
+  counted at the top of the screen: **click the chest**, and the number stands over it for a
+  while. When the chest is full the dwarfs heap the coin on the nearest floor beside it, and
+  the heap grows. A place on the floor holds five hundred coins, and shows how many it has -
+  every coin to be counted up to ten, stacks of ten up to a hundred, a poured heap that fills
+  its place from two hundred on. Where the heap has spread it lies as one sea of gold,
   higher towards the middle. At **a hundred thousand** it is a great hoard: steeper, with
   cups, crowns, bars, dishes, chests, old swords and cut stones lying in it, and lights that
   come and go on the gold. What is paid for is taken from loose coin first, then from the
-  mint, then from the edge of the hoard. *Take down* ends a hoard, and its coin lies loose.
+  mint, then from the edge of the hoard. `Shift`-click takes the chest up, and its coin lies loose.
   A vault is whatever you dig round it, and the doors you hang.
 - **Doors.** A **door** (one cell wide, two high; 4 wood and 1 iron) and an **inner gate** (two
   wide, three high; 12 wood and 4 iron - high enough for the tall folk of the valley) are hung
@@ -395,7 +419,7 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **Newcomers.** One who comes up the road waits two and a half minutes for an answer, and
   goes away again without one. There is room for thirty dwarfs.
 - **The king.** The dwarfs know him: they greet him as he comes by, each in its own way.
-- **A gathering place** (a cask on a trestle under a hanging sign; one cell of floor under the
+- **A mead barrel** (a cask on a trestle under a hanging sign; one cell of floor under the
   mountain; 2 wood). A dwarf that has had nothing to do for a few seconds walks to the nearest
   one and stands about there with the others: they talk, light a pipe, draw a mug, and now and
   then one of them says something. Work takes them away at once. Several may stand.
@@ -423,7 +447,7 @@ or stands as a wall with shields up and thrusts by ranks, fighting, walking stra
 angle out of doors, seams that the idle dig out,
 torches and lanterns, an entrance gate that is built in three sizes, the market hall and its
 traders, a merchant on the road before there is one, day and night, raiders out of the woods,
-goblins after the gold, a gathering place for those with nothing to do, cave-ins, the king
+goblins after the gold, a mead barrel for those with nothing to do, cave-ins, the king
 and the camera outside, the cut, newcomers, saving, and sound.
 
 To come later, none of it started:
@@ -472,7 +496,7 @@ graphics card of its own. What makes that possible:
 - **The game runs at thirty ticks a second**, apart from the picture, and without a screen:
   `npm run simtest` plays it for a quarter of an hour of game time in a second or two.
 
-The settings (☰) have three levels of picture. The lowest draws at three quarters of the size,
+The menu (`Esc`) has three levels of picture. The lowest draws at three quarters of the size,
 without the fine detail of the stone, with a nearer dark, and with the ground flat
 everywhere; the middle one shapes the ground less far out than the highest. A game that cannot hold
 twenty-four frames a second steps down by itself, once, and says so.
@@ -490,7 +514,7 @@ npm run build       # the game, built into dist/
 | `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the numbers (`config.ts`) |
 | `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
 | `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`), the land - its trees, what grows low, what lies on the ground, and the tiles the faces of its cells are laid with (`land.py`) - and the kit they are made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
-| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor and the hoard (`hoard.ts`), the gathering place (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
+| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor and the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts`, `src/demo.ts` | Keeping the game in the browser; sound, all of it made in code; and the ready-made states below |
 | `scripts` | `simtest.ts`; `traffic.ts`, which measures how long thirty dwarfs take through one narrow place, and how often they change places to and fro; and `release.mjs`, which puts together what is published |
@@ -508,7 +532,7 @@ standing and hung, and twelve dwarfs called to arms), `?demo=block` and `?demo=w
 and his twelve before the way in, shields down and shields up), `?demo=coins` (every look a place of coin has, in
 rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of more than a
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
-hung before a hoard), `?demo=meetplan` and `?demo=meet` (a gathering place planned, and
+hung before a hoard), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
 standing, with a dozen idle dwarfs), `?demo=ladders` (a pit marked in a hall's floor and a
 loft over it, with ladders in the stores) and `?play=1` (no title screen); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,

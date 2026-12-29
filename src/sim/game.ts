@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, REMOVE_WAIT, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -191,6 +191,8 @@ export interface Dwarf extends Mover {
   clearAt: number;
   /** When it last found no way to a furnace that wanted feeding. */
   feedFail: number;
+  /** When it last found no way to rock that has come down and is to be cleared. */
+  rubbleFail: number;
   /** It goes armed: in heavy armour, with a great shield and a spear. And when it last found no way to a weapon rack. */
   armed: boolean;
   /** What it can still take; when it was last hit, and when it last thrust with its spear. */
@@ -556,8 +558,8 @@ const SEARCH_BUDGET = 9000;
 const AROUND = [1, 0, -1, 0, 0, 1, 0, -1, 1, 1, 1, -1, -1, 1, -1, -1];
 /** Marked rock this far above a cell keeps it from being dug: it may be wanted to stand on. */
 const HOLD_HIGH = 32;
-/** How often a cell is left alone for the sake of rock that would fall, before it is dug all the same. */
-const PATIENCE = 5;
+/** How long a cell is left alone for the sake of marked rock that would fall with it, from when it was first refused, before it is dug all the same: seconds. */
+const DROP_WAIT = 40;
 const NB = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
 
 const near = (key: number, d: { x: number; y: number; z: number }): number => Math.abs(keyX(key) - d.x) + Math.abs(keyZ(key) - d.z) + Math.abs(keyY(key) - d.y) * 1.5;
@@ -794,8 +796,8 @@ export class Game {
   /** Cells that may not be dug just now - it would cut somebody off - and until when; and how often each has been refused. */
   private readonly keep = new Map<number, number>();
   private readonly keepN = new Map<number, number>();
-  /** How often a cell has been left alone because marked rock would have come down with it. */
-  private readonly dropN = new Map<number, number>();
+  /** When a cell was first left alone because marked rock would have come down with it. */
+  private readonly dropSince = new Map<number, number>();
   /** Cells that are left alone for now because marked rock would come down with them. */
   private readonly keepDrop = new Set<number>();
   events: GameEvent[] = [];
@@ -1349,7 +1351,7 @@ export class Game {
       pack: new Array(R_COUNT).fill(0), load: 0, res: new Array(R_COUNT).fill(0), shoved: -1,
       tall: false, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
-      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, armed: false, rackFail: -1000, benchFail: -1000,
+      up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, rubbleFail: -1000, armed: false, rackFail: -1000, benchFail: -1000,
       rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
       hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false, free: false, off: 0, lagT: 0, heldT: 0,
     };
@@ -1409,16 +1411,20 @@ export class Game {
     }
     if (PASS[now] && !PASS[was]) this.showSeams(x, y, z);
     const wasSolid = SOLID[was] === 1, nowSolid = SOLID[now] === 1;
-    if (wasSolid !== nowSolid) this.support.disturb(x, y, z);
+    if (wasSolid !== nowSolid) {
+      this.support.disturb(x, y, z);
+      this.dropSince.delete(key);
+    }
     // Rock has gone: what was left alone because this would have come down with it - the cell under it,
     // and what held it from the side - need wait for it no longer.
     if (wasSolid && !nowSolid && this.keepDrop.size > 0) {
       for (const k of this.keepDrop) {
         const dy = y - keyY(k);
         if ((dy !== 0 && dy !== 1) || Math.abs(keyX(k) - x) > SUPPORT.span || Math.abs(keyZ(k) - z) > SUPPORT.span) continue;
+        // (It is looked at again at once - but how long it has been waited for is not forgotten: where
+        // digging goes on all round, the wait would else never end.)
         this.keep.delete(k);
         this.keepN.delete(k);
-        this.dropN.delete(k);
         this.keepDrop.delete(k);
       }
     }
@@ -1452,7 +1458,6 @@ export class Game {
     if ((nowSolid && !wasSolid) || (isVoid(now) && (now & 0x7f) === LADDER)) {
       this.keep.clear();
       this.keepN.clear();
-      this.dropN.clear();
       this.keepDrop.clear();
     }
     if (isVoid(was) && isLight(was & 0x7f) && !(isVoid(now) && isLight(now & 0x7f))) {
@@ -1627,11 +1632,113 @@ export class Game {
 
   private landed(x: number, y: number, z: number, _id: number, wasDug: boolean): void {
     this.events.push({ type: 'land', x, y, z });
-    // Rock that has come down in a place the dwarfs made is in the way, and is cleared.
-    if (wasDug) this.world.dig.set(x, y, z, true);
     for (const d of this.dwarfs) {
       if (d.x === x && d.z === z && (d.y === y || d.y + 1 === y)) this.knock(d, 5);
     }
+    // On one of the works it does not stay: there it would lie out of everybody's reach.
+    if (this.offWorks(x, y, z)) return;
+    // Rock that has come down in a place the dwarfs made is in the way, and is cleared - before anything new is dug.
+    if (wasDug && this.world.dig.set(x, y, z, true)) this.fallenMarks.add(cellKey(x, y, z));
+  }
+
+  /**
+   * Rock that has come down and is to be cleared: where it lies. It goes before any other digging (see
+   * `rubbleFirst`). What has been cleared since, or let be, is forgotten when it is next looked for.
+   */
+  private readonly fallenMarks = new Set<number>();
+  /** A dwarf is looking for fallen rock to clear, and for nothing else. */
+  private rubbleOnly = false;
+  /** Whether a game that was read back has been looked through for what had come down in it. */
+  private fallenSeen = false;
+  private perchT = 0;
+
+  /**
+   * Rock that has come down on top of one of the works - a stockpile, a bench, a furnace - lies where no
+   * dwarf can get at it: nobody stands in the works, and it is too far in to reach from beside them. So it
+   * does not stay there: it rolls off, and lies loose on the nearest floor, to be carried to the stores like
+   * anything else that lies about. True if this cell was such rock, and is no more.
+   */
+  private offWorks(x: number, y: number, z: number): boolean {
+    const w = this.world;
+    const id = w.get(x, y, z);
+    if (!SOLID[id] || !isWorks(w.get(x, y - 1, z))) return false;
+    const s = this.structAt.get(cellKey(x, y - 1, z));
+    const at = this.nav.nearestStand(x, s ? s.y : y - 1, z, 8);
+    if (!at) return false;
+    const kind = YIELD[id];
+    w.set(x, y, z, AIR | DUG);
+    w.dig.set(x, y, z, false);
+    this.fallenMarks.delete(cellKey(x, y, z));
+    if (kind >= 0) this.layDown(at[0], at[1], at[2], kind, kind === R_COAL || kind === R_ORE ? SEAM_GIVES : 1);
+    this.planVersion++;
+    this.workVersion++;
+    this.heldMemo.clear();
+    this.dropMemo.clear();
+    this.stepMemo.clear();
+    return true;
+  }
+
+  /**
+   * Now and then: rubble that lies on one of the works is taken off it (a game saved before it rolled off by
+   * itself may have some), and - once - what had come down in a game that was read back is found again.
+   */
+  private tendFallen(dt: number): void {
+    const w = this.world;
+    if (!this.fallenSeen) {
+      this.fallenSeen = true;
+      w.dig.each((x, y, z) => {
+        if (w.get(x, y, z) === RUBBLE) this.fallenMarks.add(cellKey(x, y, z));
+      });
+    }
+    this.perchT -= dt;
+    if (this.perchT > 0) return;
+    this.perchT = 4;
+    for (const s of this.structs.values()) {
+      if (!s.built || isDoor(s.kind)) continue;
+      const top = s.y + STRUCTS[s.kind].h;
+      for (let z = s.z; z < s.z + s.sz; z++) for (let x = s.x; x < s.x + s.sx; x++) if (w.get(x, top, z) === RUBBLE) this.offWorks(x, top, z);
+    }
+  }
+
+  /**
+   * Rock has come down where the dwarfs had dug, and is to be cleared: this one goes for the nearest of it
+   * that nobody else has in hand, before it looks for anything else to dig. True if it is on its way.
+   */
+  private rubbleFirst(d: Dwarf): boolean {
+    const w = this.world;
+    let aim = -1, best = Infinity;
+    for (const k of this.fallenMarks) {
+      const x = keyX(k), y = keyY(k), z = keyZ(k);
+      if (!w.dig.has(x, y, z) || !SOLID[w.get(x, y, z)]) {
+        this.fallenMarks.delete(k);
+        continue;
+      }
+      const c = this.claims.get(k);
+      if (c !== undefined && c !== d.id) continue;
+      const far = Math.abs(x - d.x) + Math.abs(z - d.z) + Math.abs(y - d.y) * 1.5;
+      if (far < best) {
+        best = far;
+        aim = k;
+      }
+    }
+    if (aim < 0) return false;
+    this.seeker = d;
+    this.seekLift = false;
+    this.rubbleOnly = true;
+    const f = this.nav.find(d.x, d.y, d.z, this.goalJob, false, 3000, keyX(aim), keyY(aim), keyZ(aim), true);
+    this.rubbleOnly = false;
+    this.searchNodes += this.nav.lastNodes;
+    if (!f) {
+      d.rubbleFail = this.time;
+      return false;
+    }
+    const cell = this.hit;
+    d.fails = 0;
+    d.lost = 0;
+    this.claims.set(this.claimKey(cell), d.id);
+    this.go(d, f.path);
+    d.task = { kind: 'dig', cell, need: null, stage: 1, lift: false };
+    return true;
   }
 
   /** Knock a dwarf off its feet and off its work, and find it somewhere to be. */
@@ -2070,52 +2177,19 @@ export class Game {
     return !NATURAL[id] && id !== RUBBLE && removable(id) && !this.world.dig.has(x, y, z);
   }
 
-  /** What has been pointed at to be taken away, and when the dwarfs are told of it: until then, pointing at it again leaves it be. */
-  readonly removeSoon = new Map<number, number>();
-
-  /** The same thing, however it was pointed at: one of the works by whichever cell of it was pointed at first, a hoard by where it was begun. */
-  private removeKey(x: number, y: number, z: number): number {
-    const key = cellKey(x, y, z);
-    const s = this.structAt.get(key);
-    if (s) {
-      for (const k of this.removeSoon.keys()) if (this.structAt.get(k) === s) return k;
-      return key;
-    }
-    const h = this.hoardAt(key);
-    return h ? cellKey(h.x, h.y, h.z) : key;
-  }
-
-  /** One of the works is to be taken away - or, asked again before the dwarfs are told, left (see `pointRemove`). */
+  /** One of the works is to be taken away (see `pointRemove`). */
   pointRemoveOf(s: Struct): number {
     for (const [k, t] of this.structAt) if (t === s) return this.pointRemove(keyX(k), keyY(k), keyZ(k));
     return 0;
   }
 
   /**
-   * Something built is pointed at, to be taken away: the dwarfs are told in a moment - or, pointed at
-   * again before they are, it is left. 1: it is to go; -1: it is let be; 0: nothing there can be taken away.
+   * Something built is pointed at, to be taken away: the dwarfs are told at once. (The mark it leaves is
+   * an order like any other: pointing at that takes it back.) 1: it is to go; 0: nothing there can be taken away.
    */
   pointRemove(x: number, y: number, z: number): number {
     if (!this.removableAt(x, y, z)) return 0;
-    const key = this.removeKey(x, y, z);
-    if (this.removeSoon.delete(key)) return -1;
-    this.removeSoon.set(key, this.time + REMOVE_WAIT);
-    return 1;
-  }
-
-  /** Is what stands in this cell about to be taken away, the dwarfs not yet told? */
-  removingSoon(x: number, y: number, z: number): boolean {
-    return this.removeSoon.size > 0 && this.removeSoon.has(this.removeKey(x, y, z));
-  }
-
-  /** What was pointed at long enough ago is marked to be taken away. */
-  private removeDue(): void {
-    for (const [key, due] of this.removeSoon) {
-      if (this.time < due) continue;
-      this.removeSoon.delete(key);
-      const x = keyX(key), y = keyY(key), z = keyZ(key);
-      if (this.removableAt(x, y, z)) this.markRemove({ x0: x, y0: y, z0: z, x1: x, y1: y, z1: z });
-    }
+    return this.markRemove({ x0: x, y0: y, z0: z, x1: x, y1: y, z1: z }) > 0 ? 1 : 0;
   }
 
   /** Is there a tree in this cell? */
@@ -3785,6 +3859,16 @@ export class Game {
         if (t.b5 >= 0) busy.add(t.b5);
       }
     }
+    // The treasury chest is not walked through either: it stops the king, and the dwarfs go round it
+    // wherever there is a way round (they fill it from beside it).
+    const ch = this.chest;
+    if (ch) {
+      const a = cellKey(ch.x, ch.y, ch.z), b = cellKey(ch.x2, ch.y, ch.z2);
+      solid.add(a);
+      solid.add(b);
+      busy.add(a);
+      busy.add(b);
+    }
     // The king stands where he stands: nobody stops there, and whoever comes by goes round him.
     const k = this.king, km = this.kingM;
     km.x = Math.floor(k.x);
@@ -3929,7 +4013,7 @@ export class Game {
     return out;
   }
 
-  /** The cells a table and a barrow stand in, at the market: there is no walking through those. */
+  /** The cells a table and a barrow stand in, at the market, and the two the treasury chest stands in: there is no walking through those. */
   readonly solid = new Set<number>();
 
   /**
@@ -5151,6 +5235,8 @@ export class Game {
   private wouldDrop(x: number, y: number, z: number): boolean {
     const w = this.world;
     if (!w.dig.has(x, y + 1, z) || !SOLID[w.get(x, y + 1, z)]) return false;
+    // What nobody can get a pick at is not waited for: it comes down, and is cleared where it lands.
+    if (!this.pickable(x, y + 1, z)) return false;
     // Rock beside it that stands on something will hold it.
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -5165,6 +5251,31 @@ export class Game {
     w.swap(x, y, z, was);
     this.dropMemo.set(key, drops);
     return drops;
+  }
+
+  /**
+   * Could a dwarf get its pick at this cell from anywhere, as things stand: is there a place to stand
+   * within reach of it - or one where another's shoulders would bring it within reach? A roof high over an
+   * open floor has none. Marked rock that nobody can get at is not kept up for the sake of digging it where
+   * it is: what holds it is dug like any other rock, and down it comes - as a roof that is not marked does.
+   */
+  private pickable(x: number, y: number, z: number): boolean {
+    const nav = this.nav, w = this.world;
+    for (let i = 0; i < REACH.length; i += 3) {
+      if (nav.stands(x - REACH[i], y - REACH[i + 1], z - REACH[i + 2])) return true;
+    }
+    for (let i = 0; i < REACH_LIFT.length; i += 3) {
+      const sx = x - REACH_LIFT[i], sy = y - REACH_LIFT[i + 1], sz = z - REACH_LIFT[i + 2];
+      if (nav.stands(sx, sy, sz) && PASS[w.get(sx, sy + 2, sz)] && SOLID[w.get(sx, sy - 1, sz)]) return true;
+    }
+    return false;
+  }
+
+  /** Is a cell still left alone for the sake of marked rock that would come down with it? For so long from when it was first refused, and no longer. */
+  private patient(key: number): boolean {
+    const since = this.dropSince.get(key);
+    // (Not refused yet; or so long ago that it is another matter now, and is waited for afresh.)
+    return since === undefined || this.time - since < DROP_WAIT || this.time - since > DROP_WAIT * 4;
   }
 
   /**
@@ -5183,7 +5294,6 @@ export class Game {
         if (w.dig.has(ux, L, uz)) down.push(cellKey(ux, L, uz));
       });
     }
-    if (down.length > 0) bad = 1;
     // A step that somebody climbs out by is not brought down either: whether it was lately left alone
     // for that, or would have to be if anybody came to dig it.
     for (const k of down) {
@@ -5193,6 +5303,15 @@ export class Game {
       }
     }
     w.swap(x, y, z, was);
+    // Else it is waited for only if somebody could get a pick at it where it is (looked at as things stand, the cell not yet dug).
+    if (bad === 0) {
+      for (const k of down) {
+        if (this.pickable(keyX(k), keyY(k), keyZ(k))) {
+          bad = 1;
+          break;
+        }
+      }
+    }
     return bad;
   }
 
@@ -5217,7 +5336,7 @@ export class Game {
   private bars(cell: number, x: number, y: number, z: number): number {
     if (this.carve.has(cell)) return 0;
     const l = this.loosens(x, y, z);
-    return l === 2 ? 2 : l === 1 && (this.dropN.get(cell) ?? 0) < PATIENCE ? 1 : 0;
+    return l === 2 ? 2 : l === 1 && this.patient(cell) ? 1 : 0;
   }
 
   /** Left alone for what it would bring down: for a step that is somebody's way out, without that being held against it. */
@@ -5509,7 +5628,11 @@ export class Game {
     const n = (this.keepN.get(key) ?? 0) + 1;
     this.keepN.set(key, n);
     if (drop) {
-      this.dropN.set(key, (this.dropN.get(key) ?? 0) + 1);
+      const since = this.dropSince.get(key);
+      if (since === undefined || this.time - since > DROP_WAIT * 4) {
+        if (this.dropSince.size > 4000) this.dropSince.clear();
+        this.dropSince.set(key, this.time);
+      }
       this.keepDrop.add(key);
     } else this.keepDrop.delete(key);
     this.keep.set(key, this.time + (seconds || Math.min(drop ? 30 : 10, 3 * 2 ** (n - 1))));
@@ -5544,7 +5667,7 @@ export class Game {
         this.wantWay(sx, sy, sz);
         return false;
       }
-      if ((this.dropN.get(key) ?? 0) < PATIENCE) {
+      if (this.patient(key)) {
         this.keepFor(key, 0, true);
         return false;
       }
@@ -5902,7 +6025,7 @@ export class Game {
       }
       return -1;
     }
-    if (this.unrig >= 0 && this.unrigTop) {
+    if (this.unrig >= 0 && this.unrigTop && !this.rubbleOnly) {
       // A ladder that is drawn up by its top, from the brink over it.
       const ux = keyX(this.unrig), uy = keyY(this.unrig), uz = keyZ(this.unrig);
       if (y + DWARF.reachDown - 1 === uy && Math.abs(ux - x) <= 1 && Math.abs(uz - z) <= 1 && this.digOk(ux, uy, uz, d) && this.mayDig(x, y, z, ux, uy, uz)) return this.unrig;
@@ -5911,8 +6034,11 @@ export class Game {
     const last = REACH.length - 3;
     for (let i = 0; i < last; i += 3) {
       const tx = x + REACH[i], ty = y + REACH[i + 1], tz = z + REACH[i + 2];
+      // (Looking for what has come down, nothing else will do.)
+      if (this.rubbleOnly && !this.fallenMarks.has(cellKey(tx, ty, tz))) continue;
       if (this.digOk(tx, ty, tz, d) && this.mayDig(x, y, z, tx, ty, tz)) return cellKey(tx, ty, tz);
     }
+    if (this.rubbleOnly && !this.fallenMarks.has(cellKey(x, y - 1, z))) return -1;
     if (this.digOk(x, y - 1, z, d) && this.underOk(x, y, z, d)) return cellKey(x, y - 1, z);
     return -1;
   }
@@ -6024,6 +6150,7 @@ export class Game {
       this.hit = t;
       return 1;
     }
+    if (this.rubbleOnly) return 0;
     if (this.sites.near(x - 1, y - 1, z - 1, x + 1, top, z + 1)) {
       for (let i = 0; i < REACH.length - 3; i += 3) {
         const tx = x + REACH[i], ty = y + REACH[i + 1], tz = z + REACH[i + 2];
@@ -6323,6 +6450,8 @@ export class Game {
     const w = this.world;
     // What lies about is carried in, by one in three of them at most, while there is other work.
     const jobs = w.dig.total > 0 || this.sites.total > 0;
+    // Rock that has come down in the halls is cleared before anything new is dug.
+    if (this.fallenMarks.size > 0 && this.time - d.rubbleFail > 5 && this.searchNodes < SEARCH_BUDGET && this.rubbleFirst(d)) return;
     if (this.litter.total > 0 && (!jobs || d.fails > 0 || this.tidying() * 3 < this.dwarfs.length) && this.tidy(d)) return;
     if (jobs) {
       // Enough looking has been done for this step of time: next time, then.
@@ -11149,7 +11278,6 @@ export class Game {
   /** Move everything on by one step of time. */
   tick(dt: number): void {
     this.time += dt;
-    if (this.removeSoon.size > 0) this.removeDue();
     this.searchNodes = 0;
     const was = this.hour;
     this.hour += dt / DAY.len;
@@ -11176,6 +11304,7 @@ export class Game {
       }
     }
     this.support.tick(this.time, dt);
+    this.tendFallen(dt);
     if (this.kingDigAt >= 0) this.kingDigs(dt);
     this.foes = 0;
     for (const t of this.traders) if (t.raid && t.dead <= 0) this.foes++;

@@ -5,6 +5,9 @@
 // be counted - a little stack, and the rest lying by it. From twenty to a hundred they stand in stacks of
 // ten, a stack for every ten. From two hundred they are poured out in a heap, which fills more of its
 // place with every hundred, with a stack at its foot for each hundred in it.
+//
+// In the treasury chest every coin is there, whatever their number, and not one besides: a stack of ten for
+// every ten, stood in rows on the floor of the chest and then on one another, and one stack of what is over.
 import { ball, box, cone, cyl, ico, lathe, model, torus, type Geo, type Skin } from './kit';
 import { made } from './models';
 
@@ -156,12 +159,42 @@ export interface HoardLib {
   glint: Geo;
   /** The treasury chest the hoard is begun in: two places long, about the middle of the two, its length along x and its front to +z. */
   treasury: Geo;
-  /** What is in it: coin from wall to wall. Its foot at y = 0: it is lifted from the chest's floor to its brim as the chest fills. */
-  trove: Geo;
+  /** What stands in it: a stack of one coin, of two, and so on to ten - upright, to stand on the floor of the chest or on another stack. */
+  piles: Geo[];
 }
 
 /** The treasury chest: the floor inside it and its brim, above the ground; and how far forward of the middle it stands. */
-export const TREASURY = { floor: 0.1, brim: 0.47, z: 0.11 };
+export const TREASURY = { floor: 0.2, brim: 0.56, z: 0.11 };
+
+/** The stacks of one layer in the chest: so many along it and across it, and how far apart; and how high a stack of ten is. */
+const PILE = { cols: 12, rows: 4, dx: 0.132, dz: 0.14, up: 10 * 0.016 };
+/** How many coins the chest shows: a stack of ten for each place a stack has in it. */
+export const CHEST_SHOWS = 1000;
+
+/**
+ * Where the stacks of ten stand in the chest, in the order they are put there: x, y, z by threes, about the
+ * middle of the chest's floor (y above it). A layer spreads out from the middle, and the next is begun on it
+ * before its corners are full, so that what is in the chest is always a little heaped - and at a thousand
+ * coins it is two layers from wall to wall, just under the brim, and four stacks more that stand over it in
+ * the middle. (As `chest_slots` in art/blender/stores.py.)
+ */
+export function chestSlots(): Float32Array {
+  const slots: [number, number, number, number][] = [];
+  for (let level = 0; level < 3; level++) {
+    for (let row = 0; row < PILE.rows; row++) {
+      for (let col = 0; col < PILE.cols; col++) {
+        const x = (col - (PILE.cols - 1) / 2) * PILE.dx, z = (row - (PILE.rows - 1) / 2) * PILE.dz;
+        const far = Math.sqrt((x / 0.75) * (x / 0.75) + (z / 0.25) * (z / 0.25));
+        slots.push([level + far * 0.9, x, level * PILE.up, z]);
+      }
+    }
+  }
+  slots.sort((a, b) => a[0] - b[0]);
+  const n = CHEST_SHOWS / 10;
+  const out = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) out.set(slots[i].slice(1), i * 3);
+  return out;
+}
 
 /** The colours cut stones come in. */
 export const GEM_TINT = [0xff4a55, 0x3fd28a, 0x4d8dff, 0xc77dff, 0xfff1c9];
@@ -272,13 +305,13 @@ export function hoardLib(): HoardLib {
     sword: made('stores', 'sword', sword),
     dish: made('stores', 'dish', dish),
     glint: made('stores', 'glint', glint),
-    // (Plainly, where it was not made in Blender: a box of planks in iron, and a bed of gold.)
+    // (Plainly, where it was not made in Blender: a box of planks in iron, and stacks of coin.)
     treasury: made('stores', 'treasury', model([
       at(box(1.72, 0.5, 0.7, wood, 0.012), 0, 0.31, TREASURY.z),
       at(box(1.75, 0.07, 0.73, iron, 0.01), 0, 0.075, TREASURY.z),
       ...[-0.62, -0.22, 0.22, 0.62].map((x) => at(box(0.085, 0.5, 0.72, iron), x, 0.31, TREASURY.z)),
       at(box(1.72, 0.045, 0.66, wood, 0.01), 0, 0.9, TREASURY.z - 0.36),
     ], { dist: 0.14, strength: 0.5, ground: 0 })),
-    trove: made('stores', 'trove', model([at(box(1.6, 0.06, 0.58, goldD, 0.01), 0, 0.0, TREASURY.z)], false)),
+    piles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => made('stores', `pile${n}`, model(stack(n, n * 3 + 1, 0), { dist: 0.05, strength: 0.4 }))),
   };
 }

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { ARMS_CARRY, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
 import { GOBLIN_SIZE, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
-import { GEM_TINT, TREASURY, coinStep, hoardLib } from '../art/hoard';
+import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
 import { JAMB, doorLib } from '../art/door';
@@ -178,12 +178,14 @@ function loadOf(pack: readonly number[]): number {
 }
 
 /**
- * How one kind of the works is drawn: as it stands cold and as it stands at work, and what shows in it by
- * how much there is - its coal, what goes into it, and what has come out.
+ * How one kind of the works is drawn: as it stands cold, as it stands at work, and - a furnace - as it stands
+ * lit but with nothing to do (its coals red, no flame over them); and what shows in it by how much there is -
+ * its coal, what goes into it, and what has come out.
  */
 interface WorkLook {
   cold: Batch;
   hot: Batch;
+  warm: Batch;
   coal: Batch[];
   inn: Batch[];
   out: Batch[];
@@ -269,7 +271,9 @@ export class ActorsView {
   private readonly riches: Batch[] = [];
   private readonly gemB: Batch;
   private readonly chestB: Batch;
-  private readonly troveB: Batch;
+  /** The coin in the chest: a batch of stacks of one, of two, and so on to ten. */
+  private readonly pileB: Batch[] = [];
+  private readonly chestAt = chestSlots();
   private readonly glintB: Batch;
   /** Where points of light come and go on a hoard: x, y, z and when in its turn, four numbers each. */
   private glints: number[] = [];
@@ -473,7 +477,7 @@ export class ActorsView {
       };
       const plain = (kind: StructKind, geo: THREE.BufferGeometry): void => {
         const b = mk(geo);
-        this.looks.set(kind, { cold: b, hot: b, coal: [], inn: [], out: [] });
+        this.looks.set(kind, { cold: b, hot: b, warm: b, coal: [], inn: [], out: [] });
         this.ghostGeo.set(kind, geo);
       };
       plain('bench', lib.bench);
@@ -485,10 +489,10 @@ export class ActorsView {
       // The iron furnace and the stone furnace have the same bins before them: the coal in them is one model.
       const coal = fg.coal.map(mk);
       const forge = lib.forge.map(mk), kiln = wl.kiln.map(mk), gold = wl.goldForge.map(mk), mint = mk(wl.mint);
-      this.looks.set('furnace', { cold: forge[0], hot: forge[1], coal, inn: fg.ore.map(mk), out: fg.bars.map(mk) });
-      this.looks.set('kiln', { cold: kiln[0], hot: kiln[1], coal, inn: fg.rock.map(mk), out: fg.blocks.map(mk) });
-      this.looks.set('goldforge', { cold: gold[0], hot: gold[1], coal: wl.goldForgeGoods.coal.map(mk), inn: wl.goldForgeGoods.ore.map(mk), out: wl.goldForgeGoods.nuggets.map(mk) });
-      this.looks.set('mint', { cold: mint, hot: mint, coal: [], inn: wl.mintGoods.nuggets.map(mk), out: wl.mintGoods.coins.map(mk) });
+      this.looks.set('furnace', { cold: forge[0], hot: forge[1], warm: forge[2], coal, inn: fg.ore.map(mk), out: fg.bars.map(mk) });
+      this.looks.set('kiln', { cold: kiln[0], hot: kiln[1], warm: kiln[2], coal, inn: fg.rock.map(mk), out: fg.blocks.map(mk) });
+      this.looks.set('goldforge', { cold: gold[0], hot: gold[1], warm: gold[2], coal: wl.goldForgeGoods.coal.map(mk), inn: wl.goldForgeGoods.ore.map(mk), out: wl.goldForgeGoods.nuggets.map(mk) });
+      this.looks.set('mint', { cold: mint, hot: mint, warm: mint, coal: [], inn: wl.mintGoods.nuggets.map(mk), out: wl.mintGoods.coins.map(mk) });
       this.ghostGeo.set('furnace', lib.forge[0]).set('kiln', wl.kiln[0]).set('goldforge', wl.goldForge[0]).set('mint', wl.mint);
       this.mintArms = new Batch(wl.mintArm, 2, mat, g);
       // Doors: the frame stands still, as any of the works does; the leaves are hung in it as they swing.
@@ -509,7 +513,7 @@ export class ActorsView {
       for (const geo of [hl.goblet, hl.crown, hl.bar, hl.dish, hl.sword, hl.chest]) this.riches.push(new Batch(geo, 8, mat, g));
       this.gemB = new Batch(hl.gem, 16, mat, g);
       this.chestB = new Batch(hl.treasury, 1, mat, g);
-      this.troveB = new Batch(hl.trove, 1, mat, g);
+      for (const geo of hl.piles) this.pileB.push(new Batch(geo, 8, mat, g));
       this.glintB = new Batch(hl.glint, 64, mat, g);
     }
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
@@ -718,11 +722,13 @@ export class ActorsView {
     let headYaw = 0, headPitch = 0, beardA = 0, lampA = 0;
     let tool = 0;
     let rollL = 0, rollR = 0, yawR = 0;
-    // How it has what it carries: 0 not at all, 1 before it in both hands, 2 on a shoulder, 3 set down behind it while it works.
+    // How it has what it carries: 0 not at all, 1 before it in both hands, 2 on a shoulder. It is never set
+    // down: at work, as on a ladder, it goes up on a shoulder, out of the way of the hand that does the work.
     const C = carry >= 0 ? CARRIES[carry] : null;
     let held = 0;
     let inHand = false;
-    if (C && !stun && lifted < 0.5) held = act === A_WALK || act <= 0 ? (C.shoulder ? 2 : 1) : act === A_CLIMB ? 2 : 3;
+    const going = act === A_WALK || act <= 0;
+    if (C && !stun && lifted < 0.5) held = going && !C.shoulder ? 1 : 2;
     const yaw = this.turned(id, face, dt);
     // Breath: it is never quite still.
     const breath = Math.sin(time * 1.7 + id * 2.3);
@@ -867,9 +873,11 @@ export class ActorsView {
         rollR = -C.roll;
         lean += 0.05;
       } else if (held === 2 && C) {
-        // A hand up to steady it: the right for what is carried there, the left for what is put up out of the way to climb.
-        if (C.shoulder) armR = C.hold + breath * 0.012;
-        else armL = -2.35;
+        // A hand up to steady it: the right for what is carried there, the left for what is put up out of the way
+        // to climb or to work. (The right hand has the tool while it works, and what lies on that shoulder lies there by itself.)
+        if (C.shoulder) {
+          if (going || act === A_CLIMB) armR = C.hold + breath * 0.012;
+        } else if (act !== A_LIFT) armL = -2.35;
       }
       mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, roll, 'YXZ'));
     }
@@ -952,16 +960,11 @@ export class ActorsView {
         this.spear.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       }
     }
-    // What it carries, it carries in the open: before it, on a shoulder - or set down behind it while its hands are at work.
+    // What it carries, it carries in the open: before it, or on a shoulder.
     if (held === 1) this.part(this.loads[carry], 0, 0, 0, 0);
     else if (held === 2 && C) {
       if (C.shoulder) this.part(this.loads[carry], 0, 0, 0, 0);
       else this.part(this.loads[carry], -0.37, 1.0 - C.y, -C.z, 0);
-    } else if (held === 3 && C) {
-      // Upright on the floor, whichever way the dwarf leans over its work.
-      mT.makeRotationY(yaw).setPosition(px, py, pz);
-      mO.makeTranslation(0, -C.y, -0.6 - C.z).premultiply(mT);
-      this.loads[carry].add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
     // The lantern at its belt swings as it goes.
     this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
@@ -1480,7 +1483,8 @@ export class ActorsView {
         if (fire) this.lit[1] = Math.max(this.lit[1], 0.75);
       }
       mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(cx, s.y, cz);
-      (s.lit ? look.hot : look.cold).add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      // A furnace says how it stands by its fire: black coals when it is banked, red ones when it is lit, and flames over them when it is at work.
+      (s.lit ? look.hot : s.on ? look.warm : look.cold).add(mO, this.lit[0], this.lit[1], this.lit[2]);
       if (s.kind === 'mint') this.mintAt.push({ s, lit: [this.lit[0], this.lit[1], this.lit[2]] });
       if (isDoor(s.kind)) {
         // A door is seen from both sides: it is lit by the brighter of them.
@@ -1750,7 +1754,7 @@ export class ActorsView {
       if (inChest(c.key)) within += c.n;
       if (d < 2 && inChest(c.key)) {
         lift = 0;
-        if (d === 1) tops.push(x + 0.5, y + TREASURY.brim + 0.1, z + 0.5, c.key);
+        if (d === 1) tops.push(x + 0.5, y + TREASURY.brim + 0.02, z + 0.5, c.key);
         continue;
       }
       if (d < 2) {
@@ -1805,11 +1809,16 @@ export class ActorsView {
       mO.makeRotationY(h.a).scale(vS.set(s, s, s)).setPosition(h.x, h.y, h.z);
       this.coinB[coinStep(h.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
-    // The chest, and what is in it: lifted from its floor to its brim, and over, as it fills.
+    // The chest, and what is in it: every coin of it, counted out - a stack of ten for every ten, on the floor
+    // of the chest and then on one another, and one stack of what is over.
     this.chestB.reserve(chest ? 1 : 0);
     this.chestB.begin();
-    this.troveB.reserve(chest && within > 0 ? 1 : 0);
-    this.troveB.begin();
+    within = chest ? Math.min(within, CHEST_SHOWS) : 0;
+    const tens = Math.floor(within / 10), over = within % 10;
+    for (let n = 1; n <= 10; n++) {
+      this.pileB[n - 1].reserve(n === 10 ? tens : n === over ? 1 : 0);
+      this.pileB[n - 1].begin();
+    }
     if (chest) {
       const along = chest.x2 !== chest.x;
       // Its back - where the lid stands open - to a wall, if it has one; its front to the open floor.
@@ -1821,14 +1830,16 @@ export class ActorsView {
       this.lightAt(chest.x, chest.y, chest.z);
       mO.makeRotationY(a).setPosition(cx, cy, cz);
       this.chestB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
-      if (within > 0) {
-        const full = Math.min(1, within / (HOARD.cell * 2));
-        mO.makeRotationY(a).setPosition(cx, cy + TREASURY.floor + (TREASURY.brim - TREASURY.floor) * full, cz);
-        this.troveB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      const at = this.chestAt, ca = Math.cos(a), sa = Math.sin(a);
+      for (let i = 0; i < tens + (over ? 1 : 0); i++) {
+        // Each where it stands in the chest, turned its own way and not quite on its mark.
+        const lx = at[i * 3] + (hash(i, 41) / 1000 - 0.5) * 0.012, lz = at[i * 3 + 2] + TREASURY.z + (hash(i, 43) / 1000 - 0.5) * 0.012;
+        mO.makeRotationY((hash(i, 47) / 1000) * 6.283).setPosition(cx + lx * ca + lz * sa, cy + TREASURY.floor + at[i * 3 + 1], cz - lx * sa + lz * ca);
+        this.pileB[(i < tens ? 10 : over) - 1].add(mO, this.lit[0], this.lit[1], this.lit[2]);
       }
     }
     this.chestB.end();
-    this.troveB.end();
+    for (const b of this.pileB) b.end();
     for (const b of this.coinB) b.end();
     this.seaB.end();
     this.plinthB.end();

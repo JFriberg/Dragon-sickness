@@ -921,6 +921,69 @@ const home = (c: { game: Game; x: number; y: number; z: number }, half: number, 
   check('where plain pillars would not', c.game.support.fallen > 0, `${c.game.support.fallen} fell`);
 }
 
+// ---- rock that has come down -------------------------------------------------------------------------------
+type Falls = { land(x: number, y: number, z: number, id: number): void };
+{
+  // It lies in the way, in a place the dwarfs made: it is cleared before anything new is dug.
+  const c = cave(51, 3);
+  const cg = c.game, cw = cg.world;
+  const cells = cg.markDig({ x0: c.x + 4, y0: c.y, z0: c.z - 3, x1: c.x + 11, y1: c.y + 1, z1: c.z + 2 });
+  run(cg, 12);
+  // (In a corner of the cave behind them, where nobody stands.)
+  let fx = c.x - 3;
+  const fz = c.z - 3;
+  while (cg.dwarfs.some((d) => d.x === fx && d.z === fz)) fx++;
+  const dugBefore = cells - cw.dig.total;
+  (cg.support as unknown as Falls).land(fx, c.y, fz, cw.get(c.x, c.y - 1, c.z));
+  const marked = cw.get(fx, c.y, fz) === RUBBLE && cw.dig.has(fx, c.y, fz);
+  const t0 = cg.time;
+  run(cg, 60, () => !SOLID[cw.get(fx, c.y, fz)]);
+  const took = cg.time - t0, left = cw.dig.total;
+  check('rock that comes down where the dwarfs have dug is marked to be cleared', marked);
+  check('and is cleared before the digging goes on', !SOLID[cw.get(fx, c.y, fz)] && took <= 30 && left >= (cells - dugBefore) / 2,
+    `cleared after ${took.toFixed(0)} s, with ${left} of ${cells - dugBefore} marks still to dig`);
+  run(cg, 600, () => cw.dig.total === 0);
+  check('and then the rest is dug', cw.dig.total === 0, `${cw.dig.total} left`);
+}
+{
+  // On a stockpile it would lie out of everybody's reach: it rolls off, and lies loose beside it.
+  const c = cave(52, 3);
+  const cg = c.game, cw = cg.world;
+  cg.layDown(c.x + 3, c.y, c.z + 3, R_ROCK, 6);
+  const fit = cg.fitStruct('yard', c.x - 3, c.y, c.z - 2, 1, 3);
+  const why = fit.site.why || cg.planStruct('yard', fit.x, c.y, fit.z, 1);
+  run(cg, 240, () => [...cg.structs.values()].every((s) => s.built) && cg.dwarfs.every((d) => !d.task));
+  const yard = [...cg.structs.values()].find((s) => s.kind === 'yard');
+  // (What they came with lies out by the road, where there is no way to from here: those heaps stay.)
+  const rock0 = have(cg, R_ROCK), heaps0 = cg.heaps.size;
+  const yx = (yard?.x ?? c.x) + 1, yz = (yard?.z ?? c.z) + 1;
+  (cg.support as unknown as Falls).land(yx, c.y, yz, cw.get(c.x, c.y - 1, c.z));
+  check('rock that comes down on a stockpile does not stay on it', why === '' && !!yard?.built && !SOLID[cw.get(yx, c.y + 1, yz)] && cw.dig.total === 0 && have(cg, R_ROCK) === rock0 + 1,
+    `${why} rock ${rock0} -> ${have(cg, R_ROCK)}, ${cw.dig.total} marks`);
+  const lay = cg.heaps.size - heaps0;
+  run(cg, 120, () => cg.heaps.size === heaps0 && cg.dwarfs.every((d) => !d.task && d.load === 0));
+  check('and is carried into it like anything else that lies about', lay === 1 && cg.heaps.size === heaps0, `${lay} heap laid, ${cg.heaps.size - heaps0} left`);
+}
+{
+  // A column five high, alone in a chamber, all of it marked: its top is out of anybody's reach. It is not kept
+  // standing for the sake of digging that where it is: the cell under it is dug, and down it comes - and is cleared.
+  const c = cave(53, 2);
+  const cg = c.game, cw = cg.world;
+  const mx = c.x + 5, mz = c.z;
+  for (let x = c.x + 3; x <= c.x + 7; x++) for (let z = c.z - 2; z <= c.z + 2; z++) for (let y = c.y; y < c.y + 6; y++) {
+    if (x === mx && z === mz && y < c.y + 5) continue;
+    cw.set(x, y, z, AIR | DUG);
+  }
+  run(cg, 5);
+  const stands = cg.support.fallen === 0;
+  const cells = cg.markDig({ x0: mx, y0: c.y, z0: mz, x1: mx, y1: c.y + 4, z1: mz });
+  run(cg, 400, () => cw.dig.total === 0 && !cg.support.busy);
+  let solid = 0;
+  for (let y = c.y; y < c.y + 6; y++) if (SOLID[cw.get(mx, y, mz)]) solid++;
+  check('marked rock that nobody can reach does not keep what holds it from being dug', stands && cells === 5 && cg.support.fallen > 0 && cw.dig.total === 0 && solid === 0,
+    `${cg.support.fallen} fell, ${cw.dig.total} marks and ${solid} cells of it left after ${cg.time.toFixed(0)} s`);
+}
+
 // ---- nobody walks through anybody --------------------------------------------------------------------------
 type Inner = { go(m: Mover, path: number[]): void; makeDwarf(x: number, y: number, z: number): Dwarf };
 /** Send a dwarf to a place, as if it had found something to do there. */
@@ -2748,7 +2811,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
 }
 
 {
-  // ---- the gathering place: where those with nothing to do go, to talk, smoke and drink ----------------------
+  // ---- the mead barrel: a gathering place, where those with nothing to do go, to talk, smoke and drink ----------------------
   const mg = new Game(31);
   demo(mg, 'meetplan', 0);
   const hz = GATE_Z - 13;
@@ -2772,7 +2835,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
       if (until && i % 15 === 0 && until()) return;
     }
   };
-  check('a gathering place is one of the works: a cell of floor under the mountain, and two of wood',
+  check('a mead barrel is one of the works: a cell of floor under the mountain, and two of wood',
     STRUCTS.meet.w === 1 && STRUCTS.meet.d === 1 && STRUCTS.meet.cost.length === 1 && STRUCTS.meet.cost[0][0] === R_WOOD && STRUCTS.meet.cost[0][1] === 2
       && mg.checkStruct('meet', GATE_X, GROUND, ROAD_Z, 2).why !== '' && mg.checkStruct('meet', GATE_X - 3, GROUND, hz - 6, 2).why === '' && !!cask() && !cask()!.built,
     `out of doors: "${mg.checkStruct('meet', GATE_X, GROUND, ROAD_Z, 2).why}"`);
@@ -2800,7 +2863,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('and when the work is done they come back to it', mg.world.dig.total === 0 && mg.gathered >= 10, `${mg.world.dig.total} left to dig, ${mg.gathered} back at the cask`);
   // Those who go armed do not stand about with a mug.
   const saved = reread(mg);
-  check('a saved game has its gathering place still', !!cask(saved)?.built && cask(saved)!.x === c0.x && cask(saved)!.z === c0.z);
+  check('a saved game has its mead barrel still', !!cask(saved)?.built && cask(saved)!.x === c0.x && cask(saved)!.z === c0.z);
   // Taken down, nobody stands about any more.
   const n = mg.markRemove({ x0: c0.x, y0: c0.y, z0: c0.z, x1: c0.x, y1: c0.y + 1, z1: c0.z });
   go(120, () => !cask());
