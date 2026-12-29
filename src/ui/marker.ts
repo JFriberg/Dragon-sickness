@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
-import { FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
+import { CHEST, FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
@@ -86,18 +86,18 @@ export const GROUPS: ToolGroup[] = [
     name: 'Build',
     hint: 'The works under the mountain, the gate in the way in, lights and ladders, and the treasury chest.',
     tools: [
-      { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
-      { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
-      { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high - turn it with the wheel, and click again. Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
-      { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
+      { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain (R turns it). Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
+      { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain (R turns it). It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
+      { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high (R turns it). Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
+      { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain (R turns it). What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
       { id: 'gate', name: 'Entrance gate', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
-      { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
-      { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high - turn it with the wheel, and click again. It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
-      { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high - turn it with the wheel, and click again. It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
+      { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain (R turns it). It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
+      { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high (R turns it). It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
+      { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
       { id: 'torch', name: 'Torch', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: WARM, how: 'cell' },
       { id: 'lantern', name: 'Lantern', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: WARM, how: 'cell' },
       { id: 'ladder', name: 'Ladder', hint: 'Click a wall, or drag up it: each ladder takes a dwarf one cell higher.', piece: 'ladder', colour: WARM, how: 'wall' },
-      { id: 'meet', name: 'Gathering place', hint: 'Click a floor under the mountain, turn it with the wheel, and click again: a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
+      { id: 'meet', name: 'Mead barrel', hint: 'Click a floor under the mountain (R turns it): a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
       { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, ${HOARD.cell} to each half - and when it is full they heap them on the floor round it, so that the heap grows. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
     ],
   },
@@ -105,9 +105,9 @@ export const GROUPS: ToolGroup[] = [
     name: 'Arms',
     hint: 'Heavy armour, great shields and spears: a bench to make them at, and racks of stone to keep them on. From the racks the dwarfs take them up.',
     tools: [
-      { id: 'smithy', name: "Armourer's bench", hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. Suits of armour, great shields and spears are made at it, of iron and wood.', struct: 'smithy', colour: STEEL, how: 'works' },
-      { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall - turn it with the wheel, and click again. It keeps four suits of armour, four shields and four spears; for the dwarfs who are called to arms.', struct: 'rack', colour: STEEL, how: 'works' },
-      { id: 'kingrack', name: "King's rack", hint: "Click a floor under the mountain - it wants two cells along a wall, three high - turn it with the wheel, and click again. It keeps the king's own armour, shield and spear, and there is only ever one. Here, and nowhere else, the call to arms is given: click it.", struct: 'kingrack', colour: STEEL, how: 'works' },
+      { id: 'smithy', name: "Armourer's bench", hint: 'Click a floor under the mountain - it wants three cells along a wall (R turns it). Suits of armour, great shields and spears are made at it, of iron and wood.', struct: 'smithy', colour: STEEL, how: 'works' },
+      { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall (R turns it). It keeps four suits of armour, four shields and four spears; for the dwarfs who are called to arms.', struct: 'rack', colour: STEEL, how: 'works' },
+      { id: 'kingrack', name: "King's rack", hint: "Click a floor under the mountain - it wants two cells along a wall, three high (R turns it). It keeps the king's own armour, shield and spear, and there is only ever one. Here, and nowhere else, the call to arms is given: click it.", struct: 'kingrack', colour: STEEL, how: 'works' },
     ],
   },
   {
@@ -139,12 +139,12 @@ const TREE_TALL = 3.6, TREE_WIDE = 0.8;
  * something built taken away (`thing`), or - as the king - put his own pick to the rock.
  */
 export interface Aim {
-  what: 'task' | 'tree' | 'thing' | 'rock';
+  what: 'task' | 'tree' | 'thing' | 'rock' | 'chest';
   x: number;
   y: number;
   z: number;
-  /** Of an order: digging or taking away, a piece planned, one of the works, a tree to be felled, or something about to be taken away. */
-  kind?: 'mark' | 'plan' | 'struct' | 'fell' | 'soon';
+  /** Of an order: digging or taking away, a piece planned, one of the works, or a tree to be felled. */
+  kind?: 'mark' | 'plan' | 'struct' | 'fell';
 }
 
 /** How many cells of one order are followed, at the most, when the whole of it is taken back. */
@@ -193,9 +193,11 @@ export class Marker {
   thing: Thing | null = null;
   /** With nothing in hand: what a click would do, where it is not on such a thing. */
   aim: Aim | null = null;
-  /** A tree has been clicked, with nothing in hand: asked what is to be done with it. */
+  /** A tree has been clicked, with nothing in hand: it is to be chopped down. */
   onTree: ((x: number, y: number, z: number) => void) | null = null;
-  /** The button is held down on rock the king is digging: he goes on to the next that is pointed at. */
+  /** The treasury chest has been clicked, or the heap about it: how many coins lie there is shown. */
+  onChest: (() => void) | null = null;
+  /** The button is held down on rock within the king's reach: his pick is at it for as long as it is held. */
   private digging = false;
   /** A line about what is being marked, for the screen; and one about what to do next with it. */
   label = '';
@@ -222,12 +224,8 @@ export class Marker {
   private ledgeX = 0;
   private ledgeZ = 0;
   private frontOnly = false;
-  /** One of the works: quarter turns it has been given, and the way its front faced when it was set down. */
+  /** One of the works, or the chest: quarter turns it has been given (R). */
   private turn = 0;
-  private baseDir = 0;
-  /** And the corner of the floor it took up then. */
-  private setX = 0;
-  private setZ = 0;
   /** The way out from the wall that was pointed at, when what is in hand stands on a floor; or nothing. */
   private wallX = 0;
   private wallZ = 0;
@@ -313,6 +311,13 @@ export class Marker {
       if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.group = -1;
     } else if (this.group >= 0) this.group = -1;
     else return false;
+    return true;
+  }
+
+  /** All the way back: what is being marked given up, the tool put down, the group shut. False if there was nothing to go back from. */
+  allBack(): boolean {
+    if (this.phase === 0 && this.tool === 'none' && this.group < 0) return false;
+    this.openGroup(-1);
     return true;
   }
 
@@ -519,14 +524,13 @@ export class Marker {
     if (plan) return { what: 'task', kind: plan.struct ? 'struct' : 'plan', x: plan.x, y: plan.y, z: plan.z };
     if (!hit) return null;
     const { x, y, z } = hit;
-    if (g.removingSoon(x, y, z)) return { what: 'task', kind: 'soon', x, y, z };
     if (w.dig.has(x, y, z)) return { what: 'task', kind: 'mark', x, y, z };
     // One of the works that stands answers to a click itself, where it has something to say to one.
     const s = g.structAt.get(cellKey(x, y, z));
     if (s && s.built && !s.remove && (SMELT[s.kind] || s.kind === 'bench' || s.kind === 'smithy' || s.kind === 'rack' || s.kind === 'kingrack' || isDoor(s.kind))) return null;
     if (g.removableAt(x, y, z)) return { what: 'thing', x, y, z };
     // The treasury chest and the heap about it, by the floor they lie on.
-    if (hit.ny === 1 && g.hoardAt(cellKey(x, y + 1, z))) return g.removingSoon(x, y + 1, z) ? { what: 'task', kind: 'soon', x, y: y + 1, z } : { what: 'thing', x, y: y + 1, z };
+    if (hit.ny === 1 && g.hoardAt(cellKey(x, y + 1, z))) return { what: 'chest', x, y: y + 1, z };
     if (g.kingIn && hover && !g.kingDigWhy(hover.x, hover.y, hover.z)) return { what: 'rock', x: hover.x, y: hover.y, z: hover.z };
     return null;
   }
@@ -570,9 +574,14 @@ export class Marker {
       this.strike(true);
       return true;
     }
-    if (a.what === 'thing' || a.kind === 'soon') {
-      const did = g.pointRemove(a.x, a.y, a.z);
-      this.onApply?.(did === 0 ? 0 : 1, did < 0 ? 'cancel' : 'remove', '');
+    if (a.what === 'chest') {
+      // The chest is counted by a click; Shift, and it is taken up - the coins lie loose where they were.
+      if (whole) this.onApply?.(g.pointRemove(a.x, a.y, a.z), 'remove', '');
+      else this.onChest?.();
+      return true;
+    }
+    if (a.what === 'thing') {
+      this.onApply?.(g.pointRemove(a.x, a.y, a.z), 'remove', '');
       return true;
     }
     let n = 0;
@@ -739,21 +748,12 @@ export class Marker {
     this.pdir.copy(this.dir);
     this.dragged = false;
     if (def.how === 'works') {
-      // Set down where it is pointed at, if there is room; then it is turned, and set for good.
+      // Planned where it is pointed at, the way it is shown, if there is room: one click, and it is done.
       const dir = this.frontDir();
       const { site, x, z } = this.setDown(def.struct!, hit, dir);
-      if (site.why) {
-        this.onApply?.(0, this.tool, site.why);
-        this.anchor = null;
-        return;
-      }
-      this.anchor = { ...hit, x, z };
-      this.cx = x;
-      this.cz = z;
-      this.baseDir = dir;
-      this.setX = site.x;
-      this.setZ = site.z;
-      this.phase = 2;
+      const why = site.why || this.game.planStruct(def.struct!, x, hit.y + 1, z, dir);
+      this.onApply?.(why ? 0 : 1, this.tool, why);
+      this.anchor = null;
       return;
     }
     if (this.tool === 'bigpillar') {
@@ -1002,22 +1002,6 @@ export class Marker {
     return { ax, az, width, y0: floor ? a.y + 1 : y0, h: floor ? 2 : Math.max(2, y1 - y0 + 1), dir };
   }
 
-  /** Where one of the works stands as things are, and the way its front faces. */
-  private site(): { site: StructSite; dir: number; x: number; z: number } {
-    const a = this.anchor!;
-    const def = toolOf(this.tool)!;
-    const dir = ROUND[(ROUND_AT[this.baseDir] + (((this.depth % 4) + 4) % 4)) & 3];
-    const sd = STRUCTS[def.struct!];
-    let x = a.x, z = a.z;
-    if (sd.w === sd.d) {
-      // What is as wide as it is deep stays where it was set down: only its front goes round it.
-      const mid = (sd.w - 1) >> 1;
-      x = dir === 0 ? this.setX + sd.d - 1 : dir === 1 ? this.setX : this.setX + mid;
-      z = dir === 2 ? this.setZ + sd.d - 1 : dir === 3 ? this.setZ : this.setZ + mid;
-    }
-    return { site: this.game.checkStruct(def.struct!, x, a.y + 1, z, dir), dir, x, z };
-  }
-
   /** The boxes that are marked as things stand, and a line saying how big they are. */
   private work(): void {
     const a = this.anchor!;
@@ -1132,11 +1116,7 @@ export class Marker {
     const g = this.game;
     const def = toolOf(this.tool)!;
     let n = 0, why = '';
-    if (def.how === 'works') {
-      const { dir, x, z } = this.site();
-      why = g.planStruct(def.struct!, x, this.anchor.y + 1, z, dir);
-      n = why ? 0 : 1;
-    } else if (this.tool === 'bigpillar' && !this.quadOk(this.cx, this.anchor.y + 1, this.cz)) {
+    if (this.tool === 'bigpillar' && !this.quadOk(this.cx, this.anchor.y + 1, this.cz)) {
       why = 'A great pillar wants a clear, level floor two cells by two';
     } else {
       this.work();
@@ -1186,7 +1166,6 @@ export class Marker {
 
   /** A key the tools answer to. True if it was taken. */
   key(code: string): boolean {
-    if (code === 'Escape') return this.back();
     if (this.phase === 2 && (code === 'ArrowUp' || code === 'ArrowDown')) {
       // Up is further: deeper into the rock, further out from it, or a step higher.
       this.wheel += (code === 'ArrowUp' ? 1 : -1) * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
@@ -1204,12 +1183,10 @@ export class Marker {
       this.turn = (this.turn + (this.input.key('ShiftLeft', 'ShiftRight') ? 3 : 1)) & 3;
       return true;
     }
-    if (code === 'Digit0' || code === 'Numpad0' || code === 'Backquote' || code === 'Backspace') {
-      // Back to the groups, from wherever.
-      if (this.phase === 0 && this.tool === 'none' && this.group < 0) return false;
-      this.openGroup(-1);
-      return true;
-    }
+    // One step back: the key left of the 1 (§ on a Swedish keyboard), or the backspace.
+    if (code === 'Backquote' || code === 'Backspace') return this.back();
+    // Back to the groups, from wherever.
+    if (code === 'Digit0' || code === 'Numpad0') return this.allBack();
     const m = /^(?:Digit|Numpad)([1-9])$/.exec(code);
     if (!m || this.armed) return false;
     const k = Number(m[1]) - 1;
@@ -1335,16 +1312,15 @@ export class Marker {
   private idle(): void {
     const g = this.game, a = this.aim;
     const shapes: Slab[] = [];
-    // What is to go, the dwarfs not yet told: it comes and goes, so that it is seen it can still be let be.
-    if (g.removeSoon.size > 0) {
-      const beat = 0.2 + 0.14 * Math.sin(performance.now() / 110);
-      for (const k of g.removeSoon.keys()) shapes.push(this.wholeOf(k & 255, k >> 16, (k >> 8) & 255, [RED[0], RED[1], RED[2], beat]));
-    }
+    // The king's pick is at the rock for as long as the button is held on it: let go, and he stops.
+    const held = this.digging && this.input.down[0];
+    if (!held && g.kingDigAt >= 0) g.kingDigStop();
     if (g.kingDigAt >= 0) {
       // The block the king's pick is in: brighter as he goes at it.
       const k = g.kingDigAt;
       const done = Math.min(1, g.kingDigT / g.kingDigOf);
       this.label = `The king digs · ${Math.round(done * 100)}%`;
+      this.tip = 'Hold the button down';
       shapes.push({ x: (k & 255) - 0.01, y: (k >> 16) - 0.01, z: ((k >> 8) & 255) - 0.01, sx: 1.02, sy: 1.02, sz: 1.02, tint: [WARM[0], WARM[1], WARM[2], 0.16 + 0.3 * done] });
     }
     if (a) {
@@ -1352,21 +1328,27 @@ export class Marker {
         const h = this.hover!;
         if (g.kingDigAt < 0) {
           this.label = "King's pick";
+          this.tip = 'Press and hold to dig';
           shapes.push({ ...onFace(h.nx, h.ny, h.nz, h.x, h.y, h.z, h.x, h.y, h.z), tint: [WARM[0], WARM[1], WARM[2], 0.3] });
         }
-        // The button held down: on to the next, as each is done.
-        if (this.digging && this.input.down[0]) this.strike(false);
+        // The button held down: on to the next, as each is done - and to whichever is pointed at, if the hand moves.
+        if (held) this.strike(false);
+      } else if (a.what === 'chest') {
+        this.label = `Treasury chest · ${HOARD.cell * CHEST.cells} coins fill it`;
+        this.tip = 'Click: count the coins · Shift-click: take it up';
+        shapes.push(this.wholeOf(a.x, a.y, a.z, [GOLDEN[0], GOLDEN[1], GOLDEN[2], 0.14]));
       } else if (a.what === 'tree') {
+        this.tip = 'Click to chop it down';
         this.label = `Tree · ${TREE_CFG.wood} wood`;
         for (const s of this.trees(a.x, a.z, a.x, a.z)) shapes.push({ ...s, tint: [LEAF[0], LEAF[1], LEAF[2], 0.2] });
       } else if (a.what === 'thing') {
         this.label = 'Take down';
         shapes.push(this.wholeOf(a.x, a.y, a.z, [RED[0], RED[1], RED[2], 0.16]));
       } else {
-        this.label = a.kind === 'soon' ? 'Leave it standing' : 'Cancel';
+        this.label = 'Cancel';
         this.tip = a.kind === 'mark' || a.kind === 'plan' ? 'Shift-click: the whole order' : '';
         if (a.kind === 'fell') shapes.push({ x: a.x + 0.5 - TREE_WIDE / 2, y: a.y, z: a.z + 0.5 - TREE_WIDE / 2, sx: TREE_WIDE, sy: TREE_TALL, sz: TREE_WIDE, tint: [PALE[0], PALE[1], PALE[2], 0.24] });
-        else if (a.kind !== 'soon') shapes.push(this.wholeOf(a.x, a.y, a.z, [PALE[0], PALE[1], PALE[2], 0.24]));
+        else shapes.push(this.wholeOf(a.x, a.y, a.z, [PALE[0], PALE[1], PALE[2], 0.24]));
       }
     }
     if (!this.input.down[0]) this.digging = false;
@@ -1388,6 +1370,8 @@ export class Marker {
       return;
     }
     this.aim = null;
+    // (A tool taken in hand while the king's pick was at the rock: he lets it be.)
+    if (this.digging && this.game.kingDigAt >= 0) this.game.kingDigStop();
     this.digging = false;
     this.ord = null;
     this.thing = null;
@@ -1470,8 +1454,9 @@ export class Marker {
         const { site } = this.setDown(def.struct!, hit, dir);
         const sd = STRUCTS[def.struct!];
         this.label = site.why ? `${def.name} · ${site.why}` : `${def.name} · ${sd.w} wide × ${sd.d} deep × ${sd.h} high`;
-        this.tip = site.why ? '' : 'Click · then scroll to turn';
-        this.actors.setPreview(this.worksShapes(site, dir, def.struct!, false, site.why ? RED : GREEN), r, g, b, 0.24);
+        this.tip = site.why ? 'R turns it' : 'R turns it · click to build';
+        // In the round, and faintly: as it would stand.
+        this.actors.setPreview(this.worksShapes(site, dir, def.struct!, true, site.why ? RED : GREEN), r, g, b, 0.2);
         return;
       }
       if (def.how === 'area') {
@@ -1539,16 +1524,6 @@ export class Marker {
     // away from the hand is one further.
     this.wheel -= this.input.notch * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
     const turns = this.wheel < 0 ? Math.ceil(this.wheel - 0.001) : Math.floor(this.wheel + 0.001);
-    if (def.how === 'works') {
-      // One of the works: the wheel turns it about the place it was set down.
-      this.depth = turns;
-      const { site, dir } = this.site();
-      const sd = STRUCTS[def.struct!];
-      this.label = site.why ? `${def.name} · ${site.why}` : `${def.name} · ${sd.w} wide × ${sd.d} deep × ${sd.h} high`;
-      this.tip = 'Scroll to turn · click to build';
-      this.actors.setPreview(this.worksShapes(site, dir, def.struct!, true, site.why ? RED : GREEN), r, g, b, 0.2);
-      return;
-    }
     const start = this.startDepth();
     // Steps down are counted by turning the wheel down.
     const sign = this.tool === 'down' ? -1 : 1;
@@ -1597,8 +1572,8 @@ export class Marker {
       if (s.kind === 'smithy') return "Armourer's bench";
       if (s.kind === 'meet') {
         const n = this.game.gatheredAt(s);
-        if (this.game.meetRoom(s) === 0) return 'Gathering place · no open floor beside it';
-        return `Gathering place · ${n}`;
+        if (this.game.meetRoom(s) === 0) return 'Mead barrel · no open floor beside it';
+        return `Mead barrel · ${n}`;
       }
       if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} armour · ${s.arms[1]} shields · ${s.arms[2]} spears`;
       if (s.kind === 'kingrack') {

@@ -15,8 +15,7 @@ import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADE
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
-import { Hud, type HudLink } from './ui/hud';
-import { ICON } from './ui/icons';
+import { Hud, type HudLink, type Saying } from './ui/hud';
 import { Input } from './ui/input';
 import { Marker, gateCost } from './ui/marker';
 
@@ -39,9 +38,11 @@ interface Prefs {
   volume: number;
   /** What the king is called, in every game; empty, and each game names its own. */
   kingName: string;
+  /** From above, trees between the eye and what the mouse points at are seen through. */
+  seeThrough: boolean;
 }
 function readPrefs(): Prefs {
-  const p: Prefs = { quality: 'medium', sound: true, lamp: true, sens: 1, scroll: 1, buttons: [0, 1, 2], music: 0.6, volume: 0.6, kingName: '' };
+  const p: Prefs = { quality: 'medium', sound: true, lamp: true, sens: 1, scroll: 1, buttons: [0, 1, 2], music: 0.6, volume: 0.6, kingName: '', seeThrough: false };
   const within = (v: unknown, lo: number, hi: number, d: number): number => (typeof v === 'number' && v === v ? Math.min(hi, Math.max(lo, v)) : d);
   try {
     const s = JSON.parse(localStorage.getItem('dragon-sickness-prefs') ?? '{}') as Partial<Prefs>;
@@ -55,6 +56,7 @@ function readPrefs(): Prefs {
     // Each of the three buttons, once.
     if (Array.isArray(s.buttons) && s.buttons.length === 3 && [0, 1, 2].every((b) => s.buttons!.includes(b))) p.buttons = [...s.buttons];
     if (typeof s.kingName === 'string') p.kingName = s.kingName.trim().slice(0, 24);
+    if (typeof s.seeThrough === 'boolean') p.seeThrough = s.seeThrough;
   } catch {
     // Nothing kept, or nothing that can be read: the defaults will do.
   }
@@ -113,6 +115,7 @@ const link: HudLink = {
   buttons: prefs.buttons,
   music: prefs.music,
   volume: prefs.volume,
+  seeThrough: prefs.seeThrough,
   locked: false,
   canLock: !noLock,
   seenInside: false,
@@ -139,6 +142,10 @@ const link: HudLink = {
   },
   setLamp(on) {
     prefs.lamp = link.lamp = on;
+    keepPrefs();
+  },
+  setSeeThrough(on) {
+    prefs.seeThrough = link.seeThrough = on;
     keepPrefs();
   },
   setSens(v) {
@@ -193,14 +200,19 @@ const link: HudLink = {
 };
 const hud = new Hud(ui, link);
 
+/** Until when the count of the coins is shown over the treasury chest, and for how long after a click on it. */
+let coinsShown = -1;
+const COINS_SHOWN = 9000;
+
 function wire(): void {
+  // A click on the treasury chest: how many coins lie in it and about it is shown over it for a while.
+  marker.onChest = () => {
+    coinsShown = performance.now() + COINS_SHOWN;
+    sound.click();
+  };
+  // A click on a tree has it chopped down: there is nothing to ask.
   marker.onTree = (x, y, z) => {
-    const chop = (): void => {
-      if (game.markFell({ x0: x, y0: y - 1, z0: z, x1: x, y1: y - 1, z1: z }) > 0) sound.click();
-    };
-    // (With the mouse held there is nothing to click a choice with: it is done at once.)
-    if (input.locked) chop();
-    else hud.choose(input.x, input.y, [{ icon: ICON.axe, text: 'Chop down', run: chop }]);
+    if (game.markFell({ x0: x, y0: y - 1, z0: z, x1: x, y1: y - 1, z1: z }) > 0) sound.click();
   };
   marker.onApply = (n, tool, why) => {
     // Rock about the way in that was asked for is left standing: said, so that it is not wondered at.
@@ -586,8 +598,8 @@ function freeMouse(): void {
 }
 
 /**
- * A click with nothing in hand, on something that answers to it: a furnace is banked or lit, a workbench
- * shows what is to be made, a trader trades. True if it was on such a thing.
+ * A click with nothing in hand, on something that answers to it: a furnace is banked or lit at once, a
+ * workbench shows what is to be made, a trader trades. True if it was on such a thing.
  */
 function useThing(): boolean {
   const th = marker.thing;
@@ -616,8 +628,12 @@ function useThing(): boolean {
     sound.click();
     return true;
   }
-  if (SMELT[s.kind]) hud.openFurnace(s);
-  else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
+  if (SMELT[s.kind]) {
+    // A furnace is lit or banked where it stands, the mint set going or stopped: no panel, and the mouse stays as it is.
+    game.toggleFurnace(s);
+    sound.click();
+    return true;
+  } else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
   else if (s.kind === 'rack' || s.kind === 'kingrack') hud.openRack(s);
   else if (isDoor(s.kind)) {
     // A door is worked where it hangs: no panel, and the mouse stays as it is.
@@ -630,10 +646,31 @@ function useThing(): boolean {
   return true;
 }
 
+/**
+ * Esc. What is open is put away: a choice, a panel, the menu. Else, with something in hand or a group of
+ * tools open, all of that - the whole way back. Else the main menu is opened.
+ */
+let escAt = -1000;
+function escape(): void {
+  // (Where the browser tells of the key as well as taking the mouse back, it is one press and not two.)
+  const now = performance.now();
+  if (now - escAt < 200) return;
+  escAt = now;
+  if (hud.titleOpen) return;
+  if (hud.closeChoice() || hud.closePanel() || hud.closeMenu()) return;
+  if (marker.allBack()) return;
+  hud.openMenu();
+  freeMouse();
+}
+// Esc while the mouse is held: the browser takes the mouse back and says nothing of the key.
+input.onUnlock = escape;
+
 input.onPress = (b) => {
   sound.start();
   hud.closeChoice();
   if (hud.titleOpen) return;
+  // A press on the picture behind the menu puts the menu away, and does no more - but as the king it takes hold of the mouse again.
+  if (hud.closeMenu() && link.mode !== 'king') return;
   // As the king, the first press takes hold of the mouse: it is his head that it turns.
   if (link.mode === 'king' && !input.locked && !noLock && !input.lockFailed && b === 0 && marker.phase === 0) {
     hud.closePanel();
@@ -649,8 +686,13 @@ input.onRelease = (b) => {
 input.onKey = (raw, e) => {
   if (hud.titleOpen) return;
   sound.start();
-  const code = raw === 'NumpadEnter' ? 'Enter' : raw;
-  if (code === 'Escape' && (hud.closeChoice() || hud.closePanel())) return;
+  // (The key that takes one step back is the one left of the 1: § where the keyboard has it there, and § wherever else it is.)
+  const code = raw === 'NumpadEnter' ? 'Enter' : e.key === '§' ? 'Backquote' : raw;
+  if (code === 'Escape') {
+    escape();
+    return;
+  }
+  if (hud.menuOpen) return;
   if (marker.key(code)) return;
   const step = e.shiftKey ? 10 : 1;
   switch (code) {
@@ -835,7 +877,7 @@ function hear(e: GameEvent): void {
         mint: 'Mint built.',
         smithy: "Armourer's bench built: click it to order.",
         rack: 'Weapon rack built.',
-        meet: 'Gathering place built.',
+        meet: 'Mead barrel built.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;
@@ -1103,10 +1145,19 @@ function frame(now: number): void {
   const k = game.king;
   actors.hideKing = !titled && Math.hypot(cam.position.x - k.x, cam.position.y - (k.y + KING_EYE), cam.position.z - k.z) < 0.8;
   link.locked = input.locked;
-  // Out of doors, trees in the way of what is looked at are seen through: the further off, the wider the way.
+  // Looking on from above, the left and the right button change places: the left turns the camera, the right marks and sends.
+  input.swap = link.mode === 'orbit';
+  // Out of doors, what grows right against the eye is thinned, so that the camera is never shut in a tree.
+  // And where it is asked for, trees between the eye and what the mouse points at are seen through: a window that goes with the mouse.
   if (link.mode === 'orbit' && link.cut === null) {
-    if (titled) U.uSee.value.set(cam.position.x, cam.position.y, cam.position.z - 1, 0.01);
-    else U.uSee.value.set(orbit.target.x, orbit.target.y + 1, orbit.target.z, 2.2 + orbit.dist * 0.09);
+    U.uSee.value.set(cam.position.x, cam.position.y, cam.position.z - 1, 0.01);
+    if (!titled && link.seeThrough && input.over) {
+      const r = canvas.getBoundingClientRect();
+      vSee.set((input.x / Math.max(1, r.width)) * 2 - 1, -(input.y / Math.max(1, r.height)) * 2 + 1, 0.5).unproject(cam).sub(cam.position).normalize();
+      const hit = w.raycast(cam.position.x, cam.position.y, cam.position.z, vSee.x, vSee.y, vSee.z, 400);
+      const far = hit ? hit.t : 120;
+      U.uSee.value.set(cam.position.x + vSee.x * far, cam.position.y + vSee.y * far, cam.position.z + vSee.z * far, 2.2 + far * 0.09);
+    }
   } else U.uSee.value.w = 0;
   if (!titled) marker.update();
   speak(titled, alpha);
@@ -1132,7 +1183,7 @@ function frame(now: number): void {
     if (fpsSlow > 6) {
       autoDropped = true;
       link.setQuality(link.quality === 'high' ? 'medium' : 'low');
-      hud.toast('Picture quality lowered: ☰ changes it back.', '', 9);
+      hud.toast('Picture quality lowered: the menu (Esc) changes it back.', '', 9);
     }
   }
 }
@@ -1184,11 +1235,13 @@ function markKing(show: boolean): void {
   kingMark.style.setProperty('--turn', `${Math.atan2(dy, dx).toFixed(3)}rad`);
 }
 
+/** The way the mouse points, from the eye. */
+const vSee = new THREE.Vector3();
 /** What the dwarfs are saying to their king, put over their heads. */
 const zoomTo = { x: 0, z: 0 };
 const vSay = new THREE.Vector3();
 function speak(titled: boolean, alpha: number): void {
-  const list: { id: number; text: string; x: number; y: number }[] = [];
+  const list: Saying[] = [];
   if (!titled) {
     const cam = stage.camera;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
@@ -1214,6 +1267,16 @@ function speak(titled: boolean, alpha: number): void {
       list.push({ id: t.id, text: t.say, x, y });
     }
   }
+  // The coins, over the treasury chest: for a while after it has been clicked.
+  const chest = game.chest;
+  if (!titled && chest && performance.now() < coinsShown) {
+    const cam = stage.camera;
+    vSay.set((chest.x + chest.x2) / 2 + 0.5, chest.y + 1.45, (chest.z + chest.z2) / 2 + 0.5).project(cam);
+    if (vSay.z < 1 && vSay.z > -1) {
+      const x = (vSay.x * 0.5 + 0.5) * canvas.clientWidth, y = (-vSay.y * 0.5 + 0.5) * canvas.clientHeight;
+      list.push({ id: -5000000, text: game.hoarded.toLocaleString('en-US'), x: Math.max(50, Math.min(canvas.clientWidth - 50, x)), y: Math.max(60, Math.min(canvas.clientHeight - 30, y)), kind: 'coins' });
+    }
+  }
   hud.sayings(list);
 
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
@@ -1221,6 +1284,12 @@ function speak(titled: boolean, alpha: number): void {
   const fight = game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
   // (A piece on the armourer's bench: how far it has got.)
   const smithing = game.smithing;
+  if (!titled && game.kingDigAt >= 0) {
+    // The rock the king's own pick is in: from nothing to the whole of it, while the button is held.
+    const k = game.kingDigAt, cam = stage.camera;
+    vSay.set((k & 255) + 0.5, (k >> 16) + 0.5, ((k >> 8) & 255) + 0.5).project(cam);
+    if (vSay.z < 1 && vSay.z > -1) bars.push({ id: -6000000, x: (vSay.x * 0.5 + 0.5) * canvas.clientWidth, y: (-vSay.y * 0.5 + 0.5) * canvas.clientHeight - 26, part: game.kingDigT / game.kingDigOf, kind: 'dig' });
+  }
   if (!titled && (game.fells.size > 0 || game.gatePlan || fight || smithing.length > 0)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;

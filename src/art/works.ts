@@ -2,7 +2,7 @@
 // Each stands about the middle of its floor, with its front towards +z. (The iron furnace, which is older,
 // is in props.ts; the stone furnace shares its front, so that what lies in their bins is the same.)
 import { Convex, ball, boulder, box, cone, cyl, ico, lathe, model, taper, topTint, torus, type Geo, type Skin } from './kit';
-import { C, grate, hearthFront } from './props';
+import { C, COLD, WAITING, WORKING, fires, grate, hearthFront, type Fire } from './props';
 import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
@@ -16,12 +16,6 @@ const oakD = { c: 0x5c4129, vary: 0.1 };
 const X90 = Math.PI / 2;
 const rr = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
 
-/** The fire of a furnace, lit or cold: the bed of it, its heart, and iron that it has heated. */
-const fires = (lit: boolean): { fire: Skin; core: Skin; hot: Skin } => ({
-  fire: lit ? { c: C.ember, glow: 2.1 } : { c: 0x1b1512, vary: 0.2 },
-  core: lit ? { c: C.flameCore, glow: 2.9 } : { c: 0x241a14, vary: 0.2 },
-  hot: lit ? { c: 0xff8a2a, glow: 1.3 } : { c: 0x1b1512 },
-});
 
 /**
  * A round-headed arch of cut stones that looks towards +z: its opening `w` wide and springing at `y`, the
@@ -50,9 +44,9 @@ function arch(x: number, y: number, z: number, w: number, t: number, d: number, 
  * the slab the stone is set out on before it, and a bin to either side: coal in the left as one faces
  * it, rock in the right. A stub of a flue stands on the crown of the dome.
  */
-export function kiln(lit: boolean): Geo {
+export function kiln(state: Fire): Geo {
   const parts: Geo[] = [];
-  const { fire, core, hot } = fires(lit);
+  const { fire, core, hot } = fires(state);
   const ZC = -0.3;
   parts.push(at(box(1.98, 0.22, 1.98, dark, 0.02), 0, 0.11, 0));
   // The dome: each course stands in from the one under it. It is wider than it is deep.
@@ -88,7 +82,7 @@ export function kiln(lit: boolean): Geo {
   parts.push(at(box(0.3, 0.2, 0.05, core), 0, 0.63, 0.435));
   parts.push(...grate(0, 0.72, 0.475, 0.5, 0.44, 4));
   parts.push(...hearthFront(dark));
-  return made('works', lit ? 'kiln1' : 'kiln0', model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
+  return made('works', `kiln${state}`, model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
 }
 
 // ---- the gold furnace --------------------------------------------------------------------------------
@@ -110,9 +104,10 @@ const onFace = (g: Geo, turn: number, out: number, y: number): Geo => at(g.rotat
  * runs from its lip down a spout to the casting table. Coal lies in the trough to the left as one faces
  * it, gold ore in the one to the right.
  */
-export function goldForge(lit: boolean): Geo {
+export function goldForge(state: Fire): Geo {
   const parts: Geo[] = [];
-  const { fire, core, hot } = fires(lit);
+  const lit = state === WORKING;
+  const { fire, core, hot } = fires(state);
   const melt: Skin = lit ? { c: 0xffc83a, glow: 2.4 } : { c: 0x4a3a18, metal: 0.6, rough: 0.6 };
   const leaf: Skin = { c: 0xe2a620, metal: 0.92, rough: 0.3, glow: lit ? 0.6 : 0.22 };
   const flat = (s: Skin): Skin => ({ ...s, smooth: false });
@@ -220,7 +215,7 @@ export function goldForge(lit: boolean): Geo {
     }
     parts.push(at(box(0.98, 0.035, 0.095, iron), x, 0.565, TROUGH_Z + 0.37));
   }
-  return made('works', lit ? 'gold1' : 'gold0', model(parts, { dist: 0.7, strength: 0.75, ground: 0 }));
+  return made('works', `gold${state}`, model(parts, { dist: 0.7, strength: 0.75, ground: 0 }));
 }
 
 /**
@@ -447,7 +442,7 @@ export function mintGoods(): { nuggets: Geo[]; coins: Geo[] } {
 // ---- the library -------------------------------------------------------------------------------------
 
 export interface WorksLib {
-  /** Cold, and burning. */
+  /** Cold, at work, and lit but waiting: by `Fire`. */
   kiln: Geo[];
   goldForge: Geo[];
   goldForgeGoods: { coal: Geo[]; ore: Geo[]; nuggets: Geo[] };
@@ -459,6 +454,6 @@ export interface WorksLib {
 let lib: WorksLib | null = null;
 
 export function worksLib(): WorksLib {
-  if (!lib) lib = { kiln: [kiln(false), kiln(true)], goldForge: [goldForge(false), goldForge(true)], goldForgeGoods: goldForgeGoods(), mint: mint(), mintArm: mintArm(), mintGoods: mintGoods() };
+  if (!lib) lib = { kiln: [kiln(COLD), kiln(WORKING), kiln(WAITING)], goldForge: [goldForge(COLD), goldForge(WORKING), goldForge(WAITING)], goldForgeGoods: goldForgeGoods(), mint: mint(), mintArm: mintArm(), mintGoods: mintGoods() };
   return lib;
 }

@@ -3,7 +3,7 @@
 import './hud.css';
 import type { Quality } from '../render/stage';
 import { FINE, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { ARMS, DAY, DWARF, FURNACE_CFG, GATE, GATES, GROUND, RECIPES, SMELT, STRUCTS, TRADES, TRADE_NAME, pieceCost } from '../sim/config';
+import { ARMS, DAY, DWARF, GATE, GATES, GROUND, RECIPES, STRUCTS, TRADES, TRADE_NAME, pieceCost } from '../sim/config';
 import type { Game, Struct, Trader } from '../sim/game';
 import { GROUP_ICON, ICON, RES_ICON, TOOL_ICON } from './icons';
 import { GROUPS, type Marker, type ToolDef, type ToolId } from './marker';
@@ -26,6 +26,8 @@ export interface HudLink {
   /** How loud the music is, and everything else: nought to one. */
   music: number;
   volume: number;
+  /** Looking on from above, trees between the eye and what the mouse points at are seen through. */
+  seeThrough: boolean;
   locked: boolean;
   /** The mouse may be taken hold of, to turn the king's head with. */
   canLock: boolean;
@@ -40,6 +42,7 @@ export interface HudLink {
   setQuality(q: Quality): void;
   setSound(on: boolean): void;
   setLamp(on: boolean): void;
+  setSeeThrough(on: boolean): void;
   setSens(v: number): void;
   setScroll(v: number): void;
   setButton(what: number, button: number): void;
@@ -60,12 +63,16 @@ export interface Saying {
   text: string;
   x: number;
   y: number;
+  /** Not something said, but a count shown over a thing: 'coins', over the treasury chest. */
+  kind?: 'coins';
 }
 
 const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD];
 /** Gold, from the rock to the coin: the ore and the nuggets are shown once there are any. */
 const GOLDS = [R_GOLD_ORE, R_NUGGET, R_GOLD];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
+/** What is not counted at the top of the screen: lights, ladders, arms and coin. Each is shown there only while what is planned waits for it. */
+const QUIET = new Set([R_TORCH, R_LANTERN, R_LADDER, R_ARMOUR, R_SHIELD, R_SPEAR, R_GOLD]);
 /** Arms: what of them is in the stores and on the racks together. */
 const ARMSK = [R_ARMOUR, R_SHIELD, R_SPEAR];
 /** What is said over each of the two benches. */
@@ -75,12 +82,6 @@ const BENCH_HEAD: Record<'bench' | 'smithy', [string, string]> = {
 };
 const SHORT = ['rock', 'coal', 'ore', 'iron', 'coins', 'wood', 'torches', 'lanterns', 'ladders', 'stone', 'gold ore', 'nuggets', 'armour', 'shields', 'spears'];
 /** What a furnace turns out, as it is said of the one in hand. */
-const FORGE_HEAD: Record<string, [string, string]> = {
-  kiln: ['Stone furnace', 'It burns rock into stone - pale, and what the finer pieces are built of: one in twenty seconds, four to a coal. The dwarfs see to it before any other work.'],
-  furnace: ['Iron furnace', 'It smelts iron ore: a bar of iron of one ore and one coal, in a minute. The dwarfs see to it before any other work.'],
-  goldforge: ['Gold furnace', 'It melts gold ore down into nuggets: one of one ore and one coal, in a minute. The mint strikes coins of them.'],
-  mint: ['Mint', 'It strikes coins of gold nuggets: four hundred of one, a coin a second. It burns no coal.'],
-};
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -122,9 +123,11 @@ function toolCost(t: ToolDef, fine: boolean, g: Game): string {
 
 const KEYS_HELP = `
 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> faster<br>
-<kbd>Q</kbd><kbd>E</kbd> or right-drag turn · middle-drag slide · wheel zoom<br>
-<kbd>Tab</kbd> king or camera · <kbd>Esc</kbd> free the mouse · <kbd>L</kbd> lantern<br>
-<kbd>1</kbd>–<kbd>5</kbd> tools · <kbd>0</kbd> back · right-click one step back<br>
+<kbd>Q</kbd><kbd>E</kbd> turn · middle-drag slide · wheel zoom<br>
+from above: left-drag turns, right-click marks and sends the king<br>
+as the king: left-click marks and digs, right-click steps back<br>
+<kbd>Tab</kbd> king or camera · <kbd>Esc</kbd> this menu · <kbd>L</kbd> lantern<br>
+<kbd>1</kbd>–<kbd>5</kbd> tools · <kbd>§</kbd> or right-click one step back · <kbd>Esc</kbd> all the way back<br>
 click an order to cancel it · <kbd>Shift</kbd>-click the whole of it<br>
 click a tree to chop it down · click what was built to take it down<br>
 drag, then wheel or <kbd>↑</kbd><kbd>↓</kbd> for depth, then click or <kbd>Enter</kbd><br>
@@ -201,15 +204,11 @@ export class Hud {
   private tradeWith = -1;
   private readonly tradeHave: Text;
   private readonly tradeSay: Text;
-  /** The furnace's panel: which furnace it is of, how it stands, and the buttons that are lit for what it is set to. */
-  private readonly forge: HTMLElement;
-  private forgeOf: Struct | null = null;
-  private readonly forgeState: Text;
-  private readonly forgeHold: Text;
-  private readonly forgeFire: HTMLButtonElement[] = [];
-  private forgeTitle!: HTMLElement;
-  private forgeWhat!: HTMLElement;
   private readonly resBox: HTMLElement[] = [];
+  private readonly goldsBox: HTMLElement;
+  /** What was short when the counts were last looked at: a bit for each kind. */
+  private lastShort = 0;
+  private seeBox!: HTMLInputElement;
   private seenGold = false;
   private readonly says: HTMLElement;
   private readonly bubbles = new Map<number, { e: HTMLElement; text: string }>();
@@ -239,20 +238,21 @@ export class Hud {
       const n = el('b', '', '0');
       r.title = RES_NAME[k];
       r.append(n);
+      if (QUIET.has(k)) r.classList.add('quiet', 'hide');
       into.append(r);
       this.res[k] = new Text(n);
       this.resBox[k] = r;
     };
     const stores = el('div', 'p');
     for (const k of RAW) store(k, stores);
-    const golds = el('div', 'p');
-    golds.title = 'Gold: dug as ore, melted into nuggets in the gold furnace, struck into coins at the mint';
+    const golds = (this.goldsBox = el('div', 'p hide'));
+    golds.title = 'Gold: dug as ore, melted into nuggets in the gold furnace. The coins are counted at the treasury chest: click it.';
     for (const k of GOLDS) store(k, golds);
-    this.made = el('div', 'p');
-    this.made.title = 'Made at the workbench';
+    this.made = el('div', 'p hide');
+    this.made.title = 'Made at the workbench: what is planned waits for these';
     for (const k of MADE) store(k, this.made);
-    this.armsBox = el('div', 'p');
-    this.armsBox.title = 'Arms, in the stores and on the racks: what the dwarfs wear is not counted';
+    this.armsBox = el('div', 'p hide');
+    this.armsBox.title = 'Arms: what is planned waits for these';
     for (const k of ARMSK) store(k, this.armsBox);
     top.append(stores, golds, this.made, this.armsBox);
 
@@ -325,13 +325,6 @@ export class Hud {
     this.cutBox.append(cutBtn, up, down);
     this.cutBox.style.display = 'inline-flex';
     this.cutBox.style.gap = '4px';
-    const menuBtn = el('button', '', '☰');
-    menuBtn.title = 'Settings and help';
-    menuBtn.onclick = () => {
-      link.press();
-      this.menu.classList.toggle('hide');
-      this.folk.classList.add('hide');
-    };
     this.gateBtn = el('button');
     this.gateText = new Text(this.gateBtn, true);
     this.gateBtn.onclick = () => {
@@ -348,7 +341,7 @@ export class Hud {
     this.gateNote = el('span', 'note hide');
     this.gateNoteText = new Text(this.gateNote, true);
     gate.append(this.gateBtn, this.keepBtn, this.gateNote);
-    view.append(this.camBtn, this.cutBox, menuBtn);
+    view.append(this.camBtn, this.cutBox);
     right.append(view);
     root.append(top, right, low, lowLeft);
 
@@ -473,40 +466,6 @@ export class Hud {
     this.rack.append(rSay);
     root.append(this.rack);
 
-    // A furnace, or the mint: lit or banked. Which it is, and what is said of it, is put in when it is opened.
-    this.forge = el('div', 'p panel hide');
-    this.forge.id = 'forge';
-    const fHead = this.panelHead('Furnace', '');
-    this.forgeTitle = fHead.querySelector('h3')!;
-    this.forge.append(fHead);
-    const fState = el('div', 'have');
-    this.forgeState = new Text(fState, true);
-    this.forge.append(fState);
-    {
-      const line = el('div', 'line');
-      const what = el('div', 'what');
-      this.forgeWhat = el('b', '', 'Fire');
-      what.append(this.forgeWhat);
-      const btns = el('span', 'btns');
-      for (const on of [true, false]) {
-        const b = el('button', '', on ? 'Lit' : 'Banked');
-        b.onclick = () => {
-          link.press();
-          const s = this.forgeOf;
-          if (s && s.on !== on) link.game.toggleFurnace(s);
-          this.slow = 0;
-        };
-        this.forgeFire.push(b);
-        btns.append(b);
-      }
-      line.append(what, btns);
-      this.forge.append(line);
-    }
-    const fHold = el('div', 'say hold');
-    this.forgeHold = new Text(fHold, true);
-    this.forge.append(fHold);
-    root.append(this.forge);
-
     // The market: what the traders give and take.
     this.trade = el('div', 'p panel hide');
     this.trade.id = 'trade';
@@ -547,6 +506,15 @@ export class Hud {
     // Settings and help.
     this.menu = el('div', 'p hide');
     this.menu.id = 'menu';
+    const mHead = el('div', 'head');
+    const mClose = el('button', 'x', '✕');
+    mClose.title = 'Back to the game (Esc)';
+    mClose.onclick = () => {
+      link.press();
+      this.closeMenu();
+    };
+    mHead.append(el('h3', '', 'Dragon-sickness'), el('kbd', '', 'Esc'), mClose);
+    this.menu.append(mHead);
     this.menu.append(el('h4', '', 'Picture'));
     const qrow = el('div', 'row');
     qrow.title = 'Low is meant for a laptop without a graphics card of its own';
@@ -563,6 +531,18 @@ export class Hud {
     this.fps = new Text(fps);
     qrow.append(fps);
     this.menu.append(qrow);
+    const seeRow = el('label', 'set check');
+    seeRow.title = 'Looking on from above: trees between the eye and what the mouse points at are seen through - a window that goes with the mouse';
+    this.seeBox = el('input');
+    this.seeBox.type = 'checkbox';
+    this.seeBox.checked = link.seeThrough;
+    this.seeBox.onchange = () => {
+      link.press();
+      link.setSeeThrough(this.seeBox.checked);
+      this.seeBox.blur();
+    };
+    seeRow.append(this.seeBox, el('span', '', 'See through trees at the mouse'));
+    this.menu.append(seeRow);
     this.menu.append(el('h4', '', 'Sound'));
     // A setting that slides: its picture or its name, the slider, and what it stands at.
     const slide = (name: string, tip: string, lo: number, hi: number, step: number, at: number, say: (v: number) => string, set: (v: number) => void, lead: HTMLElement | null = null): HTMLElement => {
@@ -628,7 +608,9 @@ export class Hud {
       row.append(el('span', '', name), sel);
       this.menu.append(row);
     });
-    this.menu.append(el('h4', '', 'Game'));
+    this.menu.append(el('p', 'note', 'Looking on from above, the left and the right button change places: the left turns the camera, the right marks, clicks and sends the king.'));
+    // (The menu is two columns wide where there is the room: the settings in the first, the game and the keys in the second.)
+    this.menu.append(el('h4', 'col', 'Game'));
     const nrow = el('label', 'set');
     nrow.title = 'What the dwarfs call their king, in this game and those after it. Left empty, each new mountain names its own.';
     this.nameBox = el('input');
@@ -658,11 +640,9 @@ export class Hud {
     };
     grow.append(save, fresh);
     this.menu.append(nrow, grow);
-    const keys = el('details');
     const keysBody = el('p');
     keysBody.innerHTML = KEYS_HELP;
-    keys.append(el('summary', '', 'Keys'), keysBody);
-    this.menu.append(keys);
+    this.menu.append(el('h4', '', 'Keys'), keysBody);
     root.append(this.menu);
 
     this.folk = el('div', 'p hide');
@@ -789,8 +769,8 @@ export class Hud {
     const back = el('button', 'back');
     const backName = el('span');
     backName.innerHTML = `${GROUP_ICON[group]}${g.name}`;
-    back.append(el('kbd', '', '0'), backName);
-    back.title = 'Back to the groups (0, or right-click)';
+    back.append(el('kbd', '', '§'), backName);
+    back.title = 'Back to the groups. § or a right-click takes one step back; Esc goes all the way back.';
     back.onclick = () => {
       this.link.press();
       this.link.marker.openGroup(-1);
@@ -855,13 +835,14 @@ export class Hud {
       seen.add(s.id);
       let b = this.bubbles.get(s.id);
       if (!b) {
-        b = { e: el('div', 'bubble'), text: '' };
+        b = { e: el('div', s.kind ? `bubble ${s.kind}` : 'bubble'), text: '' };
         this.says.append(b.e);
         this.bubbles.set(s.id, b);
       }
       if (b.text !== s.text) {
         b.text = s.text;
-        b.e.textContent = s.text;
+        if (s.kind === 'coins') b.e.innerHTML = `${RES_ICON[R_GOLD]}<b>${s.text}</b>`;
+        else b.e.textContent = s.text;
       }
       b.e.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -100%)`;
     }
@@ -941,40 +922,38 @@ export class Hud {
     this.slow = 0;
   }
 
-  openFurnace(s: Struct): void {
-    this.closePanel();
-    const mint = s.kind === 'mint';
-    const [title, about] = FORGE_HEAD[s.kind] ?? FORGE_HEAD.furnace;
-    this.forgeTitle.textContent = title;
-    this.forgeTitle.title = about;
-    this.forgeWhat.textContent = mint ? 'Press' : 'Fire';
-    this.forgeFire[0].textContent = mint ? 'At work' : 'Lit';
-    this.forgeFire[1].textContent = mint ? 'Stopped' : 'Banked';
-    this.forgeFire[0].title = mint ? 'Set it to work: it strikes coins while it has nuggets' : 'Light it: it burns while it has coal and something to burn';
-    this.forgeFire[1].title = mint ? 'Stop it: nothing is struck, and the dwarfs leave it be' : 'Bank the fire: nothing is burnt, and the dwarfs leave it be';
-    this.forgeOf = s;
-    // What the last one opened held is not shown for this one: it is filled in at the next frame.
-    this.forgeState.set('');
-    this.forgeHold.set('');
-    this.forge.classList.remove('hide');
-    this.slow = 0;
-  }
-
   /** Shut whichever of them is open. False if none was. */
   closePanel(): boolean {
     const open = this.panelOpen;
     this.bench.classList.add('hide');
     this.trade.classList.add('hide');
-    this.forge.classList.add('hide');
-    this.forgeOf = null;
     this.rack.classList.add('hide');
     this.rackOf = null;
     this.panelOf = null;
     return open;
   }
 
+  /** The main menu: picture, sound, mouse, game and keys. Esc opens it when there is nothing else for Esc to put away. */
+  get menuOpen(): boolean {
+    return !this.menu.classList.contains('hide');
+  }
+
+  openMenu(): void {
+    this.folk.classList.add('hide');
+    this.menu.classList.remove('hide');
+    this.slow = 0;
+  }
+
+  /** Shut it. False if it was not open. */
+  closeMenu(): boolean {
+    if (!this.menuOpen) return false;
+    this.menu.classList.add('hide');
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    return true;
+  }
+
   get panelOpen(): boolean {
-    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.forge.classList.contains('hide') || !this.rack.classList.contains('hide');
+    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.rack.classList.contains('hide');
   }
 
   /** The first screen. `when` is when a game was last saved, if one was; `stale`: there is one from an older version, that cannot be read. */
@@ -1036,7 +1015,7 @@ export class Hud {
     if (built('rack') && !built('kingrack') && !g.muster) return 'King\'s rack <kbd>4</kbd><kbd>3</kbd>';
     if (!built('mint') && g.total[R_NUGGET] > 0) return 'Mint <kbd>3</kbd><kbd>8</kbd>';
     if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate')) return 'Shut the gold in: door <kbd>5</kbd><kbd>1</kbd> · inner gate <kbd>5</kbd><kbd>2</kbd>';
-    if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return 'Gathering place, under Build <kbd>3</kbd>';
+    if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return 'Mead barrel, under Build <kbd>3</kbd>';
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Click a tree to chop it down';
     if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Traders need the ${GATES[GATE.tall].name.toLowerCase()} <kbd>3</kbd><kbd>5</kbd>`;
     if (!g.market && g.total[R_ROCK] >= 150) return 'Market <kbd>3</kbd><kbd>3</kbd> · hall 20 × 20 × 5';
@@ -1052,7 +1031,7 @@ export class Hud {
     this.labelSmall.set(small);
     this.label.classList.toggle('hide', !big && !small);
     this.cross.classList.toggle('hide', !l.locked);
-    this.look.classList.toggle('hide', !(l.mode === 'king' && !l.locked && l.canLock && !this.titleOpen && !this.panelOpen));
+    this.look.classList.toggle('hide', !(l.mode === 'king' && !l.locked && l.canLock && !this.titleOpen && !this.panelOpen && !this.menuOpen));
     const arms = g.kingArmed ? (g.wall ? 2 : 1) : 0;
     if (m.group !== this.lastGroup || m.fine !== this.lastFine || arms !== this.lastArms) {
       this.lastGroup = m.group;
@@ -1071,16 +1050,29 @@ export class Hud {
     if (this.slow > 0) return;
     this.slow = 0.2;
     for (let k = 0; k < R_COUNT; k++) this.res[k]?.set(String(g.total[k]));
-    // Arms are counted where they lie and where they stand: in the stores, and on the racks.
+    // (Arms on the racks are counted at the bench and at the racks themselves.)
     const racked = g.racked();
-    ARMSK.forEach((k, i) => this.res[k]?.set(String(g.total[k] + racked[i])));
-    const anyArms = racked[0] + racked[1] + racked[2] + g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0;
-    this.armsBox.classList.toggle('hide', !anyArms && !g.has('smithy') && !g.has('rack') && !g.has('kingrack') && g.armedCount === 0);
+    // What is planned and waits for something there is not enough of: that thing is marked red where it is counted.
+    // Lights, ladders, arms and coin are not counted here: each is shown, without its count, only while it is waited for.
+    const short = g.lacking;
+    if (short !== this.lastShort) {
+      this.lastShort = short;
+      for (let k = 0; k < R_COUNT; k++) {
+        const box = this.resBox[k];
+        if (!box) continue;
+        const is = (short & (1 << k)) !== 0;
+        box.classList.toggle('short', is);
+        box.title = is ? `${RES_NAME[k]}: there is not enough for what is planned` : RES_NAME[k];
+        if (QUIET.has(k)) box.classList.toggle('hide', !is);
+      }
+      this.made.classList.toggle('hide', !MADE.some((k) => short & (1 << k)));
+      this.armsBox.classList.toggle('hide', !ARMSK.some((k) => short & (1 << k)));
+    }
     // Ore and nuggets of gold are not spoken of until there are some.
     if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
     this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
     this.resBox[R_NUGGET]?.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
-    this.made.classList.toggle('hide', !g.hasBench && g.total[R_TORCH] + g.total[R_LANTERN] + g.total[R_LADDER] === 0);
+    this.goldsBox.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0 && !(short & (1 << R_GOLD)));
     this.folkN.set(`${ICON.folk}<b>${g.dwarfs.length}</b>/${DWARF.max}`);
     this.depth.set(`${ICON.depth}<b>${g.deepest}</b>`);
     for (const b of this.speedBtns) b.classList.toggle('on', Number(b.dataset.n) === l.speed);
@@ -1123,14 +1115,9 @@ export class Hud {
     const step = this.nextStep(g);
     this.guideText.set(step);
     this.guide.classList.toggle('hide', !step || this.titleOpen);
-    const baffled = g.baffled, lacking = g.lacking;
-    this.warn.classList.toggle('hide', baffled === 0 && lacking === 0);
-    if (lacking !== 0) {
-      let icons = '';
-      for (let k = 0; k < R_COUNT; k++) if (lacking & (1 << k)) icons += `<span class="res" title="${RES_NAME[k]}">${RES_ICON[k]}</span>`;
-      this.warn.title = 'What is planned waits for these: there is not enough';
-      this.warnText.set(`Short of ${icons}`);
-    } else if (baffled > 0) {
+    const baffled = g.baffled;
+    this.warn.classList.toggle('hide', baffled === 0);
+    if (baffled > 0) {
       this.warn.title = 'They reach only a cell from where they stand, and two up: give them steps, a ladder (Build), or a way round';
       this.warnText.set(`${ICON.folk}<b>${baffled}</b> cannot reach ${baffled === 1 ? 'its' : 'their'} work`);
     }
@@ -1198,34 +1185,6 @@ export class Hud {
                       ? `Ready · ${would === 0 ? 'he would go alone' : `${would} would follow`}`
                       : "The call is given at the king's rack"
           }</span>`,
-        );
-      }
-    }
-    if (!this.forge.classList.contains('hide')) {
-      const s = this.forgeOf;
-      if (!s || g.structs.get(s.id) !== s || !s.built || s.remove) this.closePanel();
-      else {
-        const def = SMELT[s.kind]!;
-        const mint = def.perCoal === 0;
-        const left = Math.max(1, Math.ceil(def.time - s.t));
-        const dry = !mint && s.coal === 0 && s.heat === 0;
-        const lacks = s.held === 0 && dry ? `${SHORT[def.in]} and coal` : s.held === 0 ? SHORT[def.in] : 'coal';
-        this.forgeState.set(
-          `<span class="who">${
-            !s.on
-              ? mint ? 'Stopped' : 'Banked'
-              : s.lit
-                ? `<b class="lit">${mint ? 'Striking' : 'Burning'}</b> · ${left}${mint ? ' left' : ' s'}`
-                : s.made >= def.plate
-                  ? mint ? 'Chest full' : 'Plate full'
-                  : `Waiting for ${lacks}`
-          }</span>`,
-        );
-        this.forgeFire[0].classList.toggle('on', s.on);
-        this.forgeFire[1].classList.toggle('on', !s.on);
-        this.forgeHold.set(
-          `<div class="row"><em>In</em>${mint ? '' : resHtml(R_COAL, s.coal, FURNACE_CFG.hopper)}${resHtml(def.in, s.held, def.hold)}</div>` +
-            `<div class="row"><em>Out</em>${resHtml(def.out, s.made)}</div>`,
         );
       }
     }

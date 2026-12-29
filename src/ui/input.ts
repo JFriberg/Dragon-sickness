@@ -22,6 +22,14 @@ export class Input {
    * and steps back. Everything else in the game reads buttons by what they do, not by which they are.
    */
   readonly map = [0, 1, 2];
+  /** The main button and the one that turns the camera change places: so it is while the camera looks on from above. */
+  swap = false;
+  /** What each button was doing when it went down: it comes up as that, whatever has changed since. */
+  private readonly was = [0, 1, 2];
+  /** The game itself has just let the mouse go; else it was the browser that took it back - on Esc, which it does not tell of. */
+  private letGo = false;
+  /** The browser took the mouse back by itself, the window still in front: Esc was pressed. */
+  onUnlock: (() => void) | null = null;
   /** The cursor is over the view and not over a panel. */
   over = false;
   /** The cursor is captured, and the mouse turns the camera. */
@@ -86,7 +94,9 @@ export class Input {
         this.y = e.clientY - r.top;
       }
       this.over = true;
-      const b = this.map[e.button];
+      let b = this.map[e.button];
+      if (this.swap && b !== 1) b = 2 - b;
+      this.was[e.button] = b;
       this.down[b] = true;
       try {
         el.setPointerCapture(e.pointerId);
@@ -98,7 +108,7 @@ export class Input {
     });
     el.addEventListener('pointerup', (e) => {
       if (e.button > 2) return;
-      const b = this.map[e.button];
+      const b = this.was[e.button];
       this.down[b] = false;
       this.onRelease?.(b);
     });
@@ -116,8 +126,11 @@ export class Input {
       { passive: false },
     );
     document.addEventListener('pointerlockchange', () => {
+      const was = this.locked;
       this.locked = document.pointerLockElement === el;
       if (this.locked) this.refusals = 0;
+      else if (was && !this.letGo && document.hasFocus()) this.onUnlock?.();
+      this.letGo = false;
     });
     document.addEventListener('pointerlockerror', () => {
       this.refusals++;
@@ -142,7 +155,10 @@ export class Input {
       } catch {
         this.refusals = 3;
       }
-    } else if (!on && this.locked) document.exitPointerLock();
+    } else if (!on && this.locked) {
+      this.letGo = true;
+      document.exitPointerLock();
+    }
   }
 
   /** Forget the movement that has been read. */

@@ -443,18 +443,31 @@ export function hearthFront(dark: Skin): Geo[] {
 }
 
 /**
+ * How a furnace's fire stands: cold - banked, its coals black; at work - its coals red, flames over them
+ * and everything the fire heats aglow; or lit and waiting, for something to burn or for its keeper - its
+ * coals red, and nothing more. (The numbers are those of the models: `forge0`, `forge1`, `forge2`.)
+ */
+export type Fire = 0 | 1 | 2;
+export const COLD: Fire = 0, WORKING: Fire = 1, WAITING: Fire = 2;
+
+/** The fire of a furnace, by how it stands: the bed of it, its heart, and iron that it has heated. */
+export const fires = (state: Fire): { fire: Skin; core: Skin; hot: Skin } => ({
+  fire: state === WORKING ? { c: C.ember, glow: 2.1 } : state === WAITING ? { c: 0xc8300c, glow: 1.2 } : { c: 0x1b1512, vary: 0.2 },
+  core: state === WORKING ? { c: C.flameCore, glow: 2.9 } : state === WAITING ? { c: 0xa01c08, glow: 0.95 } : { c: 0x241a14, vary: 0.2 },
+  hot: state === WORKING ? { c: 0xff8a2a, glow: 1.3 } : { c: 0x1b1512 },
+});
+
+/**
  * The furnace: two cells by two, and four high. A stack of stone that draws in as it rises, bound in
  * iron, standing back on its floor to leave room before it: the barred mouth of the fire in the middle,
  * under it the slab the bars of iron are run out on, and to either side a bin against the stack - coal
  * in the left as one faces it, ore (or rock) in the right. Vents in its sides glow when it burns.
  */
-function forge(lit: boolean): Geo {
+function forge(state: Fire): Geo {
   const parts: Geo[] = [];
   const dark = { c: 0x77726a, vary: 0.1 };
   const body = { c: 0x8f897e, vary: 0.11 };
-  const fire = lit ? { c: C.ember, glow: 2.1 } : { c: 0x1b1512, vary: 0.2 };
-  const core = lit ? { c: C.flameCore, glow: 2.9 } : { c: 0x241a14, vary: 0.2 };
-  const hot = lit ? { c: 0xff8a2a, glow: 1.3 } : { c: 0x1b1512 };
+  const { fire, core, hot } = fires(state);
   // The middle of the stack lies back from the middle of the floor.
   const ZC = -0.27;
   // The floor of it: one slab under everything.
@@ -499,7 +512,7 @@ function forge(lit: boolean): Geo {
   vent(-Math.PI / 2, 0.72, ZC, 2.3, 0.3, 0.2, hot, 3);
   vent(Math.PI, 0.81, 0, 2.3, 0.3, 0.2, hot, 3);
   vent(0, 0.27, 0, 2.3, 0.3, 0.2, hot, 3);
-  return made('works', lit ? 'forge1' : 'forge0', model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
+  return made('works', `forge${state}`, model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
 }
 
 /**
@@ -1438,7 +1451,7 @@ export interface PropLib {
   piles: THREE.BufferGeometry[][];
   /** The bigger things, each about the middle of its floor with its front towards +z. */
   bench: THREE.BufferGeometry;
-  /** Cold, and burning. */
+  /** Cold, at work, and lit but waiting: by `Fire` in works.ts. */
   forge: THREE.BufferGeometry[];
   /** What shows in a furnace's bins and on its slab, by how much of it there is (see `forgeGoods`). */
   forgeGoods: { coal: THREE.BufferGeometry[]; ore: THREE.BufferGeometry[]; rock: THREE.BufferGeometry[]; bars: THREE.BufferGeometry[]; blocks: THREE.BufferGeometry[] };
@@ -1511,7 +1524,7 @@ export function propLib(): PropLib {
     gate: [gateLeaf(-1), gateLeaf(1)],
     piles: heaps,
     bench: bench(),
-    forge: [forge(false), forge(true)],
+    forge: [forge(COLD), forge(WORKING), forge(WAITING)],
     forgeGoods: forgeGoods(),
     yard: yardFence(),
     tables: [0, 1, 2, 3].map(stallTable),

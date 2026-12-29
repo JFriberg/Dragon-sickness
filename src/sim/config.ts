@@ -166,8 +166,6 @@ export const SEAM_GIVES = 2;
  * as a dwarf is; a blow of the pick this often.
  */
 export const KING_DIG = { slow: 1.3, blowEvery: 0.48, reach: 2, up: 4, down: -2 };
-/** Something built that the king has pointed at to be taken away: seconds before the dwarfs are told, in which pointing at it again leaves it be. */
-export const REMOVE_WAIT = 2;
 
 /**
  * Walking into people. How wide a dwarf, one of the tall folk, and one who robs is taken to be (the king
@@ -542,7 +540,7 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   kingrack: { kind: 'kingrack', name: "King's rack", w: 2, d: 1, h: 3, cost: [[R_ROCK, 10], [R_IRON, 2]], work: 6, blurb: "Of stone, two wide and three high: the king's own armour, shield and spear, and his helm. There is one, and only there is the call to arms given." },
   door: { kind: 'door', name: 'Door', w: 1, d: 1, h: 2, cost: [[R_WOOD, 4], [R_IRON, 1]], work: 4, blurb: 'Of plank, banded with iron: hung in a way through that is one cell wide. Shut, it keeps out all but your own folk.' },
   ingate: { kind: 'ingate', name: 'Inner gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault.' },
-  meet: { kind: 'meet', name: 'Gathering place', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A cask on a trestle, under a sign. Those with nothing to do come here: they talk, light a pipe, and draw a mug.' },
+  meet: { kind: 'meet', name: 'Mead barrel', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A cask on a trestle, under a sign. Those with nothing to do come here: they talk, light a pipe, and draw a mug.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
 
