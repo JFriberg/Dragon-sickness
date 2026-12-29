@@ -3,6 +3,7 @@
 // is in props.ts; the stone furnace shares its front, so that what lies in their bins is the same.)
 import { Convex, ball, boulder, box, cone, cyl, ico, lathe, model, taper, topTint, torus, type Geo, type Skin } from './kit';
 import { C, grate, hearthFront } from './props';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 const iron = { c: C.iron, metal: 0.8, rough: 0.5, vary: 0.05 };
@@ -87,7 +88,7 @@ export function kiln(lit: boolean): Geo {
   parts.push(at(box(0.3, 0.2, 0.05, core), 0, 0.63, 0.435));
   parts.push(...grate(0, 0.72, 0.475, 0.5, 0.44, 4));
   parts.push(...hearthFront(dark));
-  return model(parts, { dist: 0.5, strength: 0.75, ground: 0 });
+  return made('works', lit ? 'kiln1' : 'kiln0', model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
 }
 
 // ---- the gold furnace --------------------------------------------------------------------------------
@@ -219,7 +220,7 @@ export function goldForge(lit: boolean): Geo {
     }
     parts.push(at(box(0.98, 0.035, 0.095, iron), x, 0.565, TROUGH_Z + 0.37));
   }
-  return model(parts, { dist: 0.7, strength: 0.75, ground: 0 });
+  return made('works', lit ? 'gold1' : 'gold0', model(parts, { dist: 0.7, strength: 0.75, ground: 0 }));
 }
 
 /**
@@ -259,8 +260,8 @@ const coalLump = (i: number): Geo => ico(0.062 + rr(i, 5) * 0.03, 0, i % 5 === 0
 
 /** What is in and on the gold furnace, to be drawn over it: by how much there is, least first. */
 export function goldForgeGoods(): { coal: Geo[]; ore: Geo[]; nuggets: Geo[] } {
-  const coal = [1, 2, 3].map((lv) => troughFill(-1, lv, 0x0e0f12, coalLump));
-  const ore = [1, 2, 3].map((lv) => troughFill(1, lv, 0x4c4840, (i) => goldOre(i)));
+  const coal = [1, 2, 3].map((lv) => made('works', `goldCoal${lv}`, troughFill(-1, lv, 0x0e0f12, coalLump)));
+  const ore = [1, 2, 3].map((lv) => made('works', `goldOre${lv}`, troughFill(1, lv, 0x4c4840, (i) => goldOre(i))));
   // Nuggets on the casting table: in two rows, and then a second layer on the first.
   const spots: [number, number, number][] = [[-0.26, 0, -0.09], [0.0, 0, -0.1], [0.26, 0, -0.09], [-0.27, 0, 0.1], [-0.01, 0, 0.11], [0.25, 0, 0.1], [-0.13, 1, -0.01], [0.13, 1, 0.0], [-0.14, 1, 0.12], [0.0, 2, 0.04]];
   const nuggetsOf = (n: number): Geo => {
@@ -268,7 +269,7 @@ export function goldForgeGoods(): { coal: Geo[]; ore: Geo[]; nuggets: Geo[] } {
     for (let i = 0; i < n; i++) parts.push(at(nugget(i).rotateY(rr(i, 3) * 6), spots[i][0], CAST_Y + 0.045 + spots[i][1] * 0.075, CAST_Z + spots[i][2]));
     return model(parts, { dist: 0.12, strength: 0.5, ground: CAST_Y });
   };
-  return { coal, ore, nuggets: [1, 2, 4, 7, 10].map(nuggetsOf) };
+  return { coal, ore, nuggets: [1, 2, 4, 7, 10].map((n, k) => made('works', `goldNuggets${k}`, nuggetsOf(n))) };
 }
 
 // ---- the mint ----------------------------------------------------------------------------------------
@@ -386,7 +387,7 @@ export function mint(): Geo {
   parts.push(at(cyl(0.2, 0.2, 0.05, 14, { c: 0xc8901a, metal: 0.9, rough: 0.4 }).rotateX(X90), px, 1.02, -0.712));
   parts.push(at(box(0.2, 0.2, 0.03, leaf).rotateZ(Math.PI / 4), px, 1.02, -0.69));
   parts.push(at(box(0.045, 0.34, 0.035, leaf), px, 1.02, -0.688));
-  return model(parts, { dist: 0.5, strength: 0.7, ground: 0 });
+  return made('works', 'mint', model(parts, { dist: 0.5, strength: 0.7, ground: 0 }));
 }
 
 /** How high over the floor the arm of the press turns, when the die is up; and how far the die comes down. */
@@ -410,16 +411,16 @@ export function mintArm(): Geo {
     parts.push(at(ball(0.095, { c: C.ironDark, metal: 0.8, rough: 0.45 }, 9, 6), s * 0.78, 0, 0));
     parts.push(at(cyl(0.018, 0.018, 0.2, 5, oakD), s * 0.6, -0.12, 0));
   }
-  return model(parts, { dist: 0.2, strength: 0.5, ground: null });
+  return made('works', 'mintArm', model(parts, { dist: 0.2, strength: 0.5, ground: null }));
 }
 
 /** What is in the mint, to be drawn over it: nuggets in its tray and coin in its chest, by how much there is. */
 export function mintGoods(): { nuggets: Geo[]; coins: Geo[] } {
   const spots: [number, number][] = [[-0.2, -0.14], [0.14, -0.1], [-0.05, 0.14], [0.24, 0.16], [-0.26, 0.1], [0.02, -0.2]];
-  const nuggets = [1, 3, 6].map((n) => {
+  const nuggets = [1, 3, 6].map((n, k) => {
     const parts: Geo[] = [];
     for (let i = 0; i < n; i++) parts.push(at(nugget(i + 2).rotateY(rr(i, 3) * 6), TRAY_X + spots[i][0], TOP + 0.095 + (i > 3 ? 0.06 : 0), spots[i][1]));
-    return model(parts, { dist: 0.12, strength: 0.5, ground: TOP + 0.05 });
+    return made('works', `mintNuggets${k}`, model(parts, { dist: 0.12, strength: 0.5, ground: TOP + 0.05 }));
   });
   // Coin in the chest: a heap that rises with what is in it, loose coin over it; and when it is full, over the rim and on to the counter.
   const coins = [0.07, 0.16, 0.26, 0.36, 0.47].map((h, lv) => {
@@ -438,7 +439,7 @@ export function mintGoods(): { nuggets: Geo[]; coins: Geo[] } {
     if (lv === 4) {
       for (let i = 0; i < 9; i++) parts.push(at(coin(i + 3).rotateX((rr(i, 7) - 0.5) * 0.3), CHEST_X - 0.6 - rr(i, 8) * 0.3, TOP + 0.008, CHEST_Z + 0.42 + (rr(i, 9) - 0.5) * 0.14));
     }
-    return model(parts, { dist: 0.12, strength: 0.45, ground: null });
+    return made('works', `mintCoins${lv}`, model(parts, { dist: 0.12, strength: 0.45, ground: null }));
   });
   return { nuggets, coins };
 }

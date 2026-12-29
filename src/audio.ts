@@ -3,12 +3,17 @@
 export class Sound {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  /** What is played goes one of two ways to the ear: the notes that are held under everything, and all that happens. */
+  private tune: GainNode | null = null;
+  private sfx: GainNode | null = null;
   private noise: AudioBuffer | null = null;
   private drone: GainNode | null = null;
   private wind: GainNode | null = null;
   private lastPick = 0;
   private lastChop = 0;
   on = true;
+  /** How loud each of the two is, from nought to one. */
+  music = 0.6;
   volume = 0.6;
 
   /** Sound may only begin once something has been pressed; call this then. */
@@ -21,8 +26,14 @@ export class Sound {
     if (!AC) return;
     const ctx = (this.ctx = new AC());
     this.master = ctx.createGain();
-    this.master.gain.value = this.on ? this.volume : 0;
+    this.master.gain.value = this.on ? 1 : 0;
     this.master.connect(ctx.destination);
+    this.tune = ctx.createGain();
+    this.tune.gain.value = this.music;
+    this.tune.connect(this.master);
+    this.sfx = ctx.createGain();
+    this.sfx.gain.value = this.volume;
+    this.sfx.connect(this.master);
     const len = ctx.sampleRate * 2;
     this.noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
@@ -35,7 +46,7 @@ export class Sound {
     // The deep: two low notes a little apart, that beat slowly against each other.
     this.drone = ctx.createGain();
     this.drone.gain.value = 0;
-    this.drone.connect(this.master);
+    this.drone.connect(this.tune);
     for (const f of [41.2, 41.75, 61.9]) {
       const o = ctx.createOscillator();
       o.type = 'sine';
@@ -48,7 +59,7 @@ export class Sound {
     // The open air: wind.
     this.wind = ctx.createGain();
     this.wind.gain.value = 0;
-    this.wind.connect(this.master);
+    this.wind.connect(this.sfx);
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     src.loop = true;
@@ -68,7 +79,18 @@ export class Sound {
 
   setOn(on: boolean): void {
     this.on = on;
-    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? this.volume : 0, this.ctx.currentTime, 0.05);
+    if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, 0.05);
+  }
+
+  /** How loud the music is, and how loud everything else: each from nought to one. */
+  setMusic(v: number): void {
+    this.music = v;
+    if (this.tune && this.ctx) this.tune.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
+  }
+
+  setVolume(v: number): void {
+    this.volume = v;
+    if (this.sfx && this.ctx) this.sfx.gain.setTargetAtTime(v, this.ctx.currentTime, 0.05);
   }
 
   /** How far under the mountain the listener is, 0..1: wind above, the drone below. */
@@ -81,7 +103,7 @@ export class Sound {
 
   private burst(freq: number, q: number, dur: number, gain: number, type: BiquadFilterType = 'bandpass'): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.noise) return;
+    if (!ctx || !this.sfx || !this.noise) return;
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     src.playbackRate.value = 0.8 + Math.random() * 0.5;
@@ -93,13 +115,13 @@ export class Sound {
     const t = ctx.currentTime;
     g.gain.setValueAtTime(gain, t);
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    src.connect(f).connect(g).connect(this.master);
+    src.connect(f).connect(g).connect(this.sfx);
     src.start(t, Math.random() * 1.5, dur + 0.05);
   }
 
   private tone(freq: number, dur: number, gain: number, type: OscillatorType = 'sine', slide = 1, when = 0): void {
     const ctx = this.ctx;
-    if (!ctx || !this.master) return;
+    if (!ctx || !this.sfx) return;
     const o = ctx.createOscillator();
     o.type = type;
     const t = ctx.currentTime + when;
@@ -109,7 +131,7 @@ export class Sound {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(gain, t + 0.012);
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    o.connect(g).connect(this.master);
+    o.connect(g).connect(this.sfx);
     o.start(t);
     o.stop(t + dur + 0.05);
   }

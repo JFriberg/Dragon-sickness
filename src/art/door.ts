@@ -3,6 +3,7 @@
 // with iron, each leaf with a ring to pull it by, hung in jambs of dressed stone under a lintel. The frame
 // stands in its cells, facing +z, its middle at the origin; a leaf is made about its hinge.
 import { box, cyl, model, torus, type Geo, type Skin } from './kit';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 
@@ -76,9 +77,9 @@ function leaf(wide: number, high: number, bands: number, dir: number, seed: numb
 
 export function doorLib(): DoorLib {
   return {
-    doorFrame: frame(1, 2),
-    doorLeaf: leaf(1 - JAMB * 2, 1.84, 2, 1, 0),
-    gateFrame: frame(2, 3),
-    gateLeaf: [leaf(1 - JAMB, 2.84, 3, 1, 1, true), leaf(1 - JAMB, 2.84, 3, -1, 2, true)],
+    doorFrame: made('gates', 'doorFrame', frame(1, 2)),
+    doorLeaf: made('gates', 'doorLeaf', leaf(1 - JAMB * 2, 1.84, 2, 1, 0)),
+    gateFrame: made('gates', 'gateFrame', frame(2, 3)),
+    gateLeaf: [made('gates', 'gateLeaf_0', leaf(1 - JAMB, 2.84, 3, 1, 1, true)), made('gates', 'gateLeaf_1', leaf(1 - JAMB, 2.84, 3, -1, 2, true))],
   };
 }

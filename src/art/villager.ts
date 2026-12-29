@@ -3,6 +3,7 @@
 // figure faces +z and stands with its feet at the origin.
 import * as THREE from 'three';
 import { ball, box, cone, cyl, dress, jitter, lathe, model, taper, torus, tube, type Geo, type Skin } from './kit';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 
@@ -336,9 +337,14 @@ export function villagerParts(): VillagerParts {
     { dist: 0.4, strength: 0.55, ground: null },
   );
 
+  // The figure itself is made in Blender (art/blender/villager.py); what is built above stands in for any part that has not come.
+  const m = (name: string, g: Geo): Geo => made('villager', name, g);
+  const ms = (name: string, gs: Geo[]): Geo[] => gs.map((g, i) => m(name + i, g));
   parts = {
-    body, trim, overs: [apron, jerkin, satchel], head, hairs: [cropped, tied, thin, bun, braid], faces: [faceBare, faceTache, faceBeard],
-    hats: [strawHat, feltCap, kerchief], arm, hand, leg, boot, cloak, cowl, mask, cudgel, sack,
+    body: m('body', body), trim: m('trim', trim), overs: ms('over', [apron, jerkin, satchel]), head: m('head', head),
+    hairs: ms('hair', [cropped, tied, thin, bun, braid]), faces: ms('face', [faceBare, faceTache, faceBeard]), hats: ms('hat', [strawHat, feltCap, kerchief]),
+    arm: m('arm', arm), hand: m('hand', hand), leg: m('leg', leg), boot: m('boot', boot),
+    cloak: m('cloak', cloak), cowl: m('cowl', cowl), mask: m('mask', mask), cudgel: m('cudgel', cudgel), sack: m('sack', sack),
   };
   return parts;
 }

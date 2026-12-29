@@ -2,6 +2,7 @@
 // swing the arms and legs and turn the head. It faces +z and stands with its feet at the origin.
 import * as THREE from 'three';
 import { ball, boulder, box, cone, cyl, ico, lathe, model, taper, topTint, torus, type Geo } from './kit';
+import { made } from './models';
 import { DRESSED, FINE_STONE } from './stone';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
@@ -408,7 +409,17 @@ export function dwarfParts(): DwarfParts {
     ground: null,
   });
 
-  parts = { body, gear, head, hats: [ironCap, clothHood, leatherCap], beards: [beardLong, beardForked, beardBroad], arm, hand, leg, pick, hammer, axe, pack, pickBack, ladderBack, loads, lantern, hood };
+  // The figure itself is made in Blender (art/blender/dwarf.py), about the same joints; what is built above
+  // stands in for any part of it that has not come.
+  const m = (name: string, g: Geo): Geo => made('dwarf', name, g);
+  parts = {
+    body: m('body', body), gear: m('gear', gear), head: m('head', head),
+    hats: [ironCap, clothHood, leatherCap].map((g, i) => m(`hat${i}`, g)),
+    beards: [beardLong, beardForked, beardBroad].map((g, i) => m(`beard${i}`, g)),
+    arm: m('arm', arm), hand: m('hand', hand), leg: m('leg', leg),
+    pick: m('pick', pick), hammer: m('hammer', hammer), axe: m('axe', axe), pack: m('pack', pack), pickBack: m('pickBack', pickBack),
+    ladderBack: m('ladderBack', ladderBack), loads: loads.map((g, i) => made('carry', `load${i}`, g)), lantern: m('lantern', lantern), hood: m('hood', hood),
+  };
   return parts;
 }
 

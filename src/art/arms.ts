@@ -4,6 +4,7 @@
 import { ball, boulder, box, cone, cyl, ico, lathe, mirrorX, model, prism, skew, taper, torus, type Geo, type Skin } from './kit';
 import { JOINT } from './dwarf';
 import { DRESSED } from './stone';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 const X90 = Math.PI / 2;
@@ -593,21 +594,23 @@ let lib: ArmsLib | null = null;
 
 export function armsLib(): ArmsLib {
   if (lib) return lib;
+  // Made in Blender (art/blender/arms.py); what is built here stands in for any part that has not come.
+  const m = (name: string, g: Geo): Geo => made('arms', name, g);
   lib = {
-    helm: model(helmParts(), { dist: 0.4, strength: 0.6, ground: null }),
-    kingHelm: model(kingHelmParts(), { dist: 0.4, strength: 0.5, ground: null }),
-    cuirass: model(cuirassParts(), { dist: 0.5, strength: 0.7, ground: null }),
-    arm: model(armParts(), noAO),
-    leg: model(legParts(), noAO),
-    shield: model(shieldParts(), { dist: 0.12, strength: 0.6, ground: null }),
-    spear: model(spearParts(), false),
-    loads: armsLoads(),
-    piles: armsPiles(),
-    rack: rack(),
-    rackSuit: rackSuit(),
-    kingRack: kingRack(),
-    kingRackSuit: rackSuit(true),
-    smithy: smithy(),
+    helm: m('helm', model(helmParts(), { dist: 0.4, strength: 0.6, ground: null })),
+    kingHelm: m('kingHelm', model(kingHelmParts(), { dist: 0.4, strength: 0.5, ground: null })),
+    cuirass: m('cuirass', model(cuirassParts(), { dist: 0.5, strength: 0.7, ground: null })),
+    arm: m('arm', model(armParts(), noAO)),
+    leg: m('leg', model(legParts(), noAO)),
+    shield: m('shield', model(shieldParts(), { dist: 0.12, strength: 0.6, ground: null })),
+    spear: m('spear', model(spearParts(), false)),
+    loads: armsLoads().map((g, i) => m(`load${i}`, g)),
+    piles: armsPiles().map((row, k) => row.map((g, i) => m(`pile${k}${i}`, g))),
+    rack: m('rack', rack()),
+    rackSuit: m('rackSuit', rackSuit()),
+    kingRack: m('kingRack', kingRack()),
+    kingRackSuit: m('kingRackSuit', rackSuit(true)),
+    smithy: m('smithy', smithy()),
   };
   return lib;
 }

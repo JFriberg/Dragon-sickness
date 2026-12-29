@@ -480,6 +480,7 @@ npm run build       # the game, built into dist/
 |---|---|
 | `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the numbers (`config.ts`) |
 | `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
+| `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`) and the kit it is made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
 | `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor and the hoard (`hoard.ts`), the gathering place (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts`, `src/demo.ts` | Keeping the game in the browser; sound, all of it made in code; and the ready-made states below |
@@ -500,7 +501,7 @@ rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=meetplan` and `?demo=meet` (a gathering place planned, and
 standing, with a dozen idle dwarfs), `?demo=ladders` (a pit marked in a hall's floor and a
-loft over it, with ladders in the stores) and `?play=1` (no title screen); `&view=king` begins as the king, `&day=0.7` sets the hour
+loft over it, with ladders in the stores) and `?play=1` (no title screen); `&models=0` draws every figure as it is built in code, without what was made in Blender; `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,
 3 the great gate) and `&gateplan=0.5` has the next being built, half brought. Games started
 that way are not saved by themselves.

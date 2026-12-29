@@ -6,6 +6,7 @@
 // ten, a stack for every ten. From two hundred they are poured out in a heap, which fills more of its
 // place with every hundred, with a stack at its foot for each hundred in it.
 import { ball, box, cone, cyl, ico, lathe, model, torus, type Geo, type Skin } from './kit';
+import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 const r = (i: number, k: number): number => ((i * 7919 + k * 104729 + 17) % 1000) / 1000;
@@ -159,10 +160,11 @@ export interface HoardLib {
 export const GEM_TINT = [0xff4a55, 0x3fd28a, 0x4d8dff, 0xc77dff, 0xfff1c9];
 
 export function hoardLib(): HoardLib {
-  const coins: Geo[] = COIN_STEPS.map((n) => (n <= 10 ? few(n) : n <= 100 ? tens(n) : heap(n)));
+  // Each as it was made in Blender (`art/blender/stores.py`), or as it is built here when it was not.
+  const coins: Geo[] = COIN_STEPS.map((n) => made('stores', `coins${n}`, n <= 10 ? few(n) : n <= 100 ? tens(n) : heap(n)));
 
   // The sea: a low swell that runs out past the edges of its place, so that place joins place.
-  const sea = model(mound(0.8, 0.2, 30, 3, 11, 6, 1.25), { dist: 0.14, strength: 0.35, ground: 0 });
+  const sea = made('stores', 'sea', model(mound(0.8, 0.2, 30, 3, 11, 6, 1.25), { dist: 0.14, strength: 0.35, ground: 0 }));
   // The slope: gold, and coin lying on it - which is made a step high, so that the coin on it lies flat.
   // (Round, and of few sides: where slope runs into slope the faces of them make no straight line.)
   const skirtParts: Geo[] = [lathe([[1.32, 0], [1.12, 0.42], [0.86, 0.8], [0.6, 1]], 9, deep, 'none')];
@@ -171,7 +173,7 @@ export function hoardLib(): HoardLib {
     const g = coin(k, 6).scale(1.3, 3, 1.3).rotateY(r(k, 14) * 6);
     skirtParts.push(at(g, Math.cos(a) * out, t + 0.03, Math.sin(a) * out));
   }
-  const skirt = model(skirtParts, false);
+  const skirt = made('stores', 'skirt', model(skirtParts, false));
 
   const gold: Skin = { c: 0xf4bd3a, metal: 0.95, rough: 0.24, glow: 0.22 };
   const goldD: Skin = { c: 0xb8801a, metal: 0.9, rough: 0.38, glow: 0.1 };
@@ -198,7 +200,7 @@ export function hoardLib(): HoardLib {
       crownParts.push(at(ico(0.016, 0, { c: k % 4 === 0 ? 0xff4a55 : 0x3fd28a, glow: 0.7, metal: 0.4, rough: 0.1 }), Math.cos(a) * 0.106, 0.032, Math.sin(a) * 0.106));
     }
   }
-  const crown = model(crownParts, { dist: 0.05, strength: 0.4 });
+  const crown = made('stores', 'crown', model(crownParts, { dist: 0.05, strength: 0.4 }));
 
   // A cut stone: two pyramids base to base, the upper one cut off flat.
   const gem = model([
@@ -251,5 +253,17 @@ export function hoardLib(): HoardLib {
   const spark: Skin = { c: 0xfff3c4, glow: 1, metal: 0, rough: 1 };
   const glint = model([box(0.11, 0.012, 0.012, spark), box(0.012, 0.11, 0.012, spark), box(0.012, 0.012, 0.11, spark)], false);
 
-  return { coins, sea, skirt, goblet, crown, gem, bar, chest, sword, dish, glint };
+  return {
+    coins,
+    sea,
+    skirt,
+    goblet: made('stores', 'goblet', goblet),
+    crown,
+    gem: made('stores', 'gem', gem),
+    bar: made('stores', 'goldbar', bar),
+    chest: made('stores', 'chest', chest),
+    sword: made('stores', 'sword', sword),
+    dish: made('stores', 'dish', dish),
+    glint: made('stores', 'glint', glint),
+  };
 }
