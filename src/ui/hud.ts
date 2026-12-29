@@ -47,6 +47,8 @@ export interface HudLink {
   setVolume(v: number): void;
   /** What the king is to be called, in this game and those after it; empty, and each game names its own again. */
   setKingName(name: string): void;
+  /** One of the works is to be taken down - or, asked again at once, left standing. */
+  takeDown(s: Struct): void;
   save(): void;
   newGame(): void;
   press(): void;
@@ -122,7 +124,9 @@ const KEYS_HELP = `
 <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move · <kbd>Shift</kbd> faster<br>
 <kbd>Q</kbd><kbd>E</kbd> or right-drag turn · middle-drag slide · wheel zoom<br>
 <kbd>Tab</kbd> king or camera · <kbd>Esc</kbd> free the mouse · <kbd>L</kbd> lantern<br>
-<kbd>1</kbd>–<kbd>8</kbd> tools · <kbd>0</kbd> back · right-click one step back<br>
+<kbd>1</kbd>–<kbd>5</kbd> tools · <kbd>0</kbd> back · right-click one step back<br>
+click an order to cancel it · <kbd>Shift</kbd>-click the whole of it<br>
+click a tree to chop it down · click what was built to take it down<br>
 drag, then wheel or <kbd>↑</kbd><kbd>↓</kbd> for depth, then click or <kbd>Enter</kbd><br>
 <kbd>G</kbd> gate · <kbd>K</kbd> keep it by night · <kbd>V</kbd> shields<br>
 <kbd>X</kbd> cut open · <kbd>PgUp</kbd><kbd>PgDn</kbd> cut level<br>
@@ -506,7 +510,7 @@ export class Hud {
     // The market: what the traders give and take.
     this.trade = el('div', 'p panel hide');
     this.trade.id = 'trade';
-    const tHead = this.panelHead('Trader', '');
+    const tHead = this.panelHead('Trader', '', false);
     this.tradeHead = tHead.querySelector('h3') as HTMLElement;
     this.tradeTitle = new Text(this.tradeHead);
     this.trade.append(tHead);
@@ -675,7 +679,46 @@ export class Hud {
     });
   }
 
-  private panelHead(title: string, about: string): HTMLElement {
+  /** What the open panel is of, where it is of one of the works: so that it can be taken down from there. */
+  private panelOf: Struct | null = null;
+
+  /** Say which of the works the panel that has just been opened is of. */
+  panelFor(s: Struct): void {
+    this.panelOf = s;
+  }
+
+  /** A few things to choose between, at a place on the screen: a click on one does it, and anything else puts them away. */
+  choose(x: number, y: number, items: readonly { icon: string; text: string; run: () => void }[]): void {
+    this.closeChoice();
+    const box = (this.choice = el('div', 'p'));
+    box.id = 'choice';
+    for (const it of items) {
+      const b = el('button');
+      b.innerHTML = it.icon;
+      b.append(it.text);
+      b.onclick = () => {
+        this.link.press();
+        this.closeChoice();
+        it.run();
+      };
+      box.append(b);
+    }
+    box.style.left = `${Math.round(x)}px`;
+    box.style.top = `${Math.round(y)}px`;
+    this.root.append(box);
+  }
+
+  /** Put them away again. True if they were up. */
+  closeChoice(): boolean {
+    if (!this.choice) return false;
+    this.choice.remove();
+    this.choice = null;
+    return true;
+  }
+
+  private choice: HTMLElement | null = null;
+
+  private panelHead(title: string, about: string, works = true): HTMLElement {
     const head = el('div', 'head');
     const close = el('button', 'x', '✕');
     close.title = 'Close (Esc)';
@@ -684,7 +727,20 @@ export class Hud {
       this.closePanel();
     };
     const h = el('h3', '', title);
-    head.append(h, close);
+    head.append(h);
+    if (works) {
+      const bin = el('button', 'x bin');
+      bin.innerHTML = ICON.bin;
+      bin.title = 'Take it down';
+      bin.onclick = () => {
+        this.link.press();
+        const s = this.panelOf;
+        this.closePanel();
+        if (s) this.link.takeDown(s);
+      };
+      head.append(bin);
+    }
+    head.append(close);
     h.title = about;
     const wrap = el('div');
     wrap.append(head);
@@ -703,7 +759,7 @@ export class Hud {
       const up = game.wall;
       const b = el('button', up ? 'shield on' : 'shield');
       const name = el('span');
-      name.innerHTML = `${GROUP_ICON[6]}${up ? 'Shields up' : 'Shields down'}`;
+      name.innerHTML = `${GROUP_ICON[3]}${up ? 'Shields up' : 'Shields down'}`;
       b.append(el('kbd', '', '1'), name);
       b.title = 'Shields up, or down (1, or V). Up, they stand and go as a wall: slowly, each rank thrusting in its turn, and a blow from in front does next to nothing. Down, they march.';
       b.onclick = () => {
@@ -745,7 +801,8 @@ export class Hud {
       const name = el('span');
       name.innerHTML = TOOL_ICON[t.id] ?? '';
       name.append(t.name);
-      b.append(el('kbd', '', String(i + 1)), name);
+      // (There are keys for the first nine of a group; the rest are clicked.)
+      b.append(el('kbd', i < 9 ? '' : 'none', i < 9 ? String(i + 1) : '·'), name);
       const cost = toolCost(t, !!g.material && m.fine, this.link.game);
       if (cost) {
         const c = el('small');
@@ -912,6 +969,7 @@ export class Hud {
     this.forgeOf = null;
     this.rack.classList.add('hide');
     this.rackOf = null;
+    this.panelOf = null;
     return open;
   }
 
@@ -967,19 +1025,19 @@ export class Hud {
     // (Not while the king is abroad: then the camera does not go in at the way in, and Tab walks him home.)
     if (!l.seenInside && !g.kingAbroad) return '<kbd>Tab</kbd> go inside as the king';
     if (g.dug > 40 && g.piles.size === 0 && !built('yard')) return 'Stockpile <kbd>3</kbd><kbd>4</kbd>';
-    if (g.lights.size === 0 && g.builds.size === 0 && g.total[R_TORCH] > 0) return 'Torch <kbd>4</kbd><kbd>1</kbd> on a wall';
+    if (g.lights.size === 0 && g.builds.size === 0 && g.total[R_TORCH] > 0) return 'Torch <kbd>3</kbd><kbd>9</kbd> on a wall';
     // A door for the hole: the first of the gates. It is said for a while, and then left to the player.
     if (g.gateLevel === 0 && !g.gatePlan && g.dug > 60 && g.dug < 500) return `${GATES[1].name} <kbd>3</kbd><kbd>5</kbd> ${costOf(GATES[1].cost)}`;
     if (!built('bench') && g.dug > 90) return 'Workbench <kbd>3</kbd><kbd>1</kbd>';
     if (!built('furnace') && g.total[R_ORE] > 0) return 'Iron furnace <kbd>3</kbd><kbd>2</kbd>';
     if (!built('goldforge') && g.total[R_GOLD_ORE] > 0) return 'Gold furnace <kbd>3</kbd><kbd>7</kbd> · room 4 × 4 × 8';
-    if (!built('smithy') && g.has('furnace') && g.total[R_IRON] >= 14 && g.dwarfs.length >= 8) return 'Armourer\'s bench <kbd>7</kbd><kbd>1</kbd>';
-    if (!built('rack') && g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0) return 'Weapon rack <kbd>7</kbd><kbd>2</kbd>';
-    if (built('rack') && !built('kingrack') && !g.muster) return 'King\'s rack <kbd>7</kbd><kbd>3</kbd>';
+    if (!built('smithy') && g.has('furnace') && g.total[R_IRON] >= 14 && g.dwarfs.length >= 8) return 'Armourer\'s bench <kbd>4</kbd><kbd>1</kbd>';
+    if (!built('rack') && g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0) return 'Weapon rack <kbd>4</kbd><kbd>2</kbd>';
+    if (built('rack') && !built('kingrack') && !g.muster) return 'King\'s rack <kbd>4</kbd><kbd>3</kbd>';
     if (!built('mint') && g.total[R_NUGGET] > 0) return 'Mint <kbd>3</kbd><kbd>8</kbd>';
-    if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate')) return 'Shut the hoard in: door <kbd>8</kbd><kbd>2</kbd> · inner gate <kbd>8</kbd><kbd>3</kbd>';
-    if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return 'Gathering place <kbd>4</kbd><kbd>4</kbd>';
-    if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Fell trees <kbd>6</kbd>';
+    if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate')) return 'Shut the gold in: door <kbd>5</kbd><kbd>1</kbd> · inner gate <kbd>5</kbd><kbd>2</kbd>';
+    if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return 'Gathering place, under Build <kbd>3</kbd>';
+    if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Click a tree to chop it down';
     if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Traders need the ${GATES[GATE.tall].name.toLowerCase()} <kbd>3</kbd><kbd>5</kbd>`;
     if (!g.market && g.total[R_ROCK] >= 150) return 'Market <kbd>3</kbd><kbd>3</kbd> · hall 20 × 20 × 5';
     return '';
@@ -1073,7 +1131,7 @@ export class Hud {
       this.warn.title = 'What is planned waits for these: there is not enough';
       this.warnText.set(`Short of ${icons}`);
     } else if (baffled > 0) {
-      this.warn.title = 'They reach only a cell from where they stand, and two up: give them steps, a ladder (4, then 3), or a way round';
+      this.warn.title = 'They reach only a cell from where they stand, and two up: give them steps, a ladder (Build), or a way round';
       this.warnText.set(`${ICON.folk}<b>${baffled}</b> cannot reach ${baffled === 1 ? 'its' : 'their'} work`);
     }
     this.knock.classList.toggle('hide', !g.knocking);
@@ -1133,7 +1191,7 @@ export class Hud {
               : armed > 0
                 ? `At ease · ${armed} bringing arms back`
                 : !kr
-                  ? "No king's rack <kbd>7</kbd><kbd>3</kbd>"
+                  ? "No king's rack <kbd>4</kbd><kbd>3</kbd>"
                   : lacks.length > 0
                     ? `The king's rack wants ${lacks.join(', ')}`
                     : kings

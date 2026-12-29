@@ -64,16 +64,15 @@ export function gateCost(level: number): string {
 export const GROUPS: ToolGroup[] = [
   {
     name: 'Dig',
-    hint: 'Cut into the rock: on the level, or a flight of steps up or down. Or the king takes his own pick to it.',
+    hint: 'Cut into the rock: on the level, or a flight of steps up or down. As the king, a click on rock within his reach digs it with his own pick.',
     tools: [
       { id: 'dig', name: 'Flat', hint: `Drag across rock and let go. ${DEPTH}`, colour: AMBER, how: 'in' },
       { id: 'up', name: 'Up stairs', hint: 'Drag across a wall (or a floor) and let go. Scroll up for more steps climbing; then click.', colour: LILAC, how: 'steps' },
       { id: 'down', name: 'Down stairs', hint: 'Drag across a wall or a floor and let go. Scroll down for more steps going down; then click.', colour: LILAC, how: 'steps' },
-      { id: 'hand', name: "King's pick", hint: 'As the king: point at a block within his reach - one cell from where he stands, up to two above his feet - and click. He digs it himself, one block at a time; hold the button to go on to the next.', colour: WARM, how: 'hand' },
     ],
   },
   {
-    name: 'Build',
+    name: 'Blocks',
     hint: 'Blocks, pillars to hold the roof, and stairs: of rock as it was dug, dark and rough - or of stone, which is rock burnt pale in the furnace and dressed smooth.',
     material: true,
     tools: [
@@ -84,8 +83,8 @@ export const GROUPS: ToolGroup[] = [
     ],
   },
   {
-    name: 'Construct',
-    hint: 'The bigger works. Under the mountain: a bench, the furnaces and the mint, the market, a stockpile. And in the way in, a gate.',
+    name: 'Build',
+    hint: 'The works under the mountain, the gate in the way in, lights and ladders, and the treasury chest.',
     tools: [
       { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
       { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
@@ -95,31 +94,11 @@ export const GROUPS: ToolGroup[] = [
       { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain, turn it with the wheel, and click again. It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
       { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high - turn it with the wheel, and click again. It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
       { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high - turn it with the wheel, and click again. It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
-    ],
-  },
-  {
-    name: 'Place',
-    hint: 'What is made at the workbench: lights, and ladders. And somewhere for those with nothing to do.',
-    tools: [
       { id: 'torch', name: 'Torch', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: WARM, how: 'cell' },
       { id: 'lantern', name: 'Lantern', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: WARM, how: 'cell' },
       { id: 'ladder', name: 'Ladder', hint: 'Click a wall, or drag up it: each ladder takes a dwarf one cell higher.', piece: 'ladder', colour: WARM, how: 'wall' },
       { id: 'meet', name: 'Gathering place', hint: 'Click a floor under the mountain, turn it with the wheel, and click again: a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
-    ],
-  },
-  {
-    name: 'Clear',
-    hint: 'Take down what was built, or take an order back.',
-    tools: [
-      { id: 'remove', name: 'Take down', hint: 'Drag across what was built or placed, to have it taken away.', colour: RED, how: 'in' },
-      { id: 'cancel', name: 'Cancel orders', hint: 'Drag across anything marked or planned, to take the order back.', colour: PALE, how: 'both' },
-    ],
-  },
-  {
-    name: 'Gather',
-    hint: 'What grows out of doors: trees are felled for wood.',
-    tools: [
-      { id: 'fell', name: 'Fell trees', hint: `Click a tree, or drag across the ground out of doors: every tree in it is felled. A tree takes a dwarf ${TREE_CFG.time / 60 === 1 ? 'a minute' : TREE_CFG.time + ' seconds'}, and gives ${TREE_CFG.wood} wood.`, colour: LEAF, how: 'area' },
+      { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, ${HOARD.cell} to each half - and when it is full they heap them on the floor round it, so that the heap grows. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
     ],
   },
   {
@@ -133,11 +112,10 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Hold',
-    hint: 'What makes a hall a hold: a hoard for the gold, with doors to shut it in.',
+    hint: 'Doors to shut the gold in.',
     tools: [
-      { id: 'hoard', name: 'Hoard', hint: `Click a floor under the mountain: the coins are heaped there, up to ${HOARD.cell} in a place - and when that is full, on the floor round it, so that the heap grows. Take down (5) takes it away again.`, colour: GOLDEN, how: 'spot' },
-      { id: 'door', name: 'Door', hint: 'Click the floor of a way through under the mountain that is one cell wide and two high: a door of plank and iron is hung there. Shut, it stops all but your own folk - and the king, until he opens it. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'door', colour: GREEN, how: 'door' },
-      { id: 'ingate', name: 'Inner gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of timber are hung there, and the tall folk of the valley get through. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'ingate', colour: GREEN, how: 'door' },
+      { id: 'door', name: 'Door', hint: 'Click the floor of a way through under the mountain that is one cell wide and two high: a door of plank and iron is hung there. Shut, it stops all but your own folk - and the king, until he opens it. Click it with nothing in hand, or press G beside it, to shut or open it; Shift-click takes it down.', struct: 'door', colour: GREEN, how: 'door' },
+      { id: 'ingate', name: 'Inner gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of timber are hung there, and the tall folk of the valley get through. Click it with nothing in hand, or press G beside it, to shut or open it; Shift-click takes it down.', struct: 'ingate', colour: GREEN, how: 'door' },
     ],
   },
 ];
@@ -154,6 +132,23 @@ const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? 
 const MARKET_REACH = 6;
 /** How tall a tree is taken to be, and how wide, when it is pointed at or shown as marked. */
 const TREE_TALL = 3.6, TREE_WIDE = 0.8;
+
+/**
+ * With nothing in hand, what a click would do to what is pointed at, where it is not a trader or one of the
+ * works that answers to a click itself: take back an order (`task`), ask what to do with a tree, have
+ * something built taken away (`thing`), or - as the king - put his own pick to the rock.
+ */
+export interface Aim {
+  what: 'task' | 'tree' | 'thing' | 'rock';
+  x: number;
+  y: number;
+  z: number;
+  /** Of an order: digging or taking away, a piece planned, one of the works, a tree to be felled, or something about to be taken away. */
+  kind?: 'mark' | 'plan' | 'struct' | 'fell' | 'soon';
+}
+
+/** How many cells of one order are followed, at the most, when the whole of it is taken back. */
+const ORDER_MAX = 40000;
 
 /** What a click with nothing in hand would be on. */
 export interface Thing {
@@ -196,6 +191,12 @@ export class Marker {
   hover: Hit | null = null;
   /** With nothing in hand: what a click would be on, if it would be on anything. */
   thing: Thing | null = null;
+  /** With nothing in hand: what a click would do, where it is not on such a thing. */
+  aim: Aim | null = null;
+  /** A tree has been clicked, with nothing in hand: asked what is to be done with it. */
+  onTree: ((x: number, y: number, z: number) => void) | null = null;
+  /** The button is held down on rock the king is digging: he goes on to the next that is pointed at. */
+  private digging = false;
   /** A line about what is being marked, for the screen; and one about what to do next with it. */
   label = '';
   tip = '';
@@ -483,6 +484,113 @@ export class Marker {
     return [Math.hypot(o.x + d.x * t - x, py - clamp(py, y0, y1), o.z + d.z * t - z), t];
   }
 
+  /** The first cell along the cursor's ray, short of `far`, where something is planned that is not there yet: a piece, or one of the works. */
+  private planUnder(far: number): { x: number; y: number; z: number; struct: boolean } | null {
+    const g = this.game, o = this.origin, d = this.dir;
+    if (g.builds.size === 0 && g.structs.size === 0) return null;
+    let last = -1;
+    for (let t = 0; t <= Math.min(far, 200); t += 0.2) {
+      const x = Math.floor(o.x + d.x * t), y = Math.floor(o.y + d.y * t), z = Math.floor(o.z + d.z * t);
+      if (x < 0 || y < 0 || z < 0 || x >= WX || y >= WY || z >= WZ) continue;
+      if (this.cut !== null && y >= this.cut) continue;
+      const key = cellKey(x, y, z);
+      if (key === last) continue;
+      last = key;
+      if (g.builds.has(key)) return { x, y, z, struct: false };
+      const s = g.structAt.get(key);
+      if (s && (!s.built || s.remove)) return { x, y, z, struct: true };
+    }
+    return null;
+  }
+
+  /** With nothing in hand: what a click would do to what is under the cursor (see `Aim`). */
+  private aimAt(hover: Hit | null): Aim | null {
+    const g = this.game, w = g.world;
+    this.ray();
+    const o = this.origin, d = this.dir;
+    // What stands in the open - a torch, a ladder - is pointed at too.
+    const hit = w.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 500, true, this.cut ?? Infinity);
+    const far = hit ? hit.t : 200;
+    if (this.cut === null) {
+      const tr = this.treeUnder(hover ? hover.t : 160);
+      if (tr) return g.fells.has(cellKey(tr.x, tr.y, tr.z)) ? { what: 'task', kind: 'fell', x: tr.x, y: tr.y, z: tr.z } : { what: 'tree', x: tr.x, y: tr.y, z: tr.z };
+    }
+    const plan = this.planUnder(far);
+    if (plan) return { what: 'task', kind: plan.struct ? 'struct' : 'plan', x: plan.x, y: plan.y, z: plan.z };
+    if (!hit) return null;
+    const { x, y, z } = hit;
+    if (g.removingSoon(x, y, z)) return { what: 'task', kind: 'soon', x, y, z };
+    if (w.dig.has(x, y, z)) return { what: 'task', kind: 'mark', x, y, z };
+    // One of the works that stands answers to a click itself, where it has something to say to one.
+    const s = g.structAt.get(cellKey(x, y, z));
+    if (s && s.built && !s.remove && (SMELT[s.kind] || s.kind === 'bench' || s.kind === 'smithy' || s.kind === 'rack' || s.kind === 'kingrack' || isDoor(s.kind))) return null;
+    if (g.removableAt(x, y, z)) return { what: 'thing', x, y, z };
+    // The treasury chest and the heap about it, by the floor they lie on.
+    if (hit.ny === 1 && g.hoardAt(cellKey(x, y + 1, z))) return g.removingSoon(x, y + 1, z) ? { what: 'task', kind: 'soon', x, y: y + 1, z } : { what: 'thing', x, y: y + 1, z };
+    if (g.kingIn && hover && !g.kingDigWhy(hover.x, hover.y, hover.z)) return { what: 'rock', x: hover.x, y: hover.y, z: hover.z };
+    return null;
+  }
+
+  /** The cells of one order, followed from one of them through those beside it: what is marked to be dug or taken away, or pieces that are planned. */
+  private orderOf(x: number, y: number, z: number, plan: boolean): number[] {
+    const g = this.game;
+    const has = (k: number): boolean => (plan ? g.builds.has(k) : g.world.dig.has(k & 255, k >> 16, (k >> 8) & 255));
+    const first = cellKey(x, y, z);
+    const seen = new Set<number>([first]), out = [first];
+    for (let i = 0; i < out.length && out.length < ORDER_MAX; i++) {
+      const k = out[i];
+      const cx = k & 255, cz = (k >> 8) & 255, cy = k >> 16;
+      for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+        const nx = cx + dx, ny = cy + dy, nz = cz + dz;
+        if (nx < 0 || ny < 0 || nz < 0 || nx >= WX || ny >= WY || nz >= WZ) continue;
+        const nk = cellKey(nx, ny, nz);
+        if (seen.has(nk) || !has(nk)) continue;
+        seen.add(nk);
+        out.push(nk);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * A click with nothing in hand, on what is aimed at. An order is taken back - the one cell of it, or with
+   * `whole` every cell of it that hangs together; a tree is asked about; something built is to be taken
+   * away; rock within the king's reach is dug. False if there was nothing of the kind there.
+   */
+  private act(whole: boolean): boolean {
+    const a = this.aim, g = this.game;
+    if (!a) return false;
+    const one = (x: number, y: number, z: number): Box => ({ x0: x, y0: y, z0: z, x1: x, y1: y, z1: z });
+    if (a.what === 'tree') {
+      this.onTree?.(a.x, a.y, a.z);
+      return true;
+    }
+    if (a.what === 'rock') {
+      this.digging = true;
+      this.strike(true);
+      return true;
+    }
+    if (a.what === 'thing' || a.kind === 'soon') {
+      const did = g.pointRemove(a.x, a.y, a.z);
+      this.onApply?.(did === 0 ? 0 : 1, did < 0 ? 'cancel' : 'remove', '');
+      return true;
+    }
+    let n = 0;
+    if (whole && (a.kind === 'mark' || a.kind === 'plan')) {
+      // Runs of them along x, a box each.
+      const cells = this.orderOf(a.x, a.y, a.z, a.kind === 'plan').sort((p, q) => p - q);
+      for (let i = 0; i < cells.length; ) {
+        let j = i;
+        while (j + 1 < cells.length && cells[j + 1] === cells[j] + 1 && (cells[j] & 255) !== 255) j++;
+        const k = cells[i];
+        n += g.cancel({ x0: k & 255, y0: k >> 16, z0: (k >> 8) & 255, x1: cells[j] & 255, y1: k >> 16, z1: (k >> 8) & 255 });
+        i = j + 1;
+      }
+    } else n = g.cancel(one(a.x, a.y, a.z));
+    this.onApply?.(n, 'cancel', '');
+    return true;
+  }
+
   /** With nothing in hand: the trader or the work that is under the cursor. */
   private find(hit: Hit | null): Thing | null {
     const g = this.game;
@@ -570,7 +678,9 @@ export class Marker {
     }
     if (button !== 0) return;
     if (this.tool === 'none') {
-      // Nothing in hand, and looking on from above: the king is sent to the ground that is pressed on.
+      // Nothing in hand: an order is taken back, a tree asked about, something built taken away, rock dug by the king.
+      if (!this.armed && this.act(this.input.key('ShiftLeft', 'ShiftRight'))) return;
+      // Else, looking on from above: the king is sent to the ground that is pressed on.
       if (!this.canOrder || this.input.locked) return;
       let hit = this.pick();
       // The very place that is pressed on - where it is the top of the ground, and not the side of a step.
@@ -589,15 +699,12 @@ export class Marker {
       this.ord = { x: hit.x, y: hit.y + 1, z: hit.z, gx, gz, px: this.input.x, py: this.input.y, ang: NaN };
       return;
     }
-    if (this.tool === 'hand') {
-      this.strike(true);
-      return;
-    }
     if (this.tool === 'hoard') {
       const hit = this.pick();
       if (!hit || hit.ny !== 1) return;
-      const why = this.game.placeHoard(hit.x, hit.y + 1, hit.z);
-      this.onApply?.(why ? 0 : 1, 'hoard', why);
+      const why = this.game.placeHoard(hit.x, hit.y + 1, hit.z, this.chestDir());
+      this.onApply?.(why ? 0 : 1, 'hoard', why.replace(/\.$/, ''));
+      if (!why) this.tool = 'none';
       return;
     }
     if (toolOf(this.tool)?.how === 'door') {
@@ -697,7 +804,17 @@ export class Marker {
     return true;
   }
 
+  /** Which way the chest's length runs, set down from here: across the way it is looked at, and turned from there as it has been turned. (+x, -x, +z, -z.) */
+  private chestDir(): number {
+    const d = this.dir;
+    const across = Math.abs(d.x) >= Math.abs(d.z) ? (d.x > 0 ? 2 : 3) : d.z > 0 ? 1 : 0;
+    // A quarter turn at a time: +x, +z, -x, -z.
+    const round = [0, 2, 1, 3];
+    return round[(round.indexOf(across) + this.turn) & 3];
+  }
+
   release(button: number): void {
+    if (button === 0) this.digging = false;
     if (button === 2) {
       if (this.ord) {
         // The right button, while he is being sent: it is taken back.
@@ -1083,7 +1200,7 @@ export class Marker {
       this.apply();
       return true;
     }
-    if (code === 'KeyR' && this.def?.how === 'works' && this.phase === 0) {
+    if (code === 'KeyR' && (this.def?.how === 'works' || this.tool === 'hoard') && this.phase === 0) {
       this.turn = (this.turn + (this.input.key('ShiftLeft', 'ShiftRight') ? 3 : 1)) & 3;
       return true;
     }
@@ -1207,6 +1324,55 @@ export class Marker {
     this.actors.setPreview(shapes, 0.62, 0.8, 1.0, 0.24);
   }
 
+  /** The whole of what stands in a cell, as a box to show: one of the works, or the one cell. */
+  private wholeOf(x: number, y: number, z: number, tint: [number, number, number, number]): Slab {
+    const s = this.game.structAt.get(cellKey(x, y, z));
+    if (s) return { x: s.x - 0.02, y: s.y, z: s.z - 0.02, sx: s.sx + 0.04, sy: s.h + 0.02, sz: s.sz + 0.04, tint };
+    return { x: x - 0.02, y: y - 0.02, z: z - 0.02, sx: 1.04, sy: 1.04, sz: 1.04, tint };
+  }
+
+  /** With nothing in hand: what is about to be taken away is shown, and what a click would do to what is pointed at. */
+  private idle(): void {
+    const g = this.game, a = this.aim;
+    const shapes: Slab[] = [];
+    // What is to go, the dwarfs not yet told: it comes and goes, so that it is seen it can still be let be.
+    if (g.removeSoon.size > 0) {
+      const beat = 0.2 + 0.14 * Math.sin(performance.now() / 110);
+      for (const k of g.removeSoon.keys()) shapes.push(this.wholeOf(k & 255, k >> 16, (k >> 8) & 255, [RED[0], RED[1], RED[2], beat]));
+    }
+    if (g.kingDigAt >= 0) {
+      // The block the king's pick is in: brighter as he goes at it.
+      const k = g.kingDigAt;
+      const done = Math.min(1, g.kingDigT / g.kingDigOf);
+      this.label = `The king digs · ${Math.round(done * 100)}%`;
+      shapes.push({ x: (k & 255) - 0.01, y: (k >> 16) - 0.01, z: ((k >> 8) & 255) - 0.01, sx: 1.02, sy: 1.02, sz: 1.02, tint: [WARM[0], WARM[1], WARM[2], 0.16 + 0.3 * done] });
+    }
+    if (a) {
+      if (a.what === 'rock') {
+        const h = this.hover!;
+        if (g.kingDigAt < 0) {
+          this.label = "King's pick";
+          shapes.push({ ...onFace(h.nx, h.ny, h.nz, h.x, h.y, h.z, h.x, h.y, h.z), tint: [WARM[0], WARM[1], WARM[2], 0.3] });
+        }
+        // The button held down: on to the next, as each is done.
+        if (this.digging && this.input.down[0]) this.strike(false);
+      } else if (a.what === 'tree') {
+        this.label = `Tree · ${TREE_CFG.wood} wood`;
+        for (const s of this.trees(a.x, a.z, a.x, a.z)) shapes.push({ ...s, tint: [LEAF[0], LEAF[1], LEAF[2], 0.2] });
+      } else if (a.what === 'thing') {
+        this.label = 'Take down';
+        shapes.push(this.wholeOf(a.x, a.y, a.z, [RED[0], RED[1], RED[2], 0.16]));
+      } else {
+        this.label = a.kind === 'soon' ? 'Leave it standing' : 'Cancel';
+        this.tip = a.kind === 'mark' || a.kind === 'plan' ? 'Shift-click: the whole order' : '';
+        if (a.kind === 'fell') shapes.push({ x: a.x + 0.5 - TREE_WIDE / 2, y: a.y, z: a.z + 0.5 - TREE_WIDE / 2, sx: TREE_WIDE, sy: TREE_TALL, sz: TREE_WIDE, tint: [PALE[0], PALE[1], PALE[2], 0.24] });
+        else if (a.kind !== 'soon') shapes.push(this.wholeOf(a.x, a.y, a.z, [PALE[0], PALE[1], PALE[2], 0.24]));
+      }
+    }
+    if (!this.input.down[0]) this.digging = false;
+    this.actors.setPreview(shapes, 1, 1, 1, 0.24);
+  }
+
   /** Once a frame: follow the cursor, and show what is marked. */
   update(): void {
     const def = toolOf(this.tool);
@@ -1214,12 +1380,15 @@ export class Marker {
     if (!def) {
       this.hover = seeing ? this.pick() : null;
       this.thing = seeing ? this.find(this.hover) : null;
+      this.aim = seeing && !this.thing && !this.ord && !this.armed ? this.aimAt(this.hover) : null;
       this.label = '';
       this.tip = '';
       if (this.ord) this.ordering();
-      else this.actors.setPreview([], 0, 0, 0);
+      else this.idle();
       return;
     }
+    this.aim = null;
+    this.digging = false;
     this.ord = null;
     this.thing = null;
     const [r, g, b] = def.colour;
@@ -1249,10 +1418,17 @@ export class Marker {
         this.actors.setPreview([], 0, 0, 0);
         return;
       }
-      const why = this.game.hoardWhy(hit.x, hit.y + 1, hit.z);
-      this.label = why ? `${def.name} · ${why}` : `${def.name}`;
-      this.tip = why ? '' : 'Click to place';
-      this.actors.setPreview([onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], why ? 0.5 : r, why ? 0.5 : g, why ? 0.5 : b, why ? 0.12 : 0.3);
+      const gm = this.game, y = hit.y + 1;
+      let dir = this.chestDir(), second = -1;
+      for (let k = 0; k < 4 && second < 0; k++) {
+        second = gm.chestSite(hit.x, y, hit.z, (dir + k) & 3);
+        if (second >= 0) dir = (dir + k) & 3;
+      }
+      const why = second >= 0 ? '' : gm.hoardWhy(hit.x, y, hit.z) || 'it wants a floor of two side by side';
+      this.label = why ? `${def.name} · ${why.replace(/\.$/, '')}` : gm.hoards.length > 0 ? `${def.name} · move it here` : def.name;
+      this.tip = why ? '' : 'Click to place · R turns';
+      const x2 = second >= 0 ? second & 255 : hit.x, z2 = second >= 0 ? (second >> 8) & 255 : hit.z;
+      this.actors.setPreview([onFace(0, 1, 0, Math.min(hit.x, x2), hit.y, Math.min(hit.z, z2), Math.max(hit.x, x2), hit.y, Math.max(hit.z, z2))], why ? 0.5 : r, why ? 0.5 : g, why ? 0.5 : b, why ? 0.12 : 0.3);
       return;
     }
     if (def.how === 'door') {
@@ -1273,42 +1449,6 @@ export class Marker {
       const across = dir >= 2;
       const sheet: Slab = across ? { x: site.x, y: site.y, z: site.z + 0.44, sx: site.sx, sy: site.h, sz: 0.12 } : { x: site.x + 0.44, y: site.y, z: site.z, sx: 0.12, sy: site.h, sz: site.sz };
       this.actors.setPreview(ok ? [sheet] : [onFace(0, 1, 0, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], ok ? r : 0.5, ok ? g : 0.5, ok ? b : 0.5, ok ? 0.3 : 0.12);
-      return;
-    }
-    if (def.how === 'hand') {
-      // The block his pick would bite on, flat on its face: grey where he cannot get at it, and brighter as he goes at it.
-      const gm = this.game;
-      const hit = seeing ? this.pick() : null;
-      this.hover = hit;
-      this.label = '';
-      this.tip = '';
-      if (gm.kingDigAt >= 0) {
-        const k = gm.kingDigAt;
-        const x = k & 255, z = (k >> 8) & 255, y = k >> 16;
-        const done = Math.min(1, gm.kingDigT / gm.kingDigOf);
-        this.label = `The king digs · ${Math.round(done * 100)}%`;
-        this.tip = 'Hold to keep digging';
-        const shapes: Slab[] = [];
-        if (hit && hit.x === x && hit.y === y && hit.z === z) shapes.push(onFace(hit.nx, hit.ny, hit.nz, x, y, z, x, y, z));
-        else shapes.push({ x: x - 0.01, y: y - 0.01, z: z - 0.01, sx: 1.02, sy: 1.02, sz: 1.02 });
-        this.actors.setPreview(shapes, r, g, b, 0.16 + 0.3 * done);
-        return;
-      }
-      if (!hit) {
-        this.actors.setPreview([], 0, 0, 0);
-        return;
-      }
-      const why = gm.kingIn ? gm.kingDigWhy(hit.x, hit.y, hit.z) : 'be the king first (Tab)';
-      if (why) {
-        this.label = `King's pick · ${why}`;
-        this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], 0.5, 0.5, 0.5, 0.12);
-        return;
-      }
-      this.label = "King's pick";
-      this.tip = 'Click to dig';
-      this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], r, g, b, 0.3);
-      // The button held down: on to the next, as each is done.
-      if (this.input.down[0]) this.strike(false);
       return;
     }
     if (this.phase === 0) {

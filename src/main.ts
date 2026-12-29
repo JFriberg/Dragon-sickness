@@ -16,6 +16,7 @@ import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink } from './ui/hud';
+import { ICON } from './ui/icons';
 import { Input } from './ui/input';
 import { Marker, gateCost } from './ui/marker';
 
@@ -167,6 +168,9 @@ const link: HudLink = {
     keepPrefs();
     sound.setVolume(v);
   },
+  takeDown(s) {
+    game.pointRemoveOf(s);
+  },
   setKingName(name) {
     const n = name.trim().slice(0, 24);
     prefs.kingName = n;
@@ -190,6 +194,14 @@ const link: HudLink = {
 const hud = new Hud(ui, link);
 
 function wire(): void {
+  marker.onTree = (x, y, z) => {
+    const chop = (): void => {
+      if (game.markFell({ x0: x, y0: y - 1, z0: z, x1: x, y1: y - 1, z1: z }) > 0) sound.click();
+    };
+    // (With the mouse held there is nothing to click a choice with: it is done at once.)
+    if (input.locked) chop();
+    else hud.choose(input.x, input.y, [{ icon: ICON.axe, text: 'Chop down', run: chop }]);
+  };
   marker.onApply = (n, tool, why) => {
     // Rock about the way in that was asked for is left standing: said, so that it is not wondered at.
     const spared = game.gateSpared;
@@ -208,7 +220,7 @@ function wire(): void {
     } else if (n > 0) {
       // Nothing to say: the mark on the rock says it.
     } else if (why) hud.toast(why + '.', 'bad', 4);
-    else if (tool !== 'none') hud.toast(tool === 'cancel' ? 'Nothing to cancel.' : 'Nothing to do there.', '', 3);
+    else if (tool !== 'none' && tool !== 'cancel' && tool !== 'remove') hud.toast('Nothing to do there.', '', 3);
   };
 }
 wire();
@@ -542,7 +554,7 @@ function toggleGate(): void {
     }
   }
   if (game.gateLevel === 0) {
-    hud.toast('No gate yet: Construct (3), Entrance gate (5).', 'bad', 7);
+    hud.toast('No gate yet: Build (3), Entrance gate (5).', 'bad', 7);
     return;
   }
   if (game.workGate()) return;
@@ -556,7 +568,7 @@ function toggleGate(): void {
 /** Have the dwarfs keep the gate - shut at nightfall, open at daybreak - or not. */
 function toggleKeep(): void {
   if (game.gateLevel === 0) {
-    hud.toast('No gate yet: Construct (3), Entrance gate (5).', 'bad', 7);
+    hud.toast('No gate yet: Build (3), Entrance gate (5).', 'bad', 7);
     return;
   }
   game.keepGate(!game.gateKept);
@@ -597,7 +609,13 @@ function useThing(): boolean {
   }
   const s = th.struct;
   if (!s) return false;
-  if (!s.built) return false;
+  if (!s.built || s.remove) return false;
+  // Shift, and it is to be taken down - or, asked again at once, left standing.
+  if (input.key('ShiftLeft', 'ShiftRight')) {
+    game.pointRemoveOf(s);
+    sound.click();
+    return true;
+  }
   if (SMELT[s.kind]) hud.openFurnace(s);
   else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
   else if (s.kind === 'rack' || s.kind === 'kingrack') hud.openRack(s);
@@ -606,6 +624,7 @@ function useThing(): boolean {
     game.toggleDoor(s);
     return true;
   } else return false;
+  hud.panelFor(s);
   freeMouse();
   sound.click();
   return true;
@@ -613,6 +632,7 @@ function useThing(): boolean {
 
 input.onPress = (b) => {
   sound.start();
+  hud.closeChoice();
   if (hud.titleOpen) return;
   // As the king, the first press takes hold of the mouse: it is his head that it turns.
   if (link.mode === 'king' && !input.locked && !noLock && !input.lockFailed && b === 0 && marker.phase === 0) {
@@ -630,7 +650,7 @@ input.onKey = (raw, e) => {
   if (hud.titleOpen) return;
   sound.start();
   const code = raw === 'NumpadEnter' ? 'Enter' : raw;
-  if (code === 'Escape' && hud.closePanel()) return;
+  if (code === 'Escape' && (hud.closeChoice() || hud.closePanel())) return;
   if (marker.key(code)) return;
   const step = e.shiftKey ? 10 : 1;
   switch (code) {
@@ -886,8 +906,8 @@ function hear(e: GameEvent): void {
     case 'hoard':
       if (e.on) {
         sound.chime();
-        hud.toast('Hoard begun.', 'good', 8);
-      } else hud.toast('Hoard removed.', '', 5);
+        hud.toast(e.moved ? 'The treasury chest is moved: the coins follow.' : 'Treasury chest set down.', 'good', 6);
+      } else hud.toast('Treasury chest taken up.', '', 5);
       break;
     case 'market':
       if (e.open) {
@@ -908,16 +928,16 @@ function hear(e: GameEvent): void {
       hud.toast(`${e.n} ${RES_NAME[e.give].toLowerCase()} → ${e.m} ${RES_NAME[e.get].toLowerCase()}`, 'good', 3);
       break;
     case 'hint':
-      if (e.what === 'bench') hud.toast('No workbench: Construct (3), Workbench (1).', 'bad', 10);
-      else if (e.what === 'wood') hud.toast('No wood for ladders: fell trees (6).', 'bad', 10);
-      else if (e.what === 'yard') hud.toast('No stockpile: Construct (3), Stockpile (4).', '', 10);
+      if (e.what === 'bench') hud.toast('No workbench: Build (3), Workbench (1).', 'bad', 10);
+      else if (e.what === 'wood') hud.toast('No wood for ladders: click a tree to chop it down.', 'bad', 10);
+      else if (e.what === 'yard') hud.toast('No stockpile: Build (3), Stockpile (4).', '', 10);
       else if (e.what === 'gate') hud.toast('A trader found the gate shut.', 'bad', 8);
-      else if (e.what === 'coins') hud.toast('Coins want a hoard: Hold (8), Hoard (1).', '', 12);
-      else if (e.what === 'hoard') hud.toast('Coins want a hoard: Hold (8), Hoard (1).', '', 11);
-      else if (e.what === 'rack') hud.toast('Arms want a rack: Arms (7), Weapon rack (2).', '', 10);
+      else if (e.what === 'coins') hud.toast('Coins want a treasury chest: Build (3).', '', 12);
+      else if (e.what === 'hoard') hud.toast('Coins want a treasury chest: Build (3).', '', 11);
+      else if (e.what === 'rack') hud.toast('Arms want a rack: Arms (4), Weapon rack (2).', '', 10);
       else if (e.what === 'arms') hud.toast("The king's arms are ready: click his rack.", 'good', 10);
       else if (e.what === 'blockway') hud.toast('The block is stopped: send it round.', '', 7);
-      else if (e.what === 'furnaces') hud.toast('Rock is burnt in a Stone furnace now: Construct (3), 6.', '', 14);
+      else if (e.what === 'furnaces') hud.toast('Rock is burnt in a Stone furnace now: Build (3), 6.', '', 14);
       else if (e.what === 'lowgate') hud.toast(`Traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5).`, 'bad', 12);
       else hud.toast('Traders need a way three cells high to the market.', 'bad', 10);
       break;

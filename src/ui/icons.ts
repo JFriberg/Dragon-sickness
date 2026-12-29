@@ -50,20 +50,14 @@ export const RES_ICON: readonly string[] = [
 export const GROUP_ICON: readonly string[] = [
   // dig: a pick
   line('<path d="M4 10c5-5 11-5 16 0M12 6.3L6 20"/>'),
-  // build: laid blocks
+  // blocks: laid blocks
   line('<rect x="3" y="5" width="18" height="14" rx="1"/><path d="M3 12h18M9 5v7M15 12v7"/>'),
-  // construct: a hammer
+  // build: a hammer
   line('<path d="M13.5 3.5l7 7-3 3-7-7zM12 9l-8 8 3 3 8-8"/>'),
-  // place: a flame
-  line('<path d="M12 3c4 4 5.5 6 5.5 9.5a5.5 5.5 0 0 1-11 0c0-2.3 1-4 2.3-5.2 0 1.8.9 2.9 1.9 3.2 0-3 .2-4.700 1.3-7.5z"/>'),
-  // clear: a cross
-  line('<path d="M6 6l12 12M18 6L6 18"/>'),
-  // gather: a tree
-  line('<path d="M12 3l6 8h-3.500l4.500 6H5l4.500-6H6zM12 17v4"/>'),
   // arms: a shield
   line(`<path d="${SHIELD}"/><path d="M12 7v10M8 11h8"/>`),
-  // hold: a chest
-  line('<path d="M4 10a8 5 0 0 1 16 0v9H4zM4 12h16M12 11v4"/>'),
+  // hold: a door
+  line('<path d="M6 21V4h12v17M4 21h16M15 12v2"/>'),
 ];
 
 /** The buttons. */
@@ -82,6 +76,8 @@ export const ICON = {
   clock: line('<circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/>'),
   save: line('<path d="M5 4h11l3 3v13H5zM8 4v5h7V4M8 20v-6h8v6"/>'),
   plus: line('<path d="M12 5v14M5 12h14"/>'),
+  axe: line('<path d="M5 20L14.5 8.5M13 4l7 7c-3 2-6 2-8 0s-1-5 1-7z"/>'),
+  bin: line('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   mouse: line('<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>'),
 } as const;
 
@@ -121,7 +117,7 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   rack: line('<path d="M3 20h18M6 20V5M18 20V5M6 9h12M10 9v8M14 9v8"/>'),
   kingrack: ICON.crown,
   // the hold
-  hoard: RES_ICON[4],
+  hoard: line('<path d="M4 10a8 5 0 0 1 16 0v9H4zM4 12h16M12 11v4"/>'),
   door: line('<path d="M6 21V4h12v17M4 21h16M15 12v2"/>'),
   ingate: line('<path d="M4 21V4h16v17M2 21h20M12 4v17M9.5 12v2M14.5 12v2"/>'),
 };
