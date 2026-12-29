@@ -814,6 +814,94 @@ def mint_coins(lv):
 # ---- all of it ------------------------------------------------------------------------------------------------------------
 
 
+# ---- the fire bowl ----------------------------------------------------------------------------------------------------------
+
+BOWL_RIM = 0.9  # how high the rim of the bowl stands
+BOWL_R = 0.93  # and how far out from its middle
+BOWL_BED = 0.8  # the top of what lies in it
+
+
+def bowl_strap(a, sk):
+    """A strap of iron from the foot up under the dish to its rim, on the side that looks the way `a` turns."""
+    c, s = math.cos(a), math.sin(a)
+    line = ((0.5, 0.235), (0.43, 0.3), (0.385, 0.44), (0.42, 0.535), (0.6, 0.605), (0.78, 0.71), (0.905, 0.83), (0.955, 0.915))
+    ps = [tube([(c * r, y, s * r) for r, y in line], 0.05, sk, sides=4, steps=2, squash=0.35, up=(-s, 0, c))]
+    for r, y in ((0.47, 0.268), (0.4, 0.49), (0.69, 0.655), (0.93, 0.87)):
+        ps.append(ball(0.026, Skin(0x565b66, metal=0.85, rough=0.4), sub=1).at(c * (r + 0.022), y - 0.012, s * (r + 0.022)))
+    return ps
+
+
+def billet(i, L, r, lit):
+    """A billet of wood in the fire, lying along x about its middle: burnt black and cracked - and, where the fire
+    has it, the red of the coals on its under side."""
+    sk = Skin(0x0f0d0b, rough=1.0, flat=True, vary=0.25, edge=0.15)
+    p = loft([(-L / 2, r * 0.7, r * 0.7), (-L / 2 + 0.05, r, r * 0.94), (-L * 0.12, r * 1.06, r), (L * 0.2, r * 0.94, r * 1.02), (L / 2 - 0.05, r * 0.9, r * 0.86), (L / 2, r * 0.6, r * 0.6)], sk, seg=6, steps=1, turn=rr(i, 4) * 3)
+    p.rot('z', -X90)
+    if lit:
+        p.tint(0xd8440e, 0.8, lambda v: (-v[:, 1] / r - 0.1) * 0.9)
+    else:
+        p.tint(0x6f6d69, 0.22, lambda v: (v[:, 1] / r - 0.2) * 1.2)
+    return p
+
+
+def tongue(x, y, z, s, sk, wide=1.5, lean=0.0):
+    """A tongue of an open fire: as a furnace's, and broader in the foot."""
+    return flame(0, 0, 0, s, sk, lean=lean).scale(wide, 1, wide).at(x, y, z)
+
+
+def bowl_pieces(lit):
+    """The fire bowl: two cells by two, and with its fire two high. A wide dish of black iron, hammered, on a short
+    round foot - three straps riveted from the foot up under the dish to its rim - standing on a paved floor. It is
+    heaped with coal, and billets laid across that. `lit`: 0 out - black coal, grey ash; 1 burning - the coal red and
+    white, and the fire standing over it as high again as the bowl."""
+    black = Skin(0x26282d, metal=0.75, rough=0.5, flat=True, vary=0.1)
+    band = Skin(0x30333a, metal=0.8, rough=0.5)
+    state = WORKING if lit else COLD
+    F = fires(state)
+    ps = floor(1.98, 1.98, 0.22, 2, 2)
+    # The foot: a drum that stands on a broad ring, and a collar where the dish sits on it.
+    ps.append(loft([(0.22, 0.56, 0.56), (0.265, 0.56, 0.56), (0.3, 0.44, 0.44), (0.47, 0.37, 0.37), (0.5, 0.42, 0.42), (0.545, 0.42, 0.42)], band, seg=16, steps=1, caps='none'))
+    # The dish, hammered out of one sheet: shallow, and wider than a dwarf is tall.
+    ps.append(loft([(0.52, 0.3, 0.3), (0.56, 0.5, 0.5), (0.63, 0.67, 0.67), (0.72, 0.8, 0.8), (0.82, 0.885, 0.885), (BOWL_RIM, BOWL_R, BOWL_R)], black, seg=20, steps=1, caps='bottom'))
+    # Its rim, rolled over a hoop, and worn bright where hands and tongs have been at it.
+    ps.append(torus(BOWL_R, 0.036, Skin(0x474b54, metal=0.85, rough=0.45), seg=20, sides=5).at(0, BOWL_RIM, 0))
+    inner = loft([(BOWL_BED - 0.02, 0.84, 0.84), (BOWL_RIM, BOWL_R - 0.02, BOWL_R - 0.02)], soot, seg=20, steps=1, caps='none')
+    inner.f = [tuple(reversed(q)) for q in inner.f]
+    ps.append(inner)
+    for k in range(3):
+        ps += bowl_strap(PI / 2 + k * 2 * PI / 3, band)
+    # What burns in it: a bed of coal to just under the rim, heaped towards the middle.
+    floor_ = cyl(0.85, 0.85, 0.02, bed if not lit else Skin(0x6e1806, glow=0.5, edge=0, ao=0.3), seg=20).at(0, BOWL_BED - 0.01, 0)
+    if not lit:
+        floor_.tint(0x8d8b86, 0.5, lambda v: 1 - np.hypot(v[:, 0], v[:, 2]) / 0.5)
+    ps.append(floor_)
+    n = 0
+    for ring, (rad, count, size, lift) in enumerate(((0.0, 1, 2.3, 0.2), (0.21, 6, 2.1, 0.15), (0.45, 10, 1.9, 0.08), (0.68, 14, 1.35, 0.02))):
+        for j in range(count):
+            a = (j + 0.5 * (ring % 2) + rr(n, 6) * 0.3) / count * 2 * PI
+            rj = rad * (0.92 + rr(n, 7) * 0.16)
+            # (At the edge of the bowl the coals are red, and no more: the white of it is in the middle.)
+            ps.append(ember(n * 3 + ring, WAITING if lit and ring == 3 else state, size).at(math.cos(a) * rj, BOWL_BED + lift + rr(n, 8) * 0.03, math.sin(a) * rj))
+            n += 1
+    # Three billets across the heap, their inner ends up on one another: what gives the fire its height.
+    for k in range(3):
+        a = 0.5 + k * 2 * PI / 3
+        ps.append(billet(k, 0.86, 0.075, lit).rot('z', 0.42).rot('y', -a).at(math.cos(a) * 0.27, BOWL_BED + 0.27, math.sin(a) * 0.27))
+    if lit:
+        hot, red = F['core'], F['fire']
+        y = BOWL_BED + 0.16
+        # The heart of it, three tongues wound about one another; a ring of lesser ones; and the small flames at the edge.
+        for x, z, s, sk, w, lean in ((0.02, -0.03, 3.3, hot, 1.45, 1.6), (-0.15, 0.11, 2.5, red, 1.3, -3.0), (0.17, 0.08, 2.1, red, 1.25, 3.2), (0.0, -0.2, 1.8, hot, 1.2, -1.5)):
+            ps.append(tongue(x, y + 0.02, z, s, sk, w, lean))
+        for j in range(6):
+            a = (j + 0.3) / 6 * 2 * PI
+            ps.append(tongue(math.cos(a) * 0.42, y - 0.06, math.sin(a) * 0.42, 1.2 + rr(j, 11) * 0.7, red if j % 2 else hot, 1.15, lean=math.cos(a) * 3.6))
+        for j in range(7):
+            a = (j + 0.75) / 7 * 2 * PI
+            ps.append(tongue(math.cos(a) * 0.66, BOWL_BED + 0.04, math.sin(a) * 0.66, 0.6 + rr(j, 12) * 0.4, red, 1.0, lean=math.cos(a) * 2))
+    return ps
+
+
 def makers():
     """Every part by name: what makes its pieces, and how it is shaded."""
     big = dict(ao=(0.5, 0.75), edge=0.35, ground=0.0)
@@ -823,6 +911,8 @@ def makers():
         m['forge%d' % lit] = (lambda lit=lit: forge_pieces(lit), big)
         m['kiln%d' % lit] = (lambda lit=lit: kiln_pieces(lit), big)
         m['gold%d' % lit] = (lambda lit=lit: gold_pieces(lit), dict(ao=(0.45, 0.6), edge=0.35, ground=0.0))
+    for lit in (0, 1):
+        m['bowl%d' % lit] = (lambda lit=lit: bowl_pieces(lit), dict(ao=(0.4, 0.7), edge=0.4, ground=0.0))
     m['mint'] = (mint_pieces, dict(ao=(0.5, 0.7), edge=0.35, ground=0.0))
     m['mintArm'] = (mint_arm_pieces, dict(ao=(0.2, 0.5), edge=0.4))
     for lv in (1, 2, 3):

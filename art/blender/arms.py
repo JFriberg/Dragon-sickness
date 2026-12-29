@@ -213,11 +213,11 @@ def leg_pieces():
 
 # ---- the shield and the spear ---------------------------------------------------------------------------------------------
 
-SHIELD = dict(h=1.2, w=0.78, keel=0.09, foot=0.3, notch=0.1, notchW=0.075, corner=0.1, gripX=0.26, gripZ=-0.135, gripLo=-0.27, gripHi=0.22)
+SHIELD = dict(h=1.2, w=0.82, keel=0.03, notch=0.17, notchW=0.06, bands=(-0.33, 0.27), bandH=0.07, shoe=0.1, gripX=0.26, gripZ=-0.11, gripLo=-0.27, gripHi=0.22)
 
 
 def inset(pts, by):
-    """A convex outline (anticlockwise) drawn in from each of its edges by so much."""
+    """An outline (anticlockwise) drawn in from each of its edges by so much."""
     n = len(pts)
     lines = []
     for i, p in enumerate(pts):
@@ -234,49 +234,86 @@ def inset(pts, by):
 
 
 def shield_pieces(boss=True):
-    """About its middle, its face to +z: two flat panels that meet in a ridge down its middle, their edges swept back
-    from it. Its foot is cut to a point; the middle of its top is notched, for a spear to lie in; and its upper
-    corners are cut at the slope of the foot, so that side by side and one course on the next they make a wall."""
+    """The tower shield, about its middle, its face to +z: a tall plate of steel as wide as a dwarf's place in the
+    line and square at every corner - so that side by side they close edge to edge, and a second course stands on
+    the first as one course of stone stands on another. Two flat panels meet in a low ridge down its middle. A shoe of
+    dark steel along its foot, and two bands across it, run from edge to edge: in a wall they run on from one shield
+    to the next. The middle of its top is cut out for spears to lie in: the one gap a wall of them has."""
     S = SHIELD
     hw, y0, y1 = S['w'] / 2, -S['h'] / 2, S['h'] / 2
-    drop = S['corner'] * (S['foot'] / hw)
-    outline = [(0, y0), (hw, y0 + S['foot']), (hw, y1 - drop), (hw - S['corner'], y1), (S['notchW'], y1), (0, y1 - S['notch'])]
-    face = inset(outline, [0.052, 0.046, 0.046, 0.046, 0.04, 0.02])
-    inner = inset(outline, [0.075, 0.066, 0.066, 0.066, 0.06, 0.03])
+    nw, ny = S['notchW'], y1 - S['notch']
     sweep = math.asin(S['keel'] / hw)
+
+    def out_to(z):
+        """How far out from the ridge a piece whose face stands at `z` may run, to end exactly at the shield's edge
+        when the panel is swept back: so that two shields side by side touch, and neither is in the other."""
+        return (hw - z * math.sin(sweep)) / math.cos(sweep)
+
+    # One panel, from the ridge outwards: along the foot, up the edge, along the top, and down into the cut.
+    edge = out_to(0.03)
+    outline = [(0, y0), (edge, y0), (edge, y1), (nw, y1), (nw, ny), (0, ny)]
+    face = inset(outline, [0.0, 0.034, 0.04, 0.03, 0.03, 0.0])
     ps = []
     for side in (1, -1):
-        panel = [prism(outline, 0.03, plate_d), prism(face, 0.014, plate if side > 0 else plate_l).at(0, 0, 0.018)]
-        # The field of it, let in a hair: the border stands proud all round.
-        field = prism(inner, 0.004, (plate if side > 0 else plate_l).but(vary=0.1)).at(0, 0, 0.032)
-        field.tint(0x6f7781, 0.35, lambda v: tri((v[:, 0] * 0.7 + v[:, 1]) * 9))
+        lit = plate if side > 0 else plate_l
+        panel = [prism(outline, 0.03, plate_d)]
+        # The field of it, standing a hair proud of its border, and hammered.
+        field = prism(face, 0.012, lit.but(vary=0.1)).at(0, 0, 0.03)
+        field.tint(0x6f7781, 0.3, lambda v: tri((v[:, 0] * 0.7 + v[:, 1]) * 9))
         panel.append(field)
-        for y in (-0.31, -0.17, -0.03, 0.11, 0.25, 0.39):
-            panel.append(rivet(hw - 0.023, y, 0.019, 0.013))
-        for k in range(1, 4):
-            t = k / 4
-            panel.append(rivet(hw * t - 0.004 + 0.03, y0 + S['foot'] * t + 0.036, 0.019, 0.012))
-        panel.append(rivet(hw - S['corner'] - 0.06, y1 - 0.023, 0.019, 0.012))
-        panel.append(rivet(S['notchW'] + 0.06, y1 - 0.023, 0.019, 0.012))
+        # The shoe, and the two bands: each from the ridge to the very edge.
+        run = out_to(0.048)
+        panel.append(box(run, S['shoe'], 0.024, plate_d, bevel=0.006).at(run / 2, y0 + S['shoe'] / 2, 0.036))
+        for k in range(3):
+            panel.append(rivet(hw * (0.2 + 0.3 * k), y0 + S['shoe'] / 2, 0.05, 0.014))
+        for y in S['bands']:
+            panel.append(box(run, S['bandH'], 0.02, plate_d, bevel=0.005).at(run / 2, y, 0.038))
+            for x in (0.11, 0.3):
+                panel.append(rivet(x, y, 0.05, 0.013))
+        # Down the edge, where the next shield stands against it.
+        for y in (-0.44, -0.18, -0.03, 0.12, 0.42, 0.53):
+            panel.append(rivet(hw - 0.018, y, 0.032, 0.011))
+        # The cut for the spears: a cheek of bright steel on either side of it, where the shafts wear.
+        panel.append(box(0.026, S['notch'] + 0.02, 0.03, trim, bevel=0.006).at(nw + 0.013, y1 - S['notch'] / 2 - 0.01, 0.033))
         for g in panel:
             g.rot('y', sweep)
             ps.append(g if side > 0 else g.scale(-1, 1, 1))
-    # The ridge itself: a bar set edge-on, from the point of the foot to the notch.
-    ridge = S['h'] - S['notch'] - 0.1
-    ps.append(box(0.024, ridge, 0.024, trim).rot('y', math.pi / 4).at(0, y0 + 0.06 + ridge / 2, 0.012))
+    # And the sill of it, which the lower spear lies on.
+    ps.append(box(nw * 2 + 0.05, 0.028, 0.034, trim, bevel=0.006).at(0, ny - 0.012, 0.03))
+    # The ridge itself: a bar set edge-on, from the foot to the sill - and a clasp on it over the shoe and each band,
+    # where the two halves of those are riveted together.
+    lo, hi = y0 + 0.004, ny - 0.026
+    ps.append(box(0.034, hi - lo, 0.034, plate_l.but(flat=False)).rot('y', math.pi / 4).at(0, (lo + hi) / 2, 0.026))
+    # (The one on the shoe ends with the foot: nothing of a shield stands below its foot, where the next course is.)
+    for y, h in [(y0 + S['shoe'] / 2 + 0.005, S['shoe'] - 0.01)] + [(y, S['bandH'] + 0.022) for y in S['bands']]:
+        ps.append(box(0.07, h, 0.022, steel, bevel=0.007).at(0, y, 0.05))
+        ps.append(rivet(0, y, 0.064, 0.013))
     if boss:
-        # The boss: four faces drawn up to a point, over the ridge, on a plate of its own.
-        ps.append(cone(0.128, 0.03, plate_d, seg=4).rot('x', X90).at(0, 0.07, 0.03))
-        ps.append(cone(0.1, 0.085, plate_l, seg=4).rot('x', X90).at(0, 0.07, 0.05))
-        ps.append(rivet(0, 0.07, 0.09, 0.02))
+        # The boss: four faces drawn up to a point, over the ridge, on a plate of its own - between the bands.
+        by = (S['bands'][0] + S['bands'][1]) / 2
+        ps.append(box(0.21, 0.21, 0.02, plate_d, bevel=0.006).rot('z', math.pi / 4).at(0, by, 0.04))
+        ps.append(cone(0.105, 0.09, steel.but(flat=True), seg=4).rot('x', X90).at(0, by, 0.092))
+        ps.append(rivet(0, by, 0.137, 0.019))
     # Behind: the grip - an upright bar bound in leather, on two studs.
-    gx, back = S['gripX'] * math.cos(sweep), -S['gripX'] * math.sin(sweep) - 0.015
+    gx, back = S['gripX'] * math.cos(sweep), -S['gripX'] * math.sin(sweep) - 0.004
     lo, hi = S['gripLo'], S['gripHi']
     ps.append(cyl(0.02, 0.02, hi - lo + 0.07, strap, seg=6).at(gx, (hi + lo) / 2, S['gripZ']))
     for i in range(7):
         ps.append(torus(0.021, 0.006, leather, seg=6, sides=3).at(gx, lo + 0.06 + i * 0.062, S['gripZ']))
     for y in (lo - 0.015, hi + 0.015):
         ps.append(box(0.03, 0.03, back - S['gripZ'], plate_d).at(gx, y, (back + S['gripZ']) / 2))
+    return ps
+
+
+def wall_pieces(n=4):
+    """A stretch of the wall, for looking at: `n` shields in the lower course and one fewer in the upper, each of
+    those over the joint between two - as the game stands them. Its foot along z = 0."""
+    S = SHIELD
+    ps = []
+    for i in range(n):
+        ps += each(shield_pieces(), lambda g: g.at((i - (n - 1) / 2) * S['w'], S['h'] / 2, 0))
+    for i in range(n - 1):
+        ps += each(shield_pieces(), lambda g: g.at((i - (n - 2) / 2) * S['w'], S['h'] * 1.5, 0))
     return ps
 
 
@@ -363,7 +400,7 @@ def pile_pieces():
 
 # ---- the racks --------------------------------------------------------------------------------------------------------
 
-RACK = dict(cols=(-1.05, -0.35, 0.35, 1.05), plinth=0.14, suitZ=0.2, shieldY=1.0, shieldZ=-0.115, lap=0.04, spearY=1.655, spearStep=0.075, spearZ=-0.23, spearLap=0.05, spearRise=0.04)
+RACK = dict(cols=(-1.05, -0.35, 0.35, 1.05), plinth=0.14, suitZ=0.2, shieldY=1.0, shieldZ=-0.115, lap=0.06, spearY=1.655, spearStep=0.075, spearZ=-0.23, spearLap=0.05, spearRise=0.04)
 KING_RACK = dict(plinth=0.2, suitZ=0.2, shieldY=1.72, shieldZ=-0.085, spearX=-0.92, spearY=0.215, spearZ=-0.262, spearLean=math.asin(1.84 / SPEAR))
 
 

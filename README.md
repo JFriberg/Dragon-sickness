@@ -85,7 +85,9 @@ head. Every dwarf carries a lantern, and so does the king (`L` puts his out).
 ### Marking
 
 Everything is done by marking; the dwarfs do the work. The tools are in five groups. A number
-opens a group, and a number again picks a tool from it: `1` `1` digs. `§` - the key left of
+opens a group, and a number again picks a tool from it: `1` `1` digs. Three entries of *Build*
+open a menu of their own - **Furnace**, **Light** and **Treasury** - and a third number picks
+from that: `3` `2` `1` is the stone furnace. `§` - the key left of
 `1` - goes one step back, and so does the button that does not mark; `Esc` goes all the way
 back. With nothing to go back from, `Esc` opens **the menu**: picture, sound, mouse, game and
 keys. `Esc` again, or a click beside it, puts it away.
@@ -94,7 +96,7 @@ keys. `Esc` again, or a click beside it, puts it away.
 |---|---|
 | `1` **Dig** | Flat, Up stairs, Down stairs |
 | `2` **Blocks** | Block, Pillar, Great pillar, Stairs - of rock or of stone |
-| `3` **Build** | Workbench, Iron furnace, Market, Stockpile, Entrance gate, Stone furnace, Gold furnace, Mint, Torch, Lantern, Ladder, Mead barrel, Treasury chest |
+| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Iron furnace, Gold furnace), Market, Stockpile, Entrance gate, **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel |
 | `4` **Arms** | Armourer's bench, Weapon rack, King's rack |
 | `5` **Hold** | Door, Inner gate |
 
@@ -148,15 +150,20 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **Mead barrel** is set down by one click on a floor under the mountain.
 - **Trees** are felled with nothing in hand: click a tree, by its stem or its crown, and it is
   marked to come down. A click on a marked tree lets it off.
-- A **Ladder** marked on a wall is planned from there down to the floor: one that hangs in the
-  air takes nobody anywhere. Drag up the wall for a longer one.
-- With **nothing in hand**, a click on a furnace or the mint lights it or banks it, a click on
-  a workbench or the armourer's bench says what is to be made there, a click on a weapon rack
-  says whether the dwarfs go armed, a click on the treasury chest counts its coins, a click on
-  a trader trades, a click on a door opens or shuts it, and out of doors a click on the ground
-  sends the king there. A click on an order takes it back, and a click on a torch, a ladder or
-  a built piece takes it down; `Shift`-click takes down one of the works. **One click does
-  it**: nothing is asked twice.
+- **Ladders** are the dwarfs' own: there is no tool for them. They set one where they need it,
+  and take it away again.
+- With **no menu open**, a click works things, and nothing else: on a furnace or the mint it
+  lights it or banks it, on a workbench or the armourer's bench it says what is to be made
+  there, on a weapon rack whether the dwarfs go armed, on the treasury chest it counts the
+  coins in it, on a trader it trades, on a door it opens or shuts it, and out of doors a click
+  on the ground sends the king there. It cancels nothing and takes nothing down.
+- **To take something back, open the menu it came from.** With a group open and no tool taken
+  from it, a click on an order of that group takes it back (`Shift`-click: the whole order),
+  and a click on what was built from that group takes it down: digging in *Dig*; blocks,
+  pillars and stairs in *Blocks*; the works, the lights, the mead barrel and the treasury
+  chest in *Build*; the benches and racks of *Arms*; the doors of *Hold*. In another group, or
+  with none open, the same click leaves them alone. **One click does it**: nothing is asked
+  twice.
 
 `Enter` also welcomes whoever knocks.
 
@@ -192,7 +199,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **Light.** It is dark under the mountain. Every dwarf carries a lantern at the belt, which
   lights the rock some twenty cells round and costs nothing. Torches and lanterns on the walls
   burn coal: a torch one piece in eight minutes, a lantern one in sixteen. The dwarfs keep them
-  filled while there is coal, and the furnaces leave enough for them.
+  filled while there is coal, and the furnaces leave enough for them. A **fire bowl** (two
+  cells by two, two high with its fire; 3 iron and 2 coal) is the brightest light there is: a
+  wide dish of black iron on a short foot, heaped with coal. It burns a piece in five minutes
+  and holds six, and the dwarfs keep it fed; out of coal it goes out, and stands black until
+  it is fed again.
 - **Rock and stone.** What is dug is **rock**: dark grey, and what the works, the market's wall
   and the plain pieces are built of. A piece of rock shows it: rough stones fitted together, a
   pillar of drums one on another, stairs of chipped slabs. Burnt in the stone furnace rock becomes
@@ -250,12 +261,14 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   (a click with nothing in hand, or `G` right before it), and it stops raiders and goblins on
   their way in - not on their way out. *Take down* and *Cancel orders* work on doors as on
   anything else. The gate in the face of the mountain is the **entrance gate** from now on.
-- **Goblins.** When more than a hundred coins can be got at and the way in stands open, ten
-  goblins come out of the woods for them: small, bent, long in the arm, with ears that stand
-  out and eyes that shine. Each carries off up to twenty-five coins. They find nothing to come
-  for when every coin lies behind shut doors, they turn back empty-handed from a door that is
-  shut on them, and they wait a little before an entrance gate that is shut. A band does not
-  come twice in twenty-five minutes.
+- **Goblins.** When more than a hundred coins can be got at and the way in stands open - or is
+  shut with no more than a gate they can beat down - ten goblins come out of the woods for
+  them: small, bent, long in the arm, with ears that stand out and eyes that shine. Each
+  carries off up to twenty-five coins. They find nothing to come for when every coin lies
+  behind shut doors, and they turn back empty-handed from a door that is shut on them. A shut
+  **plank door** or **timber gate** they beat down in a quarter of a minute, and are in; the
+  **great gate** holds, and while it is shut they do not come at all. A band does not come
+  twice in twenty-five minutes.
 - **Arms.** The **armourer's bench** (three cells wide, one deep, two high; 8 rock and 4 iron)
   makes, to order: click it to say how many.
 
@@ -272,9 +285,14 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   four of each: suits on stumps before it, shields hung on its wall, spears laid along under
   its coping. What stands on a rack is no longer counted in the stores, and a rack that is
   taken down lays what it held on the floor. All of it is plain bright steel, alike on every
-  dwarf. A spear is over three metres long, twice a dwarf and more; a shield is as tall as a
-  dwarf's shoulder, with a ridge down the middle, a foot that ends in a point, and a notch in
-  the middle of its top edge for a spear to lie in.
+  dwarf. A spear is over three metres long, twice a dwarf and more; a shield is a **tower
+  shield** as tall as a dwarf's shoulder: square at every corner and exactly as wide as a
+  dwarf's place in the line, with a low ridge down the middle, a shoe along its foot and two
+  bands across it, and a cut in the middle of its top edge for spears to lie in.
+  **Nothing is made twice.** A set that is worn keeps its place on its rack: while the king or
+  a dwarf is under arms, nothing is brought to that place and the armourer makes nothing for
+  it. And the dwarfs go for their sets **together** - each to the rack with the most room to
+  stand at - and lay them by together.
 - **The king's rack** (of stone, with a crown cut into it; two wide, one deep, three high;
   10 rock and 2 iron). There is one, and no more. The first armour, shield and spear that are
   made are carried to it: they are the king's own, and his helm is the only one of its kind -
@@ -294,10 +312,12 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   - **Shields down** they march: quick on their feet, each with its shield before it and its
     spear upright in its fist.
   - **Shields up** they are **a wall**. The front rank goes down on one knee behind shields
-    whose points are set in the ground, each with its spear laid in the notch of its own
-    shield; the rear rank holds its shields above and between those of the front, as bricks
-    are laid, so that the wall is two shields high without a gap, and its spears go out
-    through it. The wall moves, but very slowly.
+    set edge to edge with their feet in the ground; the rear rank stands its shields on the
+    tops of those, each over the joint between two, as stone is laid. Every shield lies in one
+    face, and each is as wide as its bearer's place: the wall is two shields high with no gap
+    in it and no shield in another, and its bands run on from one shield to the next. The only
+    openings are the cuts in the tops of the lower course, and there the spears of both ranks
+    go out. The wall moves, but very slowly.
   - **The block goes through nobody.** Where a merchant on the road or a dwarf at its work
     stands in its way it waits - a dwarf is asked to step aside - and if they do not move it
     says so and stands: send it round. One who comes out late takes a place at the end of a
@@ -343,9 +363,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 
   | | wide × high | costs | |
   |---|---|---|---|
-  | **Plank door** | 2 × 2 | 20 wood | Rough planks on a frame of logs. It shuts, and can be kept by night. The folk of the valley are too tall for it: no trader comes, and no raider. |
-  | **Timber gate** | 2 × 3 | 40 wood | Framed and braced, under a hood of shingles. High enough for the valley folk and their barrows - and for those who rob markets. |
-  | **Great gate** | 3 × 4 | 60 wood, 10 iron | Oak bound with iron, in a frame of carved stone: the gate the earlier iterations began with. |
+  | **Plank door** | 2 × 2 | 20 wood | Rough planks on a frame of logs. It shuts, and can be kept by night. The folk of the valley are too tall for it: no trader comes, and no raider. Shut, it does not hold: raiders and goblins beat it down. |
+  | **Timber gate** | 2 × 3 | 40 wood | Framed and braced, under a hood of shingles. High enough for the valley folk and their barrows - and for those who rob markets. Shut, it holds against raiders; goblins beat it down. |
+  | **Great gate** | 3 × 4 | 60 wood, 10 iron | Oak bound with iron, in a frame of carved stone: the gate the earlier iterations began with. Shut, nobody beats it down. |
 
   Each is built on the one before, in that order. The dwarfs bring what it costs to the way
   in, a pack at a time - eight of a thing - and a scaffold stands there while they do: the
@@ -394,7 +414,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   nightfall, and no trader comes the day after. If the gate is shut the raiders stand before
   it - a step out from the leaves, not in the doorway - beat on it and shout for the better
   part of a minute, the leaves shaking under the blows, and go back to the woods
-  empty-handed. If it is opened while they stand there, by the king or by a dwarf pushing
+  empty-handed. (A **plank door** they would beat down; but they come only where there is a
+  market, and a market wants the timber gate - which holds against them.) **A gate that has
+  been beaten down** hangs open and will not shut. Once those who broke it are gone the dwarfs
+  hang it again by themselves, for a quarter of the wood it was built of: 5 for the plank
+  door, 10 for the timber gate. If it is opened while they stand there, by the king or by a dwarf pushing
   through, they are in. The king shuts it himself (`G`, at the gate), or the dwarfs **keep** it
   (`K`): then the nearest of them runs to shut it at nightfall - it still has to get there -
   and one opens it at daybreak. Raiders who are inside when the gate is shut open it on their
@@ -414,7 +438,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **What is in the rock** is not seen until it has been dug to: coal, iron ore and gold in
   seams, crystal that gives a cold light, great caverns in the deep, and fire under the bottom.
   The rock holds more the deeper it is dug: coal and iron grow richer with depth, and from
-  forty levels down small veins of gold begin. A cell of coal or of iron ore gives two. The
+  gold lies in the mountain as they do, from the first levels on - in small veins, far
+  thinner than coal - and richer below forty levels. One vein lies sure a little way behind
+  the first halls. A cell of coal or of iron ore gives two. The
   seams lie twice as big as they did, and one in ten of them four times as big.
 - **Newcomers.** One who comes up the road waits two and a half minutes for an answer, and
   goes away again without one. There is room for thirty dwarfs.
@@ -422,7 +448,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **A mead barrel** (a cask on a trestle under a hanging sign; one cell of floor under the
   mountain; 2 wood). A dwarf that has had nothing to do for a few seconds walks to the nearest
   one and stands about there with the others: they talk, light a pipe, draw a mug, and now and
-  then one of them says something. Work takes them away at once. Several may stand.
+  then one of them says something. Work takes them away at once. Several may stand. It is
+  taken down like any of the works: in *Build*, a click on it.
 - **The valley.** The way in lies at the head of a green valley. A level floor of meadow runs
   south from it; to either hand the ground rises - against the cliff itself as a green
   shoulder on each side of the way in, and beyond the road as a wooded bank - and the road
@@ -533,7 +560,8 @@ and his twelve before the way in, shields down and shields up), `?demo=coins` (e
 rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of more than a
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
-standing, with a dozen idle dwarfs), `?demo=ladders` (a pit marked in a hall's floor and a
+standing, with a dozen idle dwarfs), `?demo=bowl` (a fire bowl burning in a hall with no other
+light, and one that is out), `?demo=ladders` (a pit marked in a hall's floor and a
 loft over it, with ladders in the stores) and `?play=1` (no title screen); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,
 3 the great gate) and `&gateplan=0.5` has the next being built, half brought. Games started

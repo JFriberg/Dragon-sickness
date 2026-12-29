@@ -15,6 +15,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #050506; col
 #ui button:hover { background: rgba(226, 176, 74, 0.18); border-color: var(--gold); }
 #ui button.on { background: rgba(226, 176, 74, 0.28); border-color: var(--gold); color: #fff3d6; }
 #ui button.far { opacity: 0.55; }
+#ui button.broken { border-color: #c8553d; color: #ffb9a6; }
 #ui .clock { display: inline-flex; align-items: center; margin-right: 4px; color: #e9dcc0; font-size: 12px; }
 #ui .clock span { display: inline-flex; align-items: center; gap: 5px; }
 #ui .clock i { display: inline-block; width: 34px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--gold) var(--p), rgba(255, 255, 255, 0.16) var(--p)); }

@@ -494,6 +494,10 @@ export class ActorsView {
       this.looks.set('goldforge', { cold: gold[0], hot: gold[1], warm: gold[2], coal: wl.goldForgeGoods.coal.map(mk), inn: wl.goldForgeGoods.ore.map(mk), out: wl.goldForgeGoods.nuggets.map(mk) });
       this.looks.set('mint', { cold: mint, hot: mint, warm: mint, coal: [], inn: wl.mintGoods.nuggets.map(mk), out: wl.mintGoods.coins.map(mk) });
       this.ghostGeo.set('furnace', lib.forge[0]).set('kiln', wl.kiln[0]).set('goldforge', wl.goldForge[0]).set('mint', wl.mint);
+      // The fire bowl burns, or is out: there is nothing between.
+      const bowl = wl.bowl.map(mk);
+      this.looks.set('brazier', { cold: bowl[0], hot: bowl[1], warm: bowl[0], coal: [], inn: [], out: [] });
+      this.ghostGeo.set('brazier', wl.bowl[0]);
       this.mintArms = new Batch(wl.mintArm, 2, mat, g);
       // Doors: the frame stands still, as any of the works does; the leaves are hung in it as they swing.
       const dl = doorLib();

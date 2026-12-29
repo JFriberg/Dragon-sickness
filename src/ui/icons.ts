@@ -106,6 +106,8 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   torch: RES_ICON[6],
   lantern: RES_ICON[7],
   ladder: RES_ICON[8],
+  // a bowl of fire on its foot
+  brazier: pic('<path d="M12 2.500c2.400 2.200 3.600 3.900 3.600 5.900a3.600 3.600 0 0 1-7.200 0c0-1.600.800-2.600 1.600-3.400 0 1 .600 1.600 1 1.800 0-1.600.200-2.800 1-4.300z" fill="#e8842a" stroke="#ffd27a" stroke-width="0.800" stroke-linejoin="round"/><path d="M3.500 11h17c0 3.600-3.600 6-8.500 6s-8.500-2.400-8.500-6z" fill="#2b2c31" stroke="#8a8c96" stroke-width="1" stroke-linejoin="round"/><path d="M10.500 17h3l.800 3h-4.600z" fill="#2b2c31" stroke="#8a8c96" stroke-width="1" stroke-linejoin="round"/><path d="M7.500 21h9" fill="none" stroke="#8a8c96" stroke-width="1.600" stroke-linecap="round"/>'),
   meet: line('<path d="M5 7h10v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM15 10h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2"/>'),
   // clearing
   remove: line('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
@@ -120,4 +122,11 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   hoard: line('<path d="M4 10a8 5 0 0 1 16 0v9H4zM4 12h16M12 11v4"/>'),
   door: line('<path d="M6 21V4h12v17M4 21h16M15 12v2"/>'),
   ingate: line('<path d="M4 21V4h16v17M2 21h20M12 4v17M9.5 12v2M14.5 12v2"/>'),
+};
+
+/** The smaller menus within a group, each by what it is called by (see `ToolSub`). */
+export const SUB_ICON: Readonly<Record<string, string>> = {
+  furnace: TOOL_ICON.furnace,
+  light: line('<circle cx="12" cy="12" r="3.500"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/>'),
+  treasury: RES_ICON[4],
 };

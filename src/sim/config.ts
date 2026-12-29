@@ -318,6 +318,8 @@ export const CHEST = { cells: 2 };
 /** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
 export const GOBLIN = {
   n: 10,
+  /** The strongest gate they beat down when they find it shut: the timber gate, and what is under it. The great gate holds. */
+  breaks: 2,
   gold: 100,
   /** What each of them carries off, and seconds it takes to stuff its sack. */
   take: 10,
@@ -397,6 +399,10 @@ export const GATE = {
   work: 2.5,
   /** The least gate the tall folk of the valley can come in by: lower, and they cannot stoop through. */
   tall: 2,
+  /** A gate that was beaten down is hung again for this part of the wood it was built of. */
+  mend: 0.25,
+  /** Beating that is left off for this many seconds is forgotten: the leaves settle. */
+  settle: 8,
 };
 
 /** A gate: how wide and how high the way through it is, and what it costs to build. */
@@ -406,6 +412,11 @@ export interface GateDef {
   w: number;
   h: number;
   cost: readonly (readonly [number, number])[];
+  /**
+   * How much beating it stands, shut, from those strong enough to break it at all (see `RAID.breaks` and
+   * `GOBLIN.breaks`): in seconds of one of them at it. Three at it break it in a third of the time.
+   */
+  holds: number;
   blurb: string;
 }
 
@@ -414,15 +425,17 @@ export interface GateDef {
  * foot of the cliff that the dwarfs found, two cells wide and two high.
  */
 export const GATES: readonly GateDef[] = [
-  { level: 0, name: 'Cave mouth', w: 2, h: 2, cost: [], blurb: 'A hole in the foot of the cliff. Nothing shuts it.' },
-  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes.' },
-  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows.' },
-  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone.' },
+  { level: 0, name: 'Cave mouth', w: 2, h: 2, cost: [], holds: 0, blurb: 'A hole in the foot of the cliff. Nothing shuts it.' },
+  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], holds: 36, blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes. Raiders and goblins beat it down.' },
+  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], holds: 110, blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows. It holds against raiders; a band of goblins beats it down.' },
+  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], holds: 600, blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone. Nobody beats it down.' },
 ];
 
 /** Those who come by night to rob the market. */
 export const RAID = {
   n: 3,
+  /** The strongest gate they beat down when they find it shut: the plank door, and nothing above it. */
+  breaks: 1,
   /**
    * Of the nights there is a market to rob: on this part of them they come to the gate, whether it is shut
    * or not; on this part they keep to the woods, and come only if they see it standing open; on the rest
@@ -462,6 +475,9 @@ export const LIGHT_CFG = {
   torchBurn: 480,
   lanternBurn: 960,
   holds: 3,
+  /** A bowl of fire: seconds one coal burns in it, and how many it holds beside the one that burns. */
+  bowlBurn: 300,
+  bowlHolds: 6,
   /** Someone is sent to feed it when it is on its last piece and this much of that is left to burn. */
   feedWhen: 0.25,
 };
@@ -509,7 +525,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'meet';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'meet' | 'brazier';
 /** A weapon rack: the dwarfs', or the king's own. */
 export const isRack = (k: StructKind): boolean => k === 'rack' || k === 'kingrack';
 /** How many of each kind of arms a rack holds. */
@@ -541,6 +557,7 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   door: { kind: 'door', name: 'Door', w: 1, d: 1, h: 2, cost: [[R_WOOD, 4], [R_IRON, 1]], work: 4, blurb: 'Of plank, banded with iron: hung in a way through that is one cell wide. Shut, it keeps out all but your own folk.' },
   ingate: { kind: 'ingate', name: 'Inner gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault.' },
   meet: { kind: 'meet', name: 'Mead barrel', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A cask on a trestle, under a sign. Those with nothing to do come here: they talk, light a pipe, and draw a mug.' },
+  brazier: { kind: 'brazier', name: 'Fire bowl', w: 2, d: 2, h: 2, cost: [[R_IRON, 3], [R_COAL, 2]], work: 5, blurb: 'A wide bowl of black iron on a foot, two cells by two, with a fire of coal in it. The brightest light there is: it is seen thirty-six cells off. The dwarfs keep it fed.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
 

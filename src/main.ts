@@ -569,6 +569,10 @@ function toggleGate(): void {
     hud.toast('No gate yet: Build (3), Entrance gate (5).', 'bad', 7);
     return;
   }
+  if (game.gateBroken && game.kingAtGate) {
+    hud.toast(`The gate is broken: it is mended for ${game.gateMendCost} wood, once those who broke it are gone.`, 'bad', 7);
+    return;
+  }
   if (game.workGate()) return;
   hud.toast(
     link.mode === 'king'
@@ -622,12 +626,7 @@ function useThing(): boolean {
   const s = th.struct;
   if (!s) return false;
   if (!s.built || s.remove) return false;
-  // Shift, and it is to be taken down - or, asked again at once, left standing.
-  if (input.key('ShiftLeft', 'ShiftRight')) {
-    game.pointRemoveOf(s);
-    sound.click();
-    return true;
-  }
+  // (It is not taken down from here: that is done with the group of tools open that it was built from.)
   if (SMELT[s.kind]) {
     // A furnace is lit or banked where it stands, the mint set going or stopped: no panel, and the mouse stays as it is.
     game.toggleFurnace(s);
@@ -807,9 +806,17 @@ function hear(e: GameEvent): void {
             : `${GATES[3].name} built.`,
         'good', 12);
       break;
+    case 'gateBroken':
+      sound.warn();
+      hud.toast(e.by === 'goblins' ? 'The goblins have beaten the gate down!' : 'The raiders have beaten the gate down!', 'bad', 10);
+      break;
+    case 'gateMended':
+      sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
+      hud.toast(`The gate is mended: ${e.wood} wood.`, 'good', 7);
+      break;
     case 'gate':
       sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
-      if (e.by === 'raiders') break;
+      if (e.by === 'raiders' || e.by === 'goblins') break;
       if (e.by) hud.toast(e.shut ? `${e.by} shut the gate.` : `${e.by} opened the gate.`, '', 5);
       else hud.toast(e.shut ? '' : '', '', 4);
       break;
@@ -878,6 +885,7 @@ function hear(e: GameEvent): void {
         smithy: "Armourer's bench built: click it to order.",
         rack: 'Weapon rack built.',
         meet: 'Mead barrel built.',
+        brazier: 'Fire bowl lit: the dwarfs keep it in coal.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;

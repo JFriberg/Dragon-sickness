@@ -475,7 +475,6 @@ export class Gen {
       return;
     }
     const wantCave = y0 < GROUND - 40 && top >= MAGMA_TOP + 4;
-    const wantGold = y0 < GROUND - GOLD_FROM;
     const cave = this.fCave, coal = this.fCoal, iron = this.fIron, gold = this.fGold;
     const W = SEAM.wide;
     for (let lz = 0, i = 0; lz < LN; lz++) {
@@ -489,7 +488,7 @@ export class Gen {
           // and there, where the lode runs rich, wider still.
           coal[i] = fbm3(gx / (11 * W), gy / (7 * W), gz / (11 * W), s + 201, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 211);
           iron[i] = fbm3(gx / (13 * W), gy / (9 * W), gz / (13 * W), s + 301, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 311);
-          if (wantGold) gold[i] = fbm3(gx / (10 * W), gy / (8 * W), gz / (10 * W), s + 401, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 411);
+          gold[i] = fbm3(gx / (10 * W), gy / (8 * W), gz / (10 * W), s + 401, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 411);
         }
       }
     }
@@ -516,8 +515,9 @@ export class Gen {
       const rich = depth <= 0 ? 0 : 1 - Math.exp(-depth / 180);
       const coalT = 0.722 - 0.042 * rich;
       const ironT = depth < 12 ? 2 : 0.737 - 0.047 * rich;
-      // Gold shows first forty levels down, in veins a hand wide; far below, it runs in seams.
-      const goldT = depth < GOLD_FROM || !wantGold ? 2 : 0.797 - 0.062 * (1 - Math.exp(-(depth - GOLD_FROM) / 250));
+      // Gold lies in the mountain as coal and iron do, but far thinner: in veins a hand wide, wherever one
+      // digs - and from forty levels down ever more of it, until far below it runs in seams.
+      const goldT = GOLD_T - 0.062 * (1 - Math.exp(-Math.max(0, depth - GOLD_FROM) / 250));
       const nearGate = depth < 90;
       for (let lz = 0; lz < CS; lz++) {
         const z = z0 + lz;
@@ -525,7 +525,7 @@ export class Gen {
         if (caveT < 2) row(cave, rCave, ay, az, fy, fz);
         row(coal, rCoal, ay, az, fy, fz);
         if (ironT < 2) row(iron, rIron, ay, az, fy, fz);
-        if (goldT < 2) row(gold, rGold, ay, az, fy, fz);
+        row(gold, rGold, ay, az, fy, fz);
         let i = (ly * CS + lz) * CS;
         for (let lx = 0; lx < CS; lx++, i++) {
           const x = x0 + lx;
@@ -580,14 +580,14 @@ export class Gen {
             }
           }
           let id = STONE;
-          if (goldT < 2 && rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx > goldT) id = GOLD;
+          if (rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx > goldT) id = GOLD;
           else if (ironT < 2 && rIron[ax] + (rIron[ax + 1] - rIron[ax]) * fx > ironT) id = IRON;
           else if (rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx > coalT) id = COAL;
           out[i] = id;
         }
       }
     }
-    // Two seams the first tunnel is sure to find - and, under the first halls, the first of the gold.
+    // Three seams the first tunnels are sure to find - coal, iron, and a small vein of gold - and, under the first halls, more of the gold.
     for (const [sx, sy, sz, id, size] of STARTERS) {
       if (sy + 4 < y0 || sy - 4 >= y0 + CS) continue;
       for (let dy = -3; dy <= 3; dy++) {
@@ -605,8 +605,10 @@ export class Gen {
   }
 }
 
-/** How many levels below the gate the first gold lies. */
+/** How many levels below the gate the gold begins to lie thicker: above that it is in small veins only, far between. */
 export const GOLD_FROM = 40;
+/** How rich the rock has to run for there to be gold in it, down to there: a little less than a third as often as coal. */
+const GOLD_T = 0.797;
 
 /**
  * How big the seams lie. Each is twice the find it would be by the measure of its noise alone: the noise
@@ -626,6 +628,7 @@ export function lode(x: number, y: number, z: number, seed: number): number {
 const STARTERS: readonly (readonly [number, number, number, number, number])[] = [
   [GATE_X - 8, GROUND + 2, GATE_Z - 16, COAL, 16.7],
   [GATE_X + 9, GROUND + 1, GATE_Z - 24, IRON, 16.7],
+  [GATE_X - 3, GROUND + 1, GATE_Z - 36, GOLD, 2.1],
   [GATE_X + 5, GROUND - GOLD_FROM - 5, GATE_Z - 30, GOLD, 4.1],
   [GATE_X - 11, GROUND - GOLD_FROM - 9, GATE_Z - 44, GOLD, 4.1],
   [GATE_X + 18, GROUND - GOLD_FROM - 14, GATE_Z - 22, GOLD, 5.1],

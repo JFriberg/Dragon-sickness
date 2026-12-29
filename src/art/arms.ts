@@ -194,65 +194,56 @@ function legParts(): Geo[] {
 // ---- the shield and the spear -------------------------------------------------------------------------------
 
 /**
- * The great shield: how tall and how wide it is; how far its edges lie behind the ridge down its middle;
- * how high the point of its foot is cut; how deep the notch in the middle of its top is, and half how
- * wide; and how much of each upper corner is cut away. And where its grip is, from its middle: a bar that
- * stands upright behind the panel at the bearer's left, from `gripLo` to `gripHi`.
+ * The tower shield: how tall and how wide it is - as wide as a dwarf's place in the line, to the hair, so
+ * that side by side they close edge to edge; how far its edges lie behind the ridge down its middle; how
+ * deep the cut for the spears in the middle of its top is, and half how wide; where its two bands run,
+ * and how high its shoe is. And where its grip is, from its middle: a bar that stands upright behind the
+ * panel at the bearer's left, from `gripLo` to `gripHi`.
  */
-export const SHIELD = { h: 1.2, w: 0.78, keel: 0.09, foot: 0.3, notch: 0.1, notchW: 0.075, corner: 0.1, gripX: 0.26, gripZ: -0.135, gripLo: -0.27, gripHi: 0.22 };
-
-/** A convex outline (anticlockwise) drawn in from each of its edges by so much: edge `i` runs from point `i` to the next. */
-function inset(pts: readonly (readonly [number, number])[], by: readonly number[]): [number, number][] {
-  const n = pts.length;
-  const lines = pts.map((p, i) => {
-    const q = pts[(i + 1) % n];
-    const dx = q[0] - p[0], dy = q[1] - p[1], l = Math.hypot(dx, dy);
-    // (The inside of an anticlockwise outline is to the left of the way it runs.)
-    return { px: p[0] - (dy / l) * by[i], py: p[1] + (dx / l) * by[i], dx, dy };
-  });
-  return pts.map((_, i) => {
-    const a = lines[(i + n - 1) % n], b = lines[i];
-    const t = ((b.px - a.px) * b.dy - (b.py - a.py) * b.dx) / (a.dx * b.dy - a.dy * b.dx);
-    return [a.px + a.dx * t, a.py + a.dy * t];
-  });
-}
+export const SHIELD = { h: 1.2, w: 0.82, keel: 0.03, notch: 0.17, notchW: 0.06, bands: [-0.33, 0.27], bandH: 0.07, shoe: 0.1, gripX: 0.26, gripZ: -0.11, gripLo: -0.27, gripHi: 0.22 };
 
 /**
- * The great shield, about its middle, its face to +z: all of steel, and nearly as tall as the dwarf
- * behind it. Two flat panels that meet in a ridge down its middle, their edges swept back from it - a
- * point glances off. Its foot is cut to a point, to be driven into the ground; the middle of its top is
- * notched, for a spear to lie in; and its upper corners are cut at the slope of the foot, so that the
- * foot of another stands in the valley between two of them: side by side and one course on the next,
- * they make a wall. A border of darker steel runs round each panel, riveted down the edge; a boss
- * stands on the ridge. Behind, an upright grip.
+ * The tower shield, about its middle, its face to +z: all of steel, and nearly as tall as the dwarf
+ * behind it. A plate square at every corner, so that side by side they close edge to edge and a second
+ * course stands on the first as one course of stone on another: two flat panels that meet in a low ridge
+ * down its middle. A shoe of darker steel along its foot and two bands across it run from edge to edge -
+ * in a wall they run on from one shield to the next. The middle of its top is cut out, for spears to lie
+ * in: the one gap a wall of them has. A boss stands on the ridge. Behind, an upright grip.
  */
 function shieldParts(boss = true): Geo[] {
-  const S = SHIELD, hw = S.w / 2, y0 = -S.h / 2, y1 = S.h / 2;
-  const drop = S.corner * (S.foot / hw);
-  // One panel, from the ridge outwards: the point of the foot, up the edge, the cut corner, the top, and down into the notch.
-  const outline: [number, number][] = [[0, y0], [hw, y0 + S.foot], [hw, y1 - drop], [hw - S.corner, y1], [S.notchW, y1], [0, y1 - S.notch]];
-  const face = inset(outline, [0.052, 0.046, 0.046, 0.046, 0.04, 0.02]);
+  const S = SHIELD, hw = S.w / 2, y0 = -S.h / 2, y1 = S.h / 2, nw = S.notchW, ny = y1 - S.notch;
   const sweep = Math.asin(S.keel / hw);
   const out: Geo[] = [];
   for (const side of [1, -1]) {
-    // (The two panels are a shade apart: the ridge shows in any light.)
-    const panel: Geo[] = [prism(outline, 0.03, plateD), at(prism(face, 0.016, side > 0 ? plate : plateL), 0, 0, 0.016)];
-    for (const y of [-0.17, 0.11, 0.39]) panel.push(at(ball(0.015, trim, 5, 4), hw - 0.023, y, 0.017));
+    // (The two panels are a shade apart: the ridge shows in any light.) Each is the plate up to the cut, and its shoulder beside the cut.
+    const lit = side > 0 ? plate : plateL;
+    const panel: Geo[] = [
+      at(box(hw, ny - y0, 0.03, plateD), hw / 2, (y0 + ny) / 2, 0.015),
+      at(box(hw - nw, S.notch, 0.03, plateD), (hw + nw) / 2, y1 - S.notch / 2, 0.015),
+      at(box(hw - 0.034, ny - y0 - 0.04, 0.012, lit), (hw - 0.034) / 2, (y0 + ny) / 2 + 0.02, 0.036),
+      at(box(hw - nw - 0.064, S.notch - 0.03, 0.012, lit), (hw + nw) / 2 - 0.002, y1 - S.notch / 2 - 0.015, 0.036),
+      at(box(hw, S.shoe, 0.024, plateD), hw / 2, y0 + S.shoe / 2, 0.036),
+      at(box(0.026, S.notch + 0.02, 0.03, trim), nw + 0.013, y1 - S.notch / 2 - 0.01, 0.033),
+    ];
+    for (const y of S.bands) panel.push(at(box(hw, S.bandH, 0.02, plateD), hw / 2, y, 0.038));
+    for (const y of [-0.18, 0.12, 0.42]) panel.push(at(ball(0.012, trim, 5, 4), hw - 0.018, y, 0.032));
     for (const g of panel) {
       g.rotateY(sweep);
       out.push(side > 0 ? g : mirrorX(g));
     }
   }
-  // The ridge itself: a bar set edge-on, from the point of the foot to the notch.
-  const ridge = S.h - S.notch - 0.1;
-  out.push(at(box(0.024, ridge, 0.024, trim).rotateY(Math.PI / 4), 0, y0 + 0.06 + ridge / 2, 0.012));
+  // The sill of the cut, and the ridge itself: a bar set edge-on, from the foot to the sill.
+  out.push(at(box(nw * 2 + 0.05, 0.028, 0.034, trim), 0, ny - 0.012, 0.03));
+  const lo = y0 + 0.004, hi = ny - 0.026;
+  out.push(at(box(0.034, hi - lo, 0.034, plateL).rotateY(Math.PI / 4), 0, (lo + hi) / 2, 0.026));
   if (boss) {
-    // The boss: four faces drawn up to a point, over the ridge.
-    out.push(at(cone(0.108, 0.08, 4, plateL).rotateX(X90), 0, 0.07, 0.036));
-    out.push(at(ball(0.02, trim, 5, 4), 0, 0.07, 0.08));
+    // The boss: four faces drawn up to a point, over the ridge - between the bands.
+    const by = (S.bands[0] + S.bands[1]) / 2;
+    out.push(at(cone(0.105, 0.09, 4, trim).rotateX(X90), 0, by, 0.092));
+    out.push(at(ball(0.02, trim, 5, 4), 0, by, 0.137));
   }
   // Behind: the grip - an upright bar bound in leather, on two studs.
-  const gx = S.gripX * Math.cos(sweep), back = -S.gripX * Math.sin(sweep) - 0.015;
+  const gx = S.gripX * Math.cos(sweep), back = -S.gripX * Math.sin(sweep) - 0.004;
   out.push(at(box(0.036, S.gripHi - S.gripLo + 0.07, 0.036, strap), gx, (S.gripHi + S.gripLo) / 2, S.gripZ));
   for (const y of [S.gripLo - 0.015, S.gripHi + 0.015]) out.push(at(box(0.03, 0.03, back - S.gripZ, plateD), gx, y, (back + S.gripZ) / 2));
   return out;
@@ -381,7 +372,7 @@ export const RACK = {
   suitZ: 0.2,
   shieldY: 1.0,
   shieldZ: -0.115,
-  lap: 0.04,
+  lap: 0.06,
   spearY: 1.655,
   spearStep: 0.075,
   spearZ: -0.23,

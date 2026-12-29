@@ -301,6 +301,31 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       for (const s of g.structs.values()) if (!s.built) g.raise(s);
       for (const s of g.structs.values()) if (s.kind === 'door') g.toggleDoor(s, false);
     }
+  } else if (name === 'bowl') {
+    // A hall on four pillars with no other light in it: a fire bowl burning in the middle of its floor, one
+    // that is out beside the stores, and a torch and a lantern on the far wall to measure it by.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 7, GROUND, hz - 12, GATE_X + 7, GROUND + 3, hz);
+    for (const px of [-4, 4]) for (const pz of [-3, -9]) for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz + pz, PILLAR);
+    g.unlocked = true;
+    g.reach = 24;
+    yard(g, GATE_X + 4, hz - 7, 3);
+    g.stock(R_COAL, 30);
+    g.stock(R_IRON, 12);
+    g.stock(R_TORCH, 2);
+    g.stock(R_LANTERN, 2);
+    g.planBuild('torch', { x0: GATE_X - 7, y0: GROUND + 1, z0: hz - 11, x1: GATE_X - 7, y1: GROUND + 1, z1: hz - 11 });
+    g.planBuild('lantern', { x0: GATE_X + 7, y0: GROUND + 2, z0: hz - 11, x1: GATE_X + 7, y1: GROUND + 2, z1: hz - 11 });
+    g.planStruct('brazier', GATE_X - 1, GROUND, hz - 7, 2);
+    for (const s of g.structs.values()) if (!s.built && s.kind === 'brazier') g.raise(s);
+    // (The second is built, and has burnt out: there it stands, black.)
+    g.planStruct('brazier', GATE_X - 6, GROUND, hz - 2, 2);
+    for (const s of g.structs.values()) {
+      if (s.built || s.kind !== 'brazier') continue;
+      g.raise(s);
+      g.douse(s);
+    }
   } else if (name === 'meet' || name === 'meetplan') {
     // A hall on four pillars, lit, and a dozen dwarfs with nothing to do: a gathering place is planned in
     // it, with the wood for it lying by. In `meet` it stands already.
