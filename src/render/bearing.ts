@@ -14,19 +14,23 @@ const ARM = 0.452;
 const SHORT = 0.7, LONG = 1.07;
 
 /**
- * The wall. `foot` is where the point of a front-rank shield stands, from its bearer's place, and how far
- * the shield leans back; a shield of the rear rank stands with its point in the valley between the tops
- * of two of those. `front` and `rear` are how the bearers stand: how far from their places, turned how
- * far (the left shoulder forward), leaning and sunk on their legs how much; how far behind the place
- * where its shaft rests the hand has the spear, how far from the butt, and how the spear lies. A thrust
- * carries the spear `thrust` forward: `reach` of that with the hand, the rest through it.
+ * The wall: one face, two shields high. `foot` is where the foot of a front-rank shield stands, from its
+ * bearer's place - a hair in the ground - and how far the whole wall leans back on those who hold it. A
+ * shield of the rear rank stands on the tops of two of those, over the joint between them and in the same
+ * face: a second course, laid as stone is. A shield is as wide as a place in the line, so neither course
+ * has a gap in it; the one opening is the cut in the top of each shield of the lower course, and there
+ * the spears go out - the front rank's on its sill, the rear rank's `over` that.
+ * `front` and `rear` are how the bearers stand: how far from their places, turned how far (the left
+ * shoulder forward), leaning and sunk on their legs how much; how far behind the place where its shaft
+ * rests the hand has the spear, how far from the butt, and how the spear lies. A thrust carries the spear
+ * `thrust` forward: `reach` of that with the hand, the rest through it.
  */
 export const WALLS = {
-  foot: { x: -0.12, y: -0.06, z: 0.46, tilt: 0.07 },
+  foot: { x: -0.12, y: -0.035, z: 0.46, tilt: 0.14 },
   /** Marching, the whole wall is borne this far off the ground. */
   lift: 0.1,
   front: { bx: 0.13, bz: -0.24, turn: 0.4, lean: 0.12, squat: 0.15, hand: 0.36, grip: 0.6, pitch: -0.03 },
-  rear: { bx: -0.08, bz: 0.0, turn: 0.3, lean: 0.2, squat: 0, legs: 0.3, tilt: 0.34, hand: 0.82, grip: 0.72, pitch: -0.06, over: 0.13 },
+  rear: { bx: -0.08, bz: 0.14, turn: 0.3, lean: 0.24, squat: 0, legs: 0.34, hand: 0.82, grip: 0.72, pitch: -0.05, over: 0.085 },
   thrust: 0.75,
   reach: 0.22,
 };
@@ -165,23 +169,23 @@ export function bear(i: Bearing, o: Borne): Borne {
   const rear = i.tier === 2;
   const T = rear ? W.rear : W.front;
   const up = W.lift * i.lift;
-  // The lower course: its point in the ground before the front rank, its top where the spears lie.
+  // The lower course: its foot in the ground before the front rank, its top where the spears lie. Every
+  // shield of the wall lies in one face: so far up it, a point is so high and so far forward.
   const c1 = Math.cos(W.foot.tilt), s1 = Math.sin(W.foot.tilt);
-  const topY = W.foot.y + up + S.h * c1, topZ = W.foot.z - S.h * s1;
-  let wFootX = W.foot.x, wFootY = W.foot.y + up, wFootZ = W.foot.z, wTilt = W.foot.tilt;
-  // Where the shaft rests, and the way it lies from there.
-  let restX = W.foot.x, restY = W.foot.y + up + (S.h - S.notch) * c1 + 0.03, restZ = W.foot.z - (S.h - S.notch) * s1;
+  const wTilt = W.foot.tilt;
+  let wFootX = W.foot.x, wFootY = W.foot.y + up, wFootZ = W.foot.z;
+  // Where the shaft rests - on the sill of the cut - and the way it lies from there.
+  const sill = S.h - S.notch + 0.034;
+  let restX = W.foot.x, restY = W.foot.y + up + sill * c1, restZ = W.foot.z - sill * s1;
   if (rear) {
-    // The upper course: each point stands in the valley between two tops of the lower, a hand's breadth
-    // behind their ridges; and it leans back over the heads of the front rank.
-    const drop = S.corner * (S.foot / (S.w / 2));
-    wFootY = topY - drop + 0.02;
-    wFootZ = WAR.depth + topZ - S.keel + 0.035;
-    wTilt = W.rear.tilt;
-    // Its spear goes out through the window over the shield to its right: over the spear that lies there.
+    // The upper course: each stands on the tops of two of the lower, over the joint between them, in
+    // the same face. (Its bearer stands a rank behind, and half a place along: that is the bond.)
+    wFootY = W.foot.y + up + S.h * c1;
+    wFootZ = WAR.depth + W.foot.z - S.h * s1;
+    // Its spear goes out through the cut in the shield to its right: over the spear that lies there.
     restX = W.foot.x - WAR.space / 2;
-    restY = topY + W.rear.over;
-    restZ = WAR.depth + topZ;
+    restY = W.foot.y + up + (sill + W.rear.over) * c1;
+    restZ = WAR.depth + W.foot.z - (sill + W.rear.over) * s1;
   }
   const wPitch = T.pitch;
   const reach = W.reach * i.out;

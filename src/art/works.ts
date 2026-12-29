@@ -85,6 +85,35 @@ export function kiln(state: Fire): Geo {
   return made('works', `kiln${state}`, model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
 }
 
+// ---- the fire bowl -----------------------------------------------------------------------------------
+
+/**
+ * The fire bowl: two cells by two, and with its fire two high. A wide dish of black iron on a short round
+ * foot, standing on a paved floor and heaped with coal. Out (0), the coal is black; burning (1), it is red
+ * and the fire stands over it as high again as the bowl.
+ */
+export function fireBowl(lit: 0 | 1): Geo {
+  const parts: Geo[] = [];
+  const { fire, core } = fires(lit ? WORKING : COLD);
+  const black = { c: 0x26282d, metal: 0.75, rough: 0.5, vary: 0.08 };
+  parts.push(at(box(1.98, 0.22, 1.98, dark, 0.02), 0, 0.11, 0));
+  // The foot, and the dish on it.
+  parts.push(lathe([[0.56, 0.22], [0.56, 0.265], [0.44, 0.3], [0.37, 0.47], [0.42, 0.5], [0.42, 0.545]], 12, iron, 'none'));
+  parts.push(lathe([[0.3, 0.52], [0.5, 0.56], [0.67, 0.63], [0.8, 0.72], [0.885, 0.82], [0.93, 0.9]], 16, { ...black, smooth: false }, 'bottom'));
+  parts.push(at(torus(0.93, 0.036, 16, 5, iron), 0, 0.9, 0));
+  // What burns in it - and, burning, the fire over that.
+  parts.push(at(cyl(0.86, 0.86, 0.04, 16, lit ? fire : { c: 0x15161a, rough: 0.7, vary: 0.2 }), 0, 0.8, 0));
+  parts.push(at(cyl(0.3, 0.6, 0.16, 8, lit ? fire : { c: 0x15161a, rough: 0.7, vary: 0.2 }), 0, 0.9, 0));
+  if (lit) {
+    parts.push(at(cone(0.24, 0.98, 6, core), 0, 1.47, 0));
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      parts.push(at(cone(0.15, 0.5 + rr(i, 3) * 0.2, 5, fire), Math.cos(a) * 0.38, 1.2, Math.sin(a) * 0.38));
+    }
+  }
+  return made('works', `bowl${lit}`, model(parts, { dist: 0.5, strength: 0.7, ground: 0 }));
+}
+
 // ---- the gold furnace --------------------------------------------------------------------------------
 
 /** Where the middle of the gold furnace's tower lies, back from the middle of its floor. */
@@ -444,6 +473,8 @@ export function mintGoods(): { nuggets: Geo[]; coins: Geo[] } {
 export interface WorksLib {
   /** Cold, at work, and lit but waiting: by `Fire`. */
   kiln: Geo[];
+  /** The fire bowl: out, and burning. */
+  bowl: Geo[];
   goldForge: Geo[];
   goldForgeGoods: { coal: Geo[]; ore: Geo[]; nuggets: Geo[] };
   mint: Geo;
@@ -454,6 +485,6 @@ export interface WorksLib {
 let lib: WorksLib | null = null;
 
 export function worksLib(): WorksLib {
-  if (!lib) lib = { kiln: [kiln(COLD), kiln(WORKING), kiln(WAITING)], goldForge: [goldForge(COLD), goldForge(WORKING), goldForge(WAITING)], goldForgeGoods: goldForgeGoods(), mint: mint(), mintArm: mintArm(), mintGoods: mintGoods() };
+  if (!lib) lib = { kiln: [kiln(COLD), kiln(WORKING), kiln(WAITING)], bowl: [fireBowl(0), fireBowl(1)], goldForge: [goldForge(COLD), goldForge(WORKING), goldForge(WAITING)], goldForgeGoods: goldForgeGoods(), mint: mint(), mintArm: mintArm(), mintGoods: mintGoods() };
   return lib;
 }

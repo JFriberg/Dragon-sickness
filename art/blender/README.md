@@ -9,7 +9,7 @@ Nothing is kept in a `.blend` file: the script is the model.
 | `dskit.py` | The kit: shapes (`loft`, `tube`, `box`, `ball`, `cyl`, `torus`, `rock`), skins, paint, `part()` which puts pieces together and works shade into their colours, and `export()` |
 | `dwarf.py` | The dwarf: trunk, gear, head, three hats, three beards, arm, hand, leg, pack, tools, ladder, lantern, and the hood of one who has come up the road |
 | `stores.py` | What is kept and what lies about - among it the treasury chest (`treasury`: closed on every side, lid and all, since the king can look into it from close by) and the coin in it, a stack for every number from one to ten (`pile1` to `pile10`): the game sets them side by side, so that every coin in the chest is drawn and none besides |
-| `works.py` | The works - among them the three furnaces, each in three states: cold with black coals (`forge0`, `kiln0`, `gold0`), at work with flames (`forge1`, ...), and lit but waiting, with red coals and no flame (`forge2`, ...) |
+| `works.py` | The works - among them the three furnaces, each in three states: cold with black coals (`forge0`, `kiln0`, `gold0`), at work with flames (`forge1`, ...), and lit but waiting, with red coals and no flame (`forge2`, ...) - and the fire bowl, out and burning (`bowl0`, `bowl1`) |
 | `land.py` | The land itself: pines, broad trees and birches turned gold (three sizes of each, and two of every one), what grows low, what lies on the ground near to (the fringe of a bank, sward, pebbles, scree, the rim of a snowfield), and the tiles that the faces of the cells are laid with |
 
 ## Making and changing a model

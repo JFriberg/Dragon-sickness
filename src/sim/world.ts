@@ -3,7 +3,7 @@
 // It is kept in chunks, and only the chunks something has touched exist. A chunk that nobody has dug
 // towards is known only as "all rock" or "all sky" and takes no memory, no light and no mesh; with a
 // thousand levels of rock under the gate, that is nearly all of them.
-import { AIR, CAVERN, DARK, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE, WORKS, WORKS_LIT } from './blocks';
+import { AIR, CAVERN, DARK, EMIT_COLD, EMIT_WARM, MAGMA, OPAQUE, STONE, WORKS, WORKS_FIRE, WORKS_LIT } from './blocks';
 import { CHUNKS, CS, CS3, CS_BITS, CS_MASK, CX, CY, CZ, WX, WY, WZ } from './config';
 import { Gen, K_ROCK, K_SKY, LAND } from './gen';
 
@@ -589,7 +589,7 @@ export class World {
       if (y >= ceil) continue;
       const id = this.get(x, y, z);
       const b = id & 0x7f;
-      if (b >= 16 || b === CAVERN || b === WORKS || b === WORKS_LIT || (props && b !== AIR)) return { x, y, z, nx, ny, nz, t, id };
+      if (b >= 16 || b === CAVERN || b === WORKS || b === WORKS_LIT || b === WORKS_FIRE || (props && b !== AIR)) return { x, y, z, nx, ny, nz, t, id };
     }
     return null;
   }

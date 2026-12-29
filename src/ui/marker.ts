@@ -1,12 +1,14 @@
 // Telling the dwarfs what to do, by marking it out on the rock.
 //
-// The tools are kept in a menu of two levels: a number opens a group of them, and a number within the
-// group takes one in hand. What a tool would begin on is shown flat, on the face under the cursor, and
+// The tools are kept in a menu: a number opens a group of them, and a number within the group takes one
+// in hand - or opens a smaller menu of the kind, and a number within that takes one. With a group open
+// and nothing in hand, a click takes back an order of that group or takes down what was built from it.
+// What a tool would begin on is shown flat, on the face under the cursor, and
 // the outline that is dragged is flat too; only once the outline is let go, and the wheel (or the up and
 // down arrows) says how deep it is to go, is it shown in the round. The same from above and from inside.
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
-import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, RES_KEY, RES_NAME, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_LIT, isVoid } from '../sim/blocks';
+import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, NATURAL, RES_KEY, RES_NAME, RUBBLE, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_FIRE, WORKS_LIT, isVoid } from '../sim/blocks';
 import { CHEST, FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
 import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
@@ -14,7 +16,7 @@ import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
-  | 'torch' | 'lantern' | 'ladder' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
+  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
 
 export interface ToolDef {
   id: ToolId;
@@ -34,10 +36,22 @@ export interface ToolDef {
   how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate' | 'hand' | 'spot' | 'door';
 }
 
-export interface ToolGroup {
+/** A smaller menu within a group: tools of a kind, under one name. */
+export interface ToolSub {
+  /** What it is called by, where a picture is looked up for it. */
+  sub: string;
   name: string;
   hint: string;
   tools: ToolDef[];
+}
+
+export type ToolEntry = ToolDef | ToolSub;
+export const isSub = (e: ToolEntry): e is ToolSub => 'sub' in e;
+
+export interface ToolGroup {
+  name: string;
+  hint: string;
+  tools: ToolEntry[];
   /** Its pieces are built of rock or of stone: the number after the last of its tools changes which. */
   material?: boolean;
 }
@@ -60,7 +74,7 @@ export function gateCost(level: number): string {
   return GATES[level].cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ');
 }
 
-/** The menu: a number opens a group, a number within it takes a tool in hand. */
+/** The menu: a number opens a group, a number within it takes a tool in hand - or opens a smaller menu, and a number within that takes one. */
 export const GROUPS: ToolGroup[] = [
   {
     name: 'Dig',
@@ -84,21 +98,36 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Build',
-    hint: 'The works under the mountain, the gate in the way in, lights and ladders, and the treasury chest.',
+    hint: 'The works under the mountain, the gate in the way in, furnaces, lights, and the treasury.',
     tools: [
       { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain (R turns it). Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
-      { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain (R turns it). It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
+      {
+        sub: 'furnace', name: 'Furnace', hint: 'Furnaces: for stone to build with, for iron, and for gold.',
+        tools: [
+          { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain (R turns it). It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
+          { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain (R turns it). It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
+          { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high (R turns it). It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
+        ],
+      },
       { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high (R turns it). Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
       { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain (R turns it). What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
       { id: 'gate', name: 'Entrance gate', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
-      { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain (R turns it). It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
-      { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high (R turns it). It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
-      { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
-      { id: 'torch', name: 'Torch', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: WARM, how: 'cell' },
-      { id: 'lantern', name: 'Lantern', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: WARM, how: 'cell' },
-      { id: 'ladder', name: 'Ladder', hint: 'Click a wall, or drag up it: each ladder takes a dwarf one cell higher.', piece: 'ladder', colour: WARM, how: 'wall' },
+      {
+        sub: 'light', name: 'Light', hint: 'Lights: a torch, a lantern, and a bowl of fire that stands on the floor.',
+        tools: [
+          { id: 'torch', name: 'Torch', hint: 'Click a wall or a floor. Burns coal; the dwarfs keep it fed.', piece: 'torch', colour: WARM, how: 'cell' },
+          { id: 'lantern', name: 'Lantern', hint: 'Click a wall, a floor or a roof. Brighter, and burns half the coal.', piece: 'lantern', colour: WARM, how: 'cell' },
+          { id: 'brazier', name: 'Fire bowl', hint: 'Click a floor under the mountain - it wants two cells by two. A wide bowl of black iron on a foot, with a fire of coal in it: the brightest light there is, seen thirty-six cells off. The dwarfs keep it fed.', struct: 'brazier', colour: WARM, how: 'works' },
+        ],
+      },
+      {
+        sub: 'treasury', name: 'Treasury', hint: 'The treasury: a mint to strike the coins, and a chest to keep them in.',
+        tools: [
+          { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
+          { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, ${HOARD.cell} to each half - and when it is full they heap them on the floor round it, so that the heap grows. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
+        ],
+      },
       { id: 'meet', name: 'Mead barrel', hint: 'Click a floor under the mountain (R turns it): a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
-      { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, ${HOARD.cell} to each half - and when it is full they heap them on the floor round it, so that the heap grows. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
     ],
   },
   {
@@ -120,11 +149,44 @@ export const GROUPS: ToolGroup[] = [
   },
 ];
 
+/** Every tool of a group: those in its smaller menus with the rest. */
+const toolsOf = (g: ToolGroup): ToolDef[] => g.tools.flatMap((e) => (isSub(e) ? e.tools : [e]));
 const toolOf = (id: ToolId): ToolDef | null => {
-  for (const g of GROUPS) for (const t of g.tools) if (t.id === id) return t;
+  for (const g of GROUPS) for (const t of toolsOf(g)) if (t.id === id) return t;
   return null;
 };
-const groupOf = (id: ToolId): number => GROUPS.findIndex((g) => g.tools.some((t) => t.id === id));
+/** Where a tool is in the menu: its group, and the smaller menu within that (-1 if it is in none). */
+const placeOf = (id: ToolId): [number, number] => {
+  for (let i = 0; i < GROUPS.length; i++) {
+    const es = GROUPS[i].tools;
+    for (let j = 0; j < es.length; j++) {
+      const e = es[j];
+      if (isSub(e) ? e.tools.some((t) => t.id === id) : e.id === id) return [i, isSub(e) ? j : -1];
+    }
+  }
+  return [-1, -1];
+};
+/** The keys that take a tool in hand, from the top of the menu: its group's, its smaller menu's if it is in one, and its own. */
+export function toolKeys(id: ToolId): number[] {
+  const [gi, si] = placeOf(id);
+  if (gi < 0) return [];
+  const es = GROUPS[gi].tools;
+  if (si < 0) return [gi + 1, es.findIndex((e) => !isSub(e) && e.id === id) + 1];
+  return [gi + 1, si + 1, (es[si] as ToolSub).tools.findIndex((t) => t.id === id) + 1];
+}
+
+/**
+ * The group a thing is built from - and so the one group it is taken back in, or taken down. Rock that is
+ * marked is the diggers'; a ladder is in no menu (the dwarfs set those up themselves), and goes with the lights.
+ */
+const DIG_GROUP = placeOf('dig')[0], BLOCKS_GROUP = placeOf('block')[0], BUILD_GROUP = placeOf('bench')[0];
+const groupOfStruct = (k: StructKind): number => GROUPS.findIndex((g) => toolsOf(g).some((t) => t.struct === k));
+const groupOfPiece = (p: PieceId): number => {
+  const i = GROUPS.findIndex((g) => toolsOf(g).some((t) => t.piece === p));
+  return i >= 0 ? i : BUILD_GROUP;
+};
+/** Of a cell that holds something built, or rock: a void holds a light or a ladder, a solid that the mountain did not make is a piece. */
+const groupOfCell = (id: number): number => ((id & 0x7f) < 16 ? BUILD_GROUP : NATURAL[id] || (id & 0x7f) === RUBBLE ? DIG_GROUP : BLOCKS_GROUP);
 
 const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? b : v);
 
@@ -132,17 +194,24 @@ const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? 
 const MARKET_REACH = 6;
 /** How tall a tree is taken to be, and how wide, when it is pointed at or shown as marked. */
 const TREE_TALL = 3.6, TREE_WIDE = 0.8;
+/** How high the treasury chest stands on its two places, for a click to find it: its box, and the lid that stands open. */
+const CHEST_TALL = 1.3;
 
 /**
  * With nothing in hand, what a click would do to what is pointed at, where it is not a trader or one of the
- * works that answers to a click itself: take back an order (`task`), ask what to do with a tree, have
- * something built taken away (`thing`), or - as the king - put his own pick to the rock.
+ * works that answers to a click itself: take back an order (`task`), have a tree chopped down, have
+ * something built taken away (`thing`), count the coins in the chest, or - as the king - put his own pick
+ * to the rock. An order is taken back, and what stands is taken down, only with the group open that it
+ * was built from: digging in Dig, blocks in Blocks, the works in Build, and so on. With no group open a
+ * click works things - a door, a furnace, the chest - and takes nothing away.
  */
 export interface Aim {
   what: 'task' | 'tree' | 'thing' | 'rock' | 'chest';
   x: number;
   y: number;
   z: number;
+  /** Of the chest, with the group open that it is built from: it is taken up, and not counted. */
+  take?: boolean;
   /** Of an order: digging or taking away, a piece planned, one of the works, or a tree to be felled. */
   kind?: 'mark' | 'plan' | 'struct' | 'fell';
 }
@@ -185,6 +254,8 @@ export class Marker {
   armed = false;
   /** The group of tools that is open; -1 for none. */
   group = -1;
+  /** The smaller menu that is open within it: where it is among the group's tools; -1 for none. */
+  sub = -1;
   /** 0 nothing begun, 1 dragging the outline, 2 choosing the depth (or, of one of the works, which way it faces). */
   phase = 0;
   /** What is under the cursor. */
@@ -275,14 +346,13 @@ export class Marker {
     return toolOf(this.tool);
   }
 
-  /** Take a tool in hand - or, if it is in hand already, put it down. Its group is opened with it. */
+  /** Take a tool in hand - or, if it is in hand already, put it down. Its group is opened with it, and the smaller menu it is in. */
   setTool(id: ToolId): void {
     if (this.armed) return;
     this.cancel();
     this.tool = this.tool === id ? 'none' : id;
     this.turn = 0;
-    if (this.tool !== 'none') this.group = groupOf(id);
-    else if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.group = -1;
+    if (this.tool !== 'none') [this.group, this.sub] = placeOf(id);
   }
 
   openGroup(i: number): void {
@@ -290,8 +360,23 @@ export class Marker {
     this.cancel();
     this.tool = 'none';
     this.group = i >= 0 && i < GROUPS.length ? i : -1;
-    // A group of one: there is nothing to choose between, so it is in hand at once.
-    if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.tool = GROUPS[this.group].tools[0].id;
+    this.sub = -1;
+  }
+
+  /** Open one of the smaller menus of the open group, by where it is among the group's tools - or, with -1, shut the one that is open. */
+  openSub(i: number): void {
+    if (this.armed || this.group < 0) return;
+    this.cancel();
+    this.tool = 'none';
+    const es = GROUPS[this.group].tools;
+    this.sub = i >= 0 && i < es.length && isSub(es[i]) ? i : -1;
+  }
+
+  /** What there is to choose between just now: the tools of the open group, or of the smaller menu that is open in it. */
+  get entries(): readonly ToolEntry[] {
+    if (this.group < 0) return [];
+    const es = GROUPS[this.group].tools, e = this.sub >= 0 ? es[this.sub] : null;
+    return e && isSub(e) ? e.tools : es;
   }
 
   /** Give up what is being marked. */
@@ -303,13 +388,12 @@ export class Marker {
     this.tip = '';
   }
 
-  /** One step back: out of what is being marked, else put the tool down, else shut the group. False if there was nothing to go back from. */
+  /** One step back: out of what is being marked, else put the tool down, else shut the smaller menu, else the group. False if there was nothing to go back from. */
   back(): boolean {
     if (this.phase > 0) this.cancel();
-    else if (this.tool !== 'none') {
-      this.tool = 'none';
-      if (this.group >= 0 && GROUPS[this.group].tools.length === 1) this.group = -1;
-    } else if (this.group >= 0) this.group = -1;
+    else if (this.tool !== 'none') this.tool = 'none';
+    else if (this.sub >= 0) this.sub = -1;
+    else if (this.group >= 0) this.group = -1;
     else return false;
     return true;
   }
@@ -480,6 +564,30 @@ export class Marker {
     return y >= s.y && y <= s.y + s.h && u >= u0 && u <= u1 ? t : -1;
   }
 
+  /**
+   * How far along the ray the treasury chest itself is, short of `far`, or -1: the two places it stands
+   * on, as high as it stands. (The chest is no block: a level ray goes through it to the wall behind.)
+   */
+  private chestUnder(far: number): number {
+    const c = this.game.chest;
+    if (!c || (this.cut !== null && c.y >= this.cut)) return -1;
+    const o = this.origin, d = this.dir;
+    const from = [o.x, o.y, o.z], way = [d.x, d.y, d.z];
+    const lo = [Math.min(c.x, c.x2), c.y, Math.min(c.z, c.z2)], hi = [Math.max(c.x, c.x2) + 1, c.y + CHEST_TALL, Math.max(c.z, c.z2) + 1];
+    let t0 = 0, t1 = far;
+    for (let i = 0; i < 3; i++) {
+      if (Math.abs(way[i]) < 1e-6) {
+        if (from[i] < lo[i] || from[i] > hi[i]) return -1;
+        continue;
+      }
+      const a = (lo[i] - from[i]) / way[i], b = (hi[i] - from[i]) / way[i];
+      t0 = Math.max(t0, Math.min(a, b));
+      t1 = Math.min(t1, Math.max(a, b));
+      if (t0 > t1) return -1;
+    }
+    return t0;
+  }
+
   /** How near the ray passes an upright line, and how far along the ray that is. */
   private pass(x: number, y0: number, y1: number, z: number): [number, number] {
     const o = this.origin, d = this.dir;
@@ -489,10 +597,13 @@ export class Marker {
     return [Math.hypot(o.x + d.x * t - x, py - clamp(py, y0, y1), o.z + d.z * t - z), t];
   }
 
-  /** The first cell along the cursor's ray, short of `far`, where something is planned that is not there yet: a piece, or one of the works. */
+  /**
+   * The first cell along the cursor's ray, short of `far`, where something is planned that is not there yet
+   * - a piece, or one of the works - and that the open group is the one to take back.
+   */
   private planUnder(far: number): { x: number; y: number; z: number; struct: boolean } | null {
     const g = this.game, o = this.origin, d = this.dir;
-    if (g.builds.size === 0 && g.structs.size === 0) return null;
+    if (this.group < 0 || (g.builds.size === 0 && g.structs.size === 0)) return null;
     let last = -1;
     for (let t = 0; t <= Math.min(far, 200); t += 0.2) {
       const x = Math.floor(o.x + d.x * t), y = Math.floor(o.y + d.y * t), z = Math.floor(o.z + d.z * t);
@@ -501,11 +612,26 @@ export class Marker {
       const key = cellKey(x, y, z);
       if (key === last) continue;
       last = key;
-      if (g.builds.has(key)) return { x, y, z, struct: false };
+      const plan = g.builds.get(key);
+      if (plan && (g.marketCell(key) ? groupOfStruct('market') : groupOfPiece(plan.piece)) === this.group) return { x, y, z, struct: false };
       const s = g.structAt.get(key);
-      if (s && (!s.built || s.remove)) return { x, y, z, struct: true };
+      if (s && (!s.built || s.remove) && groupOfStruct(s.kind) === this.group) return { x, y, z, struct: true };
     }
     return null;
+  }
+
+  /** With the doors' group open: the door the cursor's ray goes through, short of `far` - hung, or only planned. */
+  private doorUnder(far: number): Struct | null {
+    let best: Struct | null = null, bestT = far;
+    for (const s of this.game.structs.values()) {
+      if (!isDoor(s.kind) || groupOfStruct(s.kind) !== this.group) continue;
+      const t = this.through(s);
+      if (t >= 0 && t < bestT) {
+        best = s;
+        bestT = t;
+      }
+    }
+    return best;
   }
 
   /** With nothing in hand: what a click would do to what is under the cursor (see `Aim`). */
@@ -520,17 +646,28 @@ export class Marker {
       const tr = this.treeUnder(hover ? hover.t : 160);
       if (tr) return g.fells.has(cellKey(tr.x, tr.y, tr.z)) ? { what: 'task', kind: 'fell', x: tr.x, y: tr.y, z: tr.z } : { what: 'tree', x: tr.x, y: tr.y, z: tr.z };
     }
+    // What follows is taken back, or taken down, only with the group open that it was built from.
+    const here = this.group;
+    // A door is nothing the ray stops at: it is pointed at through the way it hangs in.
+    const door = this.doorUnder(far);
+    if (door) return { what: door.built && !door.remove ? 'thing' : 'task', kind: 'struct', x: door.x, y: door.y, z: door.z };
     const plan = this.planUnder(far);
     if (plan) return { what: 'task', kind: plan.struct ? 'struct' : 'plan', x: plan.x, y: plan.y, z: plan.z };
+    // The treasury chest itself, whatever lies behind it. It is counted; with its own group open it is taken up.
+    if (this.chestUnder(far) >= 0) {
+      const c = g.chest!;
+      return { what: 'chest', x: c.x, y: c.y, z: c.z, take: here === placeOf('hoard')[0] };
+    }
     if (!hit) return null;
-    const { x, y, z } = hit;
-    if (w.dig.has(x, y, z)) return { what: 'task', kind: 'mark', x, y, z };
-    // One of the works that stands answers to a click itself, where it has something to say to one.
-    const s = g.structAt.get(cellKey(x, y, z));
-    if (s && s.built && !s.remove && (SMELT[s.kind] || s.kind === 'bench' || s.kind === 'smithy' || s.kind === 'rack' || s.kind === 'kingrack' || isDoor(s.kind))) return null;
-    if (g.removableAt(x, y, z)) return { what: 'thing', x, y, z };
-    // The treasury chest and the heap about it, by the floor they lie on.
-    if (hit.ny === 1 && g.hoardAt(cellKey(x, y + 1, z))) return { what: 'chest', x, y: y + 1, z };
+    const { x, y, z } = hit, key = cellKey(x, y, z);
+    if (w.dig.has(x, y, z) && groupOfCell(hit.id) === here) return { what: 'task', kind: 'mark', x, y, z };
+    // The treasury chest and the heap about it - by the floor they lie on, too. It is counted; with its own group open it is taken up.
+    const chest = g.hoardAt(key) ? key : hit.ny === 1 && g.hoardAt(cellKey(x, y + 1, z)) ? cellKey(x, y + 1, z) : -1;
+    if (chest >= 0) return { what: 'chest', x, y: chest >> 16, z, take: here === placeOf('hoard')[0] };
+    // One of the works that stands: in its own group it is taken down; in any other it is left to answer the click itself.
+    const s = g.structAt.get(key);
+    if (s) return s.built && !s.remove && groupOfStruct(s.kind) === here ? { what: 'thing', x, y, z } : null;
+    if (g.removableAt(x, y, z) && (g.marketCell(key) ? groupOfStruct('market') : groupOfCell(hit.id)) === here) return { what: 'thing', x, y, z };
     if (g.kingIn && hover && !g.kingDigWhy(hover.x, hover.y, hover.z)) return { what: 'rock', x: hover.x, y: hover.y, z: hover.z };
     return null;
   }
@@ -575,8 +712,8 @@ export class Marker {
       return true;
     }
     if (a.what === 'chest') {
-      // The chest is counted by a click; Shift, and it is taken up - the coins lie loose where they were.
-      if (whole) this.onApply?.(g.pointRemove(a.x, a.y, a.z), 'remove', '');
+      // The chest is counted by a click; with its own group open it is taken up - the coins lie loose where they were.
+      if (a.take) this.onApply?.(g.pointRemove(a.x, a.y, a.z), 'remove', '');
       else this.onChest?.();
       return true;
     }
@@ -793,7 +930,7 @@ export class Marker {
   private begins(hit: Hit): boolean {
     const def = toolOf(this.tool)!;
     const b = hit.id & 0x7f;
-    const works = isVoid(hit.id) && (b === WORKS || b === WORKS_LIT);
+    const works = isVoid(hit.id) && (b === WORKS || b === WORKS_LIT || b === WORKS_FIRE);
     if (works && this.tool !== 'remove' && this.tool !== 'cancel') return false;
     if ((def.how === 'works' || def.how === 'pillar' || def.how === 'flight') && hit.ny !== 1) return false;
     // Trees are marked on the ground they stand on, under the sky.
@@ -1153,7 +1290,6 @@ export class Marker {
           break;
         case 'torch':
         case 'lantern':
-        case 'ladder':
           for (const b of this.boxes) n += g.planBuild(this.tool, b);
           break;
         default:
@@ -1195,10 +1331,12 @@ export class Marker {
       this.openGroup(k);
       return true;
     }
-    const tools = GROUPS[this.group].tools;
-    if (k < tools.length && this.tool !== tools[k].id) this.setTool(tools[k].id);
+    const tools = this.entries, e = k < tools.length ? tools[k] : null;
+    // A smaller menu is opened; a tool is taken in hand.
+    if (e && isSub(e)) this.openSub(k);
+    else if (e && this.tool !== e.id) this.setTool(e.id);
     // The number after the last tool of a group whose pieces come of rock and of stone: the other of the two.
-    else if (k === tools.length && GROUPS[this.group].material && this.phase === 0) this.fine = !this.fine;
+    else if (k === tools.length && this.sub < 0 && GROUPS[this.group].material && this.phase === 0) this.fine = !this.fine;
     return true;
   }
 
@@ -1334,9 +1472,11 @@ export class Marker {
         // The button held down: on to the next, as each is done - and to whichever is pointed at, if the hand moves.
         if (held) this.strike(false);
       } else if (a.what === 'chest') {
-        this.label = `Treasury chest · ${HOARD.cell * CHEST.cells} coins fill it`;
-        this.tip = 'Click: count the coins · Shift-click: take it up';
-        shapes.push(this.wholeOf(a.x, a.y, a.z, [GOLDEN[0], GOLDEN[1], GOLDEN[2], 0.14]));
+        this.label = a.take ? 'Take up the chest' : `Treasury chest · ${HOARD.cell * CHEST.cells} coins fill it`;
+        this.tip = a.take ? 'Click: the coins lie loose where they were' : 'Click: count the coins';
+        // (What is marked is the chest: both the places it stands on, as high as it stands.)
+        const c = g.chest, tint: [number, number, number, number] = a.take ? [RED[0], RED[1], RED[2], 0.16] : [GOLDEN[0], GOLDEN[1], GOLDEN[2], 0.14];
+        shapes.push(c ? { x: Math.min(c.x, c.x2) - 0.02, y: c.y, z: Math.min(c.z, c.z2) - 0.02, sx: Math.abs(c.x2 - c.x) + 1.04, sy: CHEST_TALL, sz: Math.abs(c.z2 - c.z) + 1.04, tint } : this.wholeOf(a.x, a.y, a.z, tint));
       } else if (a.what === 'tree') {
         this.tip = 'Click to chop it down';
         this.label = `Tree · ${TREE_CFG.wood} wood`;
@@ -1362,7 +1502,14 @@ export class Marker {
     if (!def) {
       this.hover = seeing ? this.pick() : null;
       this.thing = seeing ? this.find(this.hover) : null;
-      this.aim = seeing && !this.thing && !this.ord && !this.armed ? this.aimAt(this.hover) : null;
+      this.aim = seeing && !this.ord && !this.armed ? this.aimAt(this.hover) : null;
+      if (this.aim && this.thing) {
+        // In the group it was built from, a click takes one of the works back or down, and does not work it.
+        // (A trader who stands before it is still a trader; and anything else gives way to what answers a click.)
+        const a = this.aim;
+        if (!this.thing.trader && (a.what === 'thing' || (a.what === 'task' && a.kind !== 'fell') || (a.what === 'chest' && a.take))) this.thing = null;
+        else this.aim = null;
+      }
       this.label = '';
       this.tip = '';
       if (this.ord) this.ordering();
@@ -1568,6 +1715,7 @@ export class Marker {
         return `${STRUCTS[s.kind].name} · ${state} · ${holds}`;
       }
       if (s.kind === 'bench') return 'Workbench';
+      if (s.kind === 'brazier') return s.lit ? `Fire bowl · burning · ${s.coal} coal in it` : 'Fire bowl · out: it wants coal';
       if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'}`;
       if (s.kind === 'smithy') return "Armourer's bench";
       if (s.kind === 'meet') {

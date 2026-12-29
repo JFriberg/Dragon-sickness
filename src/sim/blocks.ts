@@ -30,6 +30,8 @@ export const BUSH = 13;
 export const WORKS = 14;
 /** The same, with a fire burning in it. */
 export const WORKS_LIT = 15;
+/** The same, where the fire is an open one in a wide bowl: it lights a hall. */
+export const WORKS_FIRE = 9;
 /** Set on a void that was dug out. */
 export const DUG = 0x80;
 
@@ -157,7 +159,7 @@ for (let id = 0; id < 256; id++) {
     }
   } else if (b < 16) {
     if (b === CAVERN) OPAQUE[id] = 1;
-    else if (b !== FIRE && b !== TREE && b !== WORKS && b !== WORKS_LIT) PASS[id] = 1;
+    else if (b !== FIRE && b !== TREE && b !== WORKS && b !== WORKS_LIT && b !== WORKS_FIRE) PASS[id] = 1;
     if (b === LADDER) CLIMB[id] = 1;
     // Whatever stands in it, a void that nobody dug is as the mountain left it.
     if (id < 128) NATURAL_VOID[id] = 1;
@@ -172,12 +174,13 @@ for (const id of BUILT) DIGGABLE[id | FINE] = 1;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAGMA]) NATURAL[id] = 1;
 
 // Light loses one step of strength for each cell, and half its brightness every six or so: a lantern
-// is seen by thirty cells off, a torch twenty-four.
+// is seen by thirty cells off, a torch twenty-four, a bowl of fire thirty-six.
 for (const dug of [0, DUG]) {
   EMIT_WARM[TORCH | dug] = 24;
   EMIT_WARM[LANTERN | dug] = 30;
   EMIT_WARM[FIRE | dug] = 26;
   EMIT_WARM[WORKS_LIT | dug] = 20;
+  EMIT_WARM[WORKS_FIRE | dug] = 36;
 }
 EMIT_WARM[MAGMA] = 30;
 EMIT_COLD[CRYSTAL] = 22;

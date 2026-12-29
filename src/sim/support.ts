@@ -8,7 +8,7 @@
 // Nothing is checked until something is taken away, and then only the two levels and the few cells round
 // it that could be affected. What comes loose falls as plain blocks under gravity - no rigid bodies - and
 // lies where it lands as rubble.
-import { AIR, COAL, CRYSTAL, DUG, GOLD, IRON, NATURAL, NATURAL_VOID, PILLAR, PILLAR_BIG, RUBBLE, SOLID, WORKS, WORKS_LIT, isBigPillar, isDug, isVoid, plain } from './blocks';
+import { AIR, COAL, CRYSTAL, DUG, GOLD, IRON, NATURAL, NATURAL_VOID, PILLAR, PILLAR_BIG, RUBBLE, SOLID, WORKS, WORKS_FIRE, WORKS_LIT, isBigPillar, isDug, isVoid, plain } from './blocks';
 import { SUPPORT, WX, WY, WZ, cellKey, keyX, keyY, keyZ } from './config';
 import type { World } from './world';
 
@@ -143,7 +143,7 @@ export class Support {
     // Up to the first cell that is not full.
     for (;;) {
       const at = w.get(x, y, z), what = at & 0x7f;
-      if (y >= WY - 1 || !(SOLID[at] || (isVoid(at) && (what === WORKS || what === WORKS_LIT)))) break;
+      if (y >= WY - 1 || !(SOLID[at] || (isVoid(at) && (what === WORKS || what === WORKS_LIT || what === WORKS_FIRE)))) break;
       y++;
     }
     const was = w.get(x, y, z);
@@ -207,7 +207,7 @@ export class Support {
       for (let cy = Math.ceil(b.y) - 1; cy >= Math.floor(ny); cy--) {
         const at = w.get(b.x, cy, b.z), what = at & 0x7f;
         // It comes to rest on rock, and on whatever the dwarfs have built that fills a cell.
-        if (cy < 0 || !isVoid(at) || SOLID[at] || what === WORKS || what === WORKS_LIT) {
+        if (cy < 0 || !isVoid(at) || SOLID[at] || what === WORKS || what === WORKS_LIT || what === WORKS_FIRE) {
           landed = cy + 1;
           break;
         }

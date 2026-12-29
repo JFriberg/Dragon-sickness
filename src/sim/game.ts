@@ -3,7 +3,7 @@
 import {
   AIR, BLOCK, BULK, BUSH, CAVERN, CLIMB, COAL, DIGGABLE, DUG, FINE, GATEWORK, GATE_SHUT, GOLD, GRASS, HARD, IRON, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
   PILLAR_BIG, RES_NAME, RUBBLE, RUNE, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STAIR_DX,
-  STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
+  STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
   ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
@@ -426,6 +426,8 @@ export type GameEvent =
   | { type: 'unlock' }
   | { type: 'gate'; shut: boolean; by: string }
   | { type: 'gateBuilt'; level: number }
+  | { type: 'gateBroken'; by: 'raiders' | 'goblins' }
+  | { type: 'gateMended'; wood: number }
   | { type: 'timber'; level: number }
   | { type: 'dusk'; market: boolean; kept: boolean }
   | { type: 'dawn'; robbed: boolean }
@@ -568,7 +570,7 @@ const isLight = (b: number): boolean => b === TORCH || b === LANTERN || b === TO
 const isSeam = (id: number): boolean => id === COAL || id === IRON || id === GOLD;
 /** Nothing stands in it that would be in the way of what is built or laid there: open air, or low growth. */
 const isBare = (id: number): boolean => (id & 0x7f) === AIR || (id & 0x7f) === BUSH;
-const isWorks = (id: number): boolean => id < 16 || id >= 128 ? (id & 0x7f) === WORKS || (id & 0x7f) === WORKS_LIT : false;
+const isWorks = (id: number): boolean => id < 16 || id >= 128 ? (id & 0x7f) === WORKS || (id & 0x7f) === WORKS_LIT || (id & 0x7f) === WORKS_FIRE : false;
 
 /** The player's own dwarf: the king. Where his feet are, and which way he faces. */
 export interface King {
@@ -807,6 +809,11 @@ export class Game {
   gateLevel = 0;
   /** The next gate, if it is being built. */
   gatePlan: GatePlan | null = null;
+  /** The gate has been beaten down: its leaves hang open, and it cannot be shut until it is mended. */
+  gateBroken = false;
+  /** How much beating the shut gate has stood from those who can break it, in seconds of one of them at it; and when it was last beaten so. */
+  gateHurt = 0;
+  private gateHurtAt = -1000;
   /** When it was last said that the tall folk cannot get in at so low a gate. */
   private lowSaid = -1000;
   /** The gate is shut: the dwarfs push through it, daylight and the king do not. */
@@ -1174,6 +1181,8 @@ export class Game {
     const shut = this.gateShut;
     if (shut) this.bar(false);
     this.gateLevel = level;
+    this.gateBroken = false;
+    this.gateHurt = 0;
     this.gatePlan = null;
     this.sites.set(SITE_X, SITE_Y, SITE_Z, false);
     const gz = GATE_Z - 1, y0 = GROUND;
@@ -1229,9 +1238,64 @@ export class Game {
     this.gateWant = on && this.night && !this.gateShut ? 1 : -1;
   }
 
+  /** What it takes to hang a gate again that was beaten down: so much wood. */
+  get gateMendCost(): number {
+    let wood = 0;
+    for (const [k, n] of GATES[this.gateLevel].cost) if (k === R_WOOD) wood += n;
+    return Math.ceil(wood * GATE.mend);
+  }
+
+  /** How far the shut gate is from giving under the blows of those who can break it: 0 whole, 1 down. */
+  get gateGiving(): number {
+    const holds = GATES[this.gateLevel].holds;
+    return holds > 0 && this.time - this.gateHurtAt <= GATE.settle ? Math.min(1, this.gateHurt / holds) : 0;
+  }
+
+  /**
+   * One who is strong enough for this gate beats on it, for a moment of time. When it has stood all it
+   * can it gives: the leaves hang open, and it is not shut again until it has been mended. Says whether it gave.
+   */
+  private batter(dt: number, by: 'raiders' | 'goblins'): boolean {
+    if (!this.gateShut || this.gateLevel < 1) return false;
+    if (this.time - this.gateHurtAt > GATE.settle) this.gateHurt = 0;
+    this.gateHurtAt = this.time;
+    this.gateHurt += dt;
+    if (this.gateHurt < GATES[this.gateLevel].holds) return false;
+    this.gateHurt = 0;
+    this.gateWant = -1;
+    this.setGate(false, by);
+    this.gateBroken = true;
+    this.structVersion++;
+    this.events.push({ type: 'gateBroken', by });
+    return true;
+  }
+
+  /**
+   * A gate that was beaten down is hung again once those who did it are gone, of wood out of the stores:
+   * a quarter of what it was built of. Until there is that much to spare it hangs open.
+   */
+  private mendGate(): void {
+    if (!this.gateBroken) return;
+    if (this.gateLevel < 1) {
+      this.gateBroken = false;
+      return;
+    }
+    if (this.traders.some((t) => (t.raid || t.gob) && t.dead <= 0)) return;
+    const wood = this.gateMendCost;
+    if (this.spare(R_WOOD) < wood) return;
+    this.takeOut(R_WOOD, wood);
+    this.gateBroken = false;
+    this.structVersion++;
+    this.events.push({ type: 'gateMended', wood });
+    // Kept by night: somebody runs to shut it again.
+    if (this.gateKept && this.night) this.gateWant = 1;
+  }
+
   /** Shut the gate, or open it. `by` is who did it, if it was not the king. */
   setGate(shut: boolean, by = ''): void {
     if (shut === this.gateShut || this.gateLevel < 1) return;
+    // (Leaves that were beaten down do not shut.)
+    if (shut && this.gateBroken) return;
     this.gateShut = shut;
     this.bar(shut);
     this.events.push({ type: 'gate', shut, by });
@@ -1298,7 +1362,7 @@ export class Game {
       this.gateWant = -1;
       return;
     }
-    if ((this.gateShut ? 1 : 0) === want) {
+    if ((this.gateShut ? 1 : 0) === want || (want === 1 && this.gateBroken)) {
       this.gateWant = -1;
       return;
     }
@@ -2167,6 +2231,11 @@ export class Game {
     return n;
   }
 
+  /** Is this cell part of the market: its wall, built or only planned, or one of its lamps? */
+  marketCell(key: number): boolean {
+    return this.marketWalls.has(key) || this.marketLamps.has(key);
+  }
+
   /** Is there something in this cell that the dwarfs made, and could take away again? */
   removableAt(x: number, y: number, z: number): boolean {
     const key = cellKey(x, y, z);
@@ -2720,6 +2789,13 @@ export class Game {
       }
     }
     this.siteCells(s, false);
+    if (s.kind === 'brazier') {
+      // Of the coal it was built with, one piece burns and the rest lies under it.
+      const coal = STRUCTS.brazier.cost.reduce((n, [k, c]) => (k === R_COAL ? n + c : n), 0);
+      s.coal = Math.max(0, coal - 1);
+      s.t = LIGHT_CFG.bowlBurn;
+      this.setLit(s, true);
+    }
     if (s.kind === 'yard') {
       this.eachBase(s, (x, z) => {
         this.piles.set(cellKey(x, s.y, z), { kind: -1, n: 0, closing: false });
@@ -2866,17 +2942,45 @@ export class Game {
     this.workVersion++;
   }
 
-  /** A furnace burns or does not: one cell of it glows. (The mint works without fire.) */
+  /** A furnace burns or does not: one cell of it glows. (The mint works without fire.) A bowl of fire shines from all the cells over it. */
   private setLit(s: Struct, lit: boolean): void {
     if (s.lit === lit) return;
     s.lit = lit;
-    if (SMELT[s.kind]?.perCoal) {
+    if (s.kind === 'brazier') {
+      this.eachBase(s, (x, z) => {
+        const id = this.world.get(x, s.y + 1, z);
+        if (isWorks(id)) this.world.set(x, s.y + 1, z, (lit ? WORKS_FIRE : WORKS) | (id & DUG));
+      });
+    } else if (SMELT[s.kind]?.perCoal) {
       for (const [x, y, z] of this.glowCells(s)) {
         const id = this.world.get(x, y, z);
         if (isWorks(id)) this.world.set(x, y, z, (lit ? WORKS_LIT : WORKS) | (id & DUG));
       }
     }
     this.structVersion++;
+  }
+
+  /** A fire bowl is put out, and what was in it is gone. (Called from outside only to set a scene.) */
+  douse(s: Struct): void {
+    if (s.kind !== 'brazier' || !s.built) return;
+    s.coal = 0;
+    s.t = 0;
+    this.setLit(s, false);
+  }
+
+  /** Does a bowl of fire want feeding: nothing in it but the piece that burns, and that nearly gone - or out? */
+  private bowlWants(s: Struct): boolean {
+    return s.built && !s.remove && s.coal <= 0 && (!s.lit || s.t <= LIGHT_CFG.bowlBurn * LIGHT_CFG.feedWhen);
+  }
+
+  /** What is to be brought to a bowl of fire: coal, as much as it holds - if there is any. */
+  private bowlNeed(s: Struct, d: Dwarf | null): number[] | null {
+    if (s.kind !== 'brazier' || !this.bowlWants(s)) return null;
+    const coal = (d ? d.pack[R_COAL] : 0) + this.avail(R_COAL);
+    if (coal <= 0) return null;
+    const need = new Array(R_COUNT).fill(0);
+    need[R_COAL] = Math.min(LIGHT_CFG.bowlHolds - s.coal, coal, DWARF.pack);
+    return need;
   }
 
   /**
@@ -3144,6 +3248,22 @@ export class Game {
   }
 
   /**
+   * How many more of a kind of arms a rack takes of what is brought to it. A set that is worn keeps its
+   * place: the king's rack takes nothing while he wears his, and the dwarfs' racks keep as many places
+   * empty between them as there are dwarfs under arms - so that nothing is made or carried for those
+   * places, and every set has a place to come back to.
+   */
+  private rackTakes(s: Struct, i: number): number {
+    const room = rackHolds(s.kind) - s.arms[i];
+    if (room <= 0) return 0;
+    if (s.kind === 'kingrack') return this.kingArmed ? 0 : room;
+    let all = 0, worn = 0;
+    for (const o of this.structs.values()) if (o.kind === 'rack' && o.built && !o.remove) all += ARMS.rack - o.arms[i];
+    for (const d of this.dwarfs) if (d.armed) worn++;
+    return Math.max(0, Math.min(room, all - worn));
+  }
+
+  /**
    * What a rack wants of a dwarf who comes to it: the arms it has in its pack that there is room for, and
    * as many more as lie in the stores and it can carry. Null if there is nothing to bring.
    */
@@ -3153,7 +3273,7 @@ export class Game {
     let free = Math.max(0, DWARF.pack - d.load), any = false;
     for (let i = 0; i < 3; i++) {
       const k = ARMS.kinds[i];
-      const room = rackHolds(s.kind) - s.arms[i];
+      const room = this.rackTakes(s, i);
       if (room <= 0) continue;
       const mine = Math.min(d.pack[k], room);
       const more = Math.max(0, Math.min(room - mine, this.avail(k), free));
@@ -3235,10 +3355,12 @@ export class Game {
       const holds = rackHolds(s.kind);
       if (s.kind === 'rack' && !s.remove && this.claims.has(s.key) && s.arms[0] < holds && s.arms[1] < holds && s.arms[2] < holds) this.rackBusy = true;
       let bring = false;
-      for (let i = 0; i < 3; i++) if (s.arms[i] < holds && loose[i] > 0) bring = true;
+      for (let i = 0; i < 3; i++) if (loose[i] > 0 && this.rackTakes(s, i) > 0) bring = true;
       const some = s.arms[0] + s.arms[1] + s.arms[2] > 0;
-      const calls = !s.remove && (bring || (s.kind === 'rack' && ((toArm > 0 && sets > 0 && some) || toLay > 0)));
-      if (calls && !this.claims.has(s.key)) this.rackCalls++;
+      const sets1 = s.kind === 'rack' && ((toArm > 0 && sets > 0 && some) || toLay > 0);
+      const calls = !s.remove && (bring || sets1);
+      // (One that arms are being brought to is in that one's hands - but not to those who come for their sets.)
+      if (calls && (sets1 || !this.claims.has(s.key))) this.rackCalls++;
       this.siteCells(s, s.remove || calls);
     }
     // Arms lie about, and there is nowhere to keep them: said once. And once, that the king's set stands ready.
@@ -3338,7 +3460,8 @@ export class Game {
     const end = f.path.length > 0 ? f.path[f.path.length - 1] : cellKey(d.x, d.y, d.z);
     const cx = Math.max(s.x, Math.min(s.x + s.sx - 1, keyX(end))), cz = Math.max(s.z, Math.min(s.z + s.sz - 1, keyZ(end)));
     const task: Task = { kind, cell: cellKey(cx, s.y, cz), need, stage: 1 };
-    this.claims.set(s.key, d.id);
+    // (One who goes to a rack for its set lays no claim to the rack: as many go at once as there are sets, and places to stand.)
+    if (kind !== 'arm') this.claims.set(s.key, d.id);
     let missing = false;
     for (let k = 0; k < R_COUNT; k++) {
       const short = need[k] - d.pack[k];
@@ -3363,14 +3486,42 @@ export class Game {
    * has room for it. Says whether this dwarf went.
    */
   private rackFirst(d: Dwarf): boolean {
-    // (The king's rack is filled before the dwarfs'.)
+    // One that goes for its set, or to lay it by, goes to the rack with the most room to stand at: they
+    // come for their sets together, so they spread over the racks, and none waits behind a rack that is
+    // full of others. (A rack that arms are being brought to is not kept from them.)
+    if (d.called !== d.armed) {
+      const tried = new Set<Struct>();
+      for (;;) {
+        let best: Struct | null = null, room = 0;
+        for (const s of this.structs.values()) {
+          if (tried.has(s) || !this.armAt(s, d)) continue;
+          const n = this.placesBeside(s, d);
+          if (n > room) {
+            room = n;
+            best = s;
+          }
+        }
+        if (!best) break;
+        tried.add(best);
+        const went = this.setTo(d, best, 'arm', new Array(R_COUNT).fill(0));
+        if (went < 0) return false;
+        if (went > 0) return true;
+        d.rackFail = this.time;
+      }
+      if (d.armed) {
+        d.rackFail = this.time;
+        return false;
+      }
+    }
+    // What is made is brought to a rack that has room for it. (The king's rack is filled before the dwarfs'.)
     for (let pass = 0; pass < 2; pass++) {
       for (const s of this.structs.values()) {
-        if (!isRack(s.kind) || (s.kind === 'kingrack') !== (pass === 0) || !s.built || s.remove || this.claims.has(s.key)) continue;
-        const arm = this.armAt(s, d);
-        const need = arm ? null : this.rackNeed(s, d);
-        if (!arm && !need) continue;
-        const went = this.setTo(d, s, arm ? 'arm' : 'feed', need ?? new Array(R_COUNT).fill(0));
+        if (!isRack(s.kind) || (s.kind === 'kingrack') !== (pass === 0) || !s.built || s.remove) continue;
+        // A rack that arms are being brought to is in that one's hands for the moment.
+        if (this.claims.has(s.key) || this.armAt(s, d)) continue;
+        const need = this.rackNeed(s, d);
+        if (!need) continue;
+        const went = this.setTo(d, s, 'feed', need);
         if (went < 0) return false;
         if (went === 0) {
           d.rackFail = this.time;
@@ -3380,6 +3531,16 @@ export class Game {
       }
     }
     return false;
+  }
+
+  /** How many places beside something that stands are free for this one to stop in. */
+  private placesBeside(s: Struct, d: Dwarf): number {
+    let n = 0;
+    for (let pz = s.z - 1; pz <= s.z + s.sz; pz++) for (let px = s.x - 1; px <= s.x + s.sx; px++) {
+      if (this.structAt.has(cellKey(px, s.y, pz))) continue;
+      if (this.nav.stands(px, s.y, pz) && !this.taken(px, s.y, pz, d)) n++;
+    }
+    return n;
   }
 
   // ---- those who keep a work ---------------------------------------------------------------------------
@@ -3400,7 +3561,11 @@ export class Game {
     return s.keeper >= 0 ? this.byId(s.keeper) : null;
   }
 
-  /** Room on the racks for one more of a kind of arms, once what lies loose and what is in hand at a bench has gone on to them. */
+  /**
+   * Room on the racks for one more of a kind of arms, once what lies loose and what is in hand at a bench
+   * has gone on to them - and what is worn has come back: a set that the king or a dwarf has on him is
+   * not made a second time for the place it left empty.
+   */
   private rackRoom(i: number): number {
     const k = ARMS.kinds[i];
     let room = -Math.max(0, this.total[k]);
@@ -3409,7 +3574,8 @@ export class Game {
       if (isRack(s.kind)) room += rackHolds(s.kind) - s.arms[i];
       else if (s.kind === 'smithy' && s.held > 0 && RECIPES[s.held - 1].out === k) room--;
     }
-    for (const d of this.dwarfs) room -= d.pack[k];
+    for (const d of this.dwarfs) room -= d.pack[k] + (d.armed ? 1 : 0);
+    if (this.kingArmed) room--;
     return room;
   }
 
@@ -3430,6 +3596,7 @@ export class Game {
       let have = Math.max(0, this.total[r.out]);
       for (const s of this.structs.values()) if (isRack(s.kind)) have += s.arms[i];
       for (const o of this.dwarfs) have += o.pack[r.out] + (o.armed ? 1 : 0);
+      if (this.kingArmed) have++;
       if (have < least) {
         least = have;
         best = ri;
@@ -3585,7 +3752,7 @@ export class Game {
         let room = false;
         for (const r of this.structs.values()) {
           if (!isRack(r.kind) || !r.built || r.remove) continue;
-          for (let i = 0; i < 3; i++) if (d.pack[ARMS.kinds[i]] > 0 && r.arms[i] < rackHolds(r.kind)) room = true;
+          for (let i = 0; i < 3; i++) if (d.pack[ARMS.kinds[i]] > 0 && this.rackTakes(r, i) > 0) room = true;
         }
         if (room) {
           // The rack is in somebody's hands: in a moment.
@@ -6087,7 +6254,8 @@ export class Game {
     }
     if (!this.sites.has(x, y, z)) return 0;
     const c = this.claims.get(s ? s.key : key);
-    if (c !== undefined && c !== d.id) {
+    // (A rack in somebody's hands is still gone to for a set, or to lay one by: that is done by many at once.)
+    if (c !== undefined && c !== d.id && !(s && s.kind === 'rack' && s.built && !s.remove && this.armAt(s, d))) {
       this.sawBusy = true;
       return 0;
     }
@@ -6097,6 +6265,7 @@ export class Game {
       if (!s.built) return this.worksNeed(s, d) ? 5 : 0;
       if (s.remove) return s.kind === 'yard' && !this.yardEmpty(s) ? 0 : 7;
       if (SMELT[s.kind]) return this.feedNeed(s, d) ? 3 : 0;
+      if (s.kind === 'brazier') return this.bowlNeed(s, d) ? 3 : 0;
       if (s.kind === 'bench') return this.pickRecipe(d, s.kind) >= 0 ? 8 : 0;
       if (isRack(s.kind)) return this.rackNeed(s, d) ? 3 : this.armAt(s, d) ? 11 : 0;
       return 0;
@@ -6479,7 +6648,7 @@ export class Game {
         d.fails = 0;
         d.lost = 0;
         const cell = this.hit;
-        this.claims.set(this.claimKey(cell), d.id);
+        if (f.token !== 11) this.claims.set(this.claimKey(cell), d.id);
         this.go(d, f.path);
         if (f.token === 1 || f.token === 6) {
           d.task = { kind: 'dig', cell, need: null, stage: 1, lift: f.token === 6 };
@@ -6505,7 +6674,7 @@ export class Game {
         } else if (f.token === 3) {
           task.kind = 'feed';
           const at = this.structAt.get(cell)!;
-          const want = isRack(at.kind) ? this.rackNeed(at, d) : this.feedNeed(at, d);
+          const want = isRack(at.kind) ? this.rackNeed(at, d) : at.kind === 'brazier' ? this.bowlNeed(at, d) : this.feedNeed(at, d);
           if (want) for (let k = 0; k < R_COUNT; k++) need[k] = want[k];
         } else if (f.token === 11) {
           task.kind = 'arm';
@@ -7547,7 +7716,7 @@ export class Game {
         // What it brought stands on the rack, as far as there is room; the rest stays in its pack.
         for (let i = 0; i < 3; i++) {
           const k = ARMS.kinds[i];
-          const put = Math.max(0, Math.min(d.pack[k], rackHolds(f.kind) - f.arms[i]));
+          const put = Math.max(0, Math.min(d.pack[k], this.rackTakes(f, i)));
           f.arms[i] += put;
           d.pack[k] -= put;
         }
@@ -7555,6 +7724,19 @@ export class Game {
         this.structVersion++;
         this.workVersion++;
         this.tendRacks();
+      } else if (f && f.kind === 'brazier') {
+        // Coal into the bowl; and if the fire was out, it is lit again of the first piece.
+        const n = Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], LIGHT_CFG.bowlHolds - f.coal));
+        f.coal += n;
+        d.pack[R_COAL] -= n;
+        this.weigh(d);
+        if (!f.lit && f.coal > 0) {
+          f.coal--;
+          f.t = LIGHT_CFG.bowlBurn;
+          this.setLit(f, true);
+        }
+        this.siteCells(f, f.remove || this.bowlWants(f));
+        this.structVersion++;
       } else if (f && def) {
         const put = Math.max(0, Math.min(d.pack[def.in], need[def.in], def.hold - f.held));
         const coal = def.perCoal ? Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], FURNACE_CFG.hopper - f.coal)) : 0;
@@ -9931,6 +10113,15 @@ export class Game {
         t.t -= dt;
         t.hit += dt;
         if (t.job === 6 && t.z >= GATE_Z) t.face = Math.PI;
+        // Before a gate they are strong enough for they do not hang about: they are at it, all of them, until it gives.
+        if (!this.wayOpen && this.gateLevel <= GOBLIN.breaks && t.z >= GATE_Z && t.z <= GATE_Z + 8 && Math.abs(t.x - this.doorX) < 8) {
+          t.t = Math.max(t.t, 3);
+          if (this.time - this.gateStruck > 0.45) {
+            this.gateStruck = this.time;
+            this.events.push({ type: 'blow', x: t.x, y: GROUND + 1, z: GATE_Z - 1, what: 'gate' });
+          }
+          this.batter(dt, 'goblins');
+        }
         if (t.hit >= 1) {
           // (Once a second: is the way open now, and a place by the gold free?)
           t.hit = 0;
@@ -10577,6 +10768,8 @@ export class Game {
         this.events.push({ type: 'blow', x: t.x, y: GROUND + 1, z: GATE_Z - 1, what: 'gate' });
       }
     }
+    // A gate they are strong enough for gives under it, in the end: then it hangs open, and they are in - if there is anything in there for them.
+    if (t.job === 5 && this.gateLevel <= RAID.breaks && this.batter(dt, 'raiders')) this.sayRaid('forced', 64);
     if (this.time - this.raidShout >= RAID.shoutEvery && t.sayT <= 0 && this.rng.next() < dt * 1.5) {
       this.raidShout = this.time;
       t.say = TAUNTS[this.rng.int(TAUNTS.length)];
@@ -11074,8 +11267,8 @@ export class Game {
     this.tendHoards();
     this.chat();
     // The small folk of the woods smell gold: where there is more than a little of it, and the way in
-    // stands open, they come for it.
-    if (this.gobLeft === 0 && this.time >= this.gobAt && this.coinsOpen > GOBLIN.gold && this.wayOpen && !this.traders.some((t) => t.gob)) {
+    // stands open - or is shut with no more than a gate they can beat down - they come for it.
+    if (this.gobLeft === 0 && this.time >= this.gobAt && this.coinsOpen > GOBLIN.gold && (this.wayOpen || this.gateLevel <= GOBLIN.breaks) && !this.traders.some((t) => t.gob)) {
       if (this.coinsInReach()) {
         this.gobLeft = GOBLIN.n;
         this.gobSide = this.rng.int(2);
@@ -11194,6 +11387,21 @@ export class Game {
         const calls = this.furnaceCalls(s, def);
         if (calls && !this.claims.has(s.key)) this.feedCalls++;
         this.siteCells(s, s.remove || calls);
+      } else if (s.kind === 'brazier') {
+        // A bowl of fire burns its coal down, a piece at a time; with none left it goes out, until it is fed.
+        if (s.lit) {
+          s.t -= 1;
+          if (s.t <= 0) {
+            if (s.coal > 0) {
+              s.coal--;
+              s.t = LIGHT_CFG.bowlBurn;
+            } else {
+              this.setLit(s, false);
+              this.events.push({ type: 'out', x: s.x, y: s.y, z: s.z });
+            }
+          }
+        }
+        this.siteCells(s, s.remove || this.bowlWants(s));
       } else if (s.kind === 'bench') {
         bench = true;
         if (wanted && !s.remove && !this.claims.has(s.key)) this.benchCalls++;
@@ -11208,6 +11416,7 @@ export class Game {
       }
     }
     this.tendRacks();
+    this.mendGate();
     // Something is wanted that only a bench makes, and there is none - or no wood for ladders.
     if (short && this.time - this.lastHint > 120) {
       // Wood that is spoken for is wood on its way to the bench: only none at all is worth saying.
@@ -11567,6 +11776,8 @@ export class Game {
         this.stores.set(px, y, pz, true);
         if (!remove) this.yardCells.set(px, y, pz, true);
       });
+    } else if (kind === 'brazier') {
+      s.lit = (this.world.get(x, y + 1, z) & 0x7f) === WORKS_FIRE;
     } else if (SMELT[kind]) {
       const def = SMELT[kind]!;
       this.total[def.out] += made;
