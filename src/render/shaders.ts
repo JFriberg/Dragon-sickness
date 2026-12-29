@@ -106,11 +106,23 @@ vec3 fogged(vec3 col, float dist) {
 
 // ---- the rock ----------------------------------------------------------------------------------------
 
+// Near to, the faces are not flat (see `relief.ts`): every corner then carries its place on the flat face of
+// its cell, how far it is moved from there, and how much it is shaded. What is painted on a face is still
+// laid out by the flat place, so it lies as it does far off; the light is worked out where the face is
+// drawn, from the way the piece of it there really faces. The moving in and the shade are let go with
+// distance, so that where the flat faces of the far chunks begin there is nothing to see of the change.
 const TERRAIN_VERT = /* glsl */ `
 ${COMMON}
 in vec4 aPos;
 in vec4 aCol;
 in vec4 aLit;
+#ifdef RELIEF
+in vec4 aOff;
+uniform vec2 uRelief;
+out vec3 vAt;
+out vec4 vLit;
+out vec4 vShade;
+#endif
 uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
 out vec3 vWorld;
 out vec3 vCol;
@@ -122,17 +134,33 @@ flat out float vMark;
 ${LIGHT_FN}
 const vec3 SIDE[6] = vec3[6](vec3(1., 0., 0.), vec3(-1., 0., 0.), vec3(0., 1., 0.), vec3(0., -1., 0.), vec3(0., 0., 1.), vec3(0., 0., -1.));
 void main() {
+#ifdef RELIEF
+  vec4 w = modelMatrix * vec4(aPos.xyz / RELIEF_REF, 1.0);
+  vec3 n = SIDE[int(aOff.w + 0.5)];
+  float keep = 1.0 - smoothstep(uRelief.x, uRelief.y, length((viewMatrix * w).xyz));
+  vAt = w.xyz + aOff.xyz * (keep / RELIEF_OFF);
+  vec4 mv = viewMatrix * vec4(vAt, 1.0);
+  // The three lights as strong as they are here; what the lamps and the crystal give does not go by how a face lies.
+  vec3 c = curve(aLit.xyz);
+  float lamp = curve(vec3(carried(w.xyz + n * 0.5))).x * (1.0 - 0.9 * c.x * uDay);
+  vLit = vec4(c.x, max(c.y, lamp) * (1.0 + 0.035 * sin(uTime * 11.0 + w.x * 0.7 + w.z * 0.9) + 0.025 * sin(uTime * 17.3 + w.y)), c.z, keep);
+  // How open the corner is; the shade of the tile; and how dark the joints are drawn that run across the face, and up it.
+  float hi = floor(aPos.w / 128.0), up = floor(hi / 16.0);
+  vShade = vec4(mix(0.4, 1.0, aLit.w), mix(1.0, (aPos.w - hi * 128.0) / RELIEF_TONE, keep), vec2(hi - up * 16.0, up) * (keep / 15.0));
+  vLight = vec3(0.0);
+#else
   vec4 w = modelMatrix * vec4(aPos.xyz, 1.0);
   vec4 mv = viewMatrix * w;
-  gl_Position = projectionMatrix * mv;
   vec3 n = SIDE[int(aPos.w + 0.5)];
+  vLight = lightAt(aLit.xyz, n, w.xyz) * mix(0.4, 1.0, aLit.w);
+#endif
+  gl_Position = projectionMatrix * mv;
   int k = int(aCol.a * 255.0 + 0.5);
   vMark = k >= 64 ? 1.0 : 0.0;
   vKind = k >= 64 ? k - 64 : k;
   vN = n;
   vWorld = w.xyz;
   vCol = aCol.rgb * aCol.rgb;
-  vLight = lightAt(aLit.xyz, n, w.xyz) * mix(0.4, 1.0, aLit.w);
   vView = mv.xyz;
 }
 `;
@@ -141,7 +169,13 @@ const TERRAIN_FRAG = /* glsl */ `
 ${COMMON}
 in vec3 vWorld;
 in vec3 vCol;
+#ifdef RELIEF
+in vec3 vAt;
+in vec4 vLit;
+in vec4 vShade;
+#else
 in vec3 vLight;
+#endif
 in vec3 vView;
 flat in vec3 vN;
 flat in int vKind;
@@ -166,6 +200,19 @@ float rune(vec2 uv, float seed) {
 void main() {
   if (vWorld.y > uCut + 0.002) discard;
   float vDist = length(vView);
+#ifdef RELIEF
+  // The way this piece of the face really lies; and the light on it, as lightAt gives it for a flat face.
+  vec3 rn = cross(dFdx(vAt), dFdy(vAt));
+  float rl = length(rn);
+  rn = rl > 1e-12 ? rn / rl : vN;
+  rn = normalize(mix(vN, rn, vLit.w));
+  vec3 vLight = vLit.x * (uSun * (0.34 + 0.66 * max(dot(rn, uSunDir), 0.0)) + uSkyAmb * (0.62 + 0.38 * rn.y)) + vLit.y * uWarm + vLit.z * uCold;
+  vec3 tw = uWisp.xyz - vAt;
+  float wd = length(tw);
+  float wf = max(0.0, 1.0 - wd / max(uWisp.w, 0.001));
+  vLight += uWispCol * min(wf * wf, 0.62) * (0.42 + 0.58 * max(dot(rn, tw / max(wd, 0.001)), 0.0)) * step(0.001, uWisp.w);
+  vLight = (vLight + uAmbient) * vShade.x * vShade.y;
+#endif
   vec3 f = fract(vWorld);
   vec2 uv = abs(vN.x) > 0.5 ? f.zy : (abs(vN.y) > 0.5 ? f.xz : f.xy);
   vec3 inner = vWorld - vN * 0.03;
@@ -201,6 +248,11 @@ void main() {
 #endif
   seam = mix(1.0, seam, near);
   h = mix(0.5, h, near);
+#ifdef RELIEF
+  // Rock has its joints in its shape here: none are painted on it as well, but that the very line of an open one is dark.
+  if (vKind == 0 || vKind == 15 || (vKind >= 3 && vKind <= 6)) seam = mix(seam, 1.0, vLit.w);
+  alb *= 1.0 - 0.6 * max(vShade.z * (1.0 - smoothstep(0.0, 0.055, e.y)), vShade.w * (1.0 - smoothstep(0.0, 0.055, e.x)));
+#endif
 
   if (vKind == 0) {
     alb *= grit * (0.93 + 0.14 * m) * mix(0.8, 1.0, seam);
@@ -318,13 +370,26 @@ void main() {
 }
 `;
 
-export function terrainMaterial(detail: boolean): THREE.RawShaderMaterial {
+/**
+ * What the cells are drawn with. `relief`, where the faces are laid with tiles: how many parts of a cell a
+ * point's place, its moving and its shade are kept in (`REF_SCALE`, `OFF_SCALE`, `TONE_SCALE` in relief.ts), and
+ * between which two distances from the eye the tiles are let go flat.
+ */
+export function terrainMaterial(detail: boolean, relief?: { ref: number; off: number; tone: number; from: number; to: number }): THREE.RawShaderMaterial {
+  const defines: Record<string, number | string> = {};
+  if (detail) defines.DETAIL = 1;
+  if (relief) {
+    defines.RELIEF = 1;
+    defines.RELIEF_REF = relief.ref.toFixed(1);
+    defines.RELIEF_OFF = relief.off.toFixed(1);
+    defines.RELIEF_TONE = relief.tone.toFixed(1);
+  }
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
-    uniforms: U,
+    uniforms: relief ? { ...U, uRelief: { value: new THREE.Vector2(relief.from, relief.to) } } : U,
     vertexShader: TERRAIN_VERT,
     fragmentShader: TERRAIN_FRAG,
-    defines: detail ? { DETAIL: 1 } : {},
+    defines,
   });
 }
 

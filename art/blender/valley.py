@@ -1,6 +1,6 @@
 # The valley before the gate (`src/art/props.ts`): the fence of a stockpile, the stalls of the valley folk with
-# their awnings and barrows, the same after a robbery, the star over one knocked senseless, the leaves of the
-# great gate - and what grows: pines, broad trees, trees turned gold, and what grows low.
+# their awnings and barrows, the same after a robbery, the star over one knocked senseless, and the leaves of the
+# great gate. (What grows in the valley is in `land.py`, with the ground it grows on.)
 # Writes src/art/models/valley.bin.
 #
 # Everything here is in the measures of the code it stands in for: the same origin, the same footprint, the
@@ -648,223 +648,6 @@ def gate_pieces(side):
     return ps
 
 
-# ---- what grows ----------------------------------------------------------------------------------------------------------------
-
-BARK = 0x5d4630
-BARK_PALE = 0x7a6248
-
-
-def grade(p, lo, hi, y0=None, y1=None):
-    """Its colour from `lo` at its foot to `hi` at its head, as the code paints what grows."""
-    y = p.v[:, 1]
-    y0 = y.min() if y0 is None else y0
-    y1 = y.max() if y1 is None else y1
-    t = np.clip((y - y0) / max(1e-6, y1 - y0), 0, 1)
-    p.col = dskit.hexc(lo)[None, :] * (1 - t[:, None]) + dskit.hexc(hi)[None, :] * t[:, None]
-    return p
-
-
-def leafy(vary=0.1):
-    return Skin(0x3d7240, rough=0.9, flat=True, vary=vary, edge=0.5)
-
-
-def tier(r, h, y0, c, seed, n=6, cap=True):
-    """One round of a pine's boughs: steep at the stem, spread at the foot, each bough to a point that droops."""
-    rng = np.random.default_rng(seed)
-    a0 = seed * 1.7
-    v = [((rng.random() - 0.5) * 0.06, y0 + h, (rng.random() - 0.5) * 0.06)]
-    for i in range(n):
-        a = a0 + i / n * TAU
-        m = r * (0.44 + rng.random() * 0.08)
-        v.append((math.cos(a) * m, y0 + h * (0.4 + rng.random() * 0.08), math.sin(a) * m))
-    for i in range(n):
-        a = a0 + i / n * TAU + (rng.random() - 0.5) * 0.2
-        m = r * (1.0 + rng.random() * 0.16)
-        v.append((math.cos(a) * m, y0 - h * (0.03 + rng.random() * 0.09), math.sin(a) * m))
-        a = a0 + (i + 0.5) / n * TAU
-        m = r * (0.66 + rng.random() * 0.08)
-        v.append((math.cos(a) * m, y0 + h * 0.1, math.sin(a) * m))
-    mid = lambda i: 1 + i % n  # noqa: E731
-    tip = lambda i: 1 + n + 2 * (i % n)  # noqa: E731
-    notch = lambda i: 2 + n + 2 * (i % n)  # noqa: E731
-    f = []
-    for i in range(n):
-        f += [(0, mid(i), mid(i + 1)), (mid(i), tip(i), notch(i)), (mid(i), notch(i), mid(i + 1)), (mid(i + 1), notch(i), tip(i + 1))]
-    p = grade(Piece(v, f, leafy()), c[0], c[1]).outward()
-    if not cap:
-        return [p]
-    w = [p.v[tip(i)] if k == 0 else p.v[notch(i)] for i in range(n) for k in (0, 1)] + [np.array((0.0, y0 + h * 0.3, 0.0))]
-    q = Piece(w, [(2 * n, (j + 1) % (2 * n), j) for j in range(2 * n)], leafy(0.05).but(edge=0, ao=0))
-    q.col[:] = dskit.hexc(c[0]) * 0.55
-    # Its faces look down.
-    nrm = np.cross(q.v[q.f[0][1]] - q.v[q.f[0][0]], q.v[q.f[0][2]] - q.v[q.f[0][0]])
-    if nrm[1] > 0:
-        flip(q)
-    return [p, q]
-
-
-def pine_pieces(size):
-    h = 4.4 + size * 1.5
-    bark = Skin(BARK, vary=0.1, flat=True, rough=0.95)
-    r0 = 0.17 + size * 0.03
-    ps = [loft([(0, r0 * 1.5, r0 * 1.5), (0.3, r0, r0), (h * 0.5, 0.07, 0.07)], bark, seg=5, steps=1, caps='none').grad(0.8, 1.0)]
-    tiers = 3 + size
-    base = 1.0 + size * 0.18
-    for i in range(tiers):
-        t = i / tiers
-        r = base * (1 - t * 0.74)
-        th = (h * 0.86) / tiers + 0.55
-        c = (0x1f4a2c, 0x3d7240) if i % 2 else (0x1c4429, 0x376a3c)
-        ps += tier(r, th, h * 0.14 + t * h * 0.8, c, size * 7 + i + 1, cap=i == 0)
-    return ps
-
-
-def lump(r, c, seed, n=6, sy=0.82, jit=0.1, floor=None):
-    """A mass of leaves: faceted, wider than it is high. With `floor`, it stands on the ground and has no under side."""
-    rng = np.random.default_rng(seed)
-    rows = [(42, 0.0), (-6, 0.5), (-50, 0.0)]
-    v = [(0.0, r * sy, 0.0)]
-    for el, tw in rows:
-        e = math.radians(el)
-        for i in range(n):
-            a = (i + tw) / n * TAU + seed
-            m = r * math.cos(e) * (1 + (rng.random() - 0.5) * 2 * jit)
-            v.append((math.cos(a) * m, r * sy * math.sin(e) * (1 + (rng.random() - 0.5) * jit), math.sin(a) * m))
-    A = lambda i: 1 + i % n  # noqa: E731
-    B = lambda i: 1 + n + i % n  # noqa: E731
-    Cc = lambda i: 1 + 2 * n + i % n  # noqa: E731
-    f = []
-    for i in range(n):
-        f += [(0, A(i), A(i + 1)), (A(i), B(i), A(i + 1)), (A(i + 1), B(i), B(i + 1)), (B(i), Cc(i + 1), B(i + 1)), (B(i), Cc(i), Cc(i + 1))]
-    if floor is None:
-        v.append((0.0, -r * sy * 0.93, 0.0))
-        f += [(1 + 3 * n, Cc(i + 1), Cc(i)) for i in range(n)]
-    p = Piece(v, f, leafy(0.12))
-    # Turned the right way out: by a face of its crown.
-    q = p.f[0]
-    if np.cross(p.v[q[1]] - p.v[q[0]], p.v[q[2]] - p.v[q[0]])[1] < 0:
-        flip(p)
-    return grade(p, c[0], c[1])
-
-
-def broad_pieces(size, gold):
-    h = 3.3 + size * 0.95
-    bark = Skin(BARK_PALE if gold else BARK, vary=0.1, flat=True, rough=0.95)
-    r1 = 0.2 + size * 0.03
-    ps = [loft([(0, r1 * 1.45, r1 * 1.45), (0.32, r1, r1), (h * 0.56, 0.11, 0.11)], bark, seg=5, steps=1, caps='none').grad(0.8, 1.0)]
-    leaf = ((0xa86424, 0xe0aa32), (0x9a5820, 0xd49a2c), (0xb47428, 0xecbc44)) if gold else ((0x2f6a30, 0x5c9a42), (0x2a6230, 0x4f8c3c), (0x377434, 0x69a648))
-    r0 = 0.95 + size * 0.2
-    lumps = [(0, h * 0.74, 0, r0), (-0.62 - size * 0.1, h * 0.62, 0.2, r0 * 0.72), (0.58 + size * 0.1, h * 0.64, -0.25, r0 * 0.76), (0.1, h * 0.6, 0.62 + size * 0.08, r0 * 0.66)]
-    if size > 0:
-        lumps.append((-0.15, h * 0.92, -0.2, r0 * 0.6))
-    for i, (x, y, z, r) in enumerate(lumps):
-        ps.append(lump(r, leaf[i % 3], i + size * 5 + (40 if gold else 0)).at(x, y, z))
-        if 1 <= i <= 3:
-            # A bough from the stem into it.
-            ps.append(tube([(0, h * (0.22 + i * 0.05), 0), (x * 0.9, y - r * 0.3, z * 0.9)], [0.09, 0.05], bark, sides=4, steps=1, caps='none'))
-    return ps
-
-
-def octa(r, sk):
-    v = [(r, 0, 0), (-r, 0, 0), (0, r, 0), (0, -r, 0), (0, 0, r), (0, 0, -r)]
-    return Piece(v, [(0, 2, 4), (4, 2, 1), (1, 2, 5), (5, 2, 0), (4, 3, 0), (1, 3, 4), (5, 3, 1), (0, 3, 5)], sk).outward()
-
-
-def blade(x, z, h, lean, turn, c, w=0.05):
-    """A blade of grass: three sides, bent over."""
-    v = []
-    for j, (t, k, m) in enumerate(((0, 1.0, 0.0), (0.55, 0.62, 0.35))):
-        for i in range(3):
-            a = i / 3 * TAU
-            v.append((math.cos(a) * w * k + math.sin(lean) * h * m, h * t, math.sin(a) * w * k))
-    v.append((math.sin(lean) * h * 1.25, h * math.cos(lean), 0.0))
-    f = []
-    for i in range(3):
-        k = (i + 1) % 3
-        f += [(i, k, k + 3, i + 3), (i + 3, k + 3, 6)]
-    p = grade(Piece(v, f, Skin(c[1], rough=0.9, flat=True, edge=0.4)).outward(), c[0], c[1])
-    return p.rot('y', turn).at(x, 0, z)
-
-
-def tuft(ps, n, spread, h, c):
-    for i in range(n):
-        a, r = i * 2.4, spread * (0.3 + 0.7 * ((i * 7) % 5) / 4)
-        ps.append(blade(math.cos(a) * r, math.sin(a) * r, h * (0.7 + 0.3 * ((i * 3) % 4) / 3), 0.2 + 0.12 * (i % 3), -a, c))
-
-
-def bloom(ps, x, z, h, c, heart=None):
-    stem = Skin(0x4c7a36, rough=0.9, flat=True)
-    v = [(math.cos(i / 3 * TAU) * 0.011, y, math.sin(i / 3 * TAU) * 0.011) for y in (0, h) for i in range(3)]
-    ps.append(Piece(v, [(i, (i + 1) % 3, (i + 1) % 3 + 3, i + 3) for i in range(3)], stem).outward().at(x, 0, z))
-    v = [(math.cos(i / 5 * TAU) * 0.062, 0.0, math.sin(i / 5 * TAU) * 0.062) for i in range(5)] + [(0, 0.03, 0), (0, -0.035, 0)]
-    f = []
-    for i in range(5):
-        f += [(5, (i + 1) % 5, i), (6, i, (i + 1) % 5)]
-    head = Piece(v, f, Skin(c, rough=0.8, flat=True, vary=0.1, edge=0.3)).outward()
-    if heart is not None:
-        head.tint(heart, 1.0, lambda q: (q[:, 1] > 0.02).astype(float))
-    ps.append(head.rot('x', 0.35).rot('y', x * 9 + z * 5).at(x, h + 0.03, z))
-
-
-def frond(c):
-    """A frond of fern: it rises from the middle, arches out and droops at its point."""
-    v = [(0.0, 0.0, 0.0), (0.2, 0.25, -0.085), (0.2, 0.25, 0.085), (0.4, 0.31, -0.06), (0.4, 0.31, 0.06), (0.57, 0.19, 0.0)]
-    f = [(0, 1, 2), (1, 3, 4, 2), (3, 5, 4)]
-    top = grade(Piece(v, f, Skin(c[1], rough=0.9, flat=True, vary=0.08, edge=0.3)), c[0], c[1], 0.0, 0.3)
-    if np.cross(top.v[1] - top.v[0], top.v[2] - top.v[0])[1] < 0:
-        flip(top)
-    return [top, under(top, (0, -0.008, 0), 0.6)]
-
-
-def growth_pieces(kind):
-    ps = []
-    if kind in (0, 1):
-        # A bush; the second kind carries berries.
-        r = 0.36 + kind * 0.07
-        c = (0x2c5c2e, 0x4f8a3c) if kind else (0x33642f, 0x5d963f)
-        g = lump(r, c, kind + 3, n=6, sy=0.9, floor=0).scale(1.15, 1, 1.05).at(0, r * 0.62, 0)
-        g.v[:, 1] = np.maximum(g.v[:, 1], 0.0)
-        ps.append(g)
-        g2 = lump(r * 0.62, (0x2f5f2e, 0x58903c), kind + 9, n=5, sy=0.95, floor=0).at(r * 0.75, r * 0.42, -r * 0.3)
-        g2.v[:, 1] = np.maximum(g2.v[:, 1], 0.0)
-        ps.append(g2)
-        if kind:
-            berry = Skin(0xc23a2c, rough=0.6, flat=True, edge=0, ao=0.3)
-            for i in range(5):
-                a = i * 1.9
-                y = r * (0.55 + 0.3 * (i % 2))
-                m = r * (1.02 if i % 2 == 0 else 0.86)
-                ps.append(octa(0.052, berry).at(math.cos(a) * m * 1.1, y, math.sin(a) * m))
-    elif kind == 2:
-        tuft(ps, 6, 0.26, 0.42, (0x3f7a34, 0x86b84e))
-    elif kind == 3:
-        tuft(ps, 5, 0.3, 0.3, (0x4a8036, 0x9cc45a))
-    elif kind == 4:
-        # White flowers.
-        tuft(ps, 3, 0.2, 0.24, (0x3f7a34, 0x7fb04a))
-        for i in range(4):
-            bloom(ps, math.cos(i * 1.7) * 0.24, math.sin(i * 1.7) * 0.24, 0.2 + 0.07 * (i % 3), 0xf4f0e2, 0xf2c436)
-    elif kind == 5:
-        # Yellow and violet ones.
-        tuft(ps, 3, 0.2, 0.22, (0x3f7a34, 0x7fb04a))
-        for i in range(5):
-            bloom(ps, math.cos(i * 1.4 + 1) * 0.26, math.sin(i * 1.4 + 1) * 0.26, 0.18 + 0.08 * (i % 3), 0xf2c436 if i % 2 else 0x9a6ad8)
-    elif kind == 6:
-        # A fern: fronds that arch out from the middle.
-        for i in range(6):
-            fr = frond((0x2f6a34, 0x64a04a))
-            s = 0.85 + 0.3 * ((i * 3) % 4) / 3
-            for p in fr:
-                ps.append(p.scale(s).rot('y', i * 1.05))
-    else:
-        # A stone the moss has taken.
-        g = rock(0.62, 0.4, 0.52, Skin(0x8d8a80, vary=0.1, flat=True, rough=0.95), seed=23, sub=1, rough=0.22).at(0, 0.16, 0)
-        g.tint(0x5f8f3c, 0.8, lambda v: np.clip((v[:, 1] - 0.08) / 0.14, 0, 1))
-        ps.append(g)
-        tuft(ps, 3, 0.36, 0.2, (0x3f7a34, 0x7fb04a))
-    return ps
-
-
 # ---- all of it ---------------------------------------------------------------------------------------------------------------------
 
 
@@ -885,12 +668,6 @@ def makers():
     m['star'] = lambda: P('star', star_pieces(), ao=None, edge=0)
     for i, side in enumerate((-1, 1)):
         m['gate%d' % i] = lambda i=i, side=side: P('gate%d' % i, gate_pieces(side), ao=(0.25, 0.5), edge=0.4)
-    for n in range(3):
-        m['pine%d' % n] = lambda n=n: P('pine%d' % n, pine_pieces(n), ao=(0.9, 0.4), edge=0.25)
-        m['broad%d' % n] = lambda n=n: P('broad%d' % n, broad_pieces(n, False), ao=(0.9, 0.45), edge=0.25)
-        m['gold%d' % n] = lambda n=n: P('gold%d' % n, broad_pieces(n, True), ao=(0.9, 0.4), edge=0.25)
-    for k in range(8):
-        m['bush%d' % k] = lambda k=k: P('bush%d' % k, growth_pieces(k), ao=(0.3, 0.4), edge=0.25, ground=0.0)
     return m
 
 
@@ -925,12 +702,6 @@ def lineup(group='valley.preview'):
     st('yard', (19.5, 0, 0))
     st('gate0', (23.5, 0, 0))
     st('gate1', (26.5, 0, 0))
-    for n in range(3):
-        st('pine%d' % n, (n * 3.0, 0, -7))
-        st('broad%d' % n, (9 + n * 3.4, 0, -7))
-        st('gold%d' % n, (19.5 + n * 3.4, 0, -7))
-    for k in range(8):
-        st('bush%d' % k, (k * 1.2, 0, -3.5))
     st('star', (10.5, 0.5, -3.5))
     dskit.show(GROUP, False)
 

@@ -11,6 +11,7 @@ import { hash2 } from '../sim/rng';
 import { SKY_MAX, coldOf, skyOf, warmOf, type Chunk, type World } from '../sim/world';
 import type { PropGeo, PropLib } from '../art/props';
 import { KIND, LAMP_BYTE, PAD, PAD3, SKY_BYTE, meshChunk } from './mesher';
+import { OFF_SCALE, REF_SCALE, TONE_SCALE, meshRelief, tilesLib, type Tiles } from './relief';
 import { modelMaterial, terrainMaterial } from './shaders';
 
 const P2 = PAD * PAD;
@@ -34,9 +35,21 @@ function indexFor(quads: number): THREE.BufferAttribute {
 interface Entry {
   rock: THREE.Mesh | null;
   props: THREE.Mesh | null;
+  /**
+   * While the chunk is near: the same faces laid with tiles, drawn in place of the flat ones, and what lies on
+   * its ground. Always of the cells as they are now, or not there at all.
+   */
+  fine: THREE.Mesh | null;
+  strewn: THREE.Mesh | null;
+  /** Whether it is near enough to be drawn so, and whether what there is to draw so has been made. */
+  near: boolean;
+  fineDone: boolean;
   version: number;
   cy: number;
 }
+
+/** A chunk that was near is still drawn in relief until it is this much further off than one that newly is. */
+const FINE_KEEP = 24;
 
 // Room to gather a chunk's models in before they are copied out at their true size.
 let mPos = new Float32Array(1 << 14);
@@ -67,6 +80,11 @@ export class TerrainView {
   private readonly pl = new Uint16Array(PAD3);
   private readonly rockMat: THREE.RawShaderMaterial;
   private readonly propMat: THREE.RawShaderMaterial;
+  /** The tiles the faces of near chunks are laid with, and what those are drawn with; nothing where all is drawn flat. */
+  private readonly tiles: Tiles | null;
+  private readonly reliefMat: THREE.RawShaderMaterial | null = null;
+  private readonly strewnMat: THREE.RawShaderMaterial | null = null;
+  private readonly fine: number;
   private readonly caps = new Map<number, THREE.Mesh>();
   private readonly capDirty = new Set<number>();
   private cut: number | null = null;
@@ -74,10 +92,23 @@ export class TerrainView {
   far = 460;
   quads = 0;
   drawn = 0;
+  /** How many chunks are drawn in relief, and how many triangles that is. */
+  fineChunks = 0;
+  fineTris = 0;
 
-  constructor(private readonly world: World, private readonly lib: PropLib, detail: boolean) {
+  /** `fine` is how far from the eye the cells are drawn in relief (see `QualityDef.fine`); nought, or no models: nowhere. */
+  constructor(private readonly world: World, private readonly lib: PropLib, detail: boolean, fine = 0) {
     this.rockMat = terrainMaterial(detail);
     this.propMat = modelMaterial({ baked: true });
+    this.tiles = fine > 0 ? tilesLib() : null;
+    this.fine = this.tiles ? fine : 0;
+    if (this.tiles) {
+      // Flat again a little short of where the flat chunks begin, so that nothing shows of where that is.
+      this.reliefMat = terrainMaterial(detail, { ref: REF_SCALE, off: OFF_SCALE, tone: TONE_SCALE, from: fine * 0.5, to: fine - 3 });
+      // Blades of grass are seen from both sides.
+      this.strewnMat = modelMaterial({ baked: true });
+      this.strewnMat.side = THREE.DoubleSide;
+    }
     this.group.matrixAutoUpdate = false;
   }
 
@@ -164,13 +195,18 @@ export class TerrainView {
       }
       case FIRE:
         return lib.fire;
+      // Of each thing that grows there are two, and the second is the rarer: the old tree, the one that leans.
       case TREE: {
         const f = this.world.gen.flora[wz * WX + wx];
-        return f >= 1 && f < 16 ? lib.tree[Math.min(lib.tree.length - 1, f - 1)] : null;
+        if (f < 1 || f >= 16) return null;
+        const two = lib.tree[Math.min(lib.tree.length - 1, f - 1)];
+        return two[hash2(wx, wz, 99) < 0.62 ? 0 : two.length - 1];
       }
       case BUSH: {
         const f = this.world.gen.flora[wz * WX + wx];
-        return f >= 16 ? lib.bush[(f - 16) % lib.bush.length] : null;
+        if (f < 16) return null;
+        const two = lib.bush[(f - 16) % lib.bush.length];
+        return two[hash2(wx, wz, 99) < 0.55 ? 0 : two.length - 1];
       }
       default: {
         // What is built: of rock, or - the same piece, pale - of stone. A pillar is one from floor to roof whichever its levels are of.
@@ -250,7 +286,7 @@ export class TerrainView {
   private remesh(ch: Chunk): void {
     let e = this.entries.get(ch.index);
     if (!e) {
-      e = { rock: null, props: null, version: 0, cy: ch.cy };
+      e = { rock: null, props: null, fine: null, strewn: null, near: false, fineDone: false, version: 0, cy: ch.cy };
       this.entries.set(ch.index, e);
     }
     if (e.version === ch.version) return;
@@ -294,7 +330,66 @@ export class TerrainView {
       this.group.add(m);
       e.props = m;
     }
+    // What was drawn in relief is out of date with the rest: made anew at once where the chunk is near, so that
+    // a cell that is dug is gone from both pictures in the same frame.
+    this.dropFine(e);
+    if (e.near) this.makeFine(ch, e);
     if (this.cut !== null && y0 <= this.cut && y0 + CS >= this.cut - 1) this.capDirty.add(ch.cz * CX + ch.cx);
+  }
+
+  private dropFine(e: Entry): void {
+    if (e.fine) {
+      this.fineTris -= e.fine.userData.tris as number;
+      this.fineChunks--;
+      e.fine.geometry.dispose();
+      this.group.remove(e.fine);
+      e.fine = null;
+    }
+    if (e.strewn) {
+      e.strewn.geometry.dispose();
+      this.group.remove(e.strewn);
+      e.strewn = null;
+    }
+    e.fineDone = false;
+  }
+
+  /** The chunk's faces in relief, and what lies on its ground. Its cells have been gathered. */
+  private makeFine(ch: Chunk, e: Entry): void {
+    e.fineDone = true;
+    if (!this.tiles || !e.rock) return;
+    const x0 = ch.cx * CS, y0 = ch.cy * CS, z0 = ch.cz * CS;
+    const r = meshRelief(this.pb, this.pl, x0, y0, z0, this.world.dig.count[ch.index] ? this.world.dig.bits[ch.index] : null, this.tiles, this.lib.scatter);
+    if (r.tris === 0) return;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('aPos', new THREE.BufferAttribute(r.pos, 4));
+    geo.setAttribute('aOff', new THREE.BufferAttribute(r.off, 4));
+    geo.setAttribute('aCol', new THREE.BufferAttribute(r.col, 4, true));
+    geo.setAttribute('aLit', new THREE.BufferAttribute(r.lit, 4, true));
+    geo.setIndex(new THREE.BufferAttribute(r.index, 1));
+    geo.boundingSphere = SPHERE;
+    const m = new THREE.Mesh(geo, this.reliefMat!);
+    m.position.set(x0, y0, z0);
+    m.matrixAutoUpdate = false;
+    m.updateMatrix();
+    m.userData.tris = r.tris;
+    this.fineTris += r.tris;
+    this.fineChunks++;
+    this.group.add(m);
+    e.fine = m;
+    if (r.sPos) {
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.BufferAttribute(r.sPos, 3));
+      sg.setAttribute('normal', new THREE.BufferAttribute(r.sNor!, 4, true));
+      sg.setAttribute('color', new THREE.BufferAttribute(r.sCol!, 4, true));
+      sg.setAttribute('aLit', new THREE.BufferAttribute(r.sLit!, 4, true));
+      sg.boundingSphere = SPHERE_PROPS;
+      const s = new THREE.Mesh(sg, this.strewnMat!);
+      s.position.set(x0, y0, z0);
+      s.matrixAutoUpdate = false;
+      s.updateMatrix();
+      this.group.add(s);
+      e.strewn = s;
+    }
   }
 
   /** Remake every picture that is out of date, however long it takes. */
@@ -310,8 +405,8 @@ export class TerrainView {
   /** Remake pictures for a few milliseconds, nearest the camera first. */
   update(cx: number, cy: number, cz: number, budgetMs: number): void {
     const dirty = this.world.dirty;
+    const t0 = performance.now();
     if (dirty.size > 0) {
-      const t0 = performance.now();
       const list = Array.from(dirty);
       const dist = new Float32Array(list.length);
       for (let i = 0; i < list.length; i++) {
@@ -342,17 +437,48 @@ export class TerrainView {
     // What is too far to see, or wholly above the cut, is not drawn at all.
     const far2 = this.far * this.far;
     const cut = this.cut;
+    const fine = this.fine, fine2 = fine * fine, keep2 = (fine + FINE_KEEP) * (fine + FINE_KEEP);
     let drawn = 0;
+    // The nearest chunk that is to be drawn in relief and has not been made so yet.
+    let next = -1, nd = Infinity;
     for (const [ci, e] of this.entries) {
       const x = (ci % CX) * CS + 16 - cx, z = (((ci / CX) | 0) % CZ) * CS + 16 - cz, y = e.cy * CS + 16 - cy;
       const vis = x * x + y * y + z * z < far2 && (cut === null || e.cy * CS <= cut);
+      if (fine > 0) {
+        // How far the nearest of it is from the eye: within the reach of the relief, all of it is drawn so.
+        const ax = Math.max(0, Math.abs(x) - 16), ay = Math.max(0, Math.abs(y) - 16), az = Math.max(0, Math.abs(z) - 16);
+        const d2 = ax * ax + ay * ay + az * az;
+        if (d2 < fine2 && vis) e.near = true;
+        else if (d2 > keep2 || !vis) e.near = false;
+        if (!e.near) {
+          if (e.fineDone) this.dropFine(e);
+        } else if (!e.fineDone && e.rock && d2 < nd && !dirty.has(ci)) {
+          nd = d2;
+          next = ci;
+        }
+      }
       if (e.rock) {
-        e.rock.visible = vis;
+        e.rock.visible = vis && !e.fine;
         if (vis) drawn++;
       }
+      if (e.fine) e.fine.visible = vis;
+      if (e.strewn) e.strewn.visible = vis;
       if (e.props) e.props.visible = vis;
     }
     this.drawn = drawn;
+    // One more chunk in relief each frame there is time for it: as the eye moves, they come in one by one.
+    if (next >= 0 && performance.now() - t0 < budgetMs) {
+      const ch = this.world.chunks[next], e = this.entries.get(next);
+      if (ch && e) {
+        this.gather(ch);
+        this.makeFine(ch, e);
+        if (e.fine && e.rock) {
+          e.fine.visible = e.rock.visible;
+          if (e.strewn) e.strewn.visible = e.rock.visible;
+          e.rock.visible = false;
+        }
+      }
+    }
   }
 
   // ---- the cut ---------------------------------------------------------------------------------------
@@ -451,6 +577,8 @@ export class TerrainView {
     for (const e of this.entries.values()) {
       e.rock?.geometry.dispose();
       e.props?.geometry.dispose();
+      e.fine?.geometry.dispose();
+      e.strewn?.geometry.dispose();
     }
     for (const m of this.caps.values()) m.geometry.dispose();
     this.entries.clear();
@@ -458,5 +586,7 @@ export class TerrainView {
     this.group.clear();
     this.rockMat.dispose();
     this.propMat.dispose();
+    this.reliefMat?.dispose();
+    this.strewnMat?.dispose();
   }
 }
