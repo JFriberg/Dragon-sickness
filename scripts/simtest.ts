@@ -1745,7 +1745,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   run(dg, 600, () => {
     // (It never has more than one place that is not full, and never fewer than it needs.)
     const full = hoard.cells.filter((k) => dg.piles.get(k)!.n === HOARD.cell).length;
-    if (full < hoard.cells.length - 1) grew = false;
+    // (But for the chest it was begun in, which has two from the first.)
+    if (hoard.cells.length > 2 && full < hoard.cells.length - 1) grew = false;
     for (const d of dg.dwarfs) {
       carried = Math.max(carried, d.pack[R_GOLD]);
       heaviest = Math.max(heaviest, d.load);
@@ -1757,6 +1758,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('five hundred lie in one place of it; full, it takes the floor beside it, and so it grows', HOARD.cell === 500 && inCell(0) === 500 && inCell(1) === 500 && grew && hoard.cells.length === Math.floor(dg.hoarded / 500) + 1 &&
       hoard.cells.every((k, i) => i === 0 || hoard.cells.slice(0, i).some((o) => Math.abs(keyX(o) - keyX(k)) <= 1 && Math.abs(keyZ(o) - keyZ(k)) <= 1 && keyY(o) === keyY(k))),
     `${hoard.cells.length} places for ${dg.hoarded}: ${hoard.cells.map((_, i) => inCell(i)).join('/')}`);
+  check('the treasury chest is two places long, side by side', hoard.cells.length >= 2 && Math.abs(keyX(hoard.cells[0]) - keyX(hoard.cells[1])) + Math.abs(keyZ(hoard.cells[0]) - keyZ(hoard.cells[1])) === 1 && !!dg.chest);
   // Written down and read back while they are all at work, it is as it was.
   const again = reread(dg);
   const same = (a: Struct, b: Struct | undefined): boolean => !!b && a.kind === b.kind && a.held === b.held && a.coal === b.coal && a.made === b.made && a.t === b.t && a.heat === b.heat && a.on === b.on && a.built === b.built;
@@ -2448,7 +2450,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const came = wg.traders.filter((t) => t.gob).length;
   go(300, () => gob.has('stole') || gob.has('gone'));
   check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && said === 10 && gob.has('in') && came >= 1, `${came} seen at first, ${said} told of; ${[...gob].join(', ')}`);
-  check('each stuffs its sack and makes off: the gold is gone with them', gob.has('stole') && stole === 250 && wg.total[R_GOLD] === gold0 - 250 && !wg.traders.some((t) => t.gob), `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
+  check('each stuffs its sack and makes off: the gold is gone with them', gob.has('stole') && stole === GOBLIN.n * GOBLIN.take && GOBLIN.take === 10 && wg.total[R_GOLD] === gold0 - 100 && !wg.traders.some((t) => t.gob), `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
   // A shut gate keeps them out.
   wg.raiseGate(1);
   wg.setGate(true);
@@ -2553,7 +2555,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   k.y = c.y;
   k.z = c.z - 3 + 0.5;
   const wall = [c.x, c.y + 1, c.z - 4] as const;
-  const far = cg.kingDig(c.x, c.y, c.z - 6), high = cg.kingDig(c.x, c.y + 3, c.z - 4), air = cg.kingDig(c.x, c.y, c.z - 2);
+  const far = cg.kingDig(c.x, c.y, c.z - 6), high = cg.kingDig(c.x, c.y + 5, c.z - 4), air = cg.kingDig(c.x, c.y, c.z - 2);
   const rock0 = loose(cg, R_ROCK);
   const begun = cg.kingDig(wall[0], wall[1], wall[2]);
   const takes = cg.kingDigOf;

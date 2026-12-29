@@ -161,10 +161,13 @@ export const START_KIT: readonly [number, number][] = [
 export const SEAM_GIVES = 2;
 
 /**
- * The king's own pick. He digs a cell at a time, within the reach a dwarf has - one cell from where he
- * stands, and two up - and is `slow` times as long about it as a dwarf is; a blow of the pick this often.
+ * The king's own pick. He digs a cell at a time, within twice the reach a dwarf has - `reach` cells from
+ * where he stands, from `down` below his feet to `up` above them - and is `slow` times as long about it
+ * as a dwarf is; a blow of the pick this often.
  */
-export const KING_DIG = { slow: 1.3, blowEvery: 0.48 };
+export const KING_DIG = { slow: 1.3, blowEvery: 0.48, reach: 2, up: 4, down: -2 };
+/** Something built that the king has pointed at to be taken away: seconds before the dwarfs are told, in which pointing at it again leaves it be. */
+export const REMOVE_WAIT = 2;
 
 /**
  * Walking into people. How wide a dwarf, one of the tall folk, and one who robs is taken to be (the king
@@ -312,12 +315,14 @@ export const WAR = {
  * takes the floor beside it too. From so many coins on, it is a great hoard.
  */
 export const HOARD = { cell: 500, great: 100000 };
+/** The treasury chest the hoard is begun in: two places of it, side by side. There is one. */
+export const CHEST = { cells: 2 };
 /** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
 export const GOBLIN = {
   n: 10,
   gold: 100,
   /** What each of them carries off, and seconds it takes to stuff its sack. */
-  take: 25,
+  take: 10,
   grab: 2.5,
   /** Seconds they hang about before a way in that is shut. */
   linger: 14,

@@ -58,6 +58,12 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .panel .head { display: flex; justify-content: space-between; align-items: center; }
 .panel h3 { margin: 0; font: 600 17px var(--serif); color: var(--gold); letter-spacing: 0.05em; }
 .panel .x { padding: 1px 7px; }
+.panel .head h3 { flex: 1; }
+.panel .x.bin { margin-right: 4px; padding: 1px 5px; }
+.panel .x.bin:hover { border-color: rgba(255, 120, 70, 0.8); color: #ffc9ad; }
+#choice { position: absolute; transform: translate(-50%, 10px); display: flex; flex-direction: column; gap: 3px; padding: 5px; z-index: 5; }
+#choice button { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+#tools kbd.none { visibility: hidden; }
 .panel .head { margin-bottom: 8px; }
 .panel h3[title] { cursor: help; }
 .panel .line { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }

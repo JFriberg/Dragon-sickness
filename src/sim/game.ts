@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, DAY, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, REMOVE_WAIT, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -438,7 +438,7 @@ export type GameEvent =
   | { type: 'kingin' }
   | { type: 'thrust'; x: number; y: number; z: number }
   /** A hoard is begun, or done away with. */
-  | { type: 'hoard'; x: number; y: number; z: number; on: boolean }
+  | { type: 'hoard'; x: number; y: number; z: number; on: boolean; moved?: boolean }
   /** The small folk of the woods: they come, find the way shut, are in, have made off with so much, or have gone with nothing. */
   | { type: 'goblins'; what: 'come' | 'shut' | 'in' | 'stole' | 'gone'; n: number }
   | { type: 'fell'; who: number; king: boolean; x: number; y: number; z: number }
@@ -1051,7 +1051,7 @@ export class Game {
     if (!SOLID[id] || !DIGGABLE[id]) return isVoid(id) ? 'There is nothing there to dig' : 'His pick will not bite on that';
     const k = this.king;
     const kx = Math.floor(k.x), ky = Math.floor(k.y + 0.01), kz = Math.floor(k.z);
-    if (Math.abs(x - kx) > 1 || Math.abs(z - kz) > 1 || y - ky < DWARF.reachDown || y - ky > DWARF.reachUp) return 'Out of his reach: he digs one cell from where he stands, and up to two above his feet';
+    if (Math.abs(x - kx) > KING_DIG.reach || Math.abs(z - kz) > KING_DIG.reach || y - ky < KING_DIG.down || y - ky > KING_DIG.up) return 'Out of his reach';
     if (this.gateRock(x, y, z)) return 'That rock is the gate\'s: it is left standing';
     const key = cellKey(x, y, z);
     if (this.structAt.has(key) || this.structAt.has(key + 65536)) return 'Something stands there: take that down first';
@@ -2058,6 +2058,64 @@ export class Game {
       this.stepMemo.clear();
     }
     return n;
+  }
+
+  /** Is there something in this cell that the dwarfs made, and could take away again? */
+  removableAt(x: number, y: number, z: number): boolean {
+    const key = cellKey(x, y, z);
+    const s = this.structAt.get(key);
+    if (s) return s.built && !s.remove;
+    if (this.hoardAt(key) || this.marketWalls.has(key) || this.marketLamps.has(key)) return true;
+    const id = this.world.get(x, y, z);
+    return !NATURAL[id] && id !== RUBBLE && removable(id) && !this.world.dig.has(x, y, z);
+  }
+
+  /** What has been pointed at to be taken away, and when the dwarfs are told of it: until then, pointing at it again leaves it be. */
+  readonly removeSoon = new Map<number, number>();
+
+  /** The same thing, however it was pointed at: one of the works by whichever cell of it was pointed at first, a hoard by where it was begun. */
+  private removeKey(x: number, y: number, z: number): number {
+    const key = cellKey(x, y, z);
+    const s = this.structAt.get(key);
+    if (s) {
+      for (const k of this.removeSoon.keys()) if (this.structAt.get(k) === s) return k;
+      return key;
+    }
+    const h = this.hoardAt(key);
+    return h ? cellKey(h.x, h.y, h.z) : key;
+  }
+
+  /** One of the works is to be taken away - or, asked again before the dwarfs are told, left (see `pointRemove`). */
+  pointRemoveOf(s: Struct): number {
+    for (const [k, t] of this.structAt) if (t === s) return this.pointRemove(keyX(k), keyY(k), keyZ(k));
+    return 0;
+  }
+
+  /**
+   * Something built is pointed at, to be taken away: the dwarfs are told in a moment - or, pointed at
+   * again before they are, it is left. 1: it is to go; -1: it is let be; 0: nothing there can be taken away.
+   */
+  pointRemove(x: number, y: number, z: number): number {
+    if (!this.removableAt(x, y, z)) return 0;
+    const key = this.removeKey(x, y, z);
+    if (this.removeSoon.delete(key)) return -1;
+    this.removeSoon.set(key, this.time + REMOVE_WAIT);
+    return 1;
+  }
+
+  /** Is what stands in this cell about to be taken away, the dwarfs not yet told? */
+  removingSoon(x: number, y: number, z: number): boolean {
+    return this.removeSoon.size > 0 && this.removeSoon.has(this.removeKey(x, y, z));
+  }
+
+  /** What was pointed at long enough ago is marked to be taken away. */
+  private removeDue(): void {
+    for (const [key, due] of this.removeSoon) {
+      if (this.time < due) continue;
+      this.removeSoon.delete(key);
+      const x = keyX(key), y = keyY(key), z = keyZ(key);
+      if (this.removableAt(x, y, z)) this.markRemove({ x0: x, y0: y, z0: z, x1: x, y1: y, z1: z });
+    }
   }
 
   /** Is there a tree in this cell? */
@@ -9404,21 +9462,47 @@ export class Game {
 
   /** Why a hoard cannot be begun here - or nothing, if it can. */
   hoardWhy(x: number, y: number, z: number): string {
-    if (!this.nav.stands(x, y, z) || CLIMB[this.world.get(x, y, z)]) return 'A hoard is heaped on a floor.';
-    if (this.world.gen.outdoors(x, y, z)) return 'A hoard is kept under the mountain, not out of doors.';
+    if (!this.nav.stands(x, y, z) || CLIMB[this.world.get(x, y, z)]) return 'The chest stands on a floor.';
+    if (this.world.gen.outdoors(x, y, z)) return 'The chest is kept under the mountain.';
     const k = cellKey(x, y, z);
     if (this.piles.has(k) || this.structAt.has(k) || this.inPlan(x, y, z)) return 'Something else has that place.';
     return '';
   }
 
-  /** Begin a hoard on a floor under the mountain. Says why not, if not. */
-  placeHoard(x: number, y: number, z: number): string {
-    const why = this.hoardWhy(x, y, z);
+  /** The cell beside one, a quarter turn at a time: +x, -x, +z, -z. */
+  private static readonly BESIDE: readonly (readonly [number, number])[] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+  /** May a place of the chest be here? On a floor nothing else has - or where the hoard lies already, since it is taken up to be moved. */
+  private chestFits(x: number, y: number, z: number): string {
+    return this.piles.get(cellKey(x, y, z))?.gold ? '' : this.hoardWhy(x, y, z);
+  }
+
+  /** The second place of a treasury chest set down here with its length that way; or -1 if it has not the room. */
+  chestSite(x: number, y: number, z: number, dir: number): number {
+    if (this.chestFits(x, y, z)) return -1;
+    const [dx, dz] = Game.BESIDE[dir & 3];
+    return this.chestFits(x + dx, y, z + dz) ? -1 : cellKey(x + dx, y, z + dz);
+  }
+
+  /**
+   * Set the treasury chest down on a floor under the mountain, its length the way `dir` says - or, if it has
+   * not the room that way, whichever way it has. There is one: set down again, it is moved, and what lay in
+   * it and about it lies loose until the dwarfs have carried it over. Says why not, if not.
+   */
+  placeHoard(x: number, y: number, z: number, dir = 0): string {
+    const why = this.chestFits(x, y, z);
     if (why) return why;
+    let second = -1;
+    for (let k = 0; k < 4 && second < 0; k++) second = this.chestSite(x, y, z, (dir + k) & 3);
+    if (second < 0) return 'The chest is two places long: it wants a floor of two side by side.';
+    const moved = this.hoards.length > 0;
+    for (const old of this.hoards.slice()) this.removeHoard(old, true);
     const h = { x, y, z, cells: [] as number[] };
     this.hoards.push(h);
     this.openHoard(h, cellKey(x, y, z));
-    this.events.push({ type: 'hoard', x, y, z, on: true });
+    this.openHoard(h, second);
+    this.events.push({ type: 'hoard', x, y, z, on: true, moved });
+    this.ordered();
     return '';
   }
 
@@ -9439,7 +9523,7 @@ export class Game {
   }
 
   /** Do away with a hoard: what lay in it lies there still, loose on the floor. */
-  removeHoard(h: { x: number; y: number; z: number; cells: number[] }): void {
+  removeHoard(h: { x: number; y: number; z: number; cells: number[] }, quiet = false): void {
     const i = this.hoards.indexOf(h);
     if (i < 0) return;
     this.hoards.splice(i, 1);
@@ -9456,7 +9540,23 @@ export class Game {
     }
     this.storeVersion++;
     this.workVersion++;
-    this.events.push({ type: 'hoard', x: h.x, y: h.y, z: h.z, on: false });
+    if (!quiet) this.events.push({ type: 'hoard', x: h.x, y: h.y, z: h.z, on: false });
+  }
+
+  /** The two places of the hoard that the chest itself stands on: where it was begun, and the one beside that; or nothing, if there is no hoard. */
+  get chest(): { x: number; y: number; z: number; x2: number; z2: number } | null {
+    const h = this.hoards[0];
+    if (!h) return null;
+    // (A hoard of a game saved before there was a chest may have no second place yet, or one cornerwise: the chest lies along x then.)
+    let x2 = h.x + 1, z2 = h.z;
+    for (const k of h.cells) {
+      if (Math.abs(keyX(k) - h.x) + Math.abs(keyZ(k) - h.z) === 1) {
+        x2 = keyX(k);
+        z2 = keyZ(k);
+        break;
+      }
+    }
+    return { x: h.x, y: h.y, z: h.z, x2, z2 };
   }
 
   /** For reading a game back: the block as it stood out of doors. */
@@ -11049,6 +11149,7 @@ export class Game {
   /** Move everything on by one step of time. */
   tick(dt: number): void {
     this.time += dt;
+    if (this.removeSoon.size > 0) this.removeDue();
     this.searchNodes = 0;
     const was = this.hour;
     this.hour += dt / DAY.len;

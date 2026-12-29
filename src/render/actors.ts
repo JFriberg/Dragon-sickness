@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { ARMS_CARRY, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
 import { GOBLIN_SIZE, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
-import { GEM_TINT, coinStep, hoardLib } from '../art/hoard';
+import { GEM_TINT, TREASURY, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
 import { JAMB, doorLib } from '../art/door';
@@ -268,6 +268,8 @@ export class ActorsView {
   private readonly plinthB: Batch;
   private readonly riches: Batch[] = [];
   private readonly gemB: Batch;
+  private readonly chestB: Batch;
+  private readonly troveB: Batch;
   private readonly glintB: Batch;
   /** Where points of light come and go on a hoard: x, y, z and when in its turn, four numbers each. */
   private glints: number[] = [];
@@ -506,6 +508,8 @@ export class ActorsView {
       this.plinthB = new Batch(hl.skirt, 16, mat, g);
       for (const geo of [hl.goblet, hl.crown, hl.bar, hl.dish, hl.sword, hl.chest]) this.riches.push(new Batch(geo, 8, mat, g));
       this.gemB = new Batch(hl.gem, 16, mat, g);
+      this.chestB = new Batch(hl.treasury, 1, mat, g);
+      this.troveB = new Batch(hl.trove, 1, mat, g);
       this.glintB = new Batch(hl.glint, 64, mat, g);
     }
     this.marks = new Boxes(4096, flatMaterial([1, 1, 1, 1], { instanced: true, stripe: true }), g, 5);
@@ -1710,11 +1714,15 @@ export class ActorsView {
         }
       }
     }
+    // The two places the treasury chest stands on: what lies on them is in the chest, until the gold has risen round it.
+    const chest = game.chest;
+    const inChest = (k: number): boolean => chest !== null && (k === cellKey(chest.x, chest.y, chest.z) || k === cellKey(chest.x2, chest.y, chest.z2));
+    let within = 0, lift = Infinity;
     const steps = this.coinB.map(() => 0);
     let sea = 0;
     for (const c of cells) {
       if ((deep.get(c.key) ?? 0) >= 2) sea++;
-      else steps[coinStep(c.n)]++;
+      else if (!inChest(c.key)) steps[coinStep(c.n)]++;
     }
     for (const h of loose) steps[coinStep(h.n)]++;
     for (let i = 0; i < this.coinB.length; i++) {
@@ -1739,6 +1747,12 @@ export class ActorsView {
       this.lightAt(x, y, z);
       const d = deep.get(c.key) ?? 0;
       const turn = (hash(c.key, 1) / 1000) * 6.283;
+      if (inChest(c.key)) within += c.n;
+      if (d < 2 && inChest(c.key)) {
+        lift = 0;
+        if (d === 1) tops.push(x + 0.5, y + TREASURY.brim + 0.1, z + 0.5, c.key);
+        continue;
+      }
       if (d < 2) {
         mO.makeRotationY(turn).setPosition(x + 0.5, y, z + 0.5);
         this.coinB[coinStep(c.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
@@ -1757,6 +1771,11 @@ export class ActorsView {
       mO.makeRotationY(turn).scale(vS.set(wide, 0.85 + (hash(c.key, 37) / 1000) * 0.4, wide)).setPosition(x + 0.5, y + up, z + 0.5);
       this.seaB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       tops.push(x + 0.5, y + up + 0.22, z + 0.5, c.key);
+      // (The chest stands on the gold that has risen under it: on the lower of its two places.)
+      if (inChest(c.key)) {
+        lift = Math.min(lift, up + 0.1);
+        continue;
+      }
       if (!great) continue;
       // And on a great hoard, here and there, what is not coin: cups, crowns, bars, dishes, old swords, chests - and cut stones.
       const pick = hash(c.key, 7);
@@ -1786,6 +1805,30 @@ export class ActorsView {
       mO.makeRotationY(h.a).scale(vS.set(s, s, s)).setPosition(h.x, h.y, h.z);
       this.coinB[coinStep(h.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
+    // The chest, and what is in it: lifted from its floor to its brim, and over, as it fills.
+    this.chestB.reserve(chest ? 1 : 0);
+    this.chestB.begin();
+    this.troveB.reserve(chest && within > 0 ? 1 : 0);
+    this.troveB.begin();
+    if (chest) {
+      const along = chest.x2 !== chest.x;
+      // Its back - where the lid stands open - to a wall, if it has one; its front to the open floor.
+      const fx = along ? 0 : 1, fz = along ? 1 : 0;
+      const shut = (s: number): number => (SOLID[w.get(chest.x + fx * s, chest.y, chest.z + fz * s)] ? 1 : 0) + (SOLID[w.get(chest.x2 + fx * s, chest.y, chest.z2 + fz * s)] ? 1 : 0);
+      const a = (along ? 0 : Math.PI / 2) + (shut(1) > shut(-1) ? Math.PI : 0);
+      const cx = (chest.x + chest.x2) / 2 + 0.5, cz = (chest.z + chest.z2) / 2 + 0.5;
+      const cy = chest.y + (lift === Infinity ? 0 : lift);
+      this.lightAt(chest.x, chest.y, chest.z);
+      mO.makeRotationY(a).setPosition(cx, cy, cz);
+      this.chestB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (within > 0) {
+        const full = Math.min(1, within / (HOARD.cell * 2));
+        mO.makeRotationY(a).setPosition(cx, cy + TREASURY.floor + (TREASURY.brim - TREASURY.floor) * full, cz);
+        this.troveB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      }
+    }
+    this.chestB.end();
+    this.troveB.end();
     for (const b of this.coinB) b.end();
     this.seaB.end();
     this.plinthB.end();

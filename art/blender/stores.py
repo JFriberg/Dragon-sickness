@@ -877,6 +877,115 @@ def chest():
     return ps
 
 
+# ---- the treasury chest -----------------------------------------------------------------------------------------------
+#
+# The one chest the hoard is begun in: two places long. It is modelled about the middle of the two, its length
+# along x and its front to +z, the floor at y = 0. Its lid stands open at the back; what is in it is a part of
+# its own (`trove`), which the game lifts from the chest's floor to its brim as it fills.
+
+TR_L, TR_D, TR_H = 1.72, 0.7, 0.56  # long, deep, and high to the brim
+TR_Z = 0.11  # how far forward of the middle it stands, to leave the open lid its room behind
+TR_WALL = 0.05
+TR_FLOOR = 0.09  # the floor inside it, above the ground
+oak = Skin(0x6b4424, rough=0.88, vary=0.16)
+oak_in = Skin(0x3a2616, rough=0.95, vary=0.08, edge=0.3)
+tr_iron = Skin(0x34373d, metal=0.8, rough=0.5, vary=0.05)
+stud = Skin(0xd0a23a, metal=0.9, rough=0.3, glow=0.1)
+
+
+def treasury():
+    """The chest itself: planked oak in iron bands, on four feet, a great lock at the front and a ring at each end."""
+    ps = []
+    hl, hd = TR_L / 2, TR_D / 2
+    # The walls, of planks laid along it: three to the height, each a little its own tone.
+    for k in range(3):
+        y0 = 0.06 + k * (TR_H - 0.06) / 3
+        ph = (TR_H - 0.06) / 3
+        for z in (hd - TR_WALL / 2, -hd + TR_WALL / 2):
+            ps.append(box(TR_L, ph - 0.006, TR_WALL, oak, bevel=0.007).tone(0.9 + rr(k, 41 if z > 0 else 43) * 0.2).at(0, y0 + ph / 2, z))
+        for x in (hl - TR_WALL / 2, -hl + TR_WALL / 2):
+            ps.append(box(TR_WALL, ph - 0.006, TR_D - TR_WALL * 2, oak, bevel=0.007).tone(0.88 + rr(k, 47 if x > 0 else 53) * 0.2).at(x, y0 + ph / 2, 0))
+    # Its floor, and the dark within.
+    ps.append(box(TR_L - TR_WALL * 2, 0.03, TR_D - TR_WALL * 2, oak_in).at(0, TR_FLOOR - 0.015, 0))
+    for z in (hd - TR_WALL - 0.002, -hd + TR_WALL + 0.002):
+        ps.append(box(TR_L - TR_WALL * 2, TR_H - TR_FLOOR - 0.01, 0.004, oak_in).at(0, (TR_H + TR_FLOOR) / 2, z))
+    for x in (hl - TR_WALL - 0.002, -hl + TR_WALL + 0.002):
+        ps.append(box(0.004, TR_H - TR_FLOOR - 0.01, TR_D - TR_WALL * 2, oak_in).at(x, (TR_H + TR_FLOOR) / 2, 0))
+    # A foot of iron round it, and a rim at the brim.
+    ps.append(box(TR_L + 0.03, 0.07, TR_D + 0.03, tr_iron, bevel=0.012).at(0, 0.075, 0))
+    for z in (hd + 0.004, -hd - 0.004):
+        ps.append(box(TR_L + 0.02, 0.045, 0.012, tr_iron, bevel=0.004).at(0, TR_H - 0.0225, z))
+    for x in (hl + 0.004, -hl - 0.004):
+        ps.append(box(0.012, 0.045, TR_D + 0.02, tr_iron, bevel=0.004).at(x, TR_H - 0.0225, 0))
+    # Four feet under it.
+    for x in (-hl + 0.1, hl - 0.1):
+        for z in (-hd + 0.09, hd - 0.09):
+            ps.append(box(0.16, 0.05, 0.14, tr_iron, bevel=0.012).at(x, 0.025, z))
+    # The bands that go up its front and back, studded; and the corners shod.
+    straps = (-0.62, -0.22, 0.22, 0.62)
+    for x in straps:
+        for z, s in ((hd + 0.008, 1), (-hd - 0.008, -1)):
+            ps.append(box(0.085, TR_H - 0.1, 0.016, tr_iron, bevel=0.004).at(x, 0.06 + (TR_H - 0.1) / 2, z))
+            if s > 0:
+                for y in (0.19, 0.33, 0.47):
+                    ps.append(ball(0.017, stud, sub=1).soft(70).scale(1, 1, 0.6).at(x, y, z + 0.008))
+    for x in (-hl, hl):
+        for z in (-hd, hd):
+            ps.append(box(0.07, TR_H - 0.07, 0.07, tr_iron, bevel=0.012).at(x * 0.994, 0.06 + (TR_H - 0.07) / 2, z * 0.985))
+    # The lock: a plate of brass, the hasp down over it, and the hole for the key.
+    ps.append(box(0.2, 0.22, 0.02, brass, bevel=0.02).at(0, 0.36, hd + 0.014))
+    ps.append(box(0.07, 0.1, 0.014, goldD, bevel=0.006).at(0, 0.44, hd + 0.03))
+    ps.append(ball(0.02, Skin(0x1c130b, edge=0), sub=1).scale(1, 1.6, 0.4).at(0, 0.315, hd + 0.025))
+    # A ring at each end, to carry it by.
+    for s in (-1, 1):
+        ps.append(box(0.014, 0.07, 0.16, tr_iron, bevel=0.004).at(s * (hl + 0.01), 0.37, 0))
+        ps.append(torus(0.075, 0.014, tr_iron, seg=10, sides=5).rot('z', X90).rot('x', X90).rot('z', -s * 0.25).at(s * (hl + 0.04), 0.3, 0))
+    # The lid, open and back on its hinges: a low barrel of the same planks, banded, its hollow to the front.
+    r = hd + 0.012
+    lid = []
+    n = 6
+    for k in range(n):
+        a0, a1 = math.pi * k / n, math.pi * (k + 1) / n
+        lid.append(arch(r, r - 0.045, -hl - 0.01, hl + 0.01, a0 + 0.008, a1 - 0.008, 1, oak).tone(0.88 + rr(k, 59) * 0.22))
+    lid.append(flip(arch(r - 0.044, r - 0.05, -hl, hl, 0, math.pi, n, oak_in)))
+    for x in straps:
+        lid.append(arch(r + 0.012, r - 0.02, x - 0.0425, x + 0.0425, 0, math.pi, n, tr_iron))
+    # (Its ends, closed.)
+    for x in (-hl - 0.008, hl + 0.008):
+        lid.append(arch(r - 0.004, 0.002, x - 0.022, x + 0.022, 0, math.pi, n, oak).tone(0.9))
+        lid.append(arch(r + 0.012, r - 0.03, x - 0.03, x + 0.03, 0, math.pi, n, tr_iron))
+    each(lid, lambda g: g.scale(1, 0.62, 1))
+    # The rim of the lid, as the brim of the chest has.
+    lid.append(box(TR_L + 0.02, 0.04, 0.014, tr_iron, bevel=0.004).at(0, 0.02, r))
+    lid.append(box(0.06, 0.09, 0.016, goldD, bevel=0.006).at(0, -0.01, r + 0.012))
+    ps += each(lid, lambda g: g.at(0, 0, r).rot('x', -1.66).at(0, TR_H + 0.012, -r))
+    # Its hinges.
+    for x in (-0.62, 0.62):
+        ps.append(cyl(0.022, 0.022, 0.12, tr_iron, seg=7).rot('z', X90).at(x, TR_H + 0.01, -hd - 0.014))
+    # The chains that hold the lid from falling back.
+    for s in (-1, 1):
+        ps.append(tube([(s * (hl - 0.07), TR_H - 0.02, -hd + 0.2), (s * (hl - 0.07), TR_H + 0.12, -hd + 0.11), (s * (hl - 0.07), TR_H + 0.34, -hd + 0.04)], 0.008, tr_iron, sides=4, steps=2))
+    return each(ps, lambda g: g.at(0, 0, TR_Z))
+
+
+def trove():
+    """What is in the chest: coin from wall to wall, heaped along the middle of it, and a few stones. Its foot is at y = 0."""
+    il, idp = TR_L - TR_WALL * 2 - 0.02, TR_D - TR_WALL * 2 - 0.02
+    ps = [box(il, 0.03, idp, deep).tone(0.8).at(0, -0.015, 0)]
+    for i, (x, rad, h) in enumerate(((-0.5, 0.27, 0.15), (0.0, 0.29, 0.19), (0.52, 0.27, 0.16))):
+        ps += each(mound(rad, h, 20, 7 + i * 3, seg=9, coin_seg=6, proud=4, wob=0.04), lambda g: g.scale(1.12, 1, 0.98).at(x, 0, 0))
+    # Coin lying flat between the heaps and into the corners.
+    for k in range(26):
+        x, z = (rr(k, 61) - 0.5) * (il - 0.1), (rr(k, 67) - 0.5) * (idp - 0.08)
+        if min(abs(x + 0.5), abs(x), abs(x - 0.52)) < 0.2 and abs(z) < 0.2:
+            continue
+        ps += each(coin(k, 6, True, turn=k * 1.3), lambda q: q.rot('z', (rr(k, 71) - 0.5) * 0.5).at(x, 0.006, z))
+    ps.append(jewel(0xff4a55, 0.034, 0.8).at(0.2, 0.125, 0.08))
+    ps.append(jewel(0x4d8dff, 0.03, 0.8).at(-0.3, 0.1, -0.05))
+    ps.append(jewel(0x3fd28a, 0.028, 0.8).at(0.62, 0.13, 0.03))
+    return each(ps, lambda g: g.at(0, 0, TR_Z))
+
+
 def sword():
     """A sword of the old kings, standing by its point: a blade with a ridge and a fuller, cross, grip and a pommel with a stone."""
     ps = [loft([(0, 0.002, 0.001), (0.11, 0.03, 0.0075), (0.78, 0.031, 0.0075)], steel.but(flat=True), seg=4, steps=1, turn=0.0)]
@@ -936,6 +1045,8 @@ def parts():
     d['gem'] = (gem, dict(ao=None, edge=0, ground=None, cut=False))
     d['goldbar'] = (gold_bar, dict(ao=(0.05, 0.4), edge=0.45, ground=None))
     d['chest'] = (chest, dict(ao=(0.12, 0.5), edge=0.4, ground=None))
+    d['treasury'] = (treasury, dict(ao=(0.2, 0.55), edge=0.4))
+    d['trove'] = (trove, dict(ao=(0.1, 0.5), edge=0.4, ground=None))
     d['sword'] = (sword, dict(ao=(0.05, 0.4), edge=0.45, ground=None, all_round=True))
     d['dish'] = (dish, dict(ao=(0.05, 0.35), edge=0.4, ground=None, all_round=True))
     d['glint'] = (glint, dict(ao=None, edge=0, ground=None, cut=False))

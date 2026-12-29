@@ -154,7 +154,14 @@ export interface HoardLib {
   dish: Geo;
   /** A point of light on the gold: it comes and goes. */
   glint: Geo;
+  /** The treasury chest the hoard is begun in: two places long, about the middle of the two, its length along x and its front to +z. */
+  treasury: Geo;
+  /** What is in it: coin from wall to wall. Its foot at y = 0: it is lifted from the chest's floor to its brim as the chest fills. */
+  trove: Geo;
 }
+
+/** The treasury chest: the floor inside it and its brim, above the ground; and how far forward of the middle it stands. */
+export const TREASURY = { floor: 0.1, brim: 0.47, z: 0.11 };
 
 /** The colours cut stones come in. */
 export const GEM_TINT = [0xff4a55, 0x3fd28a, 0x4d8dff, 0xc77dff, 0xfff1c9];
@@ -265,5 +272,13 @@ export function hoardLib(): HoardLib {
     sword: made('stores', 'sword', sword),
     dish: made('stores', 'dish', dish),
     glint: made('stores', 'glint', glint),
+    // (Plainly, where it was not made in Blender: a box of planks in iron, and a bed of gold.)
+    treasury: made('stores', 'treasury', model([
+      at(box(1.72, 0.5, 0.7, wood, 0.012), 0, 0.31, TREASURY.z),
+      at(box(1.75, 0.07, 0.73, iron, 0.01), 0, 0.075, TREASURY.z),
+      ...[-0.62, -0.22, 0.22, 0.62].map((x) => at(box(0.085, 0.5, 0.72, iron), x, 0.31, TREASURY.z)),
+      at(box(1.72, 0.045, 0.66, wood, 0.01), 0, 0.9, TREASURY.z - 0.36),
+    ], { dist: 0.14, strength: 0.5, ground: 0 })),
+    trove: made('stores', 'trove', model([at(box(1.6, 0.06, 0.58, goldD, 0.01), 0, 0.0, TREASURY.z)], false)),
   };
 }
