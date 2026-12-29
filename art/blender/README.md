@@ -8,6 +8,7 @@ Nothing is kept in a `.blend` file: the script is the model.
 |---|---|
 | `dskit.py` | The kit: shapes (`loft`, `tube`, `box`, `ball`, `cyl`, `torus`, `rock`), skins, paint, `part()` which puts pieces together and works shade into their colours, and `export()` |
 | `dwarf.py` | The dwarf: trunk, gear, head, three hats, three beards, arm, hand, leg, pack, tools, ladder, lantern, and the hood of one who has come up the road |
+| `land.py` | The land itself: pines, broad trees and birches turned gold (three sizes of each, and two of every one), what grows low, what lies on the ground near to (the fringe of a bank, sward, pebbles, scree, the rim of a snowfield), and the tiles that the faces of the cells are laid with |
 
 ## Making and changing a model
 
@@ -38,6 +39,21 @@ built in code, to set the two side by side.
 - **Colour on the points, not in pictures.** A part has no texture: every point has a colour and its skin's
   three values (rough, metal, glow), so the whole crowd draws with one material.
 - **A part that is missing is built in code**, as before: a model can be brought over a part at a time.
+
+## The tiles of the land
+
+Near the eye the game does not draw the face of a cell flat: it lays a tile on it (`src/render/relief.ts`).
+A tile (`tile()` in `land.py`) is a panel a metre square that looks towards +z, and it keeps to three things:
+
+- **Its edge is the same eight points on z = 0**: the four corners and the middle of each side. The game moves
+  those eight points by what the cells round them are, and the rest of the tile follows; any tile then lies
+  beside any other without a gap.
+- **Everything else lies behind z = 0.** Nothing of a tile stands out of its cell, so nothing set against a
+  wall or on a floor is ever in the rock.
+- **It is painted with shade alone**, on `TILE_GREY`: its colour is that of the cell it is laid on.
+
+`land.ground()` lays the tiles out as a cliff, a cut wall, a bank, a road and a snowfield, to look at them as
+they lie together.
 
 ## Working on one family while others work on theirs
 

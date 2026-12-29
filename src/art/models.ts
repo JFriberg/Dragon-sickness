@@ -102,3 +102,8 @@ export async function loadModels(): Promise<void> {
 export function made(file: string, part: string, otherwise: Geo): Geo {
   return read.get(file)?.get(part)?.clone() ?? otherwise;
 }
+
+/** The same, for a part that nothing is built in place of: a copy of it, or nothing. */
+export function partOf(file: string, part: string): Geo | null {
+  return read.get(file)?.get(part)?.clone() ?? null;
+}

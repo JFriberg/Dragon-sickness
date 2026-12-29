@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { Convex, ball, boulder, box, cone, cyl, dress, ico, jitter, merge, mirrorX, model, rnd, taper, topTint, torus, type Geo, type Skin } from './kit';
 import { DRESSED, DRESSED_TONES, FINE_STONE } from './stone';
 import { armsLib } from './arms';
-import { made } from './models';
+import { made, partOf } from './models';
 
 export const C = {
   wood: 0x7d5c3d,
@@ -1062,8 +1062,12 @@ function tier(r: number, h: number, y: number, c: readonly [number, number], see
   return jitter(at(g, 0, y + h / 2, 0), 0.05, seed);
 }
 
-/** A pine: tiers of boughs up a straight stem. */
-function pine(size: number): Geo {
+/**
+ * A pine: tiers of boughs up a straight stem. Like all that grows it was made in Blender (`art/blender/land.py`),
+ * each kind and size of it twice over (`which`, 'a' or 'b'), so that a wood is not one tree many times; what is
+ * built here stands in for both where the models were not read.
+ */
+function pine(size: number, which: string): Geo {
   const h = 4.4 + size * 1.5;
   const parts: Geo[] = [];
   parts.push(at(cyl(0.07, 0.17 + size * 0.03, h * 0.5, 5, { c: BARK, vary: 0.1 }), 0, h * 0.25, 0));
@@ -1075,11 +1079,11 @@ function pine(size: number): Geo {
     const th = (h * 0.86) / tiers + 0.55;
     parts.push(tier(r, th, h * 0.14 + t * h * 0.8, i % 2 ? [0x1f4a2c, 0x3d7240] : [0x1c4429, 0x376a3c], size * 7 + i + 1));
   }
-  return made('valley', `pine${size}`, model(parts, false));
+  return made('land', `pine${size}${which}`, model(parts, false));
 }
 
 /** A broad tree: a stem that forks, and a crown of rounded masses. `gold` is one whose leaves have turned. */
-function broad(size: number, gold: boolean): Geo {
+function broad(size: number, gold: boolean, which: string): Geo {
   const h = 3.3 + size * 0.95;
   const parts: Geo[] = [];
   const bark = { c: gold ? BARK_PALE : BARK, vary: 0.1 };
@@ -1106,11 +1110,11 @@ function broad(size: number, gold: boolean): Geo {
     g.scale(1, 0.82, 1).rotateY(i * 1.3 + size);
     parts.push(jitter(at(g, x, y, z), 0.09, i + size * 5 + (gold ? 40 : 0)));
   });
-  return made('valley', `${gold ? 'gold' : 'broad'}${size}`, model(parts, false));
+  return made('land', `${gold ? 'gold' : 'broad'}${size}${which}`, model(parts, false));
 }
 
 /** What grows low: bushes, tufts of grass, flowers, a fern, a mossed stone. */
-function lowGrowth(kind: number): Geo {
+function lowGrowth(kind: number, which: string): Geo {
   const parts: Geo[] = [];
   const blade = (x: number, z: number, h: number, lean: number, c: readonly [number, number], w = 0.05): Geo => {
     const g = dress(new THREE.ConeGeometry(w, h, 3, 1, true), { c });
@@ -1172,7 +1176,7 @@ function lowGrowth(kind: number): Geo {
       tuft(3, 0.36, 0.2, [0x3f7a34, 0x7fb04a]);
     }
   }
-  return made('valley', `bush${kind}`, model(parts, false));
+  return made('land', `bush${kind}${which}`, model(parts, false));
 }
 
 /** A thing that grows, as plain numbers: how far each place sways in the wind is put where its metal would be. */
@@ -1185,6 +1189,47 @@ function grown(g: Geo, sway: number): PropGeo {
     f.metal[i] = -Math.min(1, sway * t * t);
   }
   return f;
+}
+
+/** The two of each thing that grows. */
+const TWICE = ['a', 'b'];
+
+/**
+ * What lies on the ground near to and is no part of the world (see `render/relief.ts`): each about the middle of
+ * the top of its cell, and what belongs to an edge along the edge that looks towards +z.
+ */
+export interface Scatter {
+  /** The grass that hangs over the edge of a bank; and the tuft at a corner of one, between +z and +x. */
+  fringe: PropGeo[];
+  fringeCorner: PropGeo;
+  /** The rim of a snowfield, the same way. */
+  drift: PropGeo[];
+  driftCorner: PropGeo;
+  /** What stands up out of a meadow: grass, and after the first three, grass with flowers in it. */
+  sward: PropGeo[];
+  pebble: PropGeo[];
+  /** What has come down from a wall of rock that stands along +z. */
+  scree: PropGeo[];
+}
+
+/** Read from the models; nothing where they were not read, for there is nothing here to build in their place. */
+function landScatter(): Scatter | null {
+  const one = (name: string, sway: number): PropGeo | null => {
+    const g = partOf('land', name);
+    return g ? (sway > 0 ? grown(g, sway) : flatten(g)) : null;
+  };
+  const many = (name: string, n: number, sway: number): PropGeo[] | null => {
+    const out: PropGeo[] = [];
+    for (let k = 0; k < n; k++) {
+      const g = one(`${name}${k}`, sway);
+      if (!g) return null;
+      out.push(g);
+    }
+    return out;
+  };
+  const fringe = many('fringe', 3, 0.1), fringeCorner = one('fringeCorner', 0.1), drift = many('drift', 2, 0), driftCorner = one('driftCorner', 0);
+  const sward = many('sward', 5, 0.16), pebble = many('pebble', 3, 0), scree = many('scree', 2, 0);
+  return fringe && fringeCorner && drift && driftCorner && sward && pebble && scree ? { fringe, fringeCorner, drift, driftCorner, sward, pebble, scree } : null;
 }
 
 // ---- stores ------------------------------------------------------------------------------------------
@@ -1381,10 +1426,12 @@ export interface PropLib {
   stairsFine: PropGeo[];
   /** By the way it climbs: +x, -x, +z, -z. */
   stairs: PropGeo[];
-  /** Trees: three pines, three broad trees, three whose leaves have turned gold; each small, middling and tall. */
-  tree: PropGeo[];
-  /** What grows low: two bushes, two tufts, two stands of flowers, a fern, a mossed stone. */
-  bush: PropGeo[];
+  /** Trees: three pines, three broad trees, three birches whose leaves have turned gold; each small, middling and tall; and two of each of those. */
+  tree: PropGeo[][];
+  /** What grows low: two bushes, two tufts, two stands of flowers, a fern, a mossed stone; two of each. */
+  bush: PropGeo[][];
+  /** What lies on the ground near to; nothing where the models were not read. */
+  scatter: Scatter | null;
   /** The gate's two leaves, left and right, each about its own hinge. */
   gate: THREE.BufferGeometry[];
   /** [kind][stage] as geometry, for drawing many at once. */
@@ -1455,8 +1502,12 @@ export function propLib(): PropLib {
     pillarFine: pillarsOf(pillar).map((row) => row.map(pale)),
     pillarBigFine: bigsOf(pillarBig).map((a) => a.map((row) => row.map(pale))),
     stairsFine: flightsOf(stairs).map(pale),
-    tree: [0, 1, 2].map((n) => grown(pine(n), 0.55)).concat([0, 1, 2].map((n) => grown(broad(n, false), 0.5)), [0, 1, 2].map((n) => grown(broad(n, true), 0.5))),
-    bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => grown(lowGrowth(k), k < 2 ? 0.25 : k === 7 ? 0 : 0.9)),
+    tree: [0, 1, 2].map((n) => TWICE.map((w) => grown(pine(n, w), 0.55))).concat(
+      [0, 1, 2].map((n) => TWICE.map((w) => grown(broad(n, false, w), 0.5))),
+      [0, 1, 2].map((n) => TWICE.map((w) => grown(broad(n, true, w), 0.5))),
+    ),
+    bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => TWICE.map((w) => grown(lowGrowth(k, w), k < 2 ? 0.25 : k === 7 ? 0 : 0.9))),
+    scatter: landScatter(),
     gate: [gateLeaf(-1), gateLeaf(1)],
     piles: heaps,
     bench: bench(),

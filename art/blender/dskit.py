@@ -10,6 +10,7 @@ import math
 import struct
 import json
 import os
+import zlib
 
 import bpy
 import bmesh
@@ -511,7 +512,8 @@ def part(name, pieces, joint=(0, 0, 0), ao=None, edge=0.3, group='parts', occlud
     lcol = col[lv]
     vary = np.array([p.skin.vary for p in pieces])
     if vary.any():
-        rng = np.random.default_rng(abs(hash(name)) % 100000)
+        # The same tones every time the part is made: by its name, not by anything of this run of Blender.
+        rng = np.random.default_rng(zlib.crc32(name.encode()) % 100000)
         tone = rng.random(len(me.polygons))
         ls = np.empty(len(me.polygons), dtype=np.int32)
         lt = np.empty(len(me.polygons), dtype=np.int32)

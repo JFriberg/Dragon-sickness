@@ -26,9 +26,9 @@ const RUBBLE_MEAN = 0.9;
 export const KIND = { rock: 0, soil: 1, grass: 2, coal: 3, iron: 4, gold: 5, crystal: 6, magma: 7, masonry: 8, rubble: 9, gate: 10, snow: 11, path: 12, cap: 13, rune: 14, crag: 15, rough: 16 } as const;
 
 // For each side: the step to the cell beyond it, and the two ways its face runs (u, then v; u x v points out).
-const NX = [1, -1, 0, 0, 0, 0], NY = [0, 0, 1, -1, 0, 0], NZ = [0, 0, 0, 0, 1, -1];
-const UX = [0, 0, 0, 1, 1, 0], UY = [1, 0, 0, 0, 0, 1], UZ = [0, 1, 1, 0, 0, 0];
-const VX = [0, 0, 1, 0, 0, 1], VY = [0, 1, 0, 0, 1, 0], VZ = [1, 0, 0, 1, 0, 0];
+export const NX = [1, -1, 0, 0, 0, 0], NY = [0, 0, 1, -1, 0, 0], NZ = [0, 0, 0, 0, 1, -1];
+export const UX = [0, 0, 0, 1, 1, 0], UY = [1, 0, 0, 0, 0, 1], UZ = [0, 1, 1, 0, 0, 0];
+export const VX = [0, 0, 1, 0, 0, 1], VY = [0, 1, 0, 0, 1, 0], VZ = [1, 0, 0, 1, 0, 0];
 const off = (x: number, y: number, z: number): number => x + z * PAD + y * P2;
 const NO = NX.map((_, d) => off(NX[d], NY[d], NZ[d]));
 const UO = NX.map((_, d) => off(UX[d], UY[d], UZ[d]));
@@ -86,6 +86,28 @@ const STRATA: readonly (readonly [number, number, number, number])[] = [
 let cr = 0, cg = 0, cb = 0, ck = 0;
 /** For a side face whose upper edge takes another colour (turf, snow): that colour, or -1. */
 let tr = -1, tg = 0, tb = 0;
+
+/**
+ * One face that shows, as `eachFace` hands it over: the cell it is a side of (in cells from the chunk's own
+ * corner), which side, what the cell is, where it and the open cell before it lie in the gathered block, what it
+ * is drawn as, its colour (and that of its upper edge, or -1), and for each of its four corners daylight, warm
+ * light, cold light (each 0..255) and how open the corner is (0..3).
+ */
+export interface Face {
+  x: number; y: number; z: number; d: number; id: number; i: number; ni: number;
+  kind: number; marked: boolean;
+  r: number; g: number; b: number; tr: number; tg: number; tb: number;
+  sky: number[]; warm: number[]; cold: number[]; ao: number[];
+}
+
+/**
+ * Which bed of the rock a cell lies in, out in the weather: the beds are four levels thick there, and lie a
+ * little aslant. Every bed has its own tone, and near to its own standing in the face of a cliff (`relief.ts`).
+ */
+export function bedOf(wx: number, wy: number, wz: number): number {
+  const wob = hash2(wx >> 4, wz >> 4, 5) * 5 + hash2(wx >> 3, wz >> 3, 9) * 2;
+  return ((wy + ((wx * 0.06 + wz * 0.03 + wob * 1.5) | 0)) / 4) | 0;
+}
 
 function rock(wx: number, wy: number, wz: number): void {
   // The beds are not level: they rise and dip a few cells over a long way.
@@ -215,6 +237,91 @@ const op = new Uint8Array(9);
 const lt = new Uint16Array(9);
 const vSky = [0, 0, 0, 0], vWarm = [0, 0, 0, 0], vCold = [0, 0, 0, 0], vAo = [0, 0, 0, 0];
 
+/** The light at the four corners of the face that looks into the open cell `ni` on side `d`, and how open each corner is. */
+function corners(pb: Uint8Array, pl: Uint16Array, ni: number, d: number): void {
+  const uo = UO[d], vo = VO[d];
+  // The nine cells that lie against this face and round it.
+  for (let b = -1, q = 0; b <= 1; b++) {
+    for (let a = -1; a <= 1; a++, q++) {
+      const j = ni + a * uo + b * vo;
+      op[q] = OPAQUE[pb[j]];
+      lt[q] = pl[j];
+    }
+  }
+  for (let k = 0; k < 4; k++) {
+    const a = KU[k] * 2 - 1, b = KV[k] * 2 - 1;
+    const q1 = 4 + a, q2 = 4 + b * 3, q3 = 4 + a + b * 3;
+    const s1 = op[q1], s2 = op[q2];
+    let l = lt[4];
+    let sky = l & 31, warm = (l >> 5) & 63, cold = l >> 11, cnt = 1;
+    if (!s1) {
+      l = lt[q1];
+      sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
+    }
+    if (!s2) {
+      l = lt[q2];
+      sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
+    }
+    let ao: number;
+    if (s1 && s2) ao = 0;
+    else {
+      const s3 = op[q3];
+      ao = 3 - s1 - s2 - s3;
+      if (!s3) {
+        l = lt[q3];
+        sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
+      }
+    }
+    // Full daylight is 31; a lantern, the brightest of the lamps, is 30.
+    vSky[k] = (sky * SKY_BYTE) / cnt;
+    vWarm[k] = Math.min(255, (warm * LAMP_BYTE) / cnt);
+    vCold[k] = Math.min(255, (cold * LAMP_BYTE) / cnt);
+    vAo[k] = ao;
+  }
+}
+
+const FACE: Face = { x: 0, y: 0, z: 0, d: 0, id: 0, i: 0, ni: 0, kind: 0, marked: false, r: 0, g: 0, b: 0, tr: -1, tg: 0, tb: 0, sky: vSky, warm: vWarm, cold: vCold, ao: vAo };
+
+/**
+ * Every face of a chunk that shows, one after another, for whoever draws them otherwise than flat (see
+ * `relief.ts`). The same faces, colours and light as `meshChunk` makes of the same cells; the face handed over
+ * is one and the same thing each time, and is good only until the next.
+ */
+export function eachFace(pb: Uint8Array, pl: Uint16Array, x0: number, y0: number, z0: number, marks: Uint8Array | null, visit: (f: Face) => void): void {
+  const f = FACE;
+  for (let y = 0; y < CS; y++) {
+    for (let z = 0; z < CS; z++) {
+      let i = off(1, y + 1, z + 1);
+      let li = (y << 10) | (z << 5);
+      for (let x = 0; x < CS; x++, i++, li++) {
+        const id = pb[i];
+        if (!CUBE[id]) continue;
+        const marked = marks !== null && ((marks[li >> 3] >> (li & 7)) & 1) === 1;
+        for (let d = 0; d < 6; d++) {
+          const ni = i + NO[d];
+          if (OPAQUE[pb[ni]]) continue;
+          corners(pb, pl, ni, d);
+          colour(id, x0 + x, y0 + y, z0 + z, d);
+          if (ck === KIND.rock && (lt[4] & 31) >= 28) ck = KIND.crag;
+          f.x = x; f.y = y; f.z = z; f.d = d; f.id = id; f.i = i; f.ni = ni;
+          f.kind = ck; f.marked = marked;
+          f.r = cr > 255 ? 255 : cr; f.g = cg > 255 ? 255 : cg; f.b = cb > 255 ? 255 : cb;
+          f.tr = tr; f.tg = tg; f.tb = tb;
+          visit(f);
+        }
+      }
+    }
+  }
+}
+
+/** The colour of one side of a cell, as a face of it would be painted: red, green, blue (0..255) into `out`. */
+export function colourOf(id: number, wx: number, wy: number, wz: number, side: number, out: number[]): void {
+  colour(id, wx, wy, wz, side);
+  out[0] = cr > 255 ? 255 : cr;
+  out[1] = cg > 255 ? 255 : cg;
+  out[2] = cb > 255 ? 255 : cb;
+}
+
 /**
  * The faces of one chunk. `pb` and `pl` are its cells and their light with a rim of one cell all round
  * (PAD cubed, x fastest, then z, then y); (x0, y0, z0) is where the chunk lies in the world.
@@ -234,45 +341,7 @@ export function meshChunk(pb: Uint8Array, pl: Uint16Array, x0: number, y0: numbe
           const ni = i + NO[d];
           if (OPAQUE[pb[ni]]) continue;
           if ((n + 1) * 16 > sPos.length) grow((n + 1) * 16 * 2);
-          const uo = UO[d], vo = VO[d];
-          // The nine cells that lie against this face and round it.
-          for (let b = -1, q = 0; b <= 1; b++) {
-            for (let a = -1; a <= 1; a++, q++) {
-              const j = ni + a * uo + b * vo;
-              op[q] = OPAQUE[pb[j]];
-              lt[q] = pl[j];
-            }
-          }
-          for (let k = 0; k < 4; k++) {
-            const a = KU[k] * 2 - 1, b = KV[k] * 2 - 1;
-            const q1 = 4 + a, q2 = 4 + b * 3, q3 = 4 + a + b * 3;
-            const s1 = op[q1], s2 = op[q2];
-            let l = lt[4];
-            let sky = l & 31, warm = (l >> 5) & 63, cold = l >> 11, cnt = 1;
-            if (!s1) {
-              l = lt[q1];
-              sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
-            }
-            if (!s2) {
-              l = lt[q2];
-              sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
-            }
-            let ao: number;
-            if (s1 && s2) ao = 0;
-            else {
-              const s3 = op[q3];
-              ao = 3 - s1 - s2 - s3;
-              if (!s3) {
-                l = lt[q3];
-                sky += l & 31; warm += (l >> 5) & 63; cold += l >> 11; cnt++;
-              }
-            }
-            // Full daylight is 31; a lantern, the brightest of the lamps, is 30.
-            vSky[k] = (sky * SKY_BYTE) / cnt;
-            vWarm[k] = Math.min(255, (warm * LAMP_BYTE) / cnt);
-            vCold[k] = Math.min(255, (cold * LAMP_BYTE) / cnt);
-            vAo[k] = ao;
-          }
+          corners(pb, pl, ni, d);
           colour(id, x0 + x, y0 + y, z0 + z, d);
           // Rock that stands in the open daylight is weathered: it is drawn without the joints of cut stone.
           if (ck === KIND.rock && (lt[4] & 31) >= 28) ck = KIND.crag;

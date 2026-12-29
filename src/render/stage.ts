@@ -21,15 +21,20 @@ export interface QualityDef {
   fogIn: number;
   /** Milliseconds a frame spent remaking chunk pictures. */
   meshMs: number;
+  /**
+   * How far from the eye the cells are drawn in relief, with what lies on the ground (see `relief.ts`); beyond
+   * it their faces are flat, as they are everywhere where this is nought.
+   */
+  fine: number;
   dust: number;
   /** How many puffs of cloud. */
   clouds: number;
 }
 
 export const QUALITY: Record<Quality, QualityDef> = {
-  low: { maxRatio: 1, scale: 0.75, detail: false, farOut: 360, farIn: 130, fogIn: 0.021, meshMs: 3, dust: 0, clouds: 34 },
-  medium: { maxRatio: 1.25, scale: 1, detail: true, farOut: 460, farIn: 220, fogIn: 0.0125, meshMs: 5, dust: 220, clouds: 64 },
-  high: { maxRatio: 2, scale: 1, detail: true, farOut: 560, farIn: 320, fogIn: 0.0085, meshMs: 7, dust: 500, clouds: 96 },
+  low: { maxRatio: 1, scale: 0.75, detail: false, farOut: 360, farIn: 130, fogIn: 0.021, meshMs: 3, fine: 0, dust: 0, clouds: 34 },
+  medium: { maxRatio: 1.25, scale: 1, detail: true, farOut: 460, farIn: 220, fogIn: 0.0125, meshMs: 5, fine: 84, dust: 220, clouds: 64 },
+  high: { maxRatio: 2, scale: 1, detail: true, farOut: 560, farIn: 320, fogIn: 0.0085, meshMs: 7, fine: 116, dust: 500, clouds: 96 },
 };
 
 /** How much of a day and a night is day: the game keeps the hour, and says when night falls. */

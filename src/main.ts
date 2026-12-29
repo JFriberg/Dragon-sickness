@@ -90,7 +90,7 @@ if (params.get('models') !== '0') await loadModels();
 
 let game = new Game(Number(params.get('seed') ?? 7));
 if (prefs.kingName) game.king.name = prefs.kingName;
-let view = new TerrainView(game.world, propLib(), stage.def.detail);
+let view = new TerrainView(game.world, propLib(), stage.def.detail, stage.def.fine);
 let actors = new ActorsView(game.world);
 let marker = new Marker(game, actors, stage.camera, input, canvas);
 stage.scene.add(view.group, actors.group);
@@ -250,7 +250,7 @@ wireOrders();
 function remakeView(): void {
   stage.scene.remove(view.group);
   view.dispose();
-  view = new TerrainView(game.world, propLib(), stage.def.detail);
+  view = new TerrainView(game.world, propLib(), stage.def.detail, stage.def.fine);
   view.setCut(link.cut);
   stage.scene.add(view.group);
   for (const ch of game.world.chunks) if (ch) game.world.dirty.add(ch.index);
@@ -272,7 +272,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   view.dispose();
   game = g;
   if (prefs.kingName) g.king.name = prefs.kingName;
-  view = new TerrainView(g.world, propLib(), stage.def.detail);
+  view = new TerrainView(g.world, propLib(), stage.def.detail, stage.def.fine);
   actors = new ActorsView(g.world);
   marker = new Marker(g, actors, stage.camera, input, canvas);
   stage.scene.add(view.group, actors.group);

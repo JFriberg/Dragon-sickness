@@ -445,6 +445,14 @@ graphics card of its own. What makes that possible:
 - **Only surfaces are drawn.** Each chunk is one mesh of the faces between rock and air. Solid
   rock has no faces, so a hall is its walls and nothing more. A chunk is remade only when a
   cell in it changes, a few milliseconds' worth a frame, nearest first.
+- **The ground has a shape only near to.** Within a stone's throw of the eye the faces of the
+  cells are laid with tiles a few triangles each, modelled in Blender, and their edges are
+  pulled in where a cell has an edge of its own: a cliff stands back bed by bed and cracks
+  where bed lies on bed, cut rock shows the pick, a bank of turf is round at its shoulder with
+  grass hanging over it, and the meadow, the road and the foot of a cliff have what lies on
+  them. Where every point of an edge goes is worked out from the cells that meet there and
+  nothing else, so no two faces ever part. Further off the same chunks are the flat faces
+  they always were, and the tiles go flat just short of there, so nothing shows of where.
 - **Light is baked.** Daylight, warm light and cold light are three small numbers a cell,
   spread by flood fill when a cell changes and written into the mesh. There is not one
   dynamic light in the scene, so a hall of a hundred torches costs what an empty one does.
@@ -465,7 +473,8 @@ graphics card of its own. What makes that possible:
   `npm run simtest` plays it for a quarter of an hour of game time in a second or two.
 
 The settings (☰) have three levels of picture. The lowest draws at three quarters of the size,
-without the fine detail of the stone and with a nearer dark. A game that cannot hold
+without the fine detail of the stone, with a nearer dark, and with the ground flat
+everywhere; the middle one shapes the ground less far out than the highest. A game that cannot hold
 twenty-four frames a second steps down by itself, once, and says so.
 
 ## Working on it
@@ -479,8 +488,8 @@ npm run build       # the game, built into dist/
 | Folder | |
 |---|---|
 | `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the numbers (`config.ts`) |
-| `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
-| `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`) and the kit it is made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
+| `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
+| `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`), the land - its trees, what grows low, what lies on the ground, and the tiles the faces of its cells are laid with (`land.py`) - and the kit they are made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
 | `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor and the hoard (`hoard.ts`), the gathering place (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts`, `src/demo.ts` | Keeping the game in the browser; sound, all of it made in code; and the ready-made states below |
@@ -501,7 +510,7 @@ rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=meetplan` and `?demo=meet` (a gathering place planned, and
 standing, with a dozen idle dwarfs), `?demo=ladders` (a pit marked in a hall's floor and a
-loft over it, with ladders in the stores) and `?play=1` (no title screen); `&models=0` draws every figure as it is built in code, without what was made in Blender; `&view=king` begins as the king, `&day=0.7` sets the hour
+loft over it, with ladders in the stores) and `?play=1` (no title screen); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,
 3 the great gate) and `&gateplan=0.5` has the next being built, half brought. Games started
 that way are not saved by themselves.
