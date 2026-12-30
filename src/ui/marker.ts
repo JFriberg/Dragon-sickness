@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, NATURAL, RES_KEY, RES_NAME, RUBBLE, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_FIRE, WORKS_LIT, isVoid } from '../sim/blocks';
 import { CHEST, FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
-import { slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
+import { blockSpot, slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
@@ -320,6 +320,9 @@ export class Marker {
   canOrder = false;
   /** He is sent: to this ground, the block to face this way there (0..3, or -1 for the way he goes). */
   onOrder: ((x: number, y: number, z: number, ang: number, gx: number, gz: number) => void) | null = null;
+  /** With the shields up, the word for the spears: given (and held) by a press, and let go with it. */
+  onThrust: ((on: boolean) => void) | null = null;
+  private jabbing = false;
   private readonly pdir = new THREE.Vector3();
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
@@ -826,9 +829,14 @@ export class Marker {
     if (this.tool === 'none') {
       // Nothing in hand: an order is taken back, a tree asked about, something built taken away, rock dug by the king.
       if (!this.armed && this.act(this.input.key('ShiftLeft', 'ShiftRight'))) return;
+      // Under arms with the shields up, a press is the word for the spears: anywhere, as the king - and looking
+      // on from above, where it is on the ground the spears stand out over. (Anywhere else there, it sends them.)
+      const walled = this.armed && this.game.wall && this.game.formed;
+      if (walled && this.input.locked) return this.jab();
       // Else, looking on from above: the king is sent to the ground that is pressed on.
       if (!this.canOrder || this.input.locked) return;
       let hit = this.pick();
+      if (walled && hit && this.underSpears(this.origin.x + this.dir.x * hit.t, this.origin.z + this.dir.z * hit.t)) return this.jab();
       // The very place that is pressed on - where it is the top of the ground, and not the side of a step.
       let gx = NaN, gz = NaN;
       if (hit && hit.ny === 1) {
@@ -950,8 +958,35 @@ export class Marker {
     return round[(round.indexOf(across) + this.turn) & 3];
   }
 
+  /** The word for the spears is given: and held, until the button comes up. */
+  private jab(): void {
+    this.jabbing = true;
+    this.onThrust?.(true);
+  }
+
+  /** Is a place on the ground one the spears of the block stand out over: before it, as far as they reach - or under the block itself? */
+  private underSpears(x: number, z: number): boolean {
+    const g = this.game, k = g.king, fx = Math.sin(g.unitAng), fz = Math.cos(g.unitAng);
+    const dx = x - k.x, dz = z - k.z;
+    const fore = dx * fx + dz * fz, side = dx * fz - dz * fx;
+    let wide = 0, deep = 0;
+    for (const d of g.dwarfs) {
+      if (!d.free || d.rank === 0) continue;
+      blockSpot(g.line, d.rank, d.off, this.spot);
+      wide = Math.max(wide, Math.abs(this.spot.side));
+      deep = Math.max(deep, this.spot.back);
+    }
+    return Math.abs(side) <= wide + WAR.space && fore >= -deep - 0.8 && fore <= WAR.reach + 0.5;
+  }
+  private readonly spot = { side: 0, back: 0, turn: 0 };
+
   release(button: number): void {
     if (button === 0) this.digging = false;
+    if (button === 0 && this.jabbing) {
+      this.jabbing = false;
+      this.onThrust?.(false);
+      return;
+    }
     if (button === 2) {
       if (this.ord) {
         // The right button, while he is being sent: it is taken back.
@@ -1419,13 +1454,23 @@ export class Marker {
       if (tint) sl.tint = tint;
       shapes.push(sl);
     };
-    for (let i = 0; i < places; i++) dot((i - mine) * WAR.space, 0, 0.5, i === mine ? strong : undefined);
-    for (let i = 0; i < rear; i++) {
-      // (From the king outwards, a side at a time: as they stand.)
-      const gaps: number[] = [];
-      for (let j = 0; j < places - 1; j++) gaps.push(j + 0.5 - mine);
-      gaps.sort((p, q) => Math.abs(p) - Math.abs(q) || p - q);
-      dot(gaps[i] * WAR.space, WAR.depth, 0.44);
+    const sp = this.spot;
+    if (g.wall && g.line) {
+      // The single line: everybody in one rank, on its bow.
+      const all = band + 1, me = (all - 1) >> 1;
+      for (let i = 0; i < all; i++) {
+        blockSpot(true, 1, i - me, sp);
+        dot(sp.side, sp.back, 0.5, i === me ? strong : undefined);
+      }
+    } else {
+      for (let i = 0; i < places; i++) dot((i - mine) * WAR.space, 0, 0.5, i === mine ? strong : undefined);
+      for (let i = 0; i < rear; i++) {
+        // (From the king outwards, a side at a time: as they stand.)
+        const gaps: number[] = [];
+        for (let j = 0; j < places - 1; j++) gaps.push(j + 0.5 - mine);
+        gaps.sort((p, q) => Math.abs(p) - Math.abs(q) || p - q);
+        dot(gaps[i] * WAR.space, WAR.depth, 0.44);
+      }
     }
     // The arrow: a row of marks on the ground before the king's place, and a head to it.
     for (let a = 0.7; a < 1.55; a += 0.2) dot(0, -a, 0.12, strong);
@@ -1726,20 +1771,14 @@ export class Marker {
       if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} armour · ${s.arms[1]} shields · ${s.arms[2]} spears`;
       if (s.kind === 'kingrack') {
         const g = this.game;
-        if (g.muster) return "King's rack · under arms";
+        if (g.muster) return g.alone ? "King's rack · the king under arms, alone" : "King's rack · under arms";
         const lacks = ['armour', 'shield', 'spear'].filter((_, i) => s.arms[i] < 1);
         const said = lacks.length === 3 ? 'armour, shield and spear' : lacks.join(' and ');
         return lacks.length === 0 ? "King's rack · ready" : `King's rack · wants ${said}`;
       }
       return 'Stockpile';
     }
-    const h = this.hover;
-    if (!h) return '';
-    const id = h.id;
-    const name = BLOCK_NAME[id & 0x7f] ?? (isVoid(id) ? '' : 'Rock');
-    const depth = GROUND - h.y;
-    const where = depth > 0 ? `−${depth}` : depth < 0 ? `+${-depth}` : '±0';
-    const mark = this.game.world.dig.has(h.x, h.y, h.z) ? ' · marked' : '';
-    return `${name || 'Open'} · ${where}${mark}`;
+    // (Of bare rock and turf nothing is said: what it is can be seen.)
+    return '';
   }
 }

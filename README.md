@@ -22,7 +22,9 @@ npm run dev
 ```
 
 and open the address it prints. The game is kept in the browser, saved by itself every minute
-and when the page is left.
+and when the page is left. While it opens - the models are fetched, the kept game is read back
+and the land about the eye is drawn - **a bar shows how far it has got**, and says which of
+those it is at; the game waits behind it.
 
 ### Looking
 
@@ -78,7 +80,8 @@ king, the traders, and those who come by night. `K` has the dwarfs keep it inste
 
 From outside the mountain can be **cut open** at a level to plan in: `X`, then `PgUp` and `PgDn`
 (with `Shift`, ten levels at a time). `Tab` from deep inside cuts it open just over the king's
-head. Every dwarf carries a lantern, and so does the king (`L` puts his out).
+head. Every dwarf carries a lantern, and so does the king (`L` puts his out). One who goes in
+armour has left the lantern with its bag: the stone on the brow of its helm gives the same light.
 
 `P` pauses. `-` and `=` change the speed, up to four times.
 
@@ -100,9 +103,10 @@ keys. `Esc` again, or a click beside it, puts it away.
 | `4` **Arms** | Armourer's bench, Weapon rack, King's rack |
 | `5` **Hold** | Door, Inner gate |
 
-At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, wood, and
-gold ore and nuggets once there are any. Torches, lanterns, ladders and arms are not counted
-there, and neither is coin. A thing that a plan is waiting for is marked with a red ground.
+At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, wood and
+**gold** - the coin - and gold ore and nuggets once there are any. Torches, lanterns, ladders
+and arms are not counted there. A thing that a plan is waiting for is marked with a red ground.
+Nothing is said of the block that is pointed at: what a tool will do is seen in what it marks.
 
 With a tool in hand:
 
@@ -189,7 +193,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **The roof.** Rock over a hollow holds four cells out from a wall, or from a column that
   stands on something. Dig wider than that and it comes down, a piece at a time, until what is
   left is an arch that holds. A built pillar under it carries it two cells further, a great
-  pillar four. Rock that falls lands as rubble, and is marked to be cleared - **before
+  pillar four. That a roof has come down is said the first ten times, and after that no more.
+  Rock that falls lands as rubble, and is marked to be cleared - **before
   anything new is dug**. On one of the works - a stockpile, a bench, a furnace - it does not
   stay: it rolls off, and lies loose beside it to be carried in. Rock that is marked to be dug
   is dug before what holds it up; but if nobody can get a pick at it where it is, what holds it
@@ -243,9 +248,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   where it was set down. The chest is two cells long and holds a thousand coins, and **every
   coin in it is there to be counted, and none besides**: stacks of ten side by side, the last
   of them as high as the coins left over, layer on layer until it is full to the brim. Nobody
-  walks through it: the king is stopped by it, and the dwarfs go round. The coins are not
-  counted at the top of the screen: **click the chest**, and the number stands over it for a
-  while. When the chest is full the dwarfs heap the coin on the nearest floor beside it, and
+  walks through it: the king is stopped by it, and the dwarfs go round. All the gold there is
+  is counted at the top of the screen, beside the wood; **click the chest**, and what is in it
+  stands over it for a while. When the chest is full the dwarfs heap the coin on the nearest floor beside it, and
   the heap grows. A place on the floor holds five hundred coins, and shows how many it has -
   every coin to be counted up to ten, stacks of ten up to a hundred, a poured heap that fills
   its place from two hundred on. Where the heap has spread it lies as one sea of gold,
@@ -284,11 +289,14 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   a rack itself. A **weapon rack** (of stone; three wide, one deep, two high; 8 rock) keeps
   four of each: suits on stumps before it, shields hung on its wall, spears laid along under
   its coping. What stands on a rack is no longer counted in the stores, and a rack that is
-  taken down lays what it held on the floor. All of it is plain bright steel, alike on every
-  dwarf. A spear is over three metres long, twice a dwarf and more; a shield is a **tower
-  shield** as tall as a dwarf's shoulder: square at every corner and exactly as wide as a
-  dwarf's place in the line, with a low ridge down the middle, a shoe along its foot and two
-  bands across it, and a cut in the middle of its top edge for spears to lie in.
+  taken down lays what it held on the floor. All of it is **dark iron**, grim and without
+  ornament, alike on every dwarf; only the spearheads are bright. A spear is over three metres
+  long, twice a dwarf and more. A shield is a metre high and exactly as wide as a dwarf's place
+  in the line: flat across the top with the corners taken off, straight down the sides, and
+  drawn to **a point at the foot**; a low ridge runs down the middle, a band crosses its
+  shoulders, and in the middle of its top edge is **a cut for a spear to lie in**. Two of them,
+  one stood on the other with the point of the upper lapped over the top of the lower, are as
+  tall as the king in his armour to the tip of his crest.
   **Nothing is made twice.** A set that is worn keeps its place on its rack: while the king or
   a dwarf is under arms, nothing is brought to that place and the armourer makes nothing for
   it. And the dwarfs go for their sets **together** - each to the rack with the most room to
@@ -300,24 +308,31 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   nape. **Only here is the call to arms given**: click it, then **Call to arms**. The king
   takes his set, and the dwarfs go to the weapon racks for theirs - as many as there are whole
   sets for, and always **an even number**, because the front rank of the block is one longer
-  than the rear, with the king in it. **At ease**, at the same rack, sends everything back to
-  the racks.
+  than the rear, with the king in it. **King alone** arms the king and nobody else: no dwarf
+  is called from its work, and any who were under arms lay theirs by and go back to it.
+  **At ease**, at the same rack, sends everything back to the racks.
 - **Under arms.** A dwarf that goes armed does no work, carries no pack and does not run - nor
   does the king, in his armour. It follows the king, in a line behind him under the mountain.
-  **No tool can be taken in hand while the king is under arms**: where the tools were there is
-  one thing, **shields up** or **shields down** (the button, or `1`, or `V`). Out of doors,
-  where the king stops, they close up into **a block** with him in it: side by side, two deep.
-  **Press, pull and let go** when you send him, and the block faces the way you pulled; a
-  plain click leaves it facing as it was.
+  **No tool can be taken in hand while the king is under arms**: where the tools were there are
+  the two ways the shields go up, **Shield wall** (`1`, or `V`) and **Shield line** (`2`).
+  The same again puts the shields down. Out of doors, where the king stops, they close up into
+  **a block** with him in it: side by side, two deep. **Press, pull and let go** when you send
+  him, and the block faces the way you pulled; a plain click leaves it facing as it was.
   - **Shields down** they march: quick on their feet, each with its shield before it and its
     spear upright in its fist.
-  - **Shields up** they are **a wall**. The front rank goes down on one knee behind shields
-    set edge to edge with their feet in the ground; the rear rank stands its shields on the
-    tops of those, each over the joint between two, as stone is laid. Every shield lies in one
-    face, and each is as wide as its bearer's place: the wall is two shields high with no gap
-    in it and no shield in another, and its bands run on from one shield to the next. The only
-    openings are the cuts in the tops of the lower course, and there the spears of both ranks
-    go out. The wall moves, but very slowly.
+  - **The shield wall** is two ranks. The front rank **sits down on its heels**, feet flat on
+    the ground and knees out, behind shields set edge to edge with their points in the earth;
+    the rear rank stands a pace behind it and reaches forward over it, to hold its own shields
+    above the first, each over the joint between two, with their points lapped over the tops of
+    the lower course as slates lie on a roof. Every shield leans back in one face: the wall is
+    two shields high - as high as the king to his crest - and nobody of one rank stands in
+    anybody of the other. **Each spear goes out through the cut in the top of its bearer's own
+    shield**: the front rank's between the two courses, the rear rank's over the top.
+  - **The shield line** is a single rank, **bent like a bow** towards whoever comes, the king
+    at the middle of it and the furthest forward. Each stands behind its own shield, stood
+    upright on its point, and faces outwards from the bow; the shields close edge to edge all
+    the way round it. It is twice as long as the wall and half as deep.
+  - Either moves, but very slowly.
   - **The block goes through nobody.** Where a merchant on the road or a dwarf at its work
     stands in its way it waits - a dwarf is asked to step aside - and if they do not move it
     says so and stands: send it round. One who comes out late takes a place at the end of a
@@ -327,10 +342,17 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **Fighting.** Everybody has a hundred points of life but a goblin, which has forty. Armour
   takes a part of every blow: fifty in a hundred, wherever it comes from - and with the
   shields up, ninety-nine in a hundred of one that comes from in front. A spear does a hundred
-  and reaches three cells, a raider's cudgel ten, a goblin's knife five. When anybody comes
-  within reach of the wall, **the ranks thrust in their turn**: the front rank's spears go
-  out, and come back; then the rear rank's go out, and come back; and so on, for as long as
-  there is anybody to reach. Raiders and goblins go for whoever of the block stands between
+  and reaches three cells, a raider's cudgel ten, a goblin's knife five. Shields down, each
+  strikes of itself at whoever comes within reach. **Shields up, the spears wait for your
+  word: a click is a thrust.** The front rank's spears go out, and come back; at the next
+  click the rear rank's; and so on, turn about - in the shield line every other spear, and
+  then the rest. **Hold the button, and they go on** for as long as you hold it. As the king,
+  the click is given anywhere; looking on from above - where it is the right button that does
+  the work - on the ground before the shields as far as the spears reach, or on the block
+  itself (anywhere else there it sends them, as before). It is said once, the first time the
+  shields go up.
+  A spear goes home at its full reach, in whoever is nearest before it; a thrust at nobody
+  costs nothing. Raiders and goblins go for whoever of the block stands between
   them and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone; one of
   yours, or the king, is down for nine seconds and gets up with half. With nobody about to
   fight, the block mends.
@@ -374,8 +396,10 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   its size. If the stores run short the gate waits, and the game says what for; nobody stands
   about over it. *Cancel orders* dragged across the gate calls it off, and what was brought is
   laid down before it. The rock the gate is set in - the face of the cliff two cells either
-  side of the way in, and five above it - is not dug: the next gate is cut out of it. A gate
-  that is shut while a greater one is built is shut when that one stands.
+  side of the way in, and five above it - is not dug: the next gate is cut out of it. **The
+  gate that stands is taken out first**: from the moment the next is ordered until it hangs,
+  there is no gate - only the scaffold - and the way in stands open to everybody, friend or
+  foe; it cannot be shut or kept, and the game says so. Called off, the old gate hangs again.
 - **The road** runs past the way in, from one town to another, nine cells out from it. It is the
   way newcomers come, and the traders.
 - **The market** (the floor of a hall under the mountain, twenty cells by twenty and five high;
@@ -470,7 +494,8 @@ on the floor and grows, doors and inner gates to shut on it, rock that is richer
 it lies, a keeper for every furnace and an armourer for the bench, racks of stone for armour,
 shields and spears, the king's own rack and the call to arms that is given there, dwarfs that
 go armed and follow their king, a block of them out of doors that marches with shields down
-or stands as a wall with shields up and thrusts by ranks, fighting, walking straight at any
+or stands with shields up - a wall two ranks deep, or a single bowed line - and thrusts by
+ranks at a click, fighting, walking straight at any
 angle out of doors, seams that the idle dig out,
 torches and lanterns, an entrance gate that is built in three sizes, the market hall and its
 traders, a merchant on the road before there is one, day and night, raiders out of the woods,
@@ -504,6 +529,9 @@ graphics card of its own. What makes that possible:
   them. Where every point of an edge goes is worked out from the cells that meet there and
   nothing else, so no two faces ever part. Further off the same chunks are the flat faces
   they always were, and the tiles go flat just short of there, so nothing shows of where.
+- **Nothing is built that is not drawn.** Every shape has a model from Blender and a stand-in
+  built in code. The stand-ins are only made where a model is missing - or all of them, with
+  `&models=0` - which took three seconds off the opening of the game.
 - **Light is baked.** Daylight, warm light and cold light are three small numbers a cell,
   spread by flood fill when a cell changes and written into the mesh. There is not one
   dynamic light in the scene, so a hall of a hundred torches costs what an empty one does.

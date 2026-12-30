@@ -402,6 +402,9 @@ export class TerrainView {
     this.flushCaps();
   }
 
+  /** How many chunks near the eye are still to be made in relief. (As of the last time the pictures were remade.) */
+  fineLeft = 0;
+
   /** Remake pictures for a few milliseconds, nearest the camera first. */
   update(cx: number, cy: number, cz: number, budgetMs: number): void {
     const dirty = this.world.dirty;
@@ -440,7 +443,7 @@ export class TerrainView {
     const fine = this.fine, fine2 = fine * fine, keep2 = (fine + FINE_KEEP) * (fine + FINE_KEEP);
     let drawn = 0;
     // The nearest chunk that is to be drawn in relief and has not been made so yet.
-    let next = -1, nd = Infinity;
+    let next = -1, nd = Infinity, fineLeft = 0;
     for (const [ci, e] of this.entries) {
       const x = (ci % CX) * CS + 16 - cx, z = (((ci / CX) | 0) % CZ) * CS + 16 - cz, y = e.cy * CS + 16 - cy;
       const vis = x * x + y * y + z * z < far2 && (cut === null || e.cy * CS <= cut);
@@ -452,9 +455,12 @@ export class TerrainView {
         else if (d2 > keep2 || !vis) e.near = false;
         if (!e.near) {
           if (e.fineDone) this.dropFine(e);
-        } else if (!e.fineDone && e.rock && d2 < nd && !dirty.has(ci)) {
-          nd = d2;
-          next = ci;
+        } else if (!e.fineDone && e.rock && !dirty.has(ci)) {
+          fineLeft++;
+          if (d2 < nd) {
+            nd = d2;
+            next = ci;
+          }
         }
       }
       if (e.rock) {
@@ -466,6 +472,7 @@ export class TerrainView {
       if (e.props) e.props.visible = vis;
     }
     this.drawn = drawn;
+    this.fineLeft = fineLeft;
     // One more chunk in relief each frame there is time for it: as the eye moves, they come in one by one.
     if (next >= 0 && performance.now() - t0 < budgetMs) {
       const ch = this.world.chunks[next], e = this.entries.get(next);

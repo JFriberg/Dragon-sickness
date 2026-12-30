@@ -171,7 +171,7 @@ export function caveMouth(wide: number): Geo {
     const px = -1.0 + r() * (wide + 2.1), py = 3.05 + r() * 0.8;
     leaf(px, py, FACE + 0.045, 0.075 + r() * 0.045, i);
   }
-  return made('gates', `caveMouth_w${wide}`, model(parts, { ground: 0, strength: 0.7 }));
+  return made('gates', `caveMouth_w${wide}`, () => model(parts, { ground: 0, strength: 0.7 }));
 }
 
 // ---- the plank door -----------------------------------------------------------------------------------
@@ -211,7 +211,7 @@ export function plankLeaf(side: number): Geo {
     parts.push(at(box(0.56, 0.075, 0.045, { c: CUT, vary: 0.06 }, 0.01), dir * 0.82, 1.04, -0.1));
     for (const bx of [0.62, 0.92]) parts.push(at(box(0.05, 0.13, 0.07, { c: TIMBER_DARK, vary: 0.06 }), dir * bx, 1.04, -0.092));
   }
-  return made('gates', side < 0 ? 'plankLeaf_l' : 'plankLeaf_r', model(parts, false).translate(0, 0, -LEAF_PIVOT));
+  return made('gates', side < 0 ? 'plankLeaf_l' : 'plankLeaf_r', () => model(parts, false).translate(0, 0, -LEAF_PIVOT));
 }
 
 /** What the plank door hangs in: two posts of log, a log laid across them and lashed, and a sill. */
@@ -230,7 +230,7 @@ export function plankFrame(wide: number): Geo {
   // The sill: half a log, flat side up, laid within the door, which shuts against it - low enough to be
   // stepped over without a thought.
   parts.push(at(box(wide + 0.02, 0.05, 0.075, { c: TIMBER_DARK, vary: 0.08 }, 0.012), wide / 2, 0.025, -0.0775));
-  return made('gates', `plankFrame_w${wide}`, model(parts, { ground: 0, strength: 0.7 }));
+  return made('gates', `plankFrame_w${wide}`, () => model(parts, { ground: 0, strength: 0.7 }));
 }
 
 // ---- the timber gate ----------------------------------------------------------------------------------
@@ -285,7 +285,7 @@ export function timberLeaf(side: number): Geo {
   for (const bx of [0.3, 0.72]) parts.push(at(box(0.07, 0.16, 0.07, { c: BARK_DARK, vary: 0.06 }), dir * bx, 1.5, -0.085));
   // One leaf carries a batten down its meeting edge, which laps the other when they are shut: no light between them.
   if (side > 0) parts.push(at(box(0.07, H, 0.022, { c: TIMBER_DARK, vary: 0.06 }, 0.006), dir * 1.0, H / 2, 0.061));
-  return made('gates', side < 0 ? 'timberLeaf_l' : 'timberLeaf_r', model(parts, false).translate(0, 0, -LEAF_PIVOT));
+  return made('gates', side < 0 ? 'timberLeaf_l' : 'timberLeaf_r', () => model(parts, false).translate(0, 0, -LEAF_PIVOT));
 }
 
 /** What the timber gate hangs in: squared posts on feet of stone, a carved lintel, and a hood of shingles over all. */
@@ -347,7 +347,7 @@ export function timberFrame(wide: number): Geo {
   }
   // A board along the rock where the hood meets it, to turn the wet.
   parts.push(at(box(x1 - x0 + 0.04, 0.09, 0.07, { c: BARK_DARK, vary: 0.07 }, 0.01), wide / 2, 3.69 + 0.42 * s + 0.07, FACE + 0.045));
-  return made('gates', `timberFrame_w${wide}`, model(parts, { ground: 0, strength: 0.75 }));
+  return made('gates', `timberFrame_w${wide}`, () => model(parts, { ground: 0, strength: 0.75 }));
 }
 
 // ---- a gate being built -------------------------------------------------------------------------------
@@ -414,5 +414,5 @@ export function scaffold(x0: number, x1: number, high: number, walk: number, sto
   }
   // Made in Blender for the three scaffolds the game raises (of the plank door, the timber gate and the great gate); any other is built here.
   const which = !iron && x0 === -0.62 && x1 === 2.62 && walk === 2.45 && high === 3.25 ? 1 : !iron && x0 === -0.62 && x1 === 2.62 && walk === 3.45 && high === 4.25 ? 2 : iron && x0 === -1.42 && x1 === 4.42 && walk === 4.26 && high === 6.3 ? 3 : 0;
-  return made('gates', `scaffold_${which}_${stock}`, model(parts, { ground: 0, strength: 0.6 }));
+  return made('gates', `scaffold_${which}_${stock}`, () => model(parts, { ground: 0, strength: 0.6 }));
 }

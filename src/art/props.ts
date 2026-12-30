@@ -512,7 +512,7 @@ function forge(state: Fire): Geo {
   vent(-Math.PI / 2, 0.72, ZC, 2.3, 0.3, 0.2, hot, 3);
   vent(Math.PI, 0.81, 0, 2.3, 0.3, 0.2, hot, 3);
   vent(0, 0.27, 0, 2.3, 0.3, 0.2, hot, 3);
-  return made('works', `forge${state}`, model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
+  return made('works', `forge${state}`, () => model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
 }
 
 /**
@@ -546,14 +546,14 @@ export function binFill(level: number, left: boolean, base: number, lump: (i: nu
 /** What is in and on a furnace, to be drawn over it: by how much there is, least first. */
 function forgeGoods(): { coal: Geo[]; ore: Geo[]; rock: Geo[]; bars: Geo[]; blocks: Geo[] } {
   const r = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
-  const coal = [1, 2, 3].map((lv) => made('works', `binCoal${lv}`, binFill(lv, true, 0x0e0f12, (i) => ico(0.062 + r(i, 5) * 0.03, 0, i % 5 === 0 ? { c: 0x2c2e36, metal: 0.6, rough: 0.25 } : { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 }))));
+  const coal = [1, 2, 3].map((lv) => made('works', `binCoal${lv}`, () => binFill(lv, true, 0x0e0f12, (i) => ico(0.062 + r(i, 5) * 0.03, 0, i % 5 === 0 ? { c: 0x2c2e36, metal: 0.6, rough: 0.25 } : { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 }))));
   const ore = [1, 2, 3].map((lv) =>
-    made('works', `binOre${lv}`, binFill(lv, false, 0x5e3320, (i) => {
+    made('works', `binOre${lv}`, () => binFill(lv, false, 0x5e3320, (i) => {
       const g = boulder(0.15 + r(i, 5) * 0.05, 0.11 + r(i, 6) * 0.04, 0.13 + r(i, 7) * 0.05, 4, i + 3, { c: i % 3 === 0 ? 0x6a6660 : i % 3 === 1 ? 0x93502e : 0x7a4228, vary: 0.16 });
       return i % 4 === 0 ? topTint(g, 0x9aa0aa, 0.5, 2) : g;
     })),
   );
-  const rock = [1, 2, 3].map((lv) => made('works', `binRock${lv}`, binFill(lv, false, 0x4a4948, (i) => boulder(0.16 + r(i, 5) * 0.05, 0.12 + r(i, 6) * 0.04, 0.14 + r(i, 7) * 0.05, 5, i + 31, rawSkin(i)))));
+  const rock = [1, 2, 3].map((lv) => made('works', `binRock${lv}`, () => binFill(lv, false, 0x4a4948, (i) => boulder(0.16 + r(i, 5) * 0.05, 0.12 + r(i, 6) * 0.04, 0.14 + r(i, 7) * 0.05, 5, i + 31, rawSkin(i)))));
   // Bars of iron on the slab: side by side, then a second row over the gaps, then one on top.
   const barAt: [number, number][] = [[0.7, 0], [0.57, 0], [0.83, 0], [0.635, 1], [0.765, 1], [0.7, 2]];
   const barsOf = (n: number): Geo => {
@@ -572,9 +572,9 @@ function forgeGoods(): { coal: Geo[]; ore: Geo[]; rock: Geo[]; bars: Geo[]; bloc
       const g = box(0.2, 0.15, 0.2, { c: DRESSED_TONES[i % 3], vary: 0.1 }, 0.014);
       parts.push(at(g.rotateY((r(i, 3) - 0.5) * 0.2), blockAt[i][0], 0.572 + blockAt[i][1] * 0.152, blockAt[i][2]));
     }
-    return paleGeo(made('works', `blocks${k}`, model(parts, { dist: 0.12, strength: 0.5, ground: 0.497 })));
+    return paleGeo(made('works', `blocks${k}`, () => model(parts, { dist: 0.12, strength: 0.5, ground: 0.497 })));
   };
-  return { coal, ore, rock, bars: [1, 2, 3, 5, 6].map((n, k) => made('works', `bars${k}`, barsOf(n))), blocks: [1, 2, 4, 6, 9].map((n, k) => blocksOf(n, k)) };
+  return { coal, ore, rock, bars: [1, 2, 3, 5, 6].map((n, k) => made('works', `bars${k}`, () => barsOf(n))), blocks: [1, 2, 4, 6, 9].map((n, k) => blocksOf(n, k)) };
 }
 
 /**
@@ -664,7 +664,7 @@ function yardFence(): Geo {
     parts.push(at(box(0.32, 0.72, 0.32, rough), x, 0.36, z));
     parts.push(at(taper(box(0.38, 0.1, 0.38, stone), 0.7), x, 0.77, z));
   }
-  return made('valley', 'yard', model(parts, { dist: 0.3, strength: 0.6, ground: 0 }));
+  return made('valley', 'yard', () => model(parts, { dist: 0.3, strength: 0.6, ground: 0 }));
 }
 
 /**
@@ -795,7 +795,7 @@ function stallTable(ware: number): Geo {
     // A bar, cut into the board.
     parts.push(at(taper(box(0.24, 0.085, 0.03, { c: 0x6a717c, metal: 0.85, rough: 0.38 }, 0.006), 0.8, 1), 0.47, 2.21, 0.447));
   }
-  return made('valley', `table${ware}`, model(lowered(parts), { dist: 0.3, strength: 0.6, ground: 0 }));
+  return made('valley', `table${ware}`, () => model(lowered(parts), { dist: 0.3, strength: 0.6, ground: 0 }));
 }
 
 /** The cloth of the awning over a stall: striped, with a scalloped edge to the front. It takes the colour of whoever keeps the stall. */
@@ -809,7 +809,7 @@ function stallAwning(): Geo {
     const flap = cone(0.2, 0.2, 4, i % 2 ? b : a).rotateY(Math.PI / 4).rotateX(Math.PI).scale(0.85, 1, 0.07);
     parts.push(at(flap, x, 2.362, 0.622));
   }
-  return made('valley', 'awning', model(lowered(parts), { dist: 0.3, strength: 0.45, ground: null }));
+  return made('valley', 'awning', () => model(lowered(parts), { dist: 0.3, strength: 0.45, ground: null }));
 }
 
 /** A piece laid down: rolled about z, pitched about x and turned about y, about its own middle, and set in its place. */
@@ -932,7 +932,7 @@ function stallWreck(): Geo {
   parts.push(lay(box(0.17, 0.03, 0.26, pale), 0.5, 0.02, 1.02, 0.2));
   parts.push(lay(box(0.17, 0.03, 0.26, pale), 0.71, 0.02, 1.0, -0.25));
   parts.push(lay(cone(0.085, 0.15, 3, { c: 0x3e5a36, vary: 0.06 }).rotateX(-X90).scale(1, 0.12, 1), 0.52, 0.042, 1.03, 0.2));
-  return made('valley', 'tableWreck', model(parts, { dist: 0.3, strength: 0.6, ground: 0 }));
+  return made('valley', 'tableWreck', () => model(parts, { dist: 0.3, strength: 0.6, ground: 0 }));
 }
 
 /**
@@ -962,7 +962,7 @@ function awningWreck(): Geo {
   // And a strip of it caught on the stump at the back, hanging to the floor.
   parts.push(lay(box(0.2, 0.02, 0.5, a), -0.94, 0.3, -0.62, 0.1, -0.95, 0));
   parts.push(lay(box(0.2, 0.02, 0.34, b), -0.92, 0.04, -0.94, 0.3, 0.05, 0.08));
-  return made('valley', 'awningWreck', model(parts, { dist: 0.3, strength: 0.45, ground: 0 }));
+  return made('valley', 'awningWreck', () => model(parts, { dist: 0.3, strength: 0.45, ground: 0 }));
 }
 
 /** A barrow that has been broken up, in the frame of the barrow as it stood: its wheel off, its tray stove in, its shafts snapped, its load all about. */
@@ -992,7 +992,7 @@ function barrowWreck(): Geo {
   });
   parts.push(lay(box(0.5, 0.02, 0.04, { c: 0xc8b890 }), 0.32, 0.015, 0.2, 0.9));
   parts.push(lay(box(0.34, 0.02, 0.04, { c: 0xc8b890 }), 0.12, 0.015, 0.42, -0.3));
-  return made('valley', 'barrowWreck', model(parts, { dist: 0.3, strength: 0.6, ground: 0 }).scale(FOLK_GEAR, FOLK_GEAR, FOLK_GEAR));
+  return made('valley', 'barrowWreck', () => model(parts, { dist: 0.3, strength: 0.6, ground: 0 }).scale(FOLK_GEAR, FOLK_GEAR, FOLK_GEAR));
 }
 
 /** What goes round the head of one who has been knocked senseless: a small star, four points to it. */
@@ -1000,7 +1000,7 @@ function dizzyStar(): Geo {
   const s = { c: 0xffe9a0, glow: 1.5 };
   const parts: Geo[] = [];
   for (let i = 0; i < 4; i++) parts.push(cone(0.036, 0.1, 4, s).scale(1, 1, 0.5).translate(0, 0.05, 0).rotateZ(i * X90));
-  return made('valley', 'star', model(parts, false));
+  return made('valley', 'star', () => model(parts, false));
 }
 
 /** A barrow, pushed towards +z: one wheel before, two shafts behind, and a load of cut wood under a rope. */
@@ -1026,7 +1026,7 @@ function barrow(): Geo {
     parts.push(at(log, -0.17 + (i % 3) * 0.17, 0.66 + Math.floor(i / 3) * 0.15, 0.08));
   }
   parts.push(at(box(0.6, 0.02, 0.04, { c: 0xc8b890 }), 0, 0.9, 0.08));
-  return made('valley', 'barrow', model(parts, { dist: 0.3, strength: 0.6, ground: 0 }).scale(FOLK_GEAR, FOLK_GEAR, FOLK_GEAR));
+  return made('valley', 'barrow', () => model(parts, { dist: 0.3, strength: 0.6, ground: 0 }).scale(FOLK_GEAR, FOLK_GEAR, FOLK_GEAR));
 }
 
 /**
@@ -1060,7 +1060,7 @@ export function gateLeaf(side: number): Geo {
     parts.push(at(box(0.2, 0.05, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.24, 2.78, z));
     parts.push(at(box(0.14, 0.05, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.26, 2.5, z));
   }
-  return made('valley', side < 0 ? 'gate0' : 'gate1', model(parts, false));
+  return made('valley', side < 0 ? 'gate0' : 'gate1', () => model(parts, false));
 }
 
 // ---- what grows ------------------------------------------------------------------------------------
@@ -1081,6 +1081,11 @@ function tier(r: number, h: number, y: number, c: readonly [number, number], see
  * built here stands in for both where the models were not read.
  */
 function pine(size: number, which: string): Geo {
+  return made('land', `pine${size}${which}`, () => pineBuilt(size));
+}
+
+/** The pine as it is built here: only where there is none from Blender. */
+function pineBuilt(size: number): Geo {
   const h = 4.4 + size * 1.5;
   const parts: Geo[] = [];
   parts.push(at(cyl(0.07, 0.17 + size * 0.03, h * 0.5, 5, { c: BARK, vary: 0.1 }), 0, h * 0.25, 0));
@@ -1092,11 +1097,16 @@ function pine(size: number, which: string): Geo {
     const th = (h * 0.86) / tiers + 0.55;
     parts.push(tier(r, th, h * 0.14 + t * h * 0.8, i % 2 ? [0x1f4a2c, 0x3d7240] : [0x1c4429, 0x376a3c], size * 7 + i + 1));
   }
-  return made('land', `pine${size}${which}`, model(parts, false));
+  return model(parts, false);
 }
 
 /** A broad tree: a stem that forks, and a crown of rounded masses. `gold` is one whose leaves have turned. */
 function broad(size: number, gold: boolean, which: string): Geo {
+  return made('land', `${gold ? 'gold' : 'broad'}${size}${which}`, () => broadBuilt(size, gold));
+}
+
+/** The broad tree as it is built here: only where there is none from Blender. */
+function broadBuilt(size: number, gold: boolean): Geo {
   const h = 3.3 + size * 0.95;
   const parts: Geo[] = [];
   const bark = { c: gold ? BARK_PALE : BARK, vary: 0.1 };
@@ -1123,11 +1133,16 @@ function broad(size: number, gold: boolean, which: string): Geo {
     g.scale(1, 0.82, 1).rotateY(i * 1.3 + size);
     parts.push(jitter(at(g, x, y, z), 0.09, i + size * 5 + (gold ? 40 : 0)));
   });
-  return made('land', `${gold ? 'gold' : 'broad'}${size}${which}`, model(parts, false));
+  return model(parts, false);
 }
 
 /** What grows low: bushes, tufts of grass, flowers, a fern, a mossed stone. */
 function lowGrowth(kind: number, which: string): Geo {
+  return made('land', `bush${kind}${which}`, () => lowBuilt(kind));
+}
+
+/** What grows low as it is built here: only where there is none from Blender. */
+function lowBuilt(kind: number): Geo {
   const parts: Geo[] = [];
   const blade = (x: number, z: number, h: number, lean: number, c: readonly [number, number], w = 0.05): Geo => {
     const g = dress(new THREE.ConeGeometry(w, h, 3, 1, true), { c });
@@ -1189,7 +1204,7 @@ function lowGrowth(kind: number, which: string): Geo {
       tuft(3, 0.36, 0.2, [0x3f7a34, 0x7fb04a]);
     }
   }
-  return made('land', `bush${kind}${which}`, model(parts, false));
+  return model(parts, false);
 }
 
 /** A thing that grows, as plain numbers: how far each place sways in the wind is put where its metal would be. */
@@ -1253,7 +1268,8 @@ function landScatter(): Scatter | null {
  * stone, gold ore, nuggets. All of it keeps within its own cell.
  */
 function piles(): Geo[][] {
-  const stage = (all: Geo[], counts: number[]): Geo[] => counts.map((n) => model(all.slice(0, n).map((g) => g.clone()), { dist: 0.16, strength: 0.6, ground: 0 }));
+  // (Each stage is a way of building it: it is built only where there is none from Blender.)
+  const stage = (all: Geo[], counts: number[]): (() => Geo)[] => counts.map((n) => () => model(all.slice(0, n).map((g) => g.clone()), { dist: 0.16, strength: 0.6, ground: 0 }));
   const quarters = (n: number): number[] => [1, 2, 3, 4].map((k) => Math.max(1, Math.ceil((n * k) / 4)));
   const r = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
 
@@ -1388,7 +1404,7 @@ function piles(): Geo[][] {
   }
 
   // Each stage as it was made in Blender (`art/blender/stores.py`), or as it is built here when it was not.
-  const from = (name: string, stages: Geo[]): Geo[] => stages.map((g, s) => made('stores', `${name}${s}`, g));
+  const from = (name: string, stages: (() => Geo)[]): Geo[] => stages.map((g, s) => made('stores', `${name}${s}`, g));
   return [
     from('rock', stage(rockAll, quarters(rockAll.length))),
     from('coal', stage(coalAll, quarters(coalAll.length))),

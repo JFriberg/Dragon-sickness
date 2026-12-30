@@ -245,7 +245,9 @@ export class ActorsView {
   private readonly beards: Batch[];
   private readonly arm: Batch;
   private readonly hand: Batch;
-  private readonly leg: Batch;
+  private readonly thigh: Batch;
+  private readonly shin: Batch;
+  private readonly boot: Batch;
   private readonly pick: Batch;
   private readonly hammer: Batch;
   private readonly axe: Batch;
@@ -259,7 +261,9 @@ export class ActorsView {
   private readonly helm: Batch;
   private readonly cuirass: Batch;
   private readonly armPlate: Batch;
-  private readonly legPlate: Batch;
+  private readonly cuisse: Batch;
+  private readonly greave: Batch;
+  private readonly sabaton: Batch;
   private readonly shield: Batch;
   private readonly spear: Batch;
   /** The king's own helm. */
@@ -397,7 +401,9 @@ export class ActorsView {
     this.beards = p.beards.map((b) => new Batch(b, 36, mat, g));
     this.arm = new Batch(p.arm, 72, mat, g);
     this.hand = new Batch(p.hand, 72, mat, g);
-    this.leg = new Batch(p.leg, 72, mat, g);
+    this.thigh = new Batch(p.thigh, 72, mat, g);
+    this.shin = new Batch(p.shin, 72, mat, g);
+    this.boot = new Batch(p.boot, 72, mat, g);
     this.pick = new Batch(p.pick, 36, mat, g);
     this.hammer = new Batch(p.hammer, 36, mat, g);
     this.axe = new Batch(p.axe, 36, mat, g);
@@ -411,7 +417,9 @@ export class ActorsView {
     this.helm = new Batch(al.helm, 36, mat, g);
     this.cuirass = new Batch(al.cuirass, 36, mat, g);
     this.armPlate = new Batch(al.arm, 72, mat, g);
-    this.legPlate = new Batch(al.leg, 72, mat, g);
+    this.cuisse = new Batch(al.cuisse, 72, mat, g);
+    this.greave = new Batch(al.greave, 72, mat, g);
+    this.sabaton = new Batch(al.sabaton, 72, mat, g);
     this.shield = new Batch(al.shield, 36, mat, g);
     this.spear = new Batch(al.spear, 36, mat, g);
     this.kingHelm = new Batch(al.kingHelm, 2, mat, g);
@@ -424,8 +432,8 @@ export class ActorsView {
     this.pipe = new Batch(ml.pipe, 36, mat, g);
     this.puff = new Batch(ml.puff, 108, mat, g);
     this.figures = [
-      this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.leg, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
-      this.helm, this.cuirass, this.armPlate, this.legPlate, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff,
+      this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.thigh, this.shin, this.boot, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
+      this.helm, this.cuirass, this.armPlate, this.cuisse, this.greave, this.sabaton, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff,
     ];
     const v = villagerParts();
     this.vBody = new Batch(v.body, 8, mat, g);
@@ -578,6 +586,8 @@ export class ActorsView {
     if (level === 0) {
       // The dwarfs clear the stones and the creepers away when they set about a door.
       if (!building) hang(this.gatePart('mouth', () => caveMouth(wide)), x0, 0);
+    } else if (building) {
+      // The gate that stood is taken out before the next is built: the way stands open, under the scaffold.
     } else if (level === 1) {
       hang(this.gatePart('plankFrame', () => plankFrame(wide)), x0, 0);
       for (const side of [-1, 1]) hang(this.gatePart(`plankLeaf${side}`, () => plankLeaf(side)), side < 0 ? x0 : x0 + wide, side, LEAF_PIVOT);
@@ -664,6 +674,28 @@ export class ActorsView {
     b.add(mO, this.lit[0], this.lit[1], this.lit[2], colour);
   }
 
+  /**
+   * A leg, the one at -x (`side` -1) or the one at +x: its thigh turned about the hip, its shin about the knee
+   * and its boot about the ankle - by the same for a leg that is straight - and the whole of it turned out by
+   * `splay`. One that goes armed has a plate over each.
+   */
+  private legOf(side: number, thigh: number, shin: number, foot: number, splay: number, armed: boolean): void {
+    const ry = side * splay, sy = Math.sin(ry), cy = Math.cos(ry);
+    const L1 = JOINT.knee, L2 = JOINT.ankle - JOINT.knee;
+    // (What hangs so far below its joint, turned so, ends there.)
+    const hx = side * JOINT.hipX;
+    const k1 = -L1 * Math.sin(thigh), kx = hx + k1 * sy, ky = JOINT.hipY - L1 * Math.cos(thigh), kz = k1 * cy;
+    const a1 = -L2 * Math.sin(shin), ax = kx + a1 * sy, ay = ky - L2 * Math.cos(shin), az = kz + a1 * cy;
+    this.part(this.thigh, hx, JOINT.hipY, 0, thigh, WHITE, 1, ry);
+    this.part(this.shin, kx, ky, kz, shin, WHITE, 1, ry);
+    this.part(this.boot, ax, ay, az, foot, WHITE, 1, ry);
+    if (armed) {
+      this.part(this.cuisse, hx, JOINT.hipY, 0, thigh, WHITE, 1, ry);
+      this.part(this.greave, kx, ky, kz, shin, WHITE, 1, ry);
+      this.part(this.sabaton, ax, ay, az, foot, WHITE, 1, ry);
+    }
+  }
+
   /** A limb that is laid on what it holds: turned about its joint as `part` turns it, and showing `len` of its length. */
   private limb(b: Batch, jx: number, jy: number, jz: number, rx: number, ry: number, len: number, colour: THREE.Color = WHITE): void {
     mT.makeRotationFromEuler(eT.set(rx, ry, 0, 'YXZ'));
@@ -708,7 +740,7 @@ export class ActorsView {
    * and its spear in its right hand while its hands are free, and both on its back while they are not.
    * `bare` is for work done with the bare hands, where there would be a hammer.
    * `wall` is how far it is into its place in the wall of shields (0 not at all, 1 set), `tier` which rank
-   * of it (1 the front, 2 behind), and `jab` how far its spear is out in a thrust (0 drawn back, 1 at its full reach).
+   * of it (1 the front, 2 behind; 3 in the single line), and `jab` how far its spear is out in a thrust (0 drawn back, 1 at its full reach).
    * `crown` is for the king: his helm is his own.
    * `rest` is what it is at where the idle gather: 0 nothing, 1 talk, 2 a pipe, 3 a mug.
    */
@@ -845,7 +877,7 @@ export class ActorsView {
       if (armed && held === 0 && tool === 0 && lifted < 0.5 && (act === A_WALK || act <= 0)) {
         // Its hands are free: the shield in the hand at +x - a figure that faces +z has its left there - and the
         // spear in the other. Where they are, and how it stands to them, is worked out in true measure; its arms
-        // are laid on their grips. (The lantern hangs at the spear side, and is not hidden.)
+        // are laid on their grips.
         inHand = true;
         const B = this.bearing;
         B.tall = L.tall;
@@ -903,8 +935,6 @@ export class ActorsView {
     else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
     this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
-    // Its legs: the one at -x and the one at +x.
-    const legM = hold ? hold.legA : legA, legP = hold ? hold.legB : -legA;
     if (hold) {
       // Each arm goes to what it holds: the one at +x to the grip of the shield, the other to the shaft of the spear.
       for (const b of [this.arm, this.hand, this.armPlate]) {
@@ -923,11 +953,14 @@ export class ActorsView {
         this.part(this.armPlate, JOINT.shoulderX, SY, 0, armR, WHITE, 1, 0, rollR);
       }
     }
-    this.part(this.leg, -JOINT.hipX, JOINT.hipY, 0, legM);
-    this.part(this.leg, JOINT.hipX, JOINT.hipY, 0, legP);
-    if (armed) {
-      this.part(this.legPlate, -JOINT.hipX, JOINT.hipY, 0, legM);
-      this.part(this.legPlate, JOINT.hipX, JOINT.hipY, 0, legP);
+    // Its legs: the one at -x and the one at +x. They swing all of a piece as it goes; one that bears arms in the
+    // wall has them bent, to stand as it is set.
+    if (hold) {
+      this.legOf(-1, hold.legA, hold.shinA, hold.footA, hold.splay, armed);
+      this.legOf(1, hold.legB, hold.shinB, hold.footB, hold.splay, armed);
+    } else {
+      this.legOf(-1, legA, legA, legA, 0, armed);
+      this.legOf(1, -legA, -legA, -legA, 0, armed);
     }
     if (tool === 1 && !stun) this.part(this.pick, JOINT.shoulderX, SY, 0, armR);
     else if (tool === 2 && !stun) this.part(this.hammer, JOINT.shoulderX, SY, 0, armR);
@@ -970,8 +1003,8 @@ export class ActorsView {
       if (C.shoulder) this.part(this.loads[carry], 0, 0, 0, 0);
       else this.part(this.loads[carry], -0.37, 1.0 - C.y, -C.z, 0);
     }
-    // The lantern at its belt swings as it goes.
-    this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
+    // The lantern at its belt swings as it goes. (One that goes in armour has left it with its bag.)
+    if (!armed) this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
     if (visitor) this.part(this.hood, 0, 0, 0, 0);
   }
 
@@ -1005,7 +1038,7 @@ export class ActorsView {
     const wall = this.walled(d.id, set ? 1 : 0, dt);
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
-      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
+      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, game.line ? 3 : d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
       false, d.md <= 0 && !d.task ? d.rest : 0,
     );
   }
@@ -1352,7 +1385,7 @@ export class ActorsView {
     // His look is where his eyes point; a figure faces the other way about from that.
     this.drawFigure(
       -1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, down, time, dt, 0,
-      -1, 0, game.kingArmed, false, wall, 1, ActorsView.thrust(game.time - game.kingThrust, set), true,
+      -1, 0, game.kingArmed, false, wall, game.line ? 3 : 1, ActorsView.thrust(game.time - game.kingThrust, set), true,
     );
   }
 

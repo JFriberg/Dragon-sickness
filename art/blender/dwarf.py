@@ -21,6 +21,9 @@ from dskit import Skin, ball, box, cone, cyl, join, loft, part, rock, torus, tub
 # Where the joints are, from the feet: as JOINT in dwarf.ts.
 SX, SY = 0.315, 0.9
 HX, HY = 0.115, 0.42
+# A leg is three pieces, each about its own joint: the thigh from the hip, the shin from the knee, the boot from
+# the ankle - so far below the hip. Straight, they stand as one leg; in a squat each turns where it should.
+KNEE, ANKLE = 0.2, 0.345
 NK = 0.95
 LAMP = (-0.33, 0.56, 0.07)
 
@@ -391,26 +394,42 @@ def make_hand():
     return part('hand', ps, ao=(0.08, 0.6), edge=0.35)
 
 
-def make_leg():
+hose = Skin(0x4a3c2e, rough=0.9)
+boot_sk = Skin(0x2b2019, rough=0.6)
+boot_pale = Skin(0x3f2e22, rough=0.65)
+
+
+def make_thigh():
+    """From the hip to the knee: the hose, and the knee round under it - so that the leg is whole however it bends."""
+    leg = loft([(0.04, 0.085, 0.09), (-0.05, 0.104, 0.108), (-0.15, 0.1, 0.104), (-KNEE, 0.096, 0.1)], hose, seg=10, steps=2, caps='top')
+    knee = ball(0.1, hose, sub=2).scale(0.97, 0.94, 1.0).at(0, -KNEE, 0)
+    return part('thigh', [leg.grad(0.8, 1.0), knee.tone(0.86)], joint=(0, 0, 0), ao=(0.1, 0.55), edge=0.35)
+
+
+def make_shin():
+    """About the knee: the shaft of the boot, turned down at its top; round at the ankle, as the thigh is at the knee."""
+    shin = ANKLE - KNEE
+    ps = [
+        loft([(-shin, 0.092, 0.097, 0, 0.0, 2.3), (-0.1, 0.094, 0.1, 0, 0.0, 2.2), (-0.015, 0.1, 0.104, 0, 0, 2)], boot_sk, seg=10, steps=1).grad(0.9, 1.05),
+        band(-0.062, 0.0, 0.107, 0.111, boot_pale, n=2, seg=10, lip=0.01),
+        ball(0.095, boot_sk, sub=2).scale(0.98, 0.9, 1.02).at(0, -shin, 0),
+    ]
+    return part('shin', ps, joint=(0, 0, 0), ao=(0.1, 0.55), edge=0.35)
+
+
+def make_boot():
+    """About the ankle: a foot broad in the toe, a thick sole, iron over the toe."""
+    A = ANKLE
     ps = []
-    hose = Skin(0x4a3c2e, rough=0.9)
-    boot = Skin(0x2b2019, rough=0.6)
-    boot_pale = Skin(0x3f2e22, rough=0.65)
-    leg = loft([(0.04, 0.085, 0.09), (-0.05, 0.104, 0.108), (-0.16, 0.1, 0.104), (-0.235, 0.088, 0.092)], hose, seg=10, steps=2)
-    ps.append(leg.grad(0.8, 1.0))
-    # The boot: a shaft turned down at the top, a foot broad in the toe, a thick sole, iron over the toe.
-    ps.append(loft([(-0.37, 0.09, 0.096, 0, 0.0, 2.4), (-0.3, 0.094, 0.1, 0, 0.0, 2.2), (-0.215, 0.1, 0.104, 0, 0, 2)], boot, seg=10, steps=1).grad(0.9, 1.05))
-    ps.append(band(-0.262, -0.2, 0.107, 0.111, boot_pale, n=2, seg=10, lip=0.01))
-    foot = loft([(-0.412, 0.092, 0.142, 0, 0.04, 2.8), (-0.385, 0.094, 0.145, 0, 0.04, 2.8), (-0.345, 0.09, 0.128, 0, 0.03, 2.6), (-0.31, 0.085, 0.1, 0, 0.008, 2.3)], boot, seg=12, steps=2)
+    foot = loft([(A - 0.412, 0.092, 0.142, 0, 0.04, 2.8), (A - 0.385, 0.094, 0.145, 0, 0.04, 2.8), (A - 0.345, 0.09, 0.128, 0, 0.03, 2.6), (A - 0.31, 0.085, 0.1, 0, 0.008, 2.3)], boot_sk, seg=12, steps=2)
     ps.append(foot)
-    ps.append(loft([(-0.42, 0.094, 0.146, 0, 0.04, 2.8), (-0.412, 0.099, 0.151, 0, 0.04, 2.8), (-0.396, 0.099, 0.151, 0, 0.04, 2.8), (-0.39, 0.094, 0.146, 0, 0.04, 2.8)], Skin(0x17110d, rough=0.9), seg=12, steps=1))
-    cap = ball(0.09, Skin(0x4d4f55, metal=0.7, rough=0.5), sub=2).scale(1.02, 0.55, 0.75).at(0, -0.372, 0.132)
-    ps.append(cap)
+    ps.append(loft([(A - 0.42, 0.094, 0.146, 0, 0.04, 2.8), (A - 0.412, 0.099, 0.151, 0, 0.04, 2.8), (A - 0.396, 0.099, 0.151, 0, 0.04, 2.8), (A - 0.39, 0.094, 0.146, 0, 0.04, 2.8)], Skin(0x17110d, rough=0.9), seg=12, steps=1))
+    ps.append(ball(0.09, Skin(0x4d4f55, metal=0.7, rough=0.5), sub=2).scale(1.02, 0.55, 0.75).at(0, A - 0.372, 0.132))
     # A strap over the instep, buckled on the outer side.
-    ps.append(tube([(-0.094, -0.35, 0.02), (-0.07, -0.318, 0.075), (0, -0.305, 0.098), (0.07, -0.318, 0.075), (0.094, -0.35, 0.02)], 0.02, boot_pale, sides=6, steps=2, squash=0.3, up=(0, 1, 0)))
-    ps.append(box(0.012, 0.034, 0.034, brass, bevel=0.004).at(0.096, -0.34, 0.03))
-    ps.append(box(0.012, 0.034, 0.034, brass, bevel=0.004).at(-0.096, -0.34, 0.03))
-    return part('leg', ps, ao=(0.1, 0.55), edge=0.35)
+    ps.append(tube([(-0.094, A - 0.35, 0.02), (-0.07, A - 0.318, 0.075), (0, A - 0.305, 0.098), (0.07, A - 0.318, 0.075), (0.094, A - 0.35, 0.02)], 0.02, boot_pale, sides=6, steps=2, squash=0.3, up=(0, 1, 0)))
+    ps.append(box(0.012, 0.034, 0.034, brass, bevel=0.004).at(0.096, A - 0.34, 0.03))
+    ps.append(box(0.012, 0.034, 0.034, brass, bevel=0.004).at(-0.096, A - 0.34, 0.03))
+    return part('boot', ps, joint=(0, 0, 0), ao=(0.1, 0.55), edge=0.35)
 
 
 # ---- on its back ------------------------------------------------------------------------------------------------------
@@ -586,7 +605,7 @@ def make_hood():
 
 MAKERS = [
     make_body, make_gear, make_head, make_iron_cap, make_cloth_hood, make_leather_cap, make_beard_long, make_beard_forked, make_beard_broad,
-    make_arm, make_hand, make_leg, make_pack, make_hood, make_pick, make_pick_back, make_hammer, make_axe, make_ladder_back, make_lantern,
+    make_arm, make_hand, make_thigh, make_shin, make_boot, make_pack, make_hood, make_pick, make_pick_back, make_hammer, make_axe, make_ladder_back, make_lantern,
 ]
 
 
@@ -623,7 +642,9 @@ def lineup(figures=((0, 0, 2, 2), (1, 1, 0, 4), (2, 2, 5, 0)), gap=0.95, pack=Tr
         for s in (-1, 1):
             dskit.stand(n + 'arm%d' % s, 'arm', (x + s * SX, SY, 0), cl)
             dskit.stand(n + 'hand%d' % s, 'hand', (x + s * SX, SY, 0))
-            dskit.stand(n + 'leg%d' % s, 'leg', (x + s * HX, HY, 0))
+            dskit.stand(n + 'thigh%d' % s, 'thigh', (x + s * HX, HY, 0))
+            dskit.stand(n + 'shin%d' % s, 'shin', (x + s * HX, HY - KNEE, 0))
+            dskit.stand(n + 'boot%d' % s, 'boot', (x + s * HX, HY - ANKLE, 0))
         if pack:
             dskit.stand(n + 'pack', 'pack', (x, 0, 0))
             dskit.stand(n + 'tool', ('pick', 'hammer', 'axe')[k % 3], (x + SX, SY, 0))
@@ -644,7 +665,9 @@ def visitor(x):
     for s in (-1, 1):
         dskit.stand('v.arm%d' % s, 'arm', (x + s * SX, SY, 0), c)
         dskit.stand('v.hand%d' % s, 'hand', (x + s * SX, SY, 0))
-        dskit.stand('v.leg%d' % s, 'leg', (x + s * HX, HY, 0))
+        dskit.stand('v.thigh%d' % s, 'thigh', (x + s * HX, HY, 0))
+        dskit.stand('v.shin%d' % s, 'shin', (x + s * HX, HY - KNEE, 0))
+        dskit.stand('v.boot%d' % s, 'boot', (x + s * HX, HY - ANKLE, 0))
 
 
 def export():
