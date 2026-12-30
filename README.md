@@ -26,6 +26,15 @@ and when the page is left. While it opens - the models are fetched, the kept gam
 and the land about the eye is drawn - **a bar shows how far it has got**, and says which of
 those it is at; the game waits behind it.
 
+**A new game begins with its opening.** A king and the five who would not leave him come up
+the valley, find the mountain, and he chooses it; they put their picks to the foot of the
+cliff and cut the first four blocks of it. Then **a lesson**: a mouse, shown on the picture,
+opens *Dig*, takes *Flat*, drags across the four blocks behind those, lets go and clicks - and
+two dwarfs go in and dig them. With those eight blocks cut the game begins where it always
+did: the dwarfs on the road, the king in the mouth of the cleft. `Esc` (or *Skip*) goes past
+the story to the lesson, and `Esc`, `Enter` or *Begin* from the lesson to the game; a kept
+game that is gone on with has no opening.
+
 ### Looking
 
 Out of doors you look through a camera that keeps low and near: the mountain is meant to stand
@@ -294,7 +303,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   long, twice a dwarf and more. A shield is a metre high and exactly as wide as a dwarf's place
   in the line: flat across the top with the corners taken off, straight down the sides, and
   drawn to **a point at the foot**; a low ridge runs down the middle, a band crosses its
-  shoulders, and in the middle of its top edge is **a cut for a spear to lie in**. Two of them,
+  shoulders, and in the middle of its top edge is **a cut for a spear to lie in**. Behind, in
+  the middle of it, is the grip: a shield is held **straight before its bearer**. Two of them,
   one stood on the other with the point of the upper lapped over the top of the lower, are as
   tall as the king in his armour to the tip of his crest.
   **Nothing is made twice.** A set that is worn keeps its place on its rack: while the king or
@@ -318,6 +328,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   The same again puts the shields down. Out of doors, where the king stops, they close up into
   **a block** with him in it: side by side, two deep. **Press, pull and let go** when you send
   him, and the block faces the way you pulled; a plain click leaves it facing as it was.
+  Shields down, it turns to the way it goes as it marches. **Shields up, it goes as it stands**
+  - forward, sideways or back, whichever way it is sent, without coming round to it - and
+  turns, as it goes or where it stands, only to the way you pull.
   - **Shields down** they march: quick on their feet, each with its shield before it and its
     spear upright in its fist.
   - **The shield wall** is two ranks. The front rank **sits down on its heels**, feet flat on
@@ -327,12 +340,22 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
     the lower course as slates lie on a roof. Every shield leans back in one face: the wall is
     two shields high - as high as the king to his crest - and nobody of one rank stands in
     anybody of the other. **Each spear goes out through the cut in the top of its bearer's own
-    shield**: the front rank's between the two courses, the rear rank's over the top.
+    shield**: the front rank's between the two courses, the rear rank's over the top. Both
+    ranks hold their spears **by the binding of dark leather** - the front rank at the fore end
+    of it, the rank behind at the after end - so that **the points of both ranks stand in one
+    line** before the wall. **Each stands straight behind its own shield**, and so its spear
+    lies where its head would be: it leans to its left along the wall, and has the shaft by
+    its right ear - the front rank over its shoulder, the rear rank past its helm. And the
+    heads of a rank are level: a taller dwarf sinks further on its legs, a shorter one less.
   - **The shield line** is a single rank, **bent like a bow** towards whoever comes, the king
     at the middle of it and the furthest forward. Each stands behind its own shield, stood
     upright on its point, and faces outwards from the bow; the shields close edge to edge all
-    the way round it. It is twice as long as the wall and half as deep.
-  - Either moves, but very slowly.
+    the way round it. It is twice as long as the wall and half as deep. Here nobody leans - a
+    head shows over the middle of every shield - and each has its spear by the hind end of the
+    binding, **the butt set against its breast**: so the spears of the line stand further out
+    than the wall's, and a thrust of them is shorter.
+  - Either moves, but very slowly - and while it moves **every dwarf of it steps on the
+    spot**, a foot at a time and all in time, behind shields that do not stir.
   - **The block goes through nobody.** Where a merchant on the road or a dwarf at its work
     stands in its way it waits - a dwarf is asked to step aside - and if they do not move it
     says so and stands: send it round. One who comes out late takes a place at the end of a
@@ -344,13 +367,13 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   shields up, ninety-nine in a hundred of one that comes from in front. A spear does a hundred
   and reaches three cells, a raider's cudgel ten, a goblin's knife five. Shields down, each
   strikes of itself at whoever comes within reach. **Shields up, the spears wait for your
-  word: a click is a thrust.** The front rank's spears go out, and come back; at the next
-  click the rear rank's; and so on, turn about - in the shield line every other spear, and
-  then the rest. **Hold the button, and they go on** for as long as you hold it. As the king,
-  the click is given anywhere; looking on from above - where it is the right button that does
-  the work - on the ground before the shields as far as the spears reach, or on the block
-  itself (anywhere else there it sends them, as before). It is said once, the first time the
-  shields go up.
+  word: a click of the left button is a thrust**, as the king and looking on from above alike,
+  and wherever it is given. In the wall the front rank's spears go out, and come back; at the
+  next click the rear rank's; and so on, turn about. **In the shield line every spear goes out
+  at once**, at every click. **Hold the button, and they go on** for as long as you hold it.
+  From above, the right button sends them, as it always did; and the left button still turns
+  the camera when it is pressed and pulled - the thrust that the press began is the only one.
+  It is said once, the first time the shields go up.
   A spear goes home at its full reach, in whoever is nearest before it; a thrust at nobody
   costs nothing. Raiders and goblins go for whoever of the block stands between
   them and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone; one of
@@ -367,8 +390,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   before it, spears on the shoulder.
   While its hands are at work, what it carries stands on the floor behind it. The bag on its
   back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand
-  behind it. Under arms there is no bag: a shield on the left arm, by a grip a hand can be seen
-  to hold, and a spear in the right fist.
+  behind it. Under arms there is no bag: a shield on the left arm, by a grip in the middle of
+  it that a hand can be seen to hold - the arm comes across before the body to it - and a
+  spear in the right fist.
 - **How tall they are.** A dwarf stands 1.4 m, and so does a goblin when it straightens up;
   the people of the valley - merchants and raiders - stand 1.8 m.
 - **Stockpiles** (four cells by four and one high, behind a stone fence, under the mountain;
@@ -590,7 +614,7 @@ hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate pla
 hung before a hoard), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
 standing, with a dozen idle dwarfs), `?demo=bowl` (a fire bowl burning in a hall with no other
 light, and one that is out), `?demo=ladders` (a pit marked in a hall's floor and a
-loft over it, with ladders in the stores) and `?play=1` (no title screen); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
+loft over it, with ladders in the stores) and `?play=1` (no title screen, and no opening - `&opening=1` plays it all the same); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,
 3 the great gate) and `&gateplan=0.5` has the next being built, half brought. Games started
 that way are not saved by themselves.

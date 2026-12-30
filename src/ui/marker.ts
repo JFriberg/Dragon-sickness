@@ -320,9 +320,15 @@ export class Marker {
   canOrder = false;
   /** He is sent: to this ground, the block to face this way there (0..3, or -1 for the way he goes). */
   onOrder: ((x: number, y: number, z: number, ang: number, gx: number, gz: number) => void) | null = null;
-  /** With the shields up, the word for the spears: given (and held) by a press, and let go with it. */
+  /**
+   * With the shields up, the word for the spears: given (and held) by a press of the left button, and let go
+   * with it. (The left button is the main one as the king - and, looking on from above, the one that turns
+   * the camera: there the right one sends the block.) Which button gave it (or -1), and where the cursor was.
+   */
   onThrust: ((on: boolean) => void) | null = null;
-  private jabbing = false;
+  private jabbing = -1;
+  private jabX = 0;
+  private jabY = 0;
   private readonly pdir = new THREE.Vector3();
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
@@ -814,6 +820,9 @@ export class Marker {
   }
 
   press(button: number): void {
+    // Under arms with the shields up, the left button is the word for the spears - whichever of the two it is
+    // just now: the main one as the king, and the one that turns the camera for whoever looks on from above.
+    if (this.tool === 'none' && this.armed && this.game.wall && this.game.formed && button === (this.input.swap ? 2 : 0)) return this.jab(button);
     if (button === 2) {
       // Under the mountain the right button takes a step back at once. Out of doors it also turns the
       // camera, so there it is taken for a step back only if it comes up again where it went down.
@@ -829,14 +838,9 @@ export class Marker {
     if (this.tool === 'none') {
       // Nothing in hand: an order is taken back, a tree asked about, something built taken away, rock dug by the king.
       if (!this.armed && this.act(this.input.key('ShiftLeft', 'ShiftRight'))) return;
-      // Under arms with the shields up, a press is the word for the spears: anywhere, as the king - and looking
-      // on from above, where it is on the ground the spears stand out over. (Anywhere else there, it sends them.)
-      const walled = this.armed && this.game.wall && this.game.formed;
-      if (walled && this.input.locked) return this.jab();
-      // Else, looking on from above: the king is sent to the ground that is pressed on.
+      // Looking on from above: the king is sent to the ground that is pressed on.
       if (!this.canOrder || this.input.locked) return;
       let hit = this.pick();
-      if (walled && hit && this.underSpears(this.origin.x + this.dir.x * hit.t, this.origin.z + this.dir.z * hit.t)) return this.jab();
       // The very place that is pressed on - where it is the top of the ground, and not the side of a step.
       let gx = NaN, gz = NaN;
       if (hit && hit.ny === 1) {
@@ -959,32 +963,25 @@ export class Marker {
   }
 
   /** The word for the spears is given: and held, until the button comes up. */
-  private jab(): void {
-    this.jabbing = true;
+  private jab(button: number): void {
+    this.jabbing = button;
+    this.jabX = this.input.x;
+    this.jabY = this.input.y;
     this.onThrust?.(true);
   }
 
-  /** Is a place on the ground one the spears of the block stand out over: before it, as far as they reach - or under the block itself? */
-  private underSpears(x: number, z: number): boolean {
-    const g = this.game, k = g.king, fx = Math.sin(g.unitAng), fz = Math.cos(g.unitAng);
-    const dx = x - k.x, dz = z - k.z;
-    const fore = dx * fx + dz * fz, side = dx * fz - dz * fx;
-    let wide = 0, deep = 0;
-    for (const d of g.dwarfs) {
-      if (!d.free || d.rank === 0) continue;
-      blockSpot(g.line, d.rank, d.off, this.spot);
-      wide = Math.max(wide, Math.abs(this.spot.side));
-      deep = Math.max(deep, this.spot.back);
-    }
-    return Math.abs(side) <= wide + WAR.space && fore >= -deep - 0.8 && fore <= WAR.reach + 0.5;
+  /** The word is held no longer. */
+  private jabEnd(): void {
+    if (this.jabbing < 0) return;
+    this.jabbing = -1;
+    this.onThrust?.(false);
   }
   private readonly spot = { side: 0, back: 0, turn: 0 };
 
   release(button: number): void {
     if (button === 0) this.digging = false;
-    if (button === 0 && this.jabbing) {
-      this.jabbing = false;
-      this.onThrust?.(false);
+    if (button === this.jabbing) {
+      this.jabEnd();
       return;
     }
     if (button === 2) {
@@ -1435,8 +1432,9 @@ export class Marker {
     let ang = o.ang;
     if (ang !== ang) {
       // Not said: the way he goes to get there - or, where he is there already, the way they face now.
+      // (With the shields up they go as they stand, whichever way it is: the way they face now.)
       const k = g.king, dx = o.gx - k.x, dz = o.gz - k.z;
-      ang = Math.hypot(dx, dz) < 1.5 ? g.unitAng : Math.atan2(dx, dz);
+      ang = (g.wall && g.formed) || Math.hypot(dx, dz) < 1.5 ? g.unitAng : Math.atan2(dx, dz);
     }
     const fx = Math.sin(ang), fz = Math.cos(ang);
     const band = g.muster ? g.bandOf().length : 0;
@@ -1542,6 +1540,9 @@ export class Marker {
 
   /** Once a frame: follow the cursor, and show what is marked. */
   update(): void {
+    // The word for the spears is held as long as the button is. (From above that button also turns the camera:
+    // once the cursor is pulled it is a turn of the camera that is meant, and the thrust that was begun is the last.)
+    if (this.jabbing >= 0 && (!this.input.down[this.jabbing] || (this.jabbing === 2 && Math.hypot(this.input.x - this.jabX, this.input.y - this.jabY) > 8))) this.jabEnd();
     const def = toolOf(this.tool);
     const seeing = this.input.over || this.input.locked;
     if (!def) {

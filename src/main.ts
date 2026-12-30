@@ -4,7 +4,9 @@ import { loadModels } from './art/models';
 import { propLib } from './art/props';
 import { Sound } from './audio';
 import { demo } from './demo';
+import { Opening } from './opening';
 import { ActorsView } from './render/actors';
+import { WALLS } from './render/bearing';
 import { KING_EYE, KingRig, OrbitRig, underRock } from './render/camera';
 import { Stage, type Quality } from './render/stage';
 import { U } from './render/shaders';
@@ -103,7 +105,10 @@ if (params.get('models') !== '0') await loadModels((part) => loading.set(0.02 + 
 
 loading.set(LOAD.models, 'Raising the mountain');
 await loading.seen();
-let game = new Game(Number(params.get('seed') ?? 7));
+// A game begun by a visit begins with its opening, and so has the foot of the cliff whole still - they cut the
+// cleft in that. One started from the address bar, to be looked at or tested, does not: unless `&opening` asks for it.
+const opens = (!params.has('play') && !params.has('demo')) || params.has('opening');
+let game = new Game(Number(params.get('seed') ?? 7), true, undefined, opens);
 if (prefs.kingName) game.king.name = prefs.kingName;
 loading.set(LOAD.game, 'Dressing the valley');
 await loading.seen();
@@ -206,9 +211,16 @@ const link: HudLink = {
     void save(true);
   },
   newGame() {
-    void clearSave().then(() => {
-      setGame(new Game(Math.floor(Math.random() * 1e9)), null);
-      hud.toast('A new mountain.', 'good');
+    void clearSave().then(async () => {
+      // Another mountain is raised under the bar: and it begins as every new game does, with its opening.
+      reading = true;
+      loading.open('Raising the mountain');
+      await loading.seen();
+      setGame(new Game(Math.floor(Math.random() * 1e9), true, undefined, true), null);
+      loading.set(LOAD.dress, 'Drawing the land');
+      landMost = reliefMost = 0;
+      reading = false;
+      startOpening();
     });
   },
   press() {
@@ -264,7 +276,7 @@ function shields(line: boolean): void {
 
 /** The king is sent somewhere on foot, by a click with nothing in hand. */
 function wireOrders(): void {
-  // With the shields up a click is the word for the spears: one thrust, and held, one after another.
+  // With the shields up a left click is the word for the spears: one thrust, and held, one after another.
   marker.onThrust = (on) => {
     if (on) game.thrust(true);
     else game.thrustEnd();
@@ -365,6 +377,8 @@ const kept = !params.has('play') && !params.has('demo');
 let saveFailed = false;
 async function save(say: boolean): Promise<void> {
   if (!kept && !say) return;
+  // (Nor is one whose opening is still being played: there is nothing of it to keep yet.)
+  if (opening || game.sealed) return;
   const ok = await saveGame(game, cameraState());
   if (ok && say) hud.toast('Saved.', 'good', 2.5);
   if (!ok && (say || !saveFailed)) hud.toast('Could not save.', 'bad');
@@ -441,6 +455,37 @@ function throughDark(change: () => void): void {
     change();
     shade.classList.remove('on');
   }, 170);
+}
+
+/** The opening, while it is played: how they came to the mountain, and how they are told to dig. */
+let opening: Opening | null = null;
+/** A new game begins: with its opening, if the foot of its cliff is whole still. */
+function startOpening(): void {
+  if (!game.sealed || opening) return;
+  marker.cancel();
+  hud.closePanel();
+  hud.closeMenu();
+  input.lock(false);
+  link.mode = 'orbit';
+  setCut(null);
+  blend = null;
+  opening = new Opening({
+    ui,
+    canvas,
+    camera: stage.camera,
+    game,
+    actors,
+    marker,
+    pick: () => sound.pick(0.85),
+    click: () => sound.click(),
+    dark: throughDark,
+    done: () => {
+      // The game begins where it always began: seen from the road before the way in.
+      opening = null;
+      blend = null;
+      startView();
+    },
+  });
 }
 
 function kingByDoor(): boolean {
@@ -691,6 +736,10 @@ function escape(): void {
   if (now - escAt < 200) return;
   escAt = now;
   if (hud.titleOpen) return;
+  if (opening) {
+    opening.key('Escape');
+    return;
+  }
   if (hud.closeChoice() || hud.closePanel() || hud.closeMenu()) return;
   if (marker.allBack()) return;
   hud.openMenu();
@@ -702,7 +751,7 @@ input.onUnlock = escape;
 input.onPress = (b) => {
   sound.start();
   hud.closeChoice();
-  if (hud.titleOpen) return;
+  if (hud.titleOpen || opening) return;
   // A press on the picture behind the menu puts the menu away, and does no more - but as the king it takes hold of the mouse again.
   if (hud.closeMenu() && link.mode !== 'king') return;
   // As the king, the first press takes hold of the mouse: it is his head that it turns.
@@ -715,7 +764,7 @@ input.onPress = (b) => {
   marker.press(b);
 };
 input.onRelease = (b) => {
-  if (!hud.titleOpen) marker.release(b);
+  if (!hud.titleOpen && !opening) marker.release(b);
 };
 input.onKey = (raw, e) => {
   if (hud.titleOpen) return;
@@ -724,6 +773,11 @@ input.onKey = (raw, e) => {
   const code = raw === 'NumpadEnter' ? 'Enter' : e.key === '§' ? 'Backquote' : raw;
   if (code === 'Escape') {
     escape();
+    return;
+  }
+  // While the opening is played the keys are its own: Enter and the space bar go on.
+  if (opening) {
+    opening.key(code);
     return;
   }
   if (hud.menuOpen) return;
@@ -967,7 +1021,7 @@ function hear(e: GameEvent): void {
       // The first time the shields go up: how the spears are told to thrust.
       if (e.on && !saidJab) {
         saidJab = true;
-        hud.toast(link.mode === 'king' ? 'Click to thrust. Hold, and they go on.' : 'Right-click the ground before the shields to thrust. Hold, and they go on.', '', 10);
+        hud.toast('Left-click to thrust: hold, and they go on. Right-click sends them - any way, as they stand; press and pull to turn them.', '', 12);
       }
       break;
     case 'kingin':
@@ -1114,6 +1168,7 @@ async function resume(): Promise<void> {
     reading = false;
     loading.done();
     hud.toast('Save unreadable: this is a new game.', 'bad');
+    startOpening();
   }
 }
 
@@ -1124,9 +1179,13 @@ function frame(now: number): void {
   // (Under the bar the frames are long on purpose - the land is being drawn in them: they say nothing of how fast the game runs.)
   if (!loading.up) fpsAvg += (1 / dt - fpsAvg) * 0.05;
   link.fps = fpsAvg;
-  // (Under the bar nothing goes on: the game waits, as it does behind its title.)
-  const titled = hud.titleOpen || loading.up;
+  // (Under the bar nothing goes on: the game waits, as it does behind its title - and under its opening,
+  // which is played over it and not lived by it.)
+  const staged = opening !== null && !hud.titleOpen;
+  const titled = hud.titleOpen || loading.up || opening !== null;
   const w = game.world;
+  // (It does not begin under the bar: but the bar draws the land where its first picture is taken from.)
+  if (staged && !loading.up) opening!.update(dt);
 
   // The dwarfs greet their king when he is among them: when the one who plays is.
   game.kingIn = !titled && link.mode === 'king';
@@ -1170,7 +1229,10 @@ function frame(now: number): void {
   let sky = 1;
   const cam = stage.camera;
   if (snapRest > 0) snapRest -= dt;
-  if (titled) {
+  if (staged) {
+    opening!.pose(toPos, toQuat);
+    cam.near = 0.2;
+  } else if (titled) {
     // Before a game is begun: the mountain, from low down in front of it.
     const a = now / 1000 * 0.02;
     toPos.set(PEAK_X + Math.sin(a) * 34, GROUND + 7, 226 + Math.cos(a) * 10);
@@ -1499,11 +1561,13 @@ function begin(): void {
 
 if (params.has('play') || params.has('demo')) {
   begin();
+  startOpening();
 } else {
   void Promise.all([savedAt(), staleSave()]).then(([when, stale]) => {
     hud.showTitle(when, stale, (again) => {
       sound.start();
       if (again) void resume();
+      else startOpening();
     });
   });
 }
@@ -1524,12 +1588,16 @@ requestAnimationFrame(frame);
   get actors() {
     return actors;
   },
+  get opening() {
+    return opening;
+  },
   stage,
   orbit,
   king,
   link,
   hud,
   input,
+  walls: WALLS,
   setCut,
   toggleCamera,
   toggleGate,

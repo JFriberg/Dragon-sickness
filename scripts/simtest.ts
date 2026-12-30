@@ -143,6 +143,22 @@ check('a hole in the foot of the cliff, two wide, two high and two deep',
   SOLID[w.get(GATE_X - 2, GROUND, GATE_Z - 1)] === 1);
 check('rock behind it', SOLID[w.get(GATE_X, GROUND, GATE_Z - 3)] === 1 && SOLID[w.get(GATE_X - 1, GROUND + 1, GATE_Z - 3)] === 1);
 check('camera locked at the start', !g.unlocked);
+// A game that begins with its opening has the foot of the cliff whole still: they cut the cleft in that - and
+// then it is the game that begins without one.
+{
+  const sg = new Game(7, true, undefined, true);
+  const cells = Game.cleft();
+  const rock = (): number => cells.filter(([x, y, z]) => SOLID[sg.world.get(x, y, z)] === 1).length;
+  const whole = sg.sealed && cells.length === 8 && rock() === 8;
+  sg.openCleft(4);
+  const half = sg.sealed && rock() === 4 && cells.slice(0, 4).every(([x, y, z]) => z === GATE_Z - 1 && isVoid(sg.world.get(x, y, z)));
+  sg.openCleft();
+  let same = !sg.sealed && rock() === 0 && sg.events.length === 0;
+  for (let z = GATE_Z - 4; z <= GATE_Z + 1 && same; z++) for (let y = GROUND - 1; y <= GROUND + 3; y++) for (let x = GATE_X - 3; x <= GATE_X + 3; x++) if (sg.world.get(x, y, z) !== w.get(x, y, z)) same = false;
+  const folk = sg.dwarfs.length === g.dwarfs.length && sg.dwarfs.every((d, i) => d.x === g.dwarfs[i].x && d.z === g.dwarfs[i].z && d.name === g.dwarfs[i].name) && sg.king.name === g.king.name;
+  check('a game that begins with its opening has the cliff whole: the cleft is cut in that - the four cells in its face, then the four behind - and then it is the same game',
+    whole && half && same && folk, `${whole ? 'whole' : 'not whole'}; ${half ? 'four cut' : 'not four'}; ${same ? 'the same rock' : 'other rock'}; ${folk ? 'the same dwarfs' : 'other dwarfs'}`);
+}
 
 // ---- the road --------------------------------------------------------------------------------------------
 {
@@ -2501,6 +2517,36 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
       wg.wall && slow > 4 / WAR.wallWalk - 0.3 && slow < 4 / WAR.wallWalk + 3 && quick < slow / 2 && line < 0.3 && set() && shape().ok && facing(0),
       `four cells in ${quick.toFixed(1)} s marching, ${slow.toFixed(1)} s as a wall; ${line.toFixed(2)} out of place at the most`);
   }
+  // And a wall goes as it stands - sideways, and back - without coming round to the way it goes: it turns
+  // only to the way it is told to face, and that it does as it goes.
+  {
+    let swung = 0, worst = 0;
+    const walk = (x: number, z: number, ang = NaN): void => {
+      wg.kingGo(x, GROUND, z, ang);
+      for (let i = 0; i < 60 * 40 && wg.kingWalking; i++) {
+        go(TICK);
+        if (ang !== ang) swung = Math.max(swung, Math.abs(round(wg.unitAng)));
+        for (const d of band()) worst = Math.max(worst, astray(d));
+      }
+    };
+    // (He goes to the middle of the cell he is sent to: so it is how far he has come that is measured.)
+    const x0 = k.x, z0 = k.z;
+    walk(ax + 3, az);
+    const sideways = Math.hypot(k.x - (x0 + 3), k.z - z0);
+    walk(ax + 3, az - 3);
+    const back = Math.hypot(k.x - (x0 + 3), k.z - (z0 - 3));
+    go(60, set);
+    const stood = set() && shape().ok && facing(0);
+    walk(ax, az, Math.PI / 2);
+    go(60, set);
+    const round2 = set() && shape().ok && facing(Math.PI / 2);
+    check('a wall goes as it stands - sideways, and back - without turning to the way it goes; and comes round, as it goes, to the way it is told to face',
+      wg.wall && sideways < 0.3 && back < 0.3 && swung < 0.02 && worst < 0.3 && stood && round2,
+      `${sideways.toFixed(2)} and ${back.toFixed(2)} from where it was sent; turned ${swung.toFixed(3)} on the way; ${worst.toFixed(2)} out of place at the most; ${stood ? 'stood' : 'not stood'}, ${round2 ? 'came round' : 'did not come round'}`);
+    // (And as it was, for what comes after.)
+    wg.kingGo(ax, GROUND, az, 0);
+    go(60, set);
+  }
   // Written down and read back, the block stands as it stood.
   {
     const again = reread(wg);
@@ -2588,7 +2634,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     check('the shields go up in a single line too: everybody in one rank with the king in the middle, on a bow that falls back from him to either end',
       why === '' && wg.wall && wg.line && set() && all.every((d) => d.rank === 1) && whole && bowed, `${all.length} in line, at ${offs.join(' ')}; ${bowed ? 'on the bow' : 'off it'}`);
     check('each faces outwards from the bow, and their shields close edge to edge before them', out && closed && nearest() > 0.6, `${out ? 'facing out' : 'not facing out'}; ${closed ? 'closed' : 'gaps'}; nearest two ${nearest().toFixed(2)} apart`);
-    // In the line they thrust turn about too: every other one, and then the rest.
+    // In the line there is no turn about: every spear goes out at a click, and every one again at the next.
     drills.length = 0;
     wg.thrust();
     go(TICK * 2);
@@ -2598,9 +2644,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     go(TICK * 2);
     const second = all.filter((d) => wg.time - d.thrust < 0.2).map((d) => d.off);
     go(WAR.beat * 2 + 0.2);
-    check('in the line a click is every other spear, and the next click the rest',
-      drills.map((d) => d.rank).join() === '1,2' && first.length > 0 && second.length > 0 && first.every((o) => Math.abs(o) % 2 === 0) && second.every((o) => Math.abs(o) % 2 === 1) && first.length + second.length === all.length,
-      `first ${first.join(' ')}; then ${second.join(' ')}`);
+    check('in the line a click is every spear at once, and the next click all of them again',
+      drills.map((d) => d.rank).join() === '1,1' && all.length > 1 && first.length === all.length && second.length === all.length,
+      `first ${first.length} of ${all.length}; then ${second.length}`);
     const again = reread(wg);
     check('the line is read back a line with a saved game', again.wall && again.line && again.formed && again.bandOf().every((d) => d.rank === 1));
     // And back into two ranks.
