@@ -306,6 +306,26 @@ export interface Trader extends Mover {
 /** The king's number, where he is counted among those who stand in the way. */
 export const KING_ID = -7;
 
+/**
+ * Where a place of the block is, from the king's: so far to his side, so far behind him, and turned so far
+ * from the way the block faces. In two ranks they stand side by side, and the rear rank straight behind
+ * (`off` counts places along the rank: whole ones in the front rank, halves in the rear). In the single
+ * line they stand on a bow, the king at the middle of it and the furthest forward: each faces outwards from
+ * it, and their shields close edge to edge before them.
+ */
+export function blockSpot(line: boolean, rank: number, off: number, out: { side: number; back: number; turn: number }): void {
+  if (line) {
+    const a = (off * WAR.space) / (WAR.bow + WAR.bowOut);
+    out.side = Math.sin(a) * WAR.bow;
+    out.back = (1 - Math.cos(a)) * WAR.bow;
+    out.turn = a;
+    return;
+  }
+  out.side = off * WAR.space;
+  out.back = rank === 2 ? WAR.depth : 0;
+  out.turn = 0;
+}
+
 /** What those who rob do on a night, by the throw of the dice: 1 they come to the gate, 2 they keep to the woods, 0 nobody comes. */
 export function raidPlan(r: number): number {
   return r < RAID.door ? 1 : r < RAID.door + RAID.lurk ? 2 : 0;
@@ -416,7 +436,7 @@ export type GameEvent =
   | { type: 'door'; x: number; y: number; z: number; shut: boolean; kind: StructKind }
   /** A dwarf has taken up arms at a rack there, or laid them by. And the word has been given, to go armed or not. */
   | { type: 'armed'; x: number; y: number; z: number; on: boolean }
-  | { type: 'muster'; on: boolean }
+  | { type: 'muster'; on: boolean; alone: boolean }
   | { type: 'fall'; x: number; y: number; z: number; first: boolean }
   | { type: 'land'; x: number; y: number; z: number }
   | { type: 'cavern'; x: number; y: number; z: number }
@@ -435,7 +455,7 @@ export type GameEvent =
   | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' | 'shield' }
   /** The king is sent somewhere, with those who follow him; a spear goes home; and somebody is struck down: one of the band (0), one who came to rob (1), one of the small folk of the woods (2). */
   | { type: 'order'; x: number; y: number; z: number; px: number; pz: number; ang: number }
-  | { type: 'wall'; on: boolean }
+  | { type: 'wall'; on: boolean; line: boolean }
   /** The armourer's hammer comes down. */
   | { type: 'hammer'; x: number; y: number; z: number }
   | { type: 'drill'; rank: number; x: number; y: number; z: number }
@@ -849,6 +869,8 @@ export class Game {
   /** A rack that has room for a set is in somebody's hands. */
   private rackBusy = false;
   private benchCalls = 0;
+  /** The king goes armed by himself: under arms, but no dwarf is called from its work. */
+  alone = false;
   /** The block has its shields up: the wall. Down, it marches. */
   wall = false;
   private saidArms = false;
@@ -1120,14 +1142,28 @@ export class Game {
     return this.gateLevel + 1 < GATES.length ? GATES[this.gateLevel + 1] : null;
   }
 
+  /**
+   * The gate that stood is down, while the next is built in its place: the old one is taken out first.
+   * Until the new one hangs the way in stands open - to those of the mountain, and to whoever comes.
+   */
+  get gateDown(): boolean {
+    return this.gatePlan !== null && this.gateLevel > 0;
+  }
+
   /** Have the next gate built. Says what is against it, or nothing if the dwarfs are to set about it. */
   planGate(): string {
     const next = this.nextGate;
     if (!next) return 'The great gate stands: there is none greater to build.';
     if (this.gatePlan) return `The ${next.name.toLowerCase()} is being built already.`;
+    // The gate that stands is taken down to make room: from now until the new one hangs, the way is open.
+    if (this.gateLevel > 0) {
+      this.gateWant = -1;
+      this.setGate(false, 'builders');
+    }
     this.gatePlan = { level: next.level, got: new Array(R_COUNT).fill(0) };
     this.sites.set(SITE_X, SITE_Y, SITE_Z, true);
     this.planVersion++;
+    this.structVersion++;
     this.ordered();
     return '';
   }
@@ -1140,6 +1176,9 @@ export class Game {
     this.sites.set(SITE_X, SITE_Y, SITE_Z, false);
     for (let k = 0; k < R_COUNT; k++) if (plan.got[k] > 0) this.layDown(GATE_X + 3, GROUND, GATE_Z + 1, k, plan.got[k]);
     this.planVersion++;
+    this.structVersion++;
+    // The gate that was taken down is hung again as it was: and kept by night, somebody runs to shut it.
+    if (this.gateLevel > 0 && this.gateKept && this.night && !this.gateBroken) this.gateWant = 1;
     return true;
   }
 
@@ -1210,7 +1249,7 @@ export class Game {
     if (level < 1) {
       this.gateKept = false;
       this.gateWant = -1;
-    }
+    } else if (this.gateKept && this.night && !this.gateShut) this.gateWant = 1;
     this.gateSwing = this.gateShut ? 0 : 1;
     this.planVersion++;
     this.structVersion++;
@@ -1280,6 +1319,8 @@ export class Game {
       this.gateBroken = false;
       return;
     }
+    // (A gate that is down for the next to be built is not mended: the new one is hung whole.)
+    if (this.gateDown) return;
     if (this.traders.some((t) => (t.raid || t.gob) && t.dead <= 0)) return;
     const wood = this.gateMendCost;
     if (this.spare(R_WOOD) < wood) return;
@@ -1294,8 +1335,8 @@ export class Game {
   /** Shut the gate, or open it. `by` is who did it, if it was not the king. */
   setGate(shut: boolean, by = ''): void {
     if (shut === this.gateShut || this.gateLevel < 1) return;
-    // (Leaves that were beaten down do not shut.)
-    if (shut && this.gateBroken) return;
+    // (Leaves that were beaten down do not shut: nor does a gate that is down while the next is built.)
+    if (shut && (this.gateBroken || this.gateDown)) return;
     this.gateShut = shut;
     this.bar(shut);
     this.events.push({ type: 'gate', shut, by });
@@ -1362,7 +1403,7 @@ export class Game {
       this.gateWant = -1;
       return;
     }
-    if ((this.gateShut ? 1 : 0) === want || (want === 1 && this.gateBroken)) {
+    if ((this.gateShut ? 1 : 0) === want || (want === 1 && (this.gateBroken || this.gateDown))) {
       this.gateWant = -1;
       return;
     }
@@ -3200,10 +3241,23 @@ export class Game {
   /**
    * The call to arms, and the word to stand down. It is given at the king's rack and nowhere else: the
    * king takes his own set off it, and the dwarfs go to theirs - an even number of them, for the block
-   * has the king and half of them in its front rank, and the other half behind.
+   * has the king and half of them in its front rank, and the other half behind. `alone`: the king arms,
+   * and nobody is called to go with him. (Given again while they are under arms, it changes only that:
+   * the dwarfs are called, or lay their arms by and go back to their work.)
    */
-  setMuster(on: boolean): string {
-    if (this.muster === on) return '';
+  setMuster(on: boolean, alone = false): string {
+    if (!on) alone = false;
+    if (this.muster === on) {
+      if (on && this.alone !== alone) {
+        this.alone = alone;
+        this.structVersion++;
+        this.workVersion++;
+        this.tendRacks();
+        this.ranks();
+        this.events.push({ type: 'muster', on, alone });
+      }
+      return '';
+    }
     if (on) {
       const kr = this.kingRack;
       if (!kr) return "There is no king's rack: the call to arms is given there, and nowhere else.";
@@ -3232,6 +3286,7 @@ export class Game {
       if (this.formed) this.unform();
       this.formed = false;
       this.wall = false;
+      this.line = false;
       for (const d of this.dwarfs) {
         d.called = false;
         d.rank = 0;
@@ -3239,11 +3294,12 @@ export class Game {
       }
     }
     this.muster = on;
+    this.alone = alone;
     this.structVersion++;
     this.workVersion++;
     this.tendRacks();
     this.ranks();
-    this.events.push({ type: 'muster', on });
+    this.events.push({ type: 'muster', on, alone });
     return '';
   }
 
@@ -3397,7 +3453,8 @@ export class Game {
       } else if (!d.armed) free++;
     }
     const most = armed + Math.min(sets, coming + free);
-    const want = most - (most % 2);
+    // (Where the king goes armed alone, nobody is wanted: whoever was called lays its arms by.)
+    const want = this.alone ? 0 : most - (most % 2);
     let have = armed + coming;
     if (have === want) return;
     // Too many: those still on their way to a rack stay at their work; then the last to arm lays its arms by.
@@ -6892,6 +6949,12 @@ export class Game {
       for (let k = 0; k < R_COUNT; k++) got[k] = plan.got[k] ?? 0;
       this.gatePlan = { level: plan.level, got };
       this.sites.set(SITE_X, SITE_Y, SITE_Z, true);
+      // (A game kept from before a gate came down to be built anew: it is down now.)
+      if (this.gateLevel > 0 && this.gateShut) {
+        this.bar(false);
+        this.gateShut = false;
+        this.gateSwing = 1;
+      }
     }
     if (this.gateLevel < 1) {
       this.gateShut = false;
@@ -8302,7 +8365,7 @@ export class Game {
     }
     // One of the block, out of doors: it keeps its place by the king.
     if (d.free) {
-      if (this.formed && d.armed) {
+      if (this.formed && d.armed && d.called) {
         this.freeMove(d, dt);
         return;
       }
@@ -8335,7 +8398,7 @@ export class Game {
       return;
     }
     // Out under the sky, where the block stands: from here on it is one of it.
-    if (this.formed && d.armed && !d.visitor && d.z >= GATE_Z && this.world.gen.outdoors(d.x, d.y, d.z)) {
+    if (this.formed && d.armed && d.called && !d.visitor && d.z >= GATE_Z && this.world.gen.outdoors(d.x, d.y, d.z)) {
       this.setFree(d);
       this.ranks();
       this.freeMove(d, dt);
@@ -8406,8 +8469,8 @@ export class Game {
     }
     d.act = A_IDLE;
     if (d.visitor) return;
-    // One who goes armed follows the king, and stands in the block beside him.
-    if (d.armed) {
+    // One who goes armed follows the king, and stands in the block beside him. (Not one who is called no longer: that one has its arms to lay by.)
+    if (d.armed && d.called) {
       d.rest = 0;
       d.meetGo = false;
       if (this.band(d, dt)) return;
@@ -8665,12 +8728,18 @@ export class Game {
   private ranked = -1;
   private halfWide = 1;
   /**
-   * The drill of the spears, with the shields up and somebody within reach of them: seconds into it (-1
-   * while nobody is), and the beat of it last seen to. Front rank out, front rank back, rear rank out,
-   * rear rank back.
+   * The drill of the spears, with the shields up. They thrust on the word of the one who plays - a click
+   * for one thrust, held for one after another: the front rank, then the rear rank, turn about (in the
+   * single line every other one of them, and then the rest). `drillT` is seconds into the thrust that is
+   * under way, or -1; `jabRank` the rank whose spears are on their way out and have still to go home.
    */
   drillT = -1;
-  private drillBeat = -1;
+  private jabAsk = false;
+  private jabHeld = false;
+  private jabNext = 1;
+  private jabRank = 0;
+  /** The shields are up in a single line, bent like a bow: not in two ranks. */
+  line = false;
   /** How many there are about who have come to rob, and are on their feet. */
   foes = 0;
 
@@ -8690,10 +8759,13 @@ export class Game {
     return this.kingWalking ? this.kingWay[this.kingWay.length - 1] : -1;
   }
 
-  /** Those who go armed, in the order they stand in. */
+  /**
+   * Those who go armed with the king, in the order they stand in. (One who is armed still, and called no
+   * longer, is not of them: it is on its way to a rack to lay its arms by.)
+   */
   bandOf(): Dwarf[] {
     const out: Dwarf[] = [];
-    for (const d of this.dwarfs) if (d.armed && !d.visitor) out.push(d);
+    for (const d of this.dwarfs) if (d.armed && d.called && !d.visitor) out.push(d);
     return out;
   }
 
@@ -8764,15 +8836,44 @@ export class Game {
     return this.kingGo(Math.floor(this.doorX), GROUND, GATE_Z - 1);
   }
 
-  /** Shields up, or down: up, they stand and go as a wall, slowly; down, they march. Says why not, if not. */
-  setWall(on: boolean): string {
+  /**
+   * Shields up, or down: up, they stand and go as a wall, slowly; down, they march. Up, they stand in two
+   * ranks, the rear rank's shields over the front rank's - or, with `line`, in a single line bent like a bow.
+   * Says why not, if not.
+   */
+  setWall(on: boolean, line = false): string {
     if (!this.muster || !this.kingArmed) return 'There is nobody under arms.';
-    if (this.wall === on) return '';
+    line = on && line;
+    if (this.wall === on && this.line === line) return '';
+    const order = this.line !== line;
     this.wall = on;
+    this.line = line;
     this.drillT = -1;
-    this.events.push({ type: 'wall', on });
+    this.jabRank = 0;
+    this.jabNext = 1;
+    this.jabAsk = false;
+    this.jabHeld = false;
+    // (Another order: everybody has another place.)
+    if (order && this.formed) this.ranks();
+    this.events.push({ type: 'wall', on, line });
     this.structVersion++;
     return '';
+  }
+
+  /** The word for the spears: one thrust now - and, held, one after another for as long as it is. */
+  thrust(held = false): void {
+    this.jabAsk = true;
+    this.jabHeld = held;
+  }
+
+  /** The word is no longer held. */
+  thrustEnd(): void {
+    this.jabHeld = false;
+  }
+
+  /** In the drill, which of the two that thrust turn about one belongs to: its rank - or, in the single line, every other one. */
+  private jabOf(off: number, rank: number): number {
+    return this.line ? (Math.abs(Math.round(off)) % 2 === 0 ? 1 : 2) : rank === 2 ? 2 : 1;
   }
 
   /**
@@ -8794,12 +8895,13 @@ export class Game {
     }
     if (!this.muster) return;
     const n = band.length;
-    const front = Math.ceil(n / 2), rear = n - front;
+    // (In the single line everybody is in the front rank.)
+    const front = this.line ? n : Math.ceil(n / 2), rear = n - front;
     // Places in the front rank, counted from one end; and which of them is the king's.
     const places = front + 1, mine = (places - 1) >> 1;
     const fronts: number[] = [], rears: number[] = [];
     for (let i = 0; i < places; i++) if (i !== mine) fronts.push(i - mine);
-    for (let i = 0; i < places - 1; i++) rears.push(i + 0.5 - mine);
+    if (!this.line) for (let i = 0; i < places - 1; i++) rears.push(i + 0.5 - mine);
     // From the king outwards, a side at a time.
     const near = (a: number, b: number): number => Math.abs(a) - Math.abs(b) || a - b;
     fronts.sort(near);
@@ -8829,10 +8931,11 @@ export class Game {
     for (const d of behind) freeR.delete(d.off);
     // The places that are left, from the king outwards, each to whoever of the rest is nearest it.
     const k = this.king, fx = Math.sin(this.unitAng), fz = Math.cos(this.unitAng);
+    const sp = this.sp;
     const give = (rank: number, off: number): void => {
       if (loose.length === 0) return;
-      const side = off * WAR.space, back = rank === 2 ? WAR.depth : 0;
-      const px = k.x + fz * side - fx * back, pz = k.z - fx * side - fz * back;
+      blockSpot(this.line, rank, off, sp);
+      const px = k.x + fz * sp.side - fx * sp.back, pz = k.z - fx * sp.side - fz * sp.back;
       let bi = 0, bd = Infinity;
       for (let i = 0; i < loose.length; i++) {
         const d = loose[i], far = Math.hypot(d.rx - px, d.rz - pz) + Math.abs(d.ry - k.y) * 4;
@@ -8856,14 +8959,14 @@ export class Game {
     }
     // (There is a place for everybody; but nobody is left without one whatever happens.)
     for (const d of loose) {
-      d.rank = 2;
-      d.off = rears[rears.length - 1] ?? 0;
+      d.rank = this.line ? 1 : 2;
+      d.off = (this.line ? fronts[fronts.length - 1] : rears[rears.length - 1]) ?? 0;
     }
     // Of those who are not in their places yet, any two change places where that is the shorter way
     // for the two of them: then no two of them have ways that cross.
     const way = (d: Dwarf, rank: number, off: number): number => {
-      const side = off * WAR.space, back = rank === 2 ? WAR.depth : 0;
-      return Math.hypot(k.x + fz * side - fx * back - d.rx, k.z - fx * side - fz * back - d.rz);
+      blockSpot(this.line, rank, off, sp);
+      return Math.hypot(k.x + fz * sp.side - fx * sp.back - d.rx, k.z - fx * sp.side - fz * sp.back - d.rz);
     };
     const out = band.filter((d) => way(d, d.rank, d.off) > 0.3);
     for (let pass = 0, any = true; any && pass < out.length; pass++) {
@@ -8882,10 +8985,14 @@ export class Game {
       }
     }
     let wide = 0;
-    for (const d of band) wide = Math.max(wide, Math.abs(d.off));
-    this.halfWide = wide * WAR.space;
+    for (const d of band) {
+      blockSpot(this.line, d.rank, d.off, sp);
+      wide = Math.max(wide, Math.abs(sp.side));
+    }
+    this.halfWide = wide;
     void rear;
   }
+  private readonly sp = { side: 0, back: 0, turn: 0 };
 
   /** Whoever is not of the block, near a place: where each stands and how near it may be come, three numbers apiece - and its barrow with it. */
   private readonly nearBy: number[] = [];
@@ -8930,7 +9037,8 @@ export class Game {
     const fx0 = Math.sin(this.unitAng), fz0 = Math.cos(this.unitAng), fx1 = Math.sin(ang), fz1 = Math.cos(ang);
     for (const d of this.dwarfs) {
       if (!d.free || d.stun > 0 || d.rank === 0) continue;
-      const side = d.off * WAR.space, back = d.rank === 2 ? WAR.depth : 0;
+      blockSpot(this.line, d.rank, d.off, this.sp);
+      const side = this.sp.side, back = this.sp.back;
       const ax = k.x + fz0 * side - fx0 * back, az = k.z - fx0 * side - fz0 * back;
       const bx = kx + fz1 * side - fx1 * back, bz = kz - fx1 * side - fz1 * back;
       for (let i = 0; i < near.length; i += 3) {
@@ -8941,13 +9049,19 @@ export class Game {
     return null;
   }
 
-  /** Where one of the block has its place: beside the king, or behind the gap between two beside him. */
+  /** Where one of the block has its place: beside the king, or behind the gap between two beside him - or on the bow of the single line. */
   placeOf(d: Dwarf, out: { x: number; z: number }): void {
     const k = this.king, a = this.unitAng;
     const fx = Math.sin(a), fz = Math.cos(a);
-    const side = d.off * WAR.space, back = d.rank === 2 ? WAR.depth : 0;
-    out.x = k.x + fz * side - fx * back;
-    out.z = k.z - fx * side - fz * back;
+    blockSpot(this.line, d.rank, d.off, this.sp);
+    out.x = k.x + fz * this.sp.side - fx * this.sp.back;
+    out.z = k.z - fx * this.sp.side - fz * this.sp.back;
+  }
+
+  /** The way one of the block faces in its place: as the block does - or, on the bow of the single line, outwards from it. */
+  faceOf(d: Dwarf): number {
+    blockSpot(this.line, d.rank, d.off, this.sp);
+    return this.unitAng + this.sp.turn;
   }
   private readonly at = { x: 0, z: 0 };
   private readonly at2 = { x: 0, z: 0 };
@@ -8977,6 +9091,8 @@ export class Game {
     if (walled) this.drill(dt);
     else {
       this.drillT = -1;
+      this.jabRank = 0;
+      this.jabAsk = false;
       if (this.kingArmed && this.foes > 0) {
         const t = this.foeNear(k.x, k.y, k.z, WAR.reach);
         if (t) {
@@ -9452,7 +9568,7 @@ export class Game {
     const rise = d.y - d.ry;
     d.ry += Math.sign(rise) * Math.min(Math.abs(rise), 5 * dt);
     // Facing as the block faces, in its place; and the way it goes, on the way to it.
-    const want = this.wall || lag < 0.35 ? this.unitAng : Math.atan2(d.rx - ox, d.rz - oz);
+    const want = this.wall || lag < 0.35 ? this.faceOf(d) : Math.atan2(d.rx - ox, d.rz - oz);
     if (this.wall || lag < 0.35 || went > 0.004) {
       let t = want - d.face;
       t = Math.atan2(Math.sin(t), Math.cos(t));
@@ -9475,49 +9591,47 @@ export class Game {
   }
 
   /**
-   * The drill of the spears: the shields are up, and somebody has come within reach. The front rank
-   * thrusts, and draws back; then the rear rank thrusts, over their shoulders, and draws back; and so on,
-   * for as long as there is anybody to thrust at. Each spear goes home in whoever is nearest it.
+   * The drill of the spears, with the shields up. They do not thrust of themselves: they thrust on the word
+   * (see `thrust`). One word, one thrust: a beat out and a beat back, all of one rank together - the front
+   * rank, and at the next word the rear rank, over their shoulders; and so on, turn about. At its full reach
+   * each spear goes home in whoever is nearest before it: that is the blow.
    */
   private drill(dt: number): void {
     const k = this.king;
     // The spears stand out before the wall: what is behind it they do not reach.
     const fx = Math.sin(this.unitAng), fz = Math.cos(this.unitAng);
-    let any = false;
-    if (this.foes > 0) {
-      any = this.foeNear(k.x, k.y, k.z, WAR.reach, fx, fz) !== null;
-      for (const d of this.dwarfs) {
-        if (any) break;
-        if (d.free && d.stun <= 0 && d.rank > 0) any = this.foeNear(d.rx, d.ry, d.rz, WAR.reach, fx, fz) !== null;
+    const of = (d: Dwarf): boolean => d.free && d.stun <= 0 && d.rank > 0;
+    if (this.drillT >= 0) {
+      this.drillT += dt;
+      if (this.jabRank > 0 && this.drillT >= WAR.beat) {
+        // At the full reach of them: whoever is there has it.
+        const rank = this.jabRank;
+        this.jabRank = 0;
+        const stab = (x: number, y: number, z: number, by: number): void => {
+          const t = this.foes > 0 ? this.foeNear(x, y, z, WAR.reach, fx, fz) : null;
+          if (!t) return;
+          this.wound(t, WAR.hit, by);
+          this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
+        };
+        if (rank === 1) stab(k.x, k.y, k.z, KING_ID);
+        for (const d of this.dwarfs) if (of(d) && this.jabOf(d.off, d.rank) === rank) stab(d.rx, d.ry, d.rz, d.id);
       }
-    }
-    // (A thrust begun is finished: it stops between two of them.)
-    if (!any && (this.drillT < 0 || Math.floor(this.drillT / WAR.beat) % 2 === 0 || this.drillT % WAR.beat + dt >= WAR.beat)) {
+      // (A thrust begun is finished: the next begins when the spears are back.)
+      if (this.drillT < 2 * WAR.beat) return;
       this.drillT = -1;
-      this.drillBeat = -1;
-      return;
     }
-    this.drillT = this.drillT < 0 ? 0 : this.drillT + dt;
-    const beat = Math.floor(this.drillT / WAR.beat);
-    if (beat === this.drillBeat) return;
-    this.drillBeat = beat;
-    const phase = beat & 3, rank = phase < 2 ? 1 : 2;
-    if (phase === 0 || phase === 2) {
-      // Out they go, all of that rank together.
-      if (rank === 1) this.kingThrust = this.time;
-      for (const d of this.dwarfs) if (d.free && d.stun <= 0 && d.rank === rank) d.thrust = this.time;
-      this.events.push({ type: 'drill', rank, x: Math.floor(k.x), y: Math.floor(k.y), z: Math.floor(k.z) });
-      return;
-    }
-    // At the full reach of them: whoever is there has it.
-    const stab = (x: number, y: number, z: number, by: number): void => {
-      const t = this.foeNear(x, y, z, WAR.reach, fx, fz);
-      if (!t) return;
-      this.wound(t, WAR.hit, by);
-      this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
-    };
-    if (rank === 1) stab(k.x, k.y, k.z, KING_ID);
-    for (const d of this.dwarfs) if (d.free && d.stun <= 0 && d.rank === rank) stab(d.rx, d.ry, d.rz, d.id);
+    if (!this.jabAsk && !this.jabHeld) return;
+    this.jabAsk = false;
+    // Whose turn it is: and if there is nobody of those, the others'.
+    let rank = this.jabNext;
+    if (rank === 2 && !this.dwarfs.some((d) => of(d) && this.jabOf(d.off, d.rank) === 2)) rank = 1;
+    this.jabNext = rank === 1 ? 2 : 1;
+    this.jabRank = rank;
+    this.drillT = 0;
+    // Out they go, all of them together.
+    if (rank === 1) this.kingThrust = this.time;
+    for (const d of this.dwarfs) if (of(d) && this.jabOf(d.off, d.rank) === rank) d.thrust = this.time;
+    this.events.push({ type: 'drill', rank, x: Math.floor(k.x), y: Math.floor(k.y), z: Math.floor(k.z) });
   }
 
   /**
@@ -9871,7 +9985,7 @@ export class Game {
   }
 
   /** For reading a game back: the block as it stood out of doors. */
-  restoreUnit(at: number, face: number, x = NaN, z = NaN, ang = NaN, wall = false): void {
+  restoreUnit(at: number, face: number, x = NaN, z = NaN, ang = NaN, wall = false, line = false): void {
     this.census();
     this.unitAt = at;
     // (A game saved before the block could face any way it liked has one of four: into the mountain, east, out, west.)
@@ -9883,6 +9997,7 @@ export class Game {
       this.unitZ = z === z ? z : keyZ(at) + 0.5;
     }
     this.wall = wall && this.muster;
+    this.line = line && this.wall;
     this.formed = this.muster && this.kingArmed && this.kingAbroad;
     this.ranks();
     if (!this.formed) for (const d of this.dwarfs) if (d.free) this.ground(d);

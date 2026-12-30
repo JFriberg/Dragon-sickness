@@ -77,9 +77,9 @@ function leaf(wide: number, high: number, bands: number, dir: number, seed: numb
 
 export function doorLib(): DoorLib {
   return {
-    doorFrame: made('gates', 'doorFrame', frame(1, 2)),
-    doorLeaf: made('gates', 'doorLeaf', leaf(1 - JAMB * 2, 1.84, 2, 1, 0)),
-    gateFrame: made('gates', 'gateFrame', frame(2, 3)),
-    gateLeaf: [made('gates', 'gateLeaf_0', leaf(1 - JAMB, 2.84, 3, 1, 1, true)), made('gates', 'gateLeaf_1', leaf(1 - JAMB, 2.84, 3, -1, 2, true))],
+    doorFrame: made('gates', 'doorFrame', () => frame(1, 2)),
+    doorLeaf: made('gates', 'doorLeaf', () => leaf(1 - JAMB * 2, 1.84, 2, 1, 0)),
+    gateFrame: made('gates', 'gateFrame', () => frame(2, 3)),
+    gateLeaf: [made('gates', 'gateLeaf_0', () => leaf(1 - JAMB, 2.84, 3, 1, 1, true)), made('gates', 'gateLeaf_1', () => leaf(1 - JAMB, 2.84, 3, -1, 2, true))],
   };
 }

@@ -101,8 +101,9 @@ interface Saved {
   wrecks?: number[][];
   /** When those who rob by night are due, or -1. */
   raidAt?: number;
-  /** The dwarfs go armed. */
+  /** The dwarfs go armed; or the king does, by himself. */
   muster?: boolean;
+  alone?: boolean;
   /** The king goes armed; what he and each dwarf have left of their hundred; where the block stands and faces, out of doors. */
   kingArmed?: boolean;
   kingHp?: number;
@@ -205,12 +206,13 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     wrecks: [...game.wrecks],
     raidAt: game.raidDue,
     muster: game.muster,
+    ...(game.alone ? { alone: true } : {}),
     kingArmed: game.kingArmed,
     kingHp: game.kingHp,
     hp: game.dwarfs.map((d) => Math.round(d.hp * 10) / 10),
     // The block: the cell the king was sent to, which of four ways it faced (as games saved before it could
     // face any way had it), the place in that cell, the way it faces, and whether the shields are up.
-    ...(game.formed || game.wall ? { unit: [game.formed ? game.unitAt : -1, quarter(game.unitAng), game.unitX, game.unitZ, game.unitAng, game.wall ? 1 : 0] } : {}),
+    ...(game.formed || game.wall ? { unit: [game.formed ? game.unitAt : -1, quarter(game.unitAng), game.unitX, game.unitZ, game.unitAng, game.wall ? (game.line ? 2 : 1) : 0] } : {}),
     hoards: game.hoards.map((h) => [h.x, h.y, h.z, ...h.cells.flatMap((k) => [k, game.piles.get(k)?.n ?? 0])]),
     gobAt: game.gobAt,
     ...(game.seamMarks.size > 0 ? { seams: [...game.seamMarks] } : {}),
@@ -301,11 +303,12 @@ export function restore(s: Saved): Game {
   for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4]);
   game.raidDue = s.raidAt ?? -1;
   game.muster = s.muster === true;
+  game.alone = game.muster && s.alone === true;
   game.kingArmed = s.kingArmed === true;
   game.kingHp = s.kingHp ?? game.kingHp;
   game.dwarfs.forEach((d, i) => (d.hp = s.hp?.[i] ?? d.hp));
   game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
-  if (s.unit) game.restoreUnit(s.unit[0], s.unit[1], s.unit[2] ?? NaN, s.unit[3] ?? NaN, s.unit[4] ?? NaN, s.unit[5] === 1);
+  if (s.unit) game.restoreUnit(s.unit[0], s.unit[1], s.unit[2] ?? NaN, s.unit[3] ?? NaN, s.unit[4] ?? NaN, (s.unit[5] ?? 0) >= 1, s.unit[5] === 2);
   // What shows of coal and ore is found again; and what the dwarfs had marked of it themselves is theirs still.
   game.findSeams();
   for (const k of s.seams ?? []) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.seamMarks.add(k);
@@ -356,10 +359,12 @@ export async function saveGame(game: Game, camera: CameraState): Promise<boolean
 }
 
 /** The game that was written down, if there is one and it can still be read. */
-export async function loadGame(): Promise<{ game: Game; camera: CameraState; when: number } | null> {
+/** Read the game that was written down. `read` is waited for once it has been fetched, before the mountain is made of it again. */
+export async function loadGame(read?: () => Promise<void>): Promise<{ game: Game; camera: CameraState; when: number } | null> {
   try {
     const s = (await run('readonly', (st) => st.get(SLOT))) as Saved | undefined;
     if (!s || s.v !== VERSION) return null;
+    await read?.();
     return { game: restore(s), camera: s.camera, when: s.when };
   } catch {
     return null;

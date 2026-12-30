@@ -17,6 +17,7 @@ import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/g
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink, type Saying } from './ui/hud';
 import { Input } from './ui/input';
+import { loading } from './ui/loading';
 import { Marker, gateCost } from './ui/marker';
 
 const params = new URLSearchParams(location.search);
@@ -40,9 +41,13 @@ interface Prefs {
   kingName: string;
   /** From above, trees between the eye and what the mouse points at are seen through. */
   seeThrough: boolean;
+  /** How many times it has been said that the roof is coming down: after ten it is not said again. */
+  roofSaid: number;
 }
+/** How many times the one who plays is told what to do about a roof that comes down. */
+const ROOF_SAYS = 10;
 function readPrefs(): Prefs {
-  const p: Prefs = { quality: 'medium', sound: true, lamp: true, sens: 1, scroll: 1, buttons: [0, 1, 2], music: 0.6, volume: 0.6, kingName: '', seeThrough: false };
+  const p: Prefs = { quality: 'medium', sound: true, lamp: true, sens: 1, scroll: 1, buttons: [0, 1, 2], music: 0.6, volume: 0.6, kingName: '', seeThrough: false, roofSaid: 0 };
   const within = (v: unknown, lo: number, hi: number, d: number): number => (typeof v === 'number' && v === v ? Math.min(hi, Math.max(lo, v)) : d);
   try {
     const s = JSON.parse(localStorage.getItem('dragon-sickness-prefs') ?? '{}') as Partial<Prefs>;
@@ -57,6 +62,7 @@ function readPrefs(): Prefs {
     if (Array.isArray(s.buttons) && s.buttons.length === 3 && [0, 1, 2].every((b) => s.buttons!.includes(b))) p.buttons = [...s.buttons];
     if (typeof s.kingName === 'string') p.kingName = s.kingName.trim().slice(0, 24);
     if (typeof s.seeThrough === 'boolean') p.seeThrough = s.seeThrough;
+    p.roofSaid = Math.floor(within(s.roofSaid, 0, ROOF_SAYS, 0));
   } catch {
     // Nothing kept, or nothing that can be read: the defaults will do.
   }
@@ -87,15 +93,27 @@ const king = new KingRig();
 /** Tests and pictures are made without taking hold of the mouse. */
 const noLock = params.has('nolock');
 
-// What is made in Blender is read before anything is drawn (`&models=0`: everything as it is built in code).
-if (params.get('models') !== '0') await loadModels();
+// How much of the bar that is shown while all this is read and built each piece of it has: the models
+// that are fetched, the mountain that is made, what stands on it - and the rest is the land being drawn.
+const LOAD = { models: 0.4, game: 0.5, dress: 0.6 };
 
+// What is made in Blender is read before anything is drawn (`&models=0`: everything as it is built in code).
+loading.set(0.02, 'Fetching the models');
+if (params.get('models') !== '0') await loadModels((part) => loading.set(0.02 + part * (LOAD.models - 0.02), 'Fetching the models'));
+
+loading.set(LOAD.models, 'Raising the mountain');
+await loading.seen();
 let game = new Game(Number(params.get('seed') ?? 7));
 if (prefs.kingName) game.king.name = prefs.kingName;
+loading.set(LOAD.game, 'Dressing the valley');
+await loading.seen();
 let view = new TerrainView(game.world, propLib(), stage.def.detail, stage.def.fine);
+loading.set((LOAD.game + LOAD.dress) / 2, 'Dressing the valley');
+await loading.seen();
 let actors = new ActorsView(game.world);
 let marker = new Marker(game, actors, stage.camera, input, canvas);
 stage.scene.add(view.group, actors.group);
+loading.set(LOAD.dress, 'Drawing the land');
 
 let lastSpeed = 1;
 let fpsSlow = 0;
@@ -225,8 +243,9 @@ function wire(): void {
       const short = def.cost.filter(([k, c]) => game.total[k] < c).map(([k]) => RES_NAME[k].toLowerCase());
       hud.toast(
         `${def.name}: ${gateCost(def.level)}` +
-          (short.length ? ` · short of ${short.join(', ')}` : ''),
-        short.length ? '' : 'good', 9);
+          (short.length ? ` · short of ${short.join(', ')}` : '') +
+          (game.gateDown ? ' · the old gate is down: the way is open to all until the new one hangs' : ''),
+        short.length ? '' : 'good', 11);
     } else if (spared > 0 && tool !== 'cancel' && tool !== 'remove') {
       hud.toast('The rock at the way in stays: the gate is set in it.', n > 0 ? '' : 'bad', 8);
     } else if (n > 0) {
@@ -237,8 +256,20 @@ function wire(): void {
 }
 wire();
 
+/** The shields: up as the wall (two ranks), or as the single line - and down again, if that is how they are up already. */
+function shields(line: boolean): void {
+  const why = game.wall && game.line === line ? game.setWall(false) : game.setWall(true, line);
+  if (why) hud.toast(why, 'bad', 5);
+}
+
 /** The king is sent somewhere on foot, by a click with nothing in hand. */
 function wireOrders(): void {
+  // With the shields up a click is the word for the spears: one thrust, and held, one after another.
+  marker.onThrust = (on) => {
+    if (on) game.thrust(true);
+    else game.thrustEnd();
+  };
+  hud.onShields = shields;
   marker.onOrder = (x, y, z, ang, gx, gz) => {
     const why = game.kingGo(x, y, z, ang, gx, gz);
     if (why) {
@@ -373,7 +404,7 @@ let mouth: { x: number; z: number } | null = null;
 /** When it was last said that he is not where the camera looks for him. */
 let saidAway = -100;
 /** It has been said, once, how the king is sent about out of doors; and how the block is turned. */
-let saidOrder = false, saidBlock = false;
+let saidOrder = false, saidBlock = false, saidJab = false;
 
 /** Is the camera up close to the mouth the king stands in? `inAt`: close enough to go in of itself. */
 function byMouth(inAt: boolean): boolean {
@@ -569,6 +600,10 @@ function toggleGate(): void {
     hud.toast('No gate yet: Build (3), Entrance gate (5).', 'bad', 7);
     return;
   }
+  if (game.gateDown) {
+    hud.toast(`The old gate is down while the ${GATES[game.gatePlan!.level].name.toLowerCase()} is built: the way stands open until it hangs.`, 'bad', 7);
+    return;
+  }
   if (game.gateBroken && game.kingAtGate) {
     hud.toast(`The gate is broken: it is mended for ${game.gateMendCost} wood, once those who broke it are gone.`, 'bad', 7);
     return;
@@ -736,11 +771,10 @@ input.onKey = (raw, e) => {
     case 'Digit1':
     case 'Numpad1':
     case 'KeyV':
-      // Under arms: the shields, up or down.
-      if (game.kingArmed) {
-        const why = game.setWall(!game.wall);
-        if (why) hud.toast(why, 'bad', 5);
-      }
+    case 'Digit2':
+    case 'Numpad2':
+      // Under arms: the shields. 1 is the wall, in two ranks; 2 the single line, bent like a bow. The same again puts them down.
+      if (game.kingArmed) shields(code === 'Digit2' || code === 'Numpad2');
       break;
     default:
       break;
@@ -765,8 +799,11 @@ function hear(e: GameEvent): void {
     case 'fall':
       if (e.first) {
         sound.rumble(nearness(e.x, e.y, e.z));
-        if (game.time - lastFallSaid > 12) {
+        // (Said the first ten times it happens, and then no more: by then it is known.)
+        if (prefs.roofSaid < ROOF_SAYS && game.time - lastFallSaid > 12) {
           lastFallSaid = game.time;
+          prefs.roofSaid++;
+          keepPrefs();
           hud.toast('The roof is coming down! Leave walls, or build pillars.', 'bad', 9);
         }
       }
@@ -816,7 +853,7 @@ function hear(e: GameEvent): void {
       break;
     case 'gate':
       sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
-      if (e.by === 'raiders' || e.by === 'goblins') break;
+      if (e.by === 'raiders' || e.by === 'goblins' || e.by === 'builders') break;
       if (e.by) hud.toast(e.shut ? `${e.by} shut the gate.` : `${e.by} opened the gate.`, '', 5);
       else hud.toast(e.shut ? '' : '', '', 4);
       break;
@@ -913,7 +950,7 @@ function hear(e: GameEvent): void {
     case 'muster':
       if (e.on) sound.horn();
       hud.toast(
-        e.on ? 'To arms!'
+        e.on ? (e.alone ? 'The king arms alone.' : 'To arms!')
           : 'At ease.', '', 9);
       break;
     case 'thrust':
@@ -927,9 +964,11 @@ function hear(e: GameEvent): void {
       break;
     case 'wall':
       sound.wall(e.on);
-      hud.toast(
-        e.on ? ''
-          : '', '', 7);
+      // The first time the shields go up: how the spears are told to thrust.
+      if (e.on && !saidJab) {
+        saidJab = true;
+        hud.toast(link.mode === 'king' ? 'Click to thrust. Hold, and they go on.' : 'Right-click the ground before the shields to thrust. Hold, and they go on.', '', 10);
+      }
       break;
     case 'kingin':
       // He has walked in under the mountain: the one who plays is him again.
@@ -1023,13 +1062,70 @@ let last = performance.now();
 let acc = 0;
 let sinceSave = 0;
 let fpsAvg = 60;
+/** While the bar is up: how long of each frame goes to drawing the land, in milliseconds. */
+const LAND_MS = 60;
+/** The most of the land there was still to draw, and to make in relief, since the bar came up; and whether a kept game is being read, the land not yet its own. */
+let landMost = 0, reliefMost = 0;
+let reading = false;
+/** How much of the land was still to draw when it was last counted, and since when that has not changed. */
+let landLeft = -1, landSince = 0;
+/** The bar does not wait for ever on land that will not be drawn: so long with nothing done, in milliseconds, and it goes. */
+const LAND_STUCK = 3000;
+/** How much of the drawing of the land is the making of it flat: the rest is the relief near the eye. */
+const LAND_FLAT = 0.8;
+
+/** The bar that is shown while the game is built: how much of the land has been drawn. With all of it drawn, the bar goes. */
+function landDrawn(): void {
+  const flat = game.world.dirty.size, relief = view.fineLeft;
+  landMost = Math.max(landMost, flat);
+  reliefMost = Math.max(reliefMost, relief);
+  const now = performance.now();
+  if (flat + relief !== landLeft) {
+    landLeft = flat + relief;
+    landSince = now;
+  }
+  if ((flat === 0 && relief === 0) || now - landSince > LAND_STUCK) {
+    landMost = reliefMost = 0;
+    landLeft = -1;
+    loading.done();
+    return;
+  }
+  const part = flat > 0 ? LAND_FLAT * (1 - flat / landMost) : LAND_FLAT + (1 - LAND_FLAT) * (1 - relief / reliefMost);
+  loading.set(LOAD.dress + (1 - LOAD.dress) * part * 0.99, 'Drawing the land');
+}
+
+/** The game that was kept is read back, under the bar. */
+async function resume(): Promise<void> {
+  reading = true;
+  loading.open('Reading the kept game');
+  await loading.seen();
+  const s = await loadGame(() => {
+    loading.set(0.2, 'Raising the mountain');
+    return loading.seen();
+  });
+  if (s) {
+    loading.set(0.45, 'Dressing the valley');
+    await loading.seen();
+    setGame(s.game, s.camera);
+    loading.set(LOAD.dress, 'Drawing the land');
+    landMost = reliefMost = 0;
+    reading = false;
+  } else {
+    reading = false;
+    loading.done();
+    hud.toast('Save unreadable: this is a new game.', 'bad');
+  }
+}
+
 function frame(now: number): void {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
   last = now;
-  fpsAvg += (1 / dt - fpsAvg) * 0.05;
+  // (Under the bar the frames are long on purpose - the land is being drawn in them: they say nothing of how fast the game runs.)
+  if (!loading.up) fpsAvg += (1 / dt - fpsAvg) * 0.05;
   link.fps = fpsAvg;
-  const titled = hud.titleOpen;
+  // (Under the bar nothing goes on: the game waits, as it does behind its title.)
+  const titled = hud.titleOpen || loading.up;
   const w = game.world;
 
   // The dwarfs greet their king when he is among them: when the one who plays is.
@@ -1177,10 +1273,17 @@ function frame(now: number): void {
   stage.lamps.update(game, cam, link.mode === 'king' ? null : orbit.target, own, alpha, dt);
   const d = stage.def;
   view.far = link.cut !== null ? d.farOut : d.farIn + (d.farOut - d.farIn) * stage.open;
-  view.update(cam.position.x, cam.position.y, cam.position.z, d.meshMs);
+  if (loading.up) {
+    // While the bar is up nobody is waiting on the mouse: the land is drawn as fast as it can be - by the
+    // clock, and not a little each frame, so that it takes no longer where frames come slowly.
+    const t0 = performance.now();
+    do view.update(cam.position.x, cam.position.y, cam.position.z, LAND_MS);
+    while (performance.now() - t0 < LAND_MS && (w.dirty.size > 0 || view.fineLeft > 0));
+  } else view.update(cam.position.x, cam.position.y, cam.position.z, d.meshMs);
   actors.eye.copy(cam.position);
   actors.update(game, alpha, now / 1000, dt);
   stage.render();
+  if (loading.up && !reading) landDrawn();
   hud.update(dt);
   sound.ambience(1 - stage.open);
   input.endFrame();
@@ -1398,13 +1501,9 @@ if (params.has('play') || params.has('demo')) {
   begin();
 } else {
   void Promise.all([savedAt(), staleSave()]).then(([when, stale]) => {
-    hud.showTitle(when, stale, (resume) => {
+    hud.showTitle(when, stale, (again) => {
       sound.start();
-      if (!resume) return;
-      void loadGame().then((s) => {
-        if (s) setGame(s.game, s.camera);
-        else hud.toast('Save unreadable: this is a new game.', 'bad');
-      });
+      if (again) void resume();
     });
   });
 }
@@ -1412,6 +1511,7 @@ requestAnimationFrame(frame);
 
 // A handle for looking at things from the console, and for tests.
 (window as unknown as Record<string, unknown>).dbg = {
+  loading,
   get game() {
     return game;
   },

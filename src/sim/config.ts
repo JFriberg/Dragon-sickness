@@ -281,7 +281,14 @@ export const WAR = {
    * radian a second) - and how nearly it must face the way it is to go before a wall sets off.
    */
   space: 0.82,
-  depth: 0.58,
+  depth: 0.68,
+  /**
+   * The other order of the shields: a single line, bent like a bow towards whoever comes - a part of a ring
+   * so wide across its middle, about a place so far behind the king. Each stands `bowOut` behind its shield:
+   * the shields are spaced to close edge to edge there.
+   */
+  bow: 9,
+  bowOut: 0.37,
   keep: 4.4,
   wallKeep: 1.7,
   turn: 2.6,
@@ -304,7 +311,7 @@ export const WAR = {
   stuck: 1.5,
   lost: 5,
   /** The drill of the spears: seconds each rank takes to thrust, and to draw back. */
-  beat: 0.5,
+  beat: 0.42,
   /** Behind a wall of shields is what lies further round from the way it faces than this: the cosine of it. */
   arc: -0.2,
 };

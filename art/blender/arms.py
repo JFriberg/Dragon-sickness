@@ -23,20 +23,20 @@ GROUP = 'arms'
 X90 = math.pi / 2
 NK = 0.95
 SHOULDER_X = 0.315
-LAMP = dwarf.LAMP
 
 
 def rr(i, k):
     return ((i * 7919 + k * 104729) % 1000) / 1000
 
 
-# Bright steel, from the helm to the foot of the shield. Plate is hammered, not turned: its curves are left in
-# facets, so that each catches the light its own way.
-plate = Skin(0x98a1ab, metal=0.9, rough=0.34, vary=0.07, flat=True)
-plate_l = Skin(0xb3bbc4, metal=0.9, rough=0.3, vary=0.06, flat=True)
-plate_d = Skin(0x69717b, metal=0.9, rough=0.42, vary=0.06, flat=True)
-steel = Skin(0xc8ced5, metal=0.9, rough=0.28)
-trim = Skin(0xdce1e6, metal=0.9, rough=0.25)
+# Dark iron, from the helm to the foot of the shield: black from the forge and oiled, not polished - grim to look
+# at, with only its edges and what is worn rubbed to a duller grey. Plate is hammered, not turned: its curves are
+# left in facets, so that each catches the light its own way.
+plate = Skin(0x596069, metal=0.88, rough=0.46, vary=0.08, flat=True)
+plate_l = Skin(0x6b727c, metal=0.88, rough=0.42, vary=0.07, flat=True)
+plate_d = Skin(0x383d45, metal=0.88, rough=0.54, vary=0.07, flat=True)
+steel = Skin(0x868d96, metal=0.9, rough=0.38)
+trim = Skin(0x989fa7, metal=0.9, rough=0.35)
 gold = Skin(0xe0ae3a, metal=0.95, rough=0.3, vary=0.05, flat=True)
 gold_d = Skin(0xb07f22, metal=0.95, rough=0.36, vary=0.05, flat=True)
 leather = Skin(0x2e2118, rough=0.8)
@@ -148,7 +148,7 @@ def helm_pieces(king=False):
     return ps
 
 
-def cuirass_pieces(skirt=True, worn=True):
+def cuirass_pieces(skirt=True):
     """From the feet. Breast and back in one barrel of plate, eight-sided, deep in the chest and drawn in at the
     waist - one of its edges runs down the middle of the breast, as a keel. A band of darker plate is riveted
     across the chest; a gorget rises to the chin; the belt goes over all; under it a skirt of two lames."""
@@ -164,9 +164,6 @@ def cuirass_pieces(skirt=True, worn=True):
         # The keel, proud of the breast.
         tube([(0, 0.56, 0.158), (0, 0.74, 0.181), (0, 0.775, 0.186)], 0.008, trim, sides=4, steps=1),
     ]
-    if worn:
-        ps.append(torus(0.03, 0.009, plate_d, seg=8, sides=4).at(LAMP[0] + 0.03, LAMP[1] + 0.02, LAMP[2]))
-        ps.append(box(0.09, 0.03, 0.04, leather, bevel=0.006).at(LAMP[0] + 0.075, LAMP[1] + 0.025, LAMP[2]))
     for s in (-1, 1):
         ps.append(rivet(s * 0.108, 0.805, 0.168, 0.019))
         ps.append(rivet(s * 0.262, 0.805, 0.076, 0.019))
@@ -199,21 +196,49 @@ def arm_pieces():
     return ps
 
 
-def leg_pieces():
-    """Hanging from the hip: a cuisse, a cop at the knee with a boss on it, a greave, and a sabaton over the boot."""
+KNEE, ANKLE = dwarf.KNEE, dwarf.ANKLE
+
+
+def cuisse_pieces():
+    """Over the thigh, hanging from the hip: a barrel of plate, with a lame at its foot that laps the knee."""
     return [
-        loft([(-0.18, 0.105, 0.105), (-0.172, 0.11, 0.11), (-0.056, 0.116, 0.116), (-0.05, 0.11, 0.11)], plate, seg=8, steps=1),
-        ball(0.086, plate_d, sub=1).scale(1.05, 0.85, 1).at(0, -0.215, 0.045),
-        rivet(0, -0.215, 0.128, 0.02),
-        loft([(-0.335, 0.113, 0.113), (-0.325, 0.116, 0.116), (-0.24, 0.108, 0.108), (-0.235, 0.102, 0.102)], plate, seg=8, steps=1),
-        box(0.2, 0.1, 0.245, plate_d, bevel=0.03).at(0, -0.366, 0.068),
-        box(0.16, 0.03, 0.09, plate, bevel=0.012).at(0, -0.325, 0.14),
+        loft([(-0.172, 0.112, 0.114), (-0.164, 0.118, 0.12), (-0.056, 0.122, 0.124), (-0.05, 0.114, 0.116)], plate, seg=8, steps=1),
+        loft([(-KNEE + 0.012, 0.108, 0.11), (-KNEE + 0.018, 0.114, 0.116), (-0.15, 0.118, 0.12), (-0.144, 0.112, 0.114)], plate_d, seg=8, steps=1),
+    ]
+
+
+def greave_pieces():
+    """Over the shin, about the knee: the cop - a boss of dark plate, round, so that it sits right however the knee is
+    bent - and under it the greave."""
+    shin = ANKLE - KNEE
+    return [
+        # (Its flats lie inside its corners: it is made so much the larger, that the knee under it does not show through.)
+        ball(0.128, plate_d, sub=1).scale(1.0, 0.98, 1.02).at(0, 0, 0.006),
+        rivet(0, 0.0, 0.128, 0.022),
+        loft([(-shin + 0.012, 0.112, 0.112), (-shin + 0.022, 0.116, 0.116), (-0.04, 0.109, 0.109), (-0.032, 0.102, 0.102)], plate, seg=8, steps=1),
+        # A keel down the front of it.
+        box(0.022, shin - 0.07, 0.02, trim, bevel=0.006).at(0, -shin / 2 - 0.012, 0.106),
+    ]
+
+
+def sabaton_pieces():
+    """Over the boot, about the ankle: a shoe of plate, square in the toe, and a lame over the instep."""
+    return [
+        ball(0.122, plate_d, sub=1).scale(1.0, 0.94, 1.02).at(0, 0.0, 0.0),
+        box(0.2, 0.094, 0.245, plate_d, bevel=0.03).at(0, ANKLE - 0.366, 0.068),
+        box(0.16, 0.03, 0.09, plate, bevel=0.012).at(0, ANKLE - 0.325, 0.14),
     ]
 
 
 # ---- the shield and the spear ---------------------------------------------------------------------------------------------
 
-SHIELD = dict(h=1.2, w=0.82, keel=0.03, notch=0.17, notchW=0.06, bands=(-0.33, 0.27), bandH=0.07, shoe=0.1, gripX=0.26, gripZ=-0.11, gripLo=-0.27, gripHi=0.22)
+# The shield. As wide as a dwarf's place in the line; its foot cut to a point, the middle of its top cut out for a
+# spear. Two of them, one standing on the other as they do in the wall - the upper lapped `lap` short of the whole
+# of its pointed foot over the lower - are as long as the king is tall in his armour, to the tip of his crest.
+#   KING_TALL = (0.95 + 0.668) * 1.134 = 1.835 = 2 * h - foot + lap
+# `off` is how far the upper course stands proud of the lower, so that neither is in the other.
+SHIELD = dict(h=1.0, w=0.82, keel=0.035, foot=0.21, lap=0.045, off=0.06, notch=0.15, notchW=0.075, sillW=0.03, corner=0.07, band=0.19, bandH=0.06, boss=-0.07,
+              gripX=0.26, gripZ=-0.11, gripLo=-0.22, gripHi=0.19)
 
 
 def inset(pts, by):
@@ -234,14 +259,17 @@ def inset(pts, by):
 
 
 def shield_pieces(boss=True):
-    """The tower shield, about its middle, its face to +z: a tall plate of steel as wide as a dwarf's place in the
-    line and square at every corner - so that side by side they close edge to edge, and a second course stands on
-    the first as one course of stone stands on another. Two flat panels meet in a low ridge down its middle. A shoe of
-    dark steel along its foot, and two bands across it, run from edge to edge: in a wall they run on from one shield
-    to the next. The middle of its top is cut out for spears to lie in: the one gap a wall of them has."""
+    """About its middle, its face to +z: two flat panels of dark iron that meet in a ridge down its middle, their
+    edges swept back from it. Its foot is cut to a point, and its upper corners at the slope of the foot; the middle
+    of its top is cut out, for its bearer's spear. Side by side they close edge to edge; and a second course laps
+    over the first by its pointed feet, each over the joint between two - so that the cut in the top of each shield
+    of the lower course is left open, a port for a spear, and nothing else is.
+    What it is told by: a shoe of black plate along both edges of the foot, a band across the shoulder that runs
+    on from shield to shield in a wall, and a boss drawn up to a point over the ridge."""
     S = SHIELD
     hw, y0, y1 = S['w'] / 2, -S['h'] / 2, S['h'] / 2
-    nw, ny = S['notchW'], y1 - S['notch']
+    nw, sw, ny = S['notchW'], S['sillW'], y1 - S['notch']
+    rise = S['foot'] / hw
     sweep = math.asin(S['keel'] / hw)
 
     def out_to(z):
@@ -249,57 +277,59 @@ def shield_pieces(boss=True):
         when the panel is swept back: so that two shields side by side touch, and neither is in the other."""
         return (hw - z * math.sin(sweep)) / math.cos(sweep)
 
-    # One panel, from the ridge outwards: along the foot, up the edge, along the top, and down into the cut.
+    # One panel, from the ridge outwards: up the foot, up the side, across the corner and the top, down into the cut.
     edge = out_to(0.03)
-    outline = [(0, y0), (edge, y0), (edge, y1), (nw, y1), (nw, ny), (0, ny)]
-    face = inset(outline, [0.0, 0.034, 0.04, 0.03, 0.03, 0.0])
+    outline = [(0, y0), (edge, y0 + S['foot']), (edge, y1 - S['corner'] * rise), (edge - S['corner'], y1), (nw, y1), (sw, ny), (0, ny)]
+    face = inset(outline, [0.03, 0.036, 0.036, 0.036, 0.03, 0.02, 0.0])
     ps = []
     for side in (1, -1):
         lit = plate if side > 0 else plate_l
         panel = [prism(outline, 0.03, plate_d)]
         # The field of it, standing a hair proud of its border, and hammered.
         field = prism(face, 0.012, lit.but(vary=0.1)).at(0, 0, 0.03)
-        field.tint(0x6f7781, 0.3, lambda v: tri((v[:, 0] * 0.7 + v[:, 1]) * 9))
+        field.tint(0x2f343a, 0.22, lambda v: tri((v[:, 0] * 0.7 + v[:, 1]) * 9))
         panel.append(field)
-        # The shoe, and the two bands: each from the ridge to the very edge.
-        run = out_to(0.048)
-        panel.append(box(run, S['shoe'], 0.024, plate_d, bevel=0.006).at(run / 2, y0 + S['shoe'] / 2, 0.036))
+        # The shoe: a band of black plate up the edge of the foot, from the point of it to the side.
+        run = out_to(0.054)
+        up = S['foot'] * run / edge
+        panel.append(prism([(0, y0), (run, y0 + up), (run, y0 + up + 0.085), (0, y0 + 0.085)], 0.02, plate_d).at(0, 0, 0.034))
         for k in range(3):
-            panel.append(rivet(hw * (0.2 + 0.3 * k), y0 + S['shoe'] / 2, 0.05, 0.014))
-        for y in S['bands']:
-            panel.append(box(run, S['bandH'], 0.02, plate_d, bevel=0.005).at(run / 2, y, 0.038))
-            for x in (0.11, 0.3):
-                panel.append(rivet(x, y, 0.05, 0.013))
-        # Down the edge, where the next shield stands against it.
-        for y in (-0.44, -0.18, -0.03, 0.12, 0.42, 0.53):
-            panel.append(rivet(hw - 0.018, y, 0.032, 0.011))
-        # The cut for the spears: a cheek of bright steel on either side of it, where the shafts wear.
-        panel.append(box(0.026, S['notch'] + 0.02, 0.03, trim, bevel=0.006).at(nw + 0.013, y1 - S['notch'] / 2 - 0.01, 0.033))
+            t = 0.24 + 0.3 * k
+            panel.append(rivet(hw * t, y0 + S['foot'] * t + 0.043, 0.056, 0.014))
+        # The band across the shoulder: from the ridge to the very edge - in a wall it runs on into the next shield.
+        panel.append(box(run, S['bandH'], 0.02, plate_d, bevel=0.005).at(run / 2, S['band'], 0.038))
+        for x in (0.12, 0.3):
+            panel.append(rivet(x, S['band'], 0.05, 0.013))
+        # Down the side, where the next shield stands against it - and none where the course above laps over.
+        for y in (-0.2, -0.07, 0.06, 0.29):
+            panel.append(rivet(hw - 0.02, y, 0.034, 0.011))
+        # The cut for the spear: a cheek of worn iron up either side of it, where the shaft rubs.
+        panel.append(prism([(sw, ny), (sw + 0.026, ny), (nw + 0.026, y1), (nw, y1)], 0.009, trim).at(0, 0, 0.03))
         for g in panel:
             g.rot('y', sweep)
             ps.append(g if side > 0 else g.scale(-1, 1, 1))
-    # And the sill of it, which the lower spear lies on.
-    ps.append(box(nw * 2 + 0.05, 0.028, 0.034, trim, bevel=0.006).at(0, ny - 0.012, 0.03))
-    # The ridge itself: a bar set edge-on, from the foot to the sill - and a clasp on it over the shoe and each band,
-    # where the two halves of those are riveted together.
-    lo, hi = y0 + 0.004, ny - 0.026
+    # And the sill of it, which the spear lies on.
+    ps.append(box(sw * 2 + 0.05, 0.026, 0.034, trim, bevel=0.006).at(0, ny - 0.011, 0.027))
+    # The ridge itself: a bar set edge-on, from the point of the foot to the sill - with a clasp on it over the band,
+    # where the two halves of that are riveted together, and a lozenge over the meeting of the shoes.
+    lo, hi = y0 + 0.034, ny - 0.024
     ps.append(box(0.034, hi - lo, 0.034, plate_l.but(flat=False)).rot('y', math.pi / 4).at(0, (lo + hi) / 2, 0.026))
-    # (The one on the shoe ends with the foot: nothing of a shield stands below its foot, where the next course is.)
-    for y, h in [(y0 + S['shoe'] / 2 + 0.005, S['shoe'] - 0.01)] + [(y, S['bandH'] + 0.022) for y in S['bands']]:
-        ps.append(box(0.07, h, 0.022, steel, bevel=0.007).at(0, y, 0.05))
-        ps.append(rivet(0, y, 0.064, 0.013))
+    ps.append(box(0.072, S['bandH'] + 0.022, 0.022, steel, bevel=0.007).at(0, S['band'], 0.05))
+    ps.append(rivet(0, S['band'], 0.064, 0.013))
+    ps.append(box(0.066, 0.066, 0.02, steel, bevel=0.006).rot('z', math.pi / 4).at(0, y0 + 0.088, 0.052))
+    ps.append(rivet(0, y0 + 0.088, 0.065, 0.012))
     if boss:
-        # The boss: four faces drawn up to a point, over the ridge, on a plate of its own - between the bands.
-        by = (S['bands'][0] + S['bands'][1]) / 2
-        ps.append(box(0.21, 0.21, 0.02, plate_d, bevel=0.006).rot('z', math.pi / 4).at(0, by, 0.04))
-        ps.append(cone(0.105, 0.09, steel.but(flat=True), seg=4).rot('x', X90).at(0, by, 0.092))
-        ps.append(rivet(0, by, 0.137, 0.019))
+        # The boss: four faces drawn up to a point, over the ridge, on a plate of its own.
+        by = S['boss']
+        ps.append(box(0.2, 0.2, 0.02, plate_d, bevel=0.006).rot('z', math.pi / 4).at(0, by, 0.04))
+        ps.append(cone(0.1, 0.088, steel.but(flat=True), seg=4).rot('x', X90).at(0, by, 0.092))
+        ps.append(rivet(0, by, 0.136, 0.018))
     # Behind: the grip - an upright bar bound in leather, on two studs.
     gx, back = S['gripX'] * math.cos(sweep), -S['gripX'] * math.sin(sweep) - 0.004
     lo, hi = S['gripLo'], S['gripHi']
     ps.append(cyl(0.02, 0.02, hi - lo + 0.07, strap, seg=6).at(gx, (hi + lo) / 2, S['gripZ']))
-    for i in range(7):
-        ps.append(torus(0.021, 0.006, leather, seg=6, sides=3).at(gx, lo + 0.06 + i * 0.062, S['gripZ']))
+    for i in range(6):
+        ps.append(torus(0.021, 0.006, leather, seg=6, sides=3).at(gx, lo + 0.055 + i * 0.062, S['gripZ']))
     for y in (lo - 0.015, hi + 0.015):
         ps.append(box(0.03, 0.03, back - S['gripZ'], plate_d).at(gx, y, (back + S['gripZ']) / 2))
     return ps
@@ -307,13 +337,14 @@ def shield_pieces(boss=True):
 
 def wall_pieces(n=4):
     """A stretch of the wall, for looking at: `n` shields in the lower course and one fewer in the upper, each of
-    those over the joint between two - as the game stands them. Its foot along z = 0."""
+    those over the joint between two and lapped over them by its foot - as the game stands them. Its foot along
+    z = 0. (What the two courses are long, together: 2 * h - foot + lap.)"""
     S = SHIELD
     ps = []
     for i in range(n):
         ps += each(shield_pieces(), lambda g: g.at((i - (n - 1) / 2) * S['w'], S['h'] / 2, 0))
     for i in range(n - 1):
-        ps += each(shield_pieces(), lambda g: g.at((i - (n - 2) / 2) * S['w'], S['h'] * 1.5, 0))
+        ps += each(shield_pieces(), lambda g: g.at((i - (n - 2) / 2) * S['w'], S['h'] * 1.5 - S['foot'] + S['lap'], S['off']))
     return ps
 
 
@@ -345,7 +376,7 @@ def spear_pieces():
 def suit_pieces(skirt=False, king=False):
     """A suit as it is carried, stored or stood on a rack: the cuirass standing on its own foot, the helm on its collar."""
     foot = 0.315 if skirt else 0.45
-    ps = each(cuirass_pieces(skirt, False), lambda g: g.at(0, -foot, 0))
+    ps = each(cuirass_pieces(skirt), lambda g: g.at(0, -foot, 0))
     return ps + each(helm_pieces(king), lambda g: g.at(0, 0.985 - B - foot, 0))
 
 
@@ -542,7 +573,7 @@ def smithy_pieces():
     ps.append(box(0.8, 0.08, 0.09, oak_d, bevel=0.012).at(BX, 0.22, 0.2))
     # On it: a stake with a breastplate over it.
     ps.append(cyl(0.05, 0.07, 0.2, plate_d, seg=7).at(BX - 0.34, 0.89, 0.02))
-    ps += each(cuirass_pieces(False, False)[:3], lambda g: g.at(0, -0.45, 0).rot('y', 0.3).at(BX - 0.34, 0.93, 0.03))
+    ps += each(cuirass_pieces(False)[:3], lambda g: g.at(0, -0.45, 0).rot('y', 0.3).at(BX - 0.34, 0.93, 0.03))
     # The skull of a helm, upside down, with its band lying by it; sheets of plate; rivets in a bowl.
     skull = ring8([(0.19, 0.2), (0.186, 0.14), (0.13, 0.05), (0.05, 0.008), (0.004, 0)], plate)
     inside = ring8([(0.184, 0.2), (0.18, 0.14), (0.124, 0.056), (0.05, 0.016), (0.004, 0.01)], plate_d)
@@ -591,7 +622,9 @@ def build():
         P('kingHelm', helm_pieces(True), ao=(0.3, 0.5), edge=0.45),
         P('cuirass', cuirass_pieces(), ao=(0.35, 0.65), edge=0.45),
         P('arm', arm_pieces(), ao=(0.2, 0.5), edge=0.45),
-        P('leg', leg_pieces(), ao=(0.2, 0.5), edge=0.45),
+        P('cuisse', cuisse_pieces(), ao=(0.2, 0.5), edge=0.45),
+        P('greave', greave_pieces(), ao=(0.2, 0.5), edge=0.45),
+        P('sabaton', sabaton_pieces(), ao=(0.2, 0.5), edge=0.45),
         P('shield', shield_pieces(), ao=(0.12, 0.6), edge=0.5),
         P('spear', spear_pieces(), ao=None, edge=0.45),
     ]
@@ -614,7 +647,9 @@ def lineup(group='preview'):
     st('cuirass', 'cuirass', (0, 0, 0))
     for s in (-1, 1):
         st('arm%d' % s, 'arm', (s * SHOULDER_X, 0.9, 0))
-        st('leg%d' % s, 'leg', (s * 0.115, 0.42, 0))
+        st('cuisse%d' % s, 'cuisse', (s * 0.115, 0.42, 0))
+        st('greave%d' % s, 'greave', (s * 0.115, 0.42 - KNEE, 0))
+        st('sabaton%d' % s, 'sabaton', (s * 0.115, 0.42 - ANKLE, 0))
     st('kinghelm', 'kingHelm', (1.0, NK, 0))
     st('shield', 'shield', (2.0, 0.6, 0))
     st('spear', 'spear', (2.7, 0, 0))
@@ -630,7 +665,8 @@ def lineup(group='preview'):
     st('krs', 'kingRackSuit', (12.2, 0, 0))
     st('smithy', 'smithy', (15.5, 0, 0))
     # A dwarf under the armour, to see that it fits.
-    for n, m, at in (('head', 'head', (0, NK, 0)), ('b0', 'beard0', (0, NK, 0)), ('hand1', 'hand', (SHOULDER_X, 0.9, 0)), ('hand-1', 'hand', (-SHOULDER_X, 0.9, 0)), ('arm1', 'arm', (SHOULDER_X, 0.9, 0)), ('arm-1', 'arm', (-SHOULDER_X, 0.9, 0)), ('leg1', 'leg', (0.115, 0.42, 0)), ('leg-1', 'leg', (-0.115, 0.42, 0))):
+    for n, m, at in (('head', 'head', (0, NK, 0)), ('b0', 'beard0', (0, NK, 0)), ('hand1', 'hand', (SHOULDER_X, 0.9, 0)), ('hand-1', 'hand', (-SHOULDER_X, 0.9, 0)), ('arm1', 'arm', (SHOULDER_X, 0.9, 0)), ('arm-1', 'arm', (-SHOULDER_X, 0.9, 0)), ('thigh1', 'thigh', (0.115, 0.42, 0)), ('thigh-1', 'thigh', (-0.115, 0.42, 0)), ('shin1', 'shin', (0.115, 0.42 - KNEE, 0)), ('shin-1', 'shin', (-0.115, 0.42 - KNEE, 0)),
+                     ('boot1', 'boot', (0.115, 0.42 - ANKLE, 0)), ('boot-1', 'boot', (-0.115, 0.42 - ANKLE, 0))):
         dskit.stand('a.d.' + n, m, at, group=group)
     dskit.show('parts', False)
     dskit.show(GROUP, False)

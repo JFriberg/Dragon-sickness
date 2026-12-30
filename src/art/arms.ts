@@ -10,14 +10,15 @@ const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z
 const X90 = Math.PI / 2;
 const rr = (i: number, k: number): number => ((i * 7919 + k * 104729) % 1000) / 1000;
 
-// The arms of the hold are all of one metal: bright steel, from the helm to the foot of the shield. Plate is
-// hammered, not turned: its curves are left in facets, so that each catches the light its own way. A shade
-// lighter and a shade darker of the same steel tell one plate from the next; rivets and edges are brighter still.
-const plate: Skin = { c: 0x98a1ab, metal: 0.9, rough: 0.34, vary: 0.07, smooth: false };
-const plateL: Skin = { c: 0xb3bbc4, metal: 0.9, rough: 0.3, vary: 0.06, smooth: false };
-const plateD: Skin = { c: 0x69717b, metal: 0.9, rough: 0.42, vary: 0.06, smooth: false };
-const steel: Skin = { c: 0xc8ced5, metal: 0.9, rough: 0.28 };
-const trim: Skin = { c: 0xdce1e6, metal: 0.9, rough: 0.25 };
+// The arms of the hold are all of one metal: dark iron, from the helm to the foot of the shield - black from the
+// forge and oiled, not polished: grim to look at. Plate is hammered, not turned: its curves are left in facets,
+// so that each catches the light its own way. A shade lighter and a shade darker of the same iron tell one plate
+// from the next; rivets, edges and what is worn are rubbed to a duller grey.
+const plate: Skin = { c: 0x596069, metal: 0.88, rough: 0.46, vary: 0.08, smooth: false };
+const plateL: Skin = { c: 0x6b727c, metal: 0.88, rough: 0.42, vary: 0.07, smooth: false };
+const plateD: Skin = { c: 0x383d45, metal: 0.88, rough: 0.54, vary: 0.07, smooth: false };
+const steel: Skin = { c: 0x868d96, metal: 0.9, rough: 0.38 };
+const trim: Skin = { c: 0x989fa7, metal: 0.9, rough: 0.35 };
 // Gold is for the king's helm, and for nothing else.
 const gold: Skin = { c: 0xe0ae3a, metal: 0.95, rough: 0.3, vary: 0.05, smooth: false };
 const goldD: Skin = { c: 0xb07f22, metal: 0.95, rough: 0.36, vary: 0.05, smooth: false };
@@ -133,7 +134,7 @@ function kingHelmParts(): Geo[] {
  * plate is riveted across the chest; a gorget rises to the chin; the belt goes over all, with the ring
  * the lantern hangs by; and under the belt hangs a skirt of two lames. It is drawn in place of the tunic.
  */
-function cuirassParts(skirt = true, worn = true): Geo[] {
+function cuirassParts(skirt = true): Geo[] {
   // Every ring of it is turned on the same eight sides, and pressed to the same oval: broad, and no
   // deeper than the dwarf's own chest - its beard still lies over it.
   const ring = (profile: [number, number][], skin: Skin, caps: 'both' | 'none' = 'none'): Geo => lathe(profile, 8, skin, caps).scale(0.9, 1, 0.565);
@@ -145,11 +146,6 @@ function cuirassParts(skirt = true, worn = true): Geo[] {
     ring([[0.252, 0.468], [0.258, 0.535]], leather),
     at(box(0.11, 0.1, 0.03, plateL, 0.008), 0, 0.5, 0.157),
   ];
-  if (worn) {
-    // The ring the lantern hangs by, on a strap from the belt.
-    out.push(at(torus(0.03, 0.009, 8, 4, plateD), JOINT.lampX + 0.03, JOINT.lampY + 0.02, JOINT.lampZ));
-    out.push(at(box(0.09, 0.03, 0.04, leather), JOINT.lampX + 0.075, JOINT.lampY + 0.025, JOINT.lampZ));
-  }
   // Rivets in the band: one in each of the two faces of the breast, and one at either side.
   for (const s of [-1, 1]) {
     out.push(at(ball(0.019, trim, 5, 4), s * 0.108, 0.805, 0.166));
@@ -180,67 +176,84 @@ function armParts(): Geo[] {
   ];
 }
 
-/** The plates of a leg, hanging from the hip: a cuisse, a cop at the knee with a boss on it, a greave, and a sabaton over the boot. */
-function legParts(): Geo[] {
-  return [
-    at(cyl(0.113, 0.105, 0.13, 8, plate), 0, -0.115, 0),
-    at(ball(0.086, plateD, 7, 5).scale(1.05, 0.85, 1), 0, -0.215, 0.045),
-    at(ball(0.02, trim, 5, 4), 0, -0.215, 0.128),
-    at(cyl(0.106, 0.113, 0.1, 8, plate), 0, -0.285, 0),
-    at(box(0.2, 0.1, 0.245, plateD, 0.03), 0, -0.366, 0.068),
-  ];
+/**
+ * The plates of a leg, in three as the leg is (see `JOINT.knee` and `JOINT.ankle`): a cuisse over the thigh,
+ * hanging from the hip; about the knee, the cop - a round boss, so that it sits right however the knee is bent -
+ * and the greave under it; and about the ankle, a sabaton over the boot.
+ */
+function cuisseParts(): Geo[] {
+  return [at(cyl(0.122, 0.116, 0.122, 8, plate), 0, -0.111, 0), at(cyl(0.118, 0.11, 0.05, 8, plateD), 0, -JOINT.knee + 0.035, 0)];
+}
+function greaveParts(): Geo[] {
+  const shin = JOINT.ankle - JOINT.knee;
+  return [at(ball(0.118, plateD, 7, 5), 0, 0, 0.006), at(ball(0.022, trim, 5, 4), 0, 0, 0.128), at(cyl(0.106, 0.114, shin - 0.045, 8, plate), 0, -shin / 2 - 0.012, 0)];
+}
+function sabatonParts(): Geo[] {
+  const A = JOINT.ankle;
+  return [at(ball(0.112, plateD, 7, 5), 0, 0, 0), at(box(0.2, 0.094, 0.245, plateD, 0.03), 0, A - 0.366, 0.068), at(box(0.16, 0.03, 0.09, plate, 0.012), 0, A - 0.325, 0.14)];
 }
 
 // ---- the shield and the spear -------------------------------------------------------------------------------
 
 /**
- * The tower shield: how tall and how wide it is - as wide as a dwarf's place in the line, to the hair, so
- * that side by side they close edge to edge; how far its edges lie behind the ridge down its middle; how
- * deep the cut for the spears in the middle of its top is, and half how wide; where its two bands run,
- * and how high its shoe is. And where its grip is, from its middle: a bar that stands upright behind the
- * panel at the bearer's left, from `gripLo` to `gripHi`.
+ * The shield: how tall and how wide it is - as wide as a dwarf's place in the line, to the hair, so that side
+ * by side they close edge to edge; how far its edges lie behind the ridge down its middle; how high the point
+ * of its foot is cut; how deep the cut for a spear in the middle of its top is, half how wide at its mouth and
+ * at its sill; how much is cut off its upper corners; where its band runs, and its boss stands. And where its
+ * grip is, from its middle: a bar that stands upright behind the panel at the bearer's left, from `gripLo` to
+ * `gripHi`.
+ *
+ * In the wall a second course stands on the first, each shield over the joint between two, and lapped over
+ * them by its pointed foot - all of it but `lap`: so that over the cut in the top of each lower shield there
+ * is left a port, and nowhere else. It stands `off` proud of the lower course, so that neither is in the
+ * other. The two courses together are `2 * h - foot + lap` long: 1.835, which is what the king stands in his
+ * armour, to the tip of his crest.
  */
-export const SHIELD = { h: 1.2, w: 0.82, keel: 0.03, notch: 0.17, notchW: 0.06, bands: [-0.33, 0.27], bandH: 0.07, shoe: 0.1, gripX: 0.26, gripZ: -0.11, gripLo: -0.27, gripHi: 0.22 };
+export const SHIELD = {
+  h: 1.0, w: 0.82, keel: 0.035, foot: 0.21, lap: 0.045, off: 0.06, notch: 0.15, notchW: 0.075, sillW: 0.03, corner: 0.07, band: 0.19, bandH: 0.06, boss: -0.07,
+  gripX: 0.26, gripZ: -0.11, gripLo: -0.22, gripHi: 0.19,
+};
 
 /**
- * The tower shield, about its middle, its face to +z: all of steel, and nearly as tall as the dwarf
- * behind it. A plate square at every corner, so that side by side they close edge to edge and a second
- * course stands on the first as one course of stone on another: two flat panels that meet in a low ridge
- * down its middle. A shoe of darker steel along its foot and two bands across it run from edge to edge -
- * in a wall they run on from one shield to the next. The middle of its top is cut out, for spears to lie
- * in: the one gap a wall of them has. A boss stands on the ridge. Behind, an upright grip.
+ * The shield, about its middle, its face to +z: all of dark iron. Two flat panels that meet in a low ridge
+ * down its middle, their edges swept back from it. Its foot is cut to a point, and its upper corners at the
+ * slope of the foot; the middle of its top is cut out, for its bearer's spear. A shoe of black plate runs up
+ * both edges of the foot, and a band across the shoulder from edge to edge - in a wall it runs on from one
+ * shield to the next. A boss stands on the ridge. Behind, an upright grip.
  */
 function shieldParts(boss = true): Geo[] {
-  const S = SHIELD, hw = S.w / 2, y0 = -S.h / 2, y1 = S.h / 2, nw = S.notchW, ny = y1 - S.notch;
+  const S = SHIELD, hw = S.w / 2, y0 = -S.h / 2, y1 = S.h / 2, nw = S.notchW, sw = S.sillW, ny = y1 - S.notch;
+  const rise = S.foot / hw;
   const sweep = Math.asin(S.keel / hw);
+  // How far out from the ridge a piece whose face stands at `z` may run, to end at the shield's edge when the panel is swept back.
+  const outTo = (z: number): number => (hw - z * Math.sin(sweep)) / Math.cos(sweep);
+  const edge = outTo(0.03), run = outTo(0.054), up = (S.foot * run) / edge;
+  const outline: [number, number][] = [[0, y0], [edge, y0 + S.foot], [edge, y1 - S.corner * rise], [edge - S.corner, y1], [nw, y1], [sw, ny], [0, ny]];
+  const face: [number, number][] = [[0, y0 + 0.036], [edge - 0.036, y0 + S.foot + 0.016], [edge - 0.036, y1 - S.corner * rise - 0.02], [edge - S.corner - 0.02, y1 - 0.036], [nw + 0.03, y1 - 0.036], [sw + 0.036, ny - 0.02], [0, ny - 0.02]];
   const out: Geo[] = [];
   for (const side of [1, -1]) {
-    // (The two panels are a shade apart: the ridge shows in any light.) Each is the plate up to the cut, and its shoulder beside the cut.
-    const lit = side > 0 ? plate : plateL;
+    // (The two panels are a shade apart: the ridge shows in any light.)
     const panel: Geo[] = [
-      at(box(hw, ny - y0, 0.03, plateD), hw / 2, (y0 + ny) / 2, 0.015),
-      at(box(hw - nw, S.notch, 0.03, plateD), (hw + nw) / 2, y1 - S.notch / 2, 0.015),
-      at(box(hw - 0.034, ny - y0 - 0.04, 0.012, lit), (hw - 0.034) / 2, (y0 + ny) / 2 + 0.02, 0.036),
-      at(box(hw - nw - 0.064, S.notch - 0.03, 0.012, lit), (hw + nw) / 2 - 0.002, y1 - S.notch / 2 - 0.015, 0.036),
-      at(box(hw, S.shoe, 0.024, plateD), hw / 2, y0 + S.shoe / 2, 0.036),
-      at(box(0.026, S.notch + 0.02, 0.03, trim), nw + 0.013, y1 - S.notch / 2 - 0.01, 0.033),
+      prism(outline, 0.03, plateD),
+      at(prism(face, 0.012, side > 0 ? plate : plateL), 0, 0, 0.03),
+      at(prism([[0, y0], [run, y0 + up], [run, y0 + up + 0.085], [0, y0 + 0.085]], 0.02, plateD), 0, 0, 0.034),
+      at(box(run, S.bandH, 0.02, plateD), run / 2, S.band, 0.038),
+      at(prism([[sw, ny], [sw + 0.026, ny], [nw + 0.026, y1], [nw, y1]], 0.009, trim), 0, 0, 0.03),
     ];
-    for (const y of S.bands) panel.push(at(box(hw, S.bandH, 0.02, plateD), hw / 2, y, 0.038));
-    for (const y of [-0.18, 0.12, 0.42]) panel.push(at(ball(0.012, trim, 5, 4), hw - 0.018, y, 0.032));
+    for (const y of [-0.2, -0.07, 0.06, 0.29]) panel.push(at(ball(0.011, trim, 5, 4), hw - 0.02, y, 0.034));
     for (const g of panel) {
       g.rotateY(sweep);
       out.push(side > 0 ? g : mirrorX(g));
     }
   }
-  // The sill of the cut, and the ridge itself: a bar set edge-on, from the foot to the sill.
-  out.push(at(box(nw * 2 + 0.05, 0.028, 0.034, trim), 0, ny - 0.012, 0.03));
-  const lo = y0 + 0.004, hi = ny - 0.026;
+  // The sill of the cut, and the ridge itself: a bar set edge-on, from the point of the foot to the sill.
+  out.push(at(box(sw * 2 + 0.05, 0.026, 0.034, trim), 0, ny - 0.011, 0.027));
+  const lo = y0 + 0.034, hi = ny - 0.024;
   out.push(at(box(0.034, hi - lo, 0.034, plateL).rotateY(Math.PI / 4), 0, (lo + hi) / 2, 0.026));
   if (boss) {
-    // The boss: four faces drawn up to a point, over the ridge - between the bands.
-    const by = (S.bands[0] + S.bands[1]) / 2;
-    out.push(at(cone(0.105, 0.09, 4, trim).rotateX(X90), 0, by, 0.092));
-    out.push(at(ball(0.02, trim, 5, 4), 0, by, 0.137));
+    // The boss: four faces drawn up to a point, over the ridge.
+    out.push(at(cone(0.1, 0.088, 4, steel).rotateX(X90), 0, S.boss, 0.092));
+    out.push(at(ball(0.018, trim, 5, 4), 0, S.boss, 0.136));
   }
   // Behind: the grip - an upright bar bound in leather, on two studs.
   const gx = S.gripX * Math.cos(sweep), back = -S.gripX * Math.sin(sweep) - 0.004;
@@ -285,7 +298,7 @@ function spearParts(): Geo[] {
  */
 function suitParts(skirt = false, king = false): Geo[] {
   const foot = skirt ? 0.315 : 0.45;
-  const out = cuirassParts(skirt, false).map((g) => g.translate(0, -foot, 0));
+  const out = cuirassParts(skirt).map((g) => g.translate(0, -foot, 0));
   for (const g of king ? kingHelmParts() : helmParts()) out.push(g.translate(0, 0.985 - (HELM_RIM - JOINT.neckY) - foot, 0));
   return out;
 }
@@ -528,7 +541,7 @@ function smithy(): Geo {
   parts.push(at(box(0.8, 0.08, 0.09, oakD), BX, 0.22, 0.2));
   // On it: a stake with a breastplate over it, bright where it has been beaten and dull where it has not.
   parts.push(at(cyl(0.05, 0.07, 0.2, 6, plateD), BX - 0.34, 0.89, 0.02));
-  for (const g of cuirassParts(false, false).slice(0, 3)) parts.push(g.translate(0, -0.45, 0).rotateY(0.3).translate(BX - 0.34, 0.93, 0.03));
+  for (const g of cuirassParts(false).slice(0, 3)) parts.push(g.translate(0, -0.45, 0).rotateY(0.3).translate(BX - 0.34, 0.93, 0.03));
   // The skull of a helm, upside down, with its band lying by it; sheets of plate; rivets in a bowl.
   parts.push(at(lathe([[0.19, 0.2], [0.186, 0.14], [0.13, 0.05], [0.05, 0.008], [0, 0]], 8, plate, 'none'), BX + 0.2, 0.795, 0.2));
   parts.push(at(torus(0.19, 0.016, 8, 4, plateL), BX + 0.2, 0.805, -0.2));
@@ -559,13 +572,18 @@ function smithy(): Geo {
 // ---- all of it ------------------------------------------------------------------------------------------------
 
 export interface ArmsLib {
-  /** Worn: the helm about the neck, the cuirass from the feet, the plates of an arm from the shoulder and of a leg from the hip. */
+  /**
+   * Worn: the helm about the neck, the cuirass from the feet, the plates of an arm from the shoulder; and of a
+   * leg, the cuisse from the hip, the greave about the knee and the sabaton about the ankle.
+   */
   helm: Geo;
   /** The king's own helm, worn as the other is. */
   kingHelm: Geo;
   cuirass: Geo;
   arm: Geo;
-  leg: Geo;
+  cuisse: Geo;
+  greave: Geo;
+  sabaton: Geo;
   /** The shield about its middle, its face to +z; the spear on its butt. */
   shield: Geo;
   spear: Geo;
@@ -586,22 +604,27 @@ let lib: ArmsLib | null = null;
 export function armsLib(): ArmsLib {
   if (lib) return lib;
   // Made in Blender (art/blender/arms.py); what is built here stands in for any part that has not come.
-  const m = (name: string, g: Geo): Geo => made('arms', name, g);
+  // (Each is given as a way of building it, and is built only where there is none from Blender: the loads
+  // and the heaps, which are built all together, once for whichever of them is wanted first.)
+  const m = (name: string, g: () => Geo): Geo => made('arms', name, g);
+  let loads: Geo[] | null = null, piles: Geo[][] | null = null;
   lib = {
-    helm: m('helm', model(helmParts(), { dist: 0.4, strength: 0.6, ground: null })),
-    kingHelm: m('kingHelm', model(kingHelmParts(), { dist: 0.4, strength: 0.5, ground: null })),
-    cuirass: m('cuirass', model(cuirassParts(), { dist: 0.5, strength: 0.7, ground: null })),
-    arm: m('arm', model(armParts(), noAO)),
-    leg: m('leg', model(legParts(), noAO)),
-    shield: m('shield', model(shieldParts(), { dist: 0.12, strength: 0.6, ground: null })),
-    spear: m('spear', model(spearParts(), false)),
-    loads: armsLoads().map((g, i) => m(`load${i}`, g)),
-    piles: armsPiles().map((row, k) => row.map((g, i) => m(`pile${k}${i}`, g))),
-    rack: m('rack', rack()),
-    rackSuit: m('rackSuit', rackSuit()),
-    kingRack: m('kingRack', kingRack()),
-    kingRackSuit: m('kingRackSuit', rackSuit(true)),
-    smithy: m('smithy', smithy()),
+    helm: m('helm', () => model(helmParts(), { dist: 0.4, strength: 0.6, ground: null })),
+    kingHelm: m('kingHelm', () => model(kingHelmParts(), { dist: 0.4, strength: 0.5, ground: null })),
+    cuirass: m('cuirass', () => model(cuirassParts(), { dist: 0.5, strength: 0.7, ground: null })),
+    arm: m('arm', () => model(armParts(), noAO)),
+    cuisse: m('cuisse', () => model(cuisseParts(), noAO)),
+    greave: m('greave', () => model(greaveParts(), noAO)),
+    sabaton: m('sabaton', () => model(sabatonParts(), noAO)),
+    shield: m('shield', () => model(shieldParts(), { dist: 0.12, strength: 0.6, ground: null })),
+    spear: m('spear', () => model(spearParts(), false)),
+    loads: [0, 1, 2, 3].map((i) => m(`load${i}`, () => (loads ??= armsLoads())[i])),
+    piles: [0, 1, 2].map((k) => [0, 1, 2, 3].map((i) => m(`pile${k}${i}`, () => (piles ??= armsPiles())[k][i]))),
+    rack: m('rack', () => rack()),
+    rackSuit: m('rackSuit', () => rackSuit()),
+    kingRack: m('kingRack', () => kingRack()),
+    kingRackSuit: m('kingRackSuit', () => rackSuit(true)),
+    smithy: m('smithy', () => smithy()),
   };
   return lib;
 }

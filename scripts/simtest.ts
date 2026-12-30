@@ -6,7 +6,7 @@ import {
 } from '../src/sim/blocks';
 import { ARMS, BODY, DAY, DWARF, KEEP, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { WORKS_FIRE } from '../src/sim/blocks';
-import { A_BUILD, A_TEND, Game, KING_ID, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
+import { A_BUILD, A_TEND, Game, KING_ID, blockSpot, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, daleMid } from '../src/sim/gen';
 import { demo } from '../src/demo';
 import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
@@ -1665,7 +1665,17 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   run(gg, 300, () => gg.gateLevel === 1);
   check('the plank door takes twenty wood', gg.gateLevel === 1 && have(gg, R_WOOD) === 0 && GATES[1].cost[0][1] === 20, `${have(gg, R_WOOD)} wood left`);
   // The next, with nothing to build it of: it waits, and nobody is kept from other work by it.
+  // (The plank door is shut for the night, to see what planning the next does to it.)
+  gg.setGate(true);
+  const wasShut = gg.gateShut;
   check('the timber gate is planned on it', gg.planGate() === '' && gg.gatePlan?.level === 2 && gg.nextGate?.level === 2);
+  gg.setGate(true);
+  check('the gate that stood is taken down while the next is built: the way stands open to all, and it does not shut',
+    wasShut && gg.gateDown && !gg.gateShut && gg.wayOpen, `${wasShut ? 'was shut' : 'was open'}; now ${gg.gateShut ? 'shut' : 'open'}, ${gg.gateDown ? 'down' : 'standing'}`);
+  {
+    const again = reread(gg);
+    check('and it is read back down with a saved game', again.gateDown && !again.gateShut && again.gatePlan?.level === 2);
+  }
   run(gg, 30);
   check('with no wood to be had it waits, and nobody stands about over it', gg.gateLevel === 1 && gg.gatePlan?.got[R_WOOD] === 0 && gg.dwarfs.every((d) => !d.task || d.task.kind !== 'timber'));
   check('and it is said that it waits for wood', (gg.lacking & (1 << R_WOOD)) !== 0, `lacking ${gg.lacking}`);
@@ -1677,6 +1687,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // Called off half way: what was brought for it is laid down before the gate, and nothing is lost.
   const off = gg.cancel({ x0: GATE_X - 1, y0: GROUND, z0: GATE_Z - 1, x1: GATE_X, y1: GROUND + 1, z1: GATE_Z - 1 });
   run(gg, 4);
+  gg.setGate(true);
+  check('called off, the gate that stood is a gate again: it shuts', !gg.gateDown && gg.gateShut && gg.gateLevel === 1);
+  gg.setGate(false);
   check('called off half way, what was brought for it is laid down again: nothing is lost', off > 0 && !gg.gatePlan && half >= 16 && have(gg, R_WOOD) === 50 && gg.gateLevel === 1,
     `${half} had been brought; ${have(gg, R_WOOD)} wood about`);
   gg.planGate();
@@ -1684,19 +1697,22 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('the timber gate takes twice the wood, and is three high',
     gg.gateLevel === 2 && have(gg, R_WOOD) === 10 && GATES[2].cost[0][1] === 2 * GATES[1].cost[0][1] && isVoid(gw.get(GATE_X - 1, GROUND + 2, GATE_Z - 1)) && isVoid(gw.get(GATE_X, GROUND + 2, GATE_Z - 2)) &&
     SOLID[gw.get(GATE_X + 1, GROUND, GATE_Z - 1)] === 1 && SOLID[gw.get(GATE_X, GROUND + 3, GATE_Z - 1)] === 1, `${have(gg, R_WOOD)} wood left`);
-  // The great gate wants iron as well: the six bars they brought, and four more. It is shut while they build.
+  // The great gate wants iron as well: the six bars they brought, and four more. The timber gate is out while they build: there is nothing to shut.
   wood(50);
   gg.layDown(GATE_X + 4, GROUND, ROAD_Z + 2, R_IRON, 4);
   gg.planGate();
   gg.setGate(true);
+  const openWhile = gg.gateDown && !gg.gateShut;
   run(gg, 700, () => gg.gateLevel === 3);
+  const upAgain = !gg.gateDown && !gg.gateShut;
+  gg.setGate(true);
   check('the great gate takes iron as well as wood, and there is none greater', gg.gateLevel === 3 && have(gg, R_WOOD) === 0 && have(gg, R_IRON) === 0 && gg.nextGate === null && gg.planGate() !== '',
     `${have(gg, R_WOOD)} wood and ${have(gg, R_IRON)} iron left after ${gg.time.toFixed(0)} s`);
   check('it is three wide and four high, in a frame of carved stone',
     isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)) && gw.get(GATE_X - 2, GROUND, GATE_Z - 1) === GATEWORK && gw.get(GATE_X + 2, GROUND + 2, GATE_Z - 1) === RUNE &&
     gw.get(GATE_X, GROUND + 5, GATE_Z - 1) === RUNE && gw.get(GATE_X, GROUND - 1, GATE_Z - 1) === GATEWORK && Math.abs(gg.doorX - (GATE_X + 0.5)) < 0.01);
-  check('shut while it was built, it is shut when it stands: all of the new way is barred',
-    gg.gateShut && base(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT && base(gw.get(GATE_X - 1, GROUND, GATE_Z - 1)) === GATE_SHUT && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)));
+  check('down while it was built, it shuts once it stands: all of the new way is barred',
+    openWhile && upAgain && gg.gateShut && base(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT && base(gw.get(GATE_X - 1, GROUND, GATE_Z - 1)) === GATE_SHUT && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)));
 }
 
 // ---- the furnaces and the mint, to the second ---------------------------------------------------------------
@@ -2140,6 +2156,36 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     check('with the racks full, arms laid by are set down for the stores: nobody stays armed, and nothing is lost',
       ag.armedCount === 0 && ag.racked().join() === '8,8,8' && kr.arms.join() === '1,1,1' && have(ag, R_ARMOUR) === 2 && have(ag, R_SHIELD) === 2 && have(ag, R_SPEAR) === 1,
       `${ag.armedCount} armed, racks ${ag.racked().join('/')}, in the stores ${ARMS.kinds.map((k) => have(ag, k)).join('/')}`);
+    // The king arms alone: nobody is called, though there are sets for them - and whoever went armed lays its arms by.
+    {
+      const said: boolean[] = [];
+      const hear = (seconds: number, until: () => boolean): void => {
+        for (let i = 0; i < seconds * 30 && !(i % 15 === 0 && until()); i++) {
+          ag.tick(TICK);
+          for (const e of ag.events) if (e.type === 'muster') said.push(e.alone);
+          ag.events.length = 0;
+        }
+      };
+      const why = ag.setMuster(true, true);
+      hear(120, () => ag.kingArmed);
+      hear(40, () => false);
+      check('the king can arm alone: he goes armed, and none of the dwarfs is called though there are sets for them',
+        why === '' && ag.kingArmed && ag.muster && ag.alone && ag.armedCount === 0 && ag.bandOf().length === 0 && ag.racked().join() === '8,8,8',
+        `${why || 'armed'}: ${ag.armedCount} dwarfs armed, racks ${ag.racked().join('/')}`);
+      const again = reread(ag);
+      check('and that he is alone is read back with a saved game', again.alone && again.muster && again.kingArmed && again.armedCount === 0);
+      // The call to arms on top of that brings the dwarfs after him; and alone again sends them back.
+      ag.setMuster(true, false);
+      hear(240, () => ag.armedCount >= 2);
+      const called = ag.armedCount;
+      ag.setMuster(true, true);
+      hear(300, () => ag.armedCount === 0);
+      check('called to arms after that, the dwarfs arm too - and with the king alone again they lay their arms by, and he keeps his',
+        called >= 2 && ag.armedCount === 0 && ag.kingArmed && ag.alone, `${called} armed at the call; ${ag.armedCount} now`);
+      ag.setMuster(false);
+      hear(2, () => false);
+      check('at ease, he lays his own by: and it is said each time', !ag.kingArmed && !ag.alone && said.join() === 'true,false,true,false', said.join());
+    }
     // His rack is taken down while he goes armed: at ease, his set goes on one of the dwarfs' - and there is nowhere to call from.
     ag.hang(two[0], [0, 0, 0]);
     ag.setMuster(true);
@@ -2479,25 +2525,94 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   drills.length = 0;
   stabs.length = 0;
   asOne = true;
-  go(150, () => fell[1] >= 3);
+  // (They come up to the wall: and for as long as nobody gives the word, no spear goes out.)
+  go(60, () => wg.traders.some((t) => t.raid && t.foe !== -1 && Math.hypot(t.rx - k.x, t.rz - k.z) < WAR.reach - 0.5));
+  go(1.5);
+  const unbidden = drills.length + stabs.length;
+  check('with the shields up no spear goes out of itself: they wait for the word', unbidden === 0 && fell[1] === 0 && wg.traders.some((t) => t.raid), `${unbidden} thrusts unbidden`);
+  // Held, they go on: turn about.
+  wg.thrust(true);
+  go(150, () => fell[1] >= 3 && drills.length >= 4);
+  wg.thrustEnd();
   check('raiders who find the block between them and the gate go for it', raiders0 === 3 && went > 0, `${raiders0} came; ${went} steps of time with one of them going for the band`);
-  check('and are struck down on its spears, far from the gate', fell[1] === 3 && fellZ.every((z) => z >= GATE_Z + 6) && fell[0] === 0 && band().every((d) => d.hp > 80 && d.stun <= 0) && wg.kingHp > 80,
+  check('and are struck down on its spears, far from the gate', fell[1] === 3 && fellZ.every((z) => z >= GATE_Z + 6) && fell[0] === 0 && band().every((d) => d.hp > 60 && d.stun <= 0) && wg.kingHp > 60,
     `${fell[1]} fell, at z ${fellZ.join('/')}; the band's least ${Math.min(...band().map((d) => d.hp)).toFixed(1)}, the king ${wg.kingHp.toFixed(1)}`);
   {
-    // The front rank thrusts, and draws back; then the rear rank; and so on. A drill that has stopped begins again with the front.
+    // The front rank thrusts, and draws back; then the rear rank; and so on, for as long as the word is held.
     const beat = WAR.beat * 2;
-    const inTurn = drills.length > 0 && drills[0].rank === 1 && drills.every((d, i) => {
-      if (i === 0) return true;
-      const p = drills[i - 1], gap = d.t - p.t;
-      return Math.abs(gap - beat) < TICK * 1.5 ? d.rank !== p.rank : gap > beat && d.rank === 1;
-    });
+    const inTurn = drills.length > 1 && drills[0].rank === 1 && drills.every((d, i) => i === 0 || (Math.abs(d.t - drills[i - 1].t - beat) < TICK * 1.5 && d.rank !== drills[i - 1].rank));
     const home = stabs.length >= 3 && stabs.every((t) => drills.some((d) => Math.abs(t - d.t - WAR.beat) < TICK * 1.5));
-    check('with the shields up they thrust by ranks: the front rank out and back, then the rear rank out and back - each rank as one',
+    check('held, they thrust by ranks: the front rank out and back, then the rear rank out and back - each rank as one',
       inTurn && asOne, `${drills.map((d) => `${d.rank}@${d.t.toFixed(1)}`).join(' ')}; ${asOne ? 'as one' : 'not as one'}`);
     check('and a spear goes home at the full reach of its thrust: not before', home, `${stabs.length} went home`);
   }
+  {
+    const t0 = drills.length;
+    go(3);
+    check('and with the word let go they stop', drills.length === t0, `${drills.length - t0} more`);
+    // One click is one thrust, of one rank: whichever it is the turn of; the next is the other's.
+    const last = drills[t0 - 1].rank;
+    wg.thrust();
+    go(WAR.beat * 2 + 0.2);
+    const one = drills.slice(t0).map((d) => d.rank).join();
+    wg.thrust();
+    go(WAR.beat * 2 + 0.2);
+    const two = drills.slice(t0).map((d) => d.rank).join();
+    go(2);
+    const next = last === 1 ? 2 : 1;
+    check('a click is one thrust, of the rank whose turn it is; the next click is the other rank - and no more than was asked for',
+      one === `${next}` && two === `${next},${last}` && drills.length === t0 + 2, `the last held was ${last}; after one click ${one || 'none'}; after two ${two || 'none'}; then ${drills.length - t0}`);
+  }
   go(WAR.lie + 3);
   check('they lie where they fell a while, and are gone', wg.traders.filter((t) => t.raid).length === 0 && wg.foes === 0);
+  // The other order: a single line, bent like a bow - the king at the middle of it and the furthest forward.
+  {
+    const sp = { side: 0, back: 0, turn: 0 };
+    const why = wg.setWall(true, true);
+    go(90, set);
+    go(1);
+    const all = band();
+    const offs = all.map((d) => d.off).sort((p, q) => p - q);
+    const whole = offs.every((o) => Number.isInteger(o) && o !== 0) && new Set(offs).size === offs.length && Math.max(...offs.map(Math.abs)) === Math.ceil(all.length / 2);
+    let bowed = true, out = true, closed = true;
+    const edge: [number, number][] = [[k.x + Math.sin(wg.unitAng) * WAR.bowOut, k.z + Math.cos(wg.unitAng) * WAR.bowOut]];
+    for (const d of all) {
+      blockSpot(true, 1, d.off, sp);
+      if (Math.abs(fwd(d) + sp.back) > 0.1 || Math.abs(along(d) - sp.side) > 0.1 || (d.off !== 0 && sp.back <= 0)) bowed = false;
+      if (Math.abs(round(d.face - wg.unitAng - sp.turn)) > 0.06 || Math.sign(sp.turn) !== Math.sign(d.off)) out = false;
+      edge.push([d.rx + Math.sin(d.face) * WAR.bowOut, d.rz + Math.cos(d.face) * WAR.bowOut]);
+    }
+    // (Where the shields stand, before each: side by side they are a shield's breadth apart.)
+    edge.sort((p, q) => (p[0] - k.x) * Math.cos(wg.unitAng) - (p[1] - k.z) * Math.sin(wg.unitAng) - ((q[0] - k.x) * Math.cos(wg.unitAng) - (q[1] - k.z) * Math.sin(wg.unitAng)));
+    for (let i = 1; i < edge.length; i++) if (Math.abs(Math.hypot(edge[i][0] - edge[i - 1][0], edge[i][1] - edge[i - 1][1]) - WAR.space) > 0.03) closed = false;
+    check('the shields go up in a single line too: everybody in one rank with the king in the middle, on a bow that falls back from him to either end',
+      why === '' && wg.wall && wg.line && set() && all.every((d) => d.rank === 1) && whole && bowed, `${all.length} in line, at ${offs.join(' ')}; ${bowed ? 'on the bow' : 'off it'}`);
+    check('each faces outwards from the bow, and their shields close edge to edge before them', out && closed && nearest() > 0.6, `${out ? 'facing out' : 'not facing out'}; ${closed ? 'closed' : 'gaps'}; nearest two ${nearest().toFixed(2)} apart`);
+    // In the line they thrust turn about too: every other one, and then the rest.
+    drills.length = 0;
+    wg.thrust();
+    go(TICK * 2);
+    const first = all.filter((d) => wg.time - d.thrust < 0.2).map((d) => d.off);
+    go(WAR.beat * 2 + 0.2);
+    wg.thrust();
+    go(TICK * 2);
+    const second = all.filter((d) => wg.time - d.thrust < 0.2).map((d) => d.off);
+    go(WAR.beat * 2 + 0.2);
+    check('in the line a click is every other spear, and the next click the rest',
+      drills.map((d) => d.rank).join() === '1,2' && first.length > 0 && second.length > 0 && first.every((o) => Math.abs(o) % 2 === 0) && second.every((o) => Math.abs(o) % 2 === 1) && first.length + second.length === all.length,
+      `first ${first.join(' ')}; then ${second.join(' ')}`);
+    const again = reread(wg);
+    check('the line is read back a line with a saved game', again.wall && again.line && again.formed && again.bandOf().every((d) => d.rank === 1));
+    // And back into two ranks.
+    wg.setWall(true, false);
+    go(90, set);
+    go(1);
+    const sh = shape();
+    check('from the line they go back into two ranks, the rear rank behind the gaps of the front', wg.wall && !wg.line && set() && sh.ok && front().length === n / 2 && rear().length === n / 2, sh.say);
+    wg.setWall(false);
+    check('and the shields come down from either', !wg.wall && !wg.line);
+    wg.setWall(true);
+  }
   go(40);
   check('and the band mends', band().every((d) => d.hp === WAR.hp) && wg.kingHp === WAR.hp);
   // What is behind a wall its spears do not reach.

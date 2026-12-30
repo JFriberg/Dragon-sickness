@@ -22,8 +22,10 @@ export interface DwarfParts {
   arm: Geo;
   /** The bracer and the hand at the end of it. */
   hand: Geo;
-  /** A leg, hanging from the hip at the origin. */
-  leg: Geo;
+  /** A leg, in three: the thigh hanging from the hip, the shin from the knee, the boot from the ankle - each about its own joint. */
+  thigh: Geo;
+  shin: Geo;
+  boot: Geo;
   /** The pick, as held in a hand of the arm above. */
   pick: Geo;
   /** A hammer, held the same way: for building. */
@@ -50,6 +52,9 @@ export const JOINT = {
   shoulderY: 0.9,
   hipX: 0.115,
   hipY: 0.42,
+  /** How far below the hip the knee is, and the ankle: a leg bends at both, to squat with its feet flat. */
+  knee: 0.2,
+  ankle: 0.345,
   neckY: 0.95,
   /** Where the lantern hangs: at the left hip, a little forward. */
   lampX: -0.33,
@@ -237,15 +242,13 @@ export function dwarfParts(): DwarfParts {
     noAO,
   );
 
-  const leg = model(
-    [
-      at(cyl(0.1, 0.088, 0.27, 7, { c: 0x4a3c2e, vary: 0.06 }), 0, -0.15, 0),
-      at(box(0.185, 0.15, 0.27, { c: 0x2b2019, vary: 0.06 }, 0.03), 0, -0.345, 0.035),
-      at(cyl(0.108, 0.1, 0.05, 7, { c: 0x3a2b20, vary: 0.06 }), 0, -0.265, 0),
-      at(box(0.17, 0.05, 0.08, { c: 0x4d4f55, metal: 0.7, rough: 0.5 }, 0.015), 0, -0.395, 0.14),
-    ],
-    noAO,
-  );
+  // A leg, in three: each piece is round where it meets the next, so that the leg is whole however it is bent.
+  const KN = JOINT.knee, AN = JOINT.ankle;
+  const hose = { c: 0x4a3c2e, vary: 0.06 }, hide = { c: 0x2b2019, vary: 0.06 };
+  const thigh = (): Geo => model([at(cyl(0.1, 0.096, KN + 0.02, 7, hose), 0, -KN / 2 + 0.01, 0), at(ball(0.098, hose, 7, 5), 0, -KN, 0)], noAO);
+  const shin = (): Geo =>
+    model([at(cyl(0.1, 0.094, AN - KN, 7, hide), 0, -(AN - KN) / 2, 0), at(cyl(0.108, 0.104, 0.05, 7, { c: 0x3a2b20, vary: 0.06 }), 0, -0.03, 0), at(ball(0.094, hide, 7, 5), 0, -(AN - KN), 0)], noAO);
+  const boot = (): Geo => model([at(box(0.185, 0.11, 0.27, hide, 0.03), 0, AN - 0.365, 0.035), at(box(0.17, 0.05, 0.08, { c: 0x4d4f55, metal: 0.7, rough: 0.5 }, 0.015), 0, AN - 0.395, 0.14)], noAO);
 
   // Held in the fist, the haft running forward and up.
   const haft = cyl(0.02, 0.022, 0.66, 5, wood);
@@ -411,12 +414,12 @@ export function dwarfParts(): DwarfParts {
 
   // The figure itself is made in Blender (art/blender/dwarf.py), about the same joints; what is built above
   // stands in for any part of it that has not come.
-  const m = (name: string, g: Geo): Geo => made('dwarf', name, g);
+  const m = (name: string, g: Geo | (() => Geo)): Geo => made('dwarf', name, g);
   parts = {
     body: m('body', body), gear: m('gear', gear), head: m('head', head),
     hats: [ironCap, clothHood, leatherCap].map((g, i) => m(`hat${i}`, g)),
     beards: [beardLong, beardForked, beardBroad].map((g, i) => m(`beard${i}`, g)),
-    arm: m('arm', arm), hand: m('hand', hand), leg: m('leg', leg),
+    arm: m('arm', arm), hand: m('hand', hand), thigh: m('thigh', thigh), shin: m('shin', shin), boot: m('boot', boot),
     pick: m('pick', pick), hammer: m('hammer', hammer), axe: m('axe', axe), pack: m('pack', pack), pickBack: m('pickBack', pickBack),
     ladderBack: m('ladderBack', ladderBack), loads: loads.map((g, i) => made('carry', `load${i}`, g)), lantern: m('lantern', lantern), hood: m('hood', hood),
   };

@@ -70,12 +70,13 @@ export interface Saying {
   kind?: 'coins';
 }
 
-const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD];
-/** Gold, from the rock to the coin: the ore and the nuggets are shown once there are any. */
-const GOLDS = [R_GOLD_ORE, R_NUGGET, R_GOLD];
+/** What is counted at the top of the screen from the first: and the coin beside the wood. */
+const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD, R_GOLD];
+/** Gold on its way to the coin: the ore and the nuggets are shown once there are any. */
+const GOLDS = [R_GOLD_ORE, R_NUGGET];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
-/** What is not counted at the top of the screen: lights, ladders, arms and coin. Each is shown there only while what is planned waits for it. */
-const QUIET = new Set([R_TORCH, R_LANTERN, R_LADDER, R_ARMOUR, R_SHIELD, R_SPEAR, R_GOLD]);
+/** What is not counted at the top of the screen: lights, ladders and arms. Each is shown there only while what is planned waits for it. */
+const QUIET = new Set([R_TORCH, R_LANTERN, R_LADDER, R_ARMOUR, R_SHIELD, R_SPEAR]);
 /** Arms: what of them is in the stores and on the racks together. */
 const ARMSK = [R_ARMOUR, R_SHIELD, R_SPEAR];
 /** What is said over each of the two benches. */
@@ -161,6 +162,8 @@ export class Hud {
   private readonly cutText: Text;
   private readonly speedBtns: HTMLButtonElement[] = [];
   private readonly toolRows: HTMLElement;
+  /** The shields are to go up as the wall or as the single line - or down, if that is how they are up. */
+  onShields: ((line: boolean) => void) | null = null;
   private readonly toolBtns = new Map<ToolId, HTMLButtonElement>();
   private readonly guide: HTMLElement;
   private readonly guideText: Text;
@@ -251,7 +254,7 @@ export class Hud {
     const stores = el('div', 'p');
     for (const k of RAW) store(k, stores);
     const golds = (this.goldsBox = el('div', 'p hide'));
-    golds.title = 'Gold: dug as ore, melted into nuggets in the gold furnace. The coins are counted at the treasury chest: click it.';
+    golds.title = 'Gold: dug as ore, melted into nuggets in the gold furnace, struck into coins at the mint';
     for (const k of GOLDS) store(k, golds);
     this.made = el('div', 'p hide');
     this.made.title = 'Made at the workbench: what is planned waits for these';
@@ -450,12 +453,17 @@ export class Hud {
       const what = el('div', 'what');
       what.append(el('b', '', 'King and dwarfs'));
       const btns = el('span', 'btns');
-      for (const on of [true, false]) {
-        const b = el('button', '', on ? 'Call to arms' : 'At ease');
-        b.title = on ? 'The king takes his armour, his shield and his spear from this rack, and an even number of dwarfs - as many as there are sets for - go to the weapon racks for theirs' : 'The king lays his arms by here, and each dwarf under arms carries its own back to a rack';
+      // The three things that can be said here: all to arms, the king by himself, and at ease.
+      for (const [on, alone] of [[true, false], [true, true], [false, false]]) {
+        const b = el('button', '', !on ? 'At ease' : alone ? 'King alone' : 'Call to arms');
+        b.title = !on
+          ? 'The king lays his arms by here, and each dwarf under arms carries its own back to a rack'
+          : alone
+            ? 'The king takes his armour, his shield and his spear from this rack and goes armed by himself: no dwarf is called from its work'
+            : 'The king takes his armour, his shield and his spear from this rack, and an even number of dwarfs - as many as there are sets for - go to the weapon racks for theirs';
         b.onclick = () => {
           link.press();
-          const why = link.game.setMuster(on);
+          const why = link.game.setMuster(on, alone);
           if (why) this.toast(why, 'bad', 7);
           this.slow = 0;
         };
@@ -729,19 +737,24 @@ export class Hud {
     const m = this.link.marker;
     const game = this.link.game;
     if (game.kingArmed) {
-      // Under arms there is no work to mark: in place of the tools, the shields.
-      const up = game.wall;
-      const b = el('button', up ? 'shield on' : 'shield');
-      const name = el('span');
-      name.innerHTML = `${GROUP_ICON[3]}${up ? 'Shields up' : 'Shields down'}`;
-      b.append(el('kbd', '', '1'), name);
-      b.title = 'Shields up, or down (1, or V). Up, they stand and go as a wall: slowly, each rank thrusting in its turn, and a blow from in front does next to nothing. Down, they march.';
-      b.onclick = () => {
-        this.link.press();
-        const why = game.setWall(!game.wall);
-        if (why) this.toast(why, 'bad', 5);
-      };
-      rows.append(b);
+      // Under arms there is no work to mark: in place of the tools, the shields - the two ways they go up.
+      const orders: [string, string, boolean, string][] = [
+        ['1', 'Shield wall', false, 'The shield wall (1, or V): two ranks, the front rank down behind its shields and the rear rank\'s shields over them. The same again puts the shields down.'],
+        ['2', 'Shield line', true, 'The shield line (2): a single rank, bent like a bow, each behind its own shield. The same again puts the shields down.'],
+      ];
+      for (const [key, label, line, hint] of orders) {
+        const on = game.wall && game.line === line;
+        const b = el('button', on ? 'shield on' : 'shield');
+        const name = el('span');
+        name.innerHTML = `${GROUP_ICON[3]}${label}`;
+        b.append(el('kbd', '', key), name);
+        b.title = `${hint}\nUp, they stand and go slowly, and a blow from in front does next to nothing. They thrust on a click - before the shields, or anywhere as the king - the ranks in turn; hold it, and they go on. Down, they march.`;
+        b.onclick = () => {
+          this.link.press();
+          this.onShields?.(line);
+        };
+        rows.append(b);
+      }
       return;
     }
     if (group < 0) {
@@ -1043,7 +1056,7 @@ export class Hud {
     this.label.classList.toggle('hide', !big && !small);
     this.cross.classList.toggle('hide', !l.locked);
     this.look.classList.toggle('hide', !(l.mode === 'king' && !l.locked && l.canLock && !this.titleOpen && !this.panelOpen && !this.menuOpen));
-    const arms = g.kingArmed ? (g.wall ? 2 : 1) : 0;
+    const arms = g.kingArmed ? (g.wall ? (g.line ? 3 : 2) : 1) : 0;
     if (m.group !== this.lastGroup || m.sub !== this.lastSub || m.fine !== this.lastFine || arms !== this.lastArms) {
       this.lastGroup = m.group;
       this.lastSub = m.sub;
@@ -1065,7 +1078,7 @@ export class Hud {
     // (Arms on the racks are counted at the bench and at the racks themselves.)
     const racked = g.racked();
     // What is planned and waits for something there is not enough of: that thing is marked red where it is counted.
-    // Lights, ladders, arms and coin are not counted here: each is shown, without its count, only while it is waited for.
+    // Lights, ladders and arms are not counted here: each is shown, without its count, only while it is waited for.
     const short = g.lacking;
     if (short !== this.lastShort) {
       this.lastShort = short;
@@ -1084,7 +1097,7 @@ export class Hud {
     if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
     this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
     this.resBox[R_NUGGET]?.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
-    this.goldsBox.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0 && !(short & (1 << R_GOLD)));
+    this.goldsBox.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
     this.folkN.set(`${ICON.folk}<b>${g.dwarfs.length}</b>/${DWARF.max}`);
     this.depth.set(`${ICON.depth}<b>${g.deepest}</b>`);
     for (const b of this.speedBtns) b.classList.toggle('on', Number(b.dataset.n) === l.speed);
@@ -1111,8 +1124,8 @@ export class Hud {
     this.gateBtn.classList.toggle('on', g.gateShut);
     const near = g.kingAtGate;
     this.gateBtn.classList.toggle('far', !near);
-    this.gateBtn.classList.toggle('broken', g.gateBroken);
-    this.gateBtn.title = (g.gateBroken ? `The gate is broken: it hangs open until it is mended, for ${g.gateMendCost} wood. ` : g.gateShut ? 'The gate is shut. ' : 'The gate is open. ') + (near
+    this.gateBtn.classList.toggle('broken', g.gateBroken || g.gateDown);
+    this.gateBtn.title = (g.gateDown ? 'The old gate is down while the new one is built: the way stands open to all until it hangs. ' : g.gateBroken ? `The gate is broken: it hangs open until it is mended, for ${g.gateMendCost} wood. ` : g.gateShut ? 'The gate is shut. ' : 'The gate is open. ') + (near
       ? 'Shut the gate, or open it (G). The dwarfs push through it either way; daylight, the king, traders and raiders do not.'
       : 'The king has to be at the gate to shut it or open it (G).');
     this.keepText.set(`${ICON.moon}<kbd>K</kbd>`);
@@ -1176,9 +1189,11 @@ export class Hud {
         const kr = g.kingRack;
         this.rackLine.classList.toggle('hide', !kings && !(g.muster && !kr));
         this.rackBtns[0].classList.toggle('hide', !kings);
-        this.rackBtns[0].classList.toggle('on', g.muster);
-        this.rackBtns[1].classList.toggle('on', !g.muster);
-        this.rackBtns[0].disabled = !g.muster && !g.kingSet;
+        this.rackBtns[1].classList.toggle('hide', !kings);
+        this.rackBtns[0].classList.toggle('on', g.muster && !g.alone);
+        this.rackBtns[1].classList.toggle('on', g.muster && g.alone);
+        this.rackBtns[2].classList.toggle('on', !g.muster);
+        this.rackBtns[0].disabled = this.rackBtns[1].disabled = !g.muster && !g.kingSet;
         const armed = g.armedCount, folk = g.dwarfs.filter((d) => !d.visitor).length;
         const sets = Math.min(racked[0], racked[1], racked[2]);
         // He takes an even number with him: the front rank of the block is one longer than the rear, with him in it.
@@ -1186,7 +1201,9 @@ export class Hud {
         const lacks = ['armour', 'shield', 'spear'].filter((_, i) => !kr || kr.arms[i] < 1);
         this.rackSay.set(
           `<span class="who">${
-            g.muster
+            g.muster && g.alone
+              ? `<b class="lit">The king under arms, alone</b>${armed > 0 ? ` · ${armed} bringing arms back` : ''}`
+              : g.muster
               ? `<b class="lit">Under arms</b> · ${armed >= folk ? 'all armed' : `${armed} armed · ${sets} ${sets === 1 ? 'set' : 'sets'} left`}`
               : armed > 0
                 ? `At ease · ${armed} bringing arms back`
