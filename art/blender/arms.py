@@ -238,7 +238,7 @@ def sabaton_pieces():
 #   KING_TALL = (0.95 + 0.668) * 1.134 = 1.835 = 2 * h - foot + lap
 # `off` is how far the upper course stands proud of the lower, so that neither is in the other.
 SHIELD = dict(h=1.0, w=0.82, keel=0.035, foot=0.21, lap=0.045, off=0.06, notch=0.15, notchW=0.075, sillW=0.03, corner=0.07, band=0.19, bandH=0.06, boss=-0.07,
-              gripX=0.26, gripZ=-0.11, gripLo=-0.22, gripHi=0.19)
+              gripX=0.0, gripZ=-0.11, gripLo=-0.22, gripHi=0.19)
 
 
 def inset(pts, by):
@@ -324,7 +324,8 @@ def shield_pieces(boss=True):
         ps.append(box(0.2, 0.2, 0.02, plate_d, bevel=0.006).rot('z', math.pi / 4).at(0, by, 0.04))
         ps.append(cone(0.1, 0.088, steel.but(flat=True), seg=4).rot('x', X90).at(0, by, 0.092))
         ps.append(rivet(0, by, 0.136, 0.018))
-    # Behind: the grip - an upright bar bound in leather, on two studs.
+    # Behind: the grip - an upright bar bound in leather, on two studs. It is in the middle (`gripX` 0), behind the
+    # ridge: who bears the shield stands straight behind it.
     gx, back = S['gripX'] * math.cos(sweep), -S['gripX'] * math.sin(sweep) - 0.004
     lo, hi = S['gripLo'], S['gripHi']
     ps.append(cyl(0.02, 0.02, hi - lo + 0.07, strap, seg=6).at(gx, (hi + lo) / 2, S['gripZ']))
@@ -362,12 +363,22 @@ def spear_head():
     ]
 
 
+# Where the shaft is bound with leather, from its butt: all the length a hand has it by. In the shield wall the
+# front rank grips the fore end of it and the rank behind the after end - which is what brings the points of
+# both ranks to the same line - and a thrust runs the shaft out through the hand along it.
+SPEAR_BOUND = (0.4, 1.2)
+
+
 def spear_pieces():
     """Standing on its butt at the origin: an oak shaft shod with an iron spike, bound with leather where the hands go."""
     top = SPEAR - SPEAR_HEAD
     sh = cyl(0.021, 0.025, top - 0.11, shaft, seg=6).at(0, 0.11 + (top - 0.11) / 2, 0)
     sh.tint(0x3e2c1c, 0.45, lambda v: tri(v[:, 1] * 7 + np.arctan2(v[:, 2], v[:, 0])) * 0.8)
-    return [cone(0.027, 0.12, plate_d, seg=5).rot('x', math.pi).at(0, 0.06, 0), sh, cyl(0.028, 0.028, 0.34, leather, seg=6).at(0, 1.02, 0)] + each(spear_head(), lambda g: g.at(0, top, 0))
+    lo, hi = SPEAR_BOUND
+    # The binding, and a whipping at each end of it: so that it reads as bound on, and not as a painted stripe.
+    bound = [cyl(0.028, 0.028, hi - lo, leather, seg=6).at(0, (lo + hi) / 2, 0)]
+    bound += [cyl(0.033, 0.033, 0.035, leather, seg=6).at(0, y, 0) for y in (lo, hi)]
+    return [cone(0.027, 0.12, plate_d, seg=5).rot('x', math.pi).at(0, 0.06, 0), sh] + bound + each(spear_head(), lambda g: g.at(0, top, 0))
 
 
 # ---- what a dwarf carries of them, and how they lie in the stores ---------------------------------------------------------

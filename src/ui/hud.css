@@ -179,6 +179,44 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 
 #shade { position: absolute; inset: 0; background: #000; opacity: 0; transition: opacity 0.16s linear; pointer-events: none; }
 #shade.on { opacity: 1; }
+
+/* The opening: two dark bands, a line of words - and then the lesson, with a mouse that is shown. */
+#ui.staged > :not(#opening):not(#shade) { visibility: hidden !important; }
+#opening { position: absolute; inset: 0; pointer-events: auto; cursor: default; }
+#opening .band { position: absolute; left: 0; right: 0; height: 11.5vh; background: #050505; transition: transform 1s ease; }
+#opening .band.top { top: 0; }
+#opening .band.bot { bottom: 0; }
+#opening.show .band.top { transform: translateY(-101%); }
+#opening.show .band.bot { transform: translateY(101%); }
+#opening .cap { position: absolute; left: 50%; bottom: 15.5vh; width: min(860px, 88vw); transform: translate(-50%, 6px); text-align: center; font: italic 400 clamp(18px, 2.3vw, 28px)/1.35 var(--serif); letter-spacing: 0.01em; color: #f6ecd4; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.95), 0 0 3px rgba(0, 0, 0, 0.9); opacity: 0; transition: opacity 0.7s ease, transform 0.7s ease; }
+#opening .cap.on { opacity: 1; transform: translate(-50%, 0); }
+#opening .skip { position: absolute; right: 20px; bottom: calc(5.75vh - 14px); background: none; border-color: rgba(255, 255, 255, 0.16); color: var(--dim); font-size: 12px; letter-spacing: 0.06em; }
+#opening .skip kbd { margin-left: 5px; }
+#opening.show .skip { display: none; }
+#opening .card { position: absolute; left: 12px; top: 236px; width: min(326px, 80vw); padding: 14px 16px 14px; transition: opacity 0.6s ease 0.5s, transform 0.6s ease 0.5s; }
+#opening .card.off { opacity: 0; transform: translateX(-14px); pointer-events: none; }
+#opening .card h2 { margin: 0 0 10px; font: 400 21px/1.2 var(--serif); letter-spacing: 0.05em; color: var(--gold); }
+#opening .card ol { margin: 0; padding: 0; list-style: none; counter-reset: step; display: flex; flex-direction: column; gap: 3px; }
+#opening .card li { counter-increment: step; position: relative; padding: 6px 8px 6px 34px; border: 1px solid transparent; border-radius: 5px; font-size: 14px; line-height: 1.4; color: #a99f8c; transition: color 0.25s, background 0.25s, border-color 0.25s; }
+#opening .card li::before { content: counter(step); position: absolute; left: 8px; top: 6px; width: 18px; height: 18px; border-radius: 50%; border: 1px solid currentColor; font: 600 11px/17px var(--serif); text-align: center; opacity: 0.8; }
+#opening .card li b { font-weight: 600; color: inherit; }
+#opening .card li.on { color: #fff3d6; background: rgba(226, 176, 74, 0.17); border-color: rgba(226, 176, 74, 0.6); }
+#opening .card li.on b { color: var(--gold); }
+#opening .card li.did { color: #d6ccb6; }
+#opening .card li.did::before { content: '\2713'; color: #9fd08a; border-color: #9fd08a; }
+#opening .card .row { display: flex; justify-content: flex-end; margin-top: 12px; }
+#opening .card .row button { font: 600 15px var(--serif); padding: 7px 16px 7px 22px; letter-spacing: 0.06em; }
+#opening .card .row button kbd { margin-left: 8px; font-weight: 400; letter-spacing: 0; }
+#opening .card .row button.ready { animation: opening-ready 1.5s ease-in-out infinite; }
+@keyframes opening-ready { 0%, 100% { box-shadow: 0 0 0 0 rgba(226, 176, 74, 0); } 50% { box-shadow: 0 0 0 6px rgba(226, 176, 74, 0.28); } }
+#opening .mouse { position: absolute; left: 0; top: 0; width: 0; height: 0; pointer-events: none; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.7)); transition: opacity 0.35s ease; }
+#opening .mouse.off { opacity: 0; }
+#opening .mouse svg { position: absolute; left: -5px; top: -3px; transform-origin: 5px 3px; transition: transform 0.1s ease; }
+#opening .mouse.down svg { transform: scale(0.84); }
+#opening .mouse i { position: absolute; left: -17px; top: -17px; width: 34px; height: 34px; border-radius: 50%; border: 2px solid var(--gold); opacity: 0; }
+#opening .mouse.tap i { animation: opening-tap 0.5s ease-out; }
+#opening .mouse.down i { opacity: 0.75; transform: scale(0.62); animation: none; }
+@keyframes opening-tap { from { opacity: 0.95; transform: scale(0.25); } to { opacity: 0; transform: scale(1.5); } }
 #ui #look { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); padding: 6px 12px; font-family: var(--serif); font-size: 14px; color: #f4ead2; pointer-events: none; }
 #title p.small { font-size: 12px; color: var(--dim); }
 

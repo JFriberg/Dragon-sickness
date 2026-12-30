@@ -876,6 +876,14 @@ export class Game {
   private saidArms = false;
   private saidRack = false;
   king: King = { name: '', look: 0, x: DOOR_X, y: GROUND, z: DOOR_Z, face: Math.PI, stride: 0, pace: 0 };
+  /**
+   * For a scene that is played and not lived - the opening: what the king is shown to be at where he stands
+   * (as a dwarf's `act`; -1 nothing), the count his pick swings by, and what he does with his hands (as a
+   * dwarf's `rest`). The game itself never sets them, and they are not kept.
+   */
+  kingAct = -1;
+  kingSwing = 0;
+  kingRest = 0;
   /** The king is about, under the mountain: the dwarfs greet him as he passes. */
   kingIn = false;
   /** Coal kept back from the furnaces, so that smelting never puts the lights out. */
@@ -976,7 +984,12 @@ export class Game {
   private cutLeft = 0;
   private readonly goalCut: GoalFn;
 
-  constructor(readonly seed: number, fresh = true, land?: number) {
+  /**
+   * `sealed`: the game begins with its opening, in which the dwarfs come to the mountain and cut the cleft
+   * themselves - so the foot of the cliff is whole rock still (see `openCleft`).
+   */
+  constructor(readonly seed: number, fresh = true, land?: number, sealed = false) {
+    this.sealed = fresh && sealed;
     this.world = new World(seed, land);
     this.nav = new Nav(this.world);
     this.probe = new Nav(this.world);
@@ -1011,18 +1024,54 @@ export class Game {
 
   // ---- the beginning -----------------------------------------------------------------------------------
 
-  /** A hole in the foot of the cliff, and on the road before it five dwarfs, with what they brought set down beside them. */
-  private settle(): void {
-    const w = this.world;
-    const gx = GATE_X, gz = GATE_Z - 1, y0 = GROUND;
-    // There is no gate: that is theirs to build. What they found is a cleft two wide, two high and two
-    // deep - and solid rock behind it.
+  /**
+   * The foot of the cliff is whole rock still: the game is to begin with its opening, and the cleft is cut
+   * in that. (Never true of a game that is being played: the opening ends with all of it cut.)
+   */
+  sealed = false;
+
+  /**
+   * The cells of the cleft the game begins with - two wide, two high and two deep, in the foot of the cliff
+   * - in the order they are cut in: the four in the face of the cliff, from the top, and then the four behind them.
+   */
+  static cleft(): [number, number, number][] {
+    const out: [number, number, number][] = [];
     const first = GATES[0];
-    for (let z = gz; z >= gz - 1; z--) {
-      for (let x = gx - 1; x < gx - 1 + first.w; x++) {
-        for (let y = y0; y < y0 + first.h; y++) w.set(x, y, z, AIR | DUG);
+    for (let z = GATE_Z - 1; z >= GATE_Z - 2; z--) {
+      for (let y = GROUND + first.h - 1; y >= GROUND; y--) {
+        for (let x = GATE_X - 1; x < GATE_X - 1 + first.w; x++) out.push([x, y, z]);
       }
     }
+    return out;
+  }
+
+  /**
+   * Cut the cleft: so many of its cells as are still rock, in their order - or, asked for no number, all of
+   * them: and then it is sealed no longer, and the game can begin.
+   */
+  openCleft(n = Infinity): void {
+    const all = n === Infinity;
+    const w = this.world;
+    for (const [x, y, z] of Game.cleft()) {
+      if (n <= 0) break;
+      if (!SOLID[w.get(x, y, z)]) continue;
+      w.set(x, y, z, AIR | DUG);
+      n--;
+    }
+    if (all) {
+      this.sealed = false;
+      // (Nothing of the cutting is news to a game that has not begun.)
+      this.events.length = 0;
+    }
+    this.structVersion++;
+  }
+
+  /** A hole in the foot of the cliff, and on the road before it five dwarfs, with what they brought set down beside them. */
+  private settle(): void {
+    const y0 = GROUND, gx = GATE_X;
+    // There is no gate: that is theirs to build. What is there is a cleft two wide, two high and two
+    // deep - and solid rock behind it. (Where the game begins with its opening, they cut it in that.)
+    if (!this.sealed) this.openCleft();
     // No camp, no fire, no stockpile: they have come up the road and stopped where it passes the gate.
     const spots = [[-2, 0], [0, -1], [2, 0], [-1, 1], [1, 1], [3, -1]];
     for (let k = 0; k < DWARF.start; k++) {
@@ -8714,9 +8763,10 @@ export class Game {
   private trail: number[] = [];
   /**
    * The block. Where the king was last sent: the cell (or -1), and the place in it. Which way the block
-   * faces now, and which way it was told to face where it is going (not a number: the way it gets there)
-   * - as an angle, nought being south, away from the mountain, and a quarter turn on from that east.
-   * And whether they are out of doors, where they stand in it.
+   * faces now, and which way it was told to face where it is going (not a number: marching, the way it
+   * gets there; with the shields up, the way it faces already) - as an angle, nought being south, away
+   * from the mountain, and a quarter turn on from that east. And whether they are out of doors, where
+   * they stand in it.
    */
   unitAt = -1;
   unitX = 0;
@@ -8730,8 +8780,8 @@ export class Game {
   /**
    * The drill of the spears, with the shields up. They thrust on the word of the one who plays - a click
    * for one thrust, held for one after another: the front rank, then the rear rank, turn about (in the
-   * single line every other one of them, and then the rest). `drillT` is seconds into the thrust that is
-   * under way, or -1; `jabRank` the rank whose spears are on their way out and have still to go home.
+   * single line there is one rank, and all of it thrusts at each word). `drillT` is seconds into the thrust
+   * that is under way, or -1; `jabRank` the rank whose spears are on their way out and have still to go home.
    */
   drillT = -1;
   private jabAsk = false;
@@ -8777,7 +8827,8 @@ export class Game {
   /**
    * The king is sent somewhere on foot, by the one who looks on from above: to a cell, and to the place in
    * it that was pointed at (`px`, `pz`), if one was. `ang`: which way the block is to face when it stands
-   * there - not a number for the way it gets there. Says why not, if he does not go.
+   * there - not a number for the way it gets there (or, with the shields up, the way it faces now: a wall
+   * goes any way without turning). Says why not, if he does not go.
    */
   kingGo(x: number, y: number, z: number, ang = NaN, px = NaN, pz = NaN): string {
     if (this.kingIn) return 'in';
@@ -8871,9 +8922,9 @@ export class Game {
     this.jabHeld = false;
   }
 
-  /** In the drill, which of the two that thrust turn about one belongs to: its rank - or, in the single line, every other one. */
-  private jabOf(off: number, rank: number): number {
-    return this.line ? (Math.abs(Math.round(off)) % 2 === 0 ? 1 : 2) : rank === 2 ? 2 : 1;
+  /** In the drill, which of the two that thrust turn about one belongs to: its rank. (In the single line all are of the one rank: they thrust together.) */
+  private jabOf(rank: number): number {
+    return !this.line && rank === 2 ? 2 : 1;
   }
 
   /**
@@ -9179,11 +9230,13 @@ export class Game {
     const dx = tx - k.x, dz = tz - k.z, l = Math.hypot(dx, dz);
     let pace = walled ? WAR.wallWalk : this.kingArmed ? WAR.kingWalk * WAR.heavy : WAR.kingWalk;
     if (this.formed) {
-      // The block faces the way it goes - and with the shields up it comes round first, and then goes.
+      // Marching, the block faces the way it goes. With the shields up it goes as it stands - forward, sideways
+      // or back, whichever way it is sent - and comes round, as it goes, only to the way it was told to face.
       const last = i === this.kingWay.length - 1;
       const short = last && l < 0.6;
-      const left = short ? 0 : wheel(Math.atan2(dx, dz));
-      if (walled && left > WAR.square) pace = 0;
+      if (walled) {
+        if (this.unitAim === this.unitAim) wheel(this.unitAim);
+      } else if (!short) wheel(Math.atan2(dx, dz));
       // And he does not outwalk those who have to keep their places by him.
       let lag = 0;
       const at = this.at;
@@ -9199,7 +9252,7 @@ export class Game {
     if (this.formed) {
       // The block walks through nobody, and wheels through nobody.
       const far = Math.min(l, step);
-      const met = pace === 0 ? swept : l > 1e-6 && far > 0 ? this.blockMeets(k.x + (dx / l) * far, k.z + (dz / l) * far, this.unitAng) : null;
+      const met = l > 1e-6 && far > 0 ? this.blockMeets(k.x + (dx / l) * far, k.z + (dz / l) * far, this.unitAng) : null;
       if (met) {
         wait(met);
         return;
@@ -9593,8 +9646,9 @@ export class Game {
   /**
    * The drill of the spears, with the shields up. They do not thrust of themselves: they thrust on the word
    * (see `thrust`). One word, one thrust: a beat out and a beat back, all of one rank together - the front
-   * rank, and at the next word the rear rank, over their shoulders; and so on, turn about. At its full reach
-   * each spear goes home in whoever is nearest before it: that is the blow.
+   * rank, and at the next word the rear rank, over their shoulders; and so on, turn about. (The single line
+   * is one rank: every spear of it goes out at every word.) At its full reach each spear goes home in
+   * whoever is nearest before it: that is the blow.
    */
   private drill(dt: number): void {
     const k = this.king;
@@ -9614,7 +9668,7 @@ export class Game {
           this.events.push({ type: 'thrust', x: t.x, y: t.y + 1, z: t.z });
         };
         if (rank === 1) stab(k.x, k.y, k.z, KING_ID);
-        for (const d of this.dwarfs) if (of(d) && this.jabOf(d.off, d.rank) === rank) stab(d.rx, d.ry, d.rz, d.id);
+        for (const d of this.dwarfs) if (of(d) && this.jabOf(d.rank) === rank) stab(d.rx, d.ry, d.rz, d.id);
       }
       // (A thrust begun is finished: the next begins when the spears are back.)
       if (this.drillT < 2 * WAR.beat) return;
@@ -9624,13 +9678,13 @@ export class Game {
     this.jabAsk = false;
     // Whose turn it is: and if there is nobody of those, the others'.
     let rank = this.jabNext;
-    if (rank === 2 && !this.dwarfs.some((d) => of(d) && this.jabOf(d.off, d.rank) === 2)) rank = 1;
+    if (rank === 2 && !this.dwarfs.some((d) => of(d) && this.jabOf(d.rank) === 2)) rank = 1;
     this.jabNext = rank === 1 ? 2 : 1;
     this.jabRank = rank;
     this.drillT = 0;
     // Out they go, all of them together.
     if (rank === 1) this.kingThrust = this.time;
-    for (const d of this.dwarfs) if (of(d) && this.jabOf(d.off, d.rank) === rank) d.thrust = this.time;
+    for (const d of this.dwarfs) if (of(d) && this.jabOf(d.rank) === rank) d.thrust = this.time;
     this.events.push({ type: 'drill', rank, x: Math.floor(k.x), y: Math.floor(k.y), z: Math.floor(k.z) });
   }
 

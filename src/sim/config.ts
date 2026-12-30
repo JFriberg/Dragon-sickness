@@ -278,7 +278,7 @@ export const WAR = {
    * The block. How far apart they stand side by side, and how far behind the front rank the rear rank
    * stands. How fast one of them goes to keep its place, marching and with the shields up. How fast the
    * block comes round to face another way, marching and with the shields up (in parts of a turn of one
-   * radian a second) - and how nearly it must face the way it is to go before a wall sets off.
+   * radian a second).
    */
   space: 0.82,
   depth: 0.68,
@@ -293,7 +293,6 @@ export const WAR = {
   wallKeep: 1.7,
   turn: 2.6,
   wheel: 0.75,
-  square: 0.3,
   /** The king slows for those who are this far out of their places, and stands for those who are this much further. */
   lag: 0.9,
   lagMore: 1.4,

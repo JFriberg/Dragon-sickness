@@ -142,6 +142,8 @@ const smooth = (t: number): number => t * t * (3 - 2 * t);
 const SLUNG = { shieldY: 0.7, shieldZ: -0.36, spearX: -0.2, spearY: 0.2, spearZ: -0.45 };
 /** One lifted stands on the shoulders of the one who lifts: so high. */
 const LIFT_H = 1.03;
+/** One that leans along the wall carries its head so much of the way back to upright. */
+const HEAD_UP = 0.5;
 
 /** How each load is carried: the dwarf's own loads, and after them the arms - a suit, a shield, two spears, four. */
 const CARRIES = [...CARRY, ...ARMS_CARRY];
@@ -287,7 +289,11 @@ export class ActorsView {
   private readonly roomAmt = new Map<number, number>();
   /** How far the wall of shields is off the ground: 0 grounded, 1 on the march. Eased. */
   private wallLift = 0;
-  private readonly bearing: Bearing = { tall: 1, broad: 1, wall: 0, tier: 1, pace: 0, ph: 0, lean: 0, bob: 0, breath: 0, out: 0, lift: 0, room: 9 };
+  /** Where the wall is in the step it takes on the move - all of it in time; where the block was a frame ago, and which way it faced; and for how long it has stood. */
+  private wallBeat = 0;
+  private readonly blockWas = [0, 0, 0];
+  private blockStill = 1;
+  private readonly bearing: Bearing = { tall: 1, broad: 1, wall: 0, tier: 1, pace: 0, ph: 0, lean: 0, bob: 0, breath: 0, out: 0, lift: 0, beat: 0, room: 9 };
   private readonly borne: Borne = borne();
   // What stands on the weapon racks.
   private readonly rackSuits: Batch;
@@ -557,7 +563,7 @@ export class ActorsView {
    * creepers; for a wooden one, its frame and its two leaves; for the great gate, its leaves alone - the
    * frame of that is cut in the rock. And before any of them, the scaffold of the next, if it is being built.
    */
-  private hangGate(level: number, building: number, stock: number): void {
+  private hangGate(level: number, building: number, stock: number, sealed = false): void {
     for (const L of this.leaves) {
       this.group.remove(L.mesh);
       L.mesh.geometry.dispose();
@@ -585,7 +591,8 @@ export class ActorsView {
     };
     if (level === 0) {
       // The dwarfs clear the stones and the creepers away when they set about a door.
-      if (!building) hang(this.gatePart('mouth', () => caveMouth(wide)), x0, 0);
+      // (And there is no mouth to hang them about until the cleft is cut: in the opening the cliff is whole.)
+      if (!building && !sealed) hang(this.gatePart('mouth', () => caveMouth(wide)), x0, 0);
     } else if (building) {
       // The gate that stood is taken out before the next is built: the way stands open, under the scaffold.
     } else if (level === 1) {
@@ -612,10 +619,10 @@ export class ActorsView {
     const plan = game.gatePlan;
     const done = game.gateDone;
     const stock = plan ? (done >= 0.66 ? 2 : done >= 0.3 ? 1 : 0) : 0;
-    const key = `${game.gateLevel}:${plan ? plan.level : 0}:${stock}`;
+    const key = `${game.gateLevel}:${plan ? plan.level : 0}:${stock}:${game.sealed ? 1 : 0}`;
     if (key !== this.gateKey) {
       this.gateKey = key;
-      this.hangGate(game.gateLevel, plan ? plan.level : 0, stock);
+      this.hangGate(game.gateLevel, plan ? plan.level : 0, stock, game.sealed);
       this.leafSwing = -1;
     }
     const swing = game.gateSwing;
@@ -679,7 +686,7 @@ export class ActorsView {
    * and its boot about the ankle - by the same for a leg that is straight - and the whole of it turned out by
    * `splay`. One that goes armed has a plate over each.
    */
-  private legOf(side: number, thigh: number, shin: number, foot: number, splay: number, armed: boolean): void {
+  private legOf(side: number, thigh: number, shin: number, foot: number, splay: number, armed: boolean, level = 0): void {
     const ry = side * splay, sy = Math.sin(ry), cy = Math.cos(ry);
     const L1 = JOINT.knee, L2 = JOINT.ankle - JOINT.knee;
     // (What hangs so far below its joint, turned so, ends there.)
@@ -688,11 +695,12 @@ export class ActorsView {
     const a1 = -L2 * Math.sin(shin), ax = kx + a1 * sy, ay = ky - L2 * Math.cos(shin), az = kz + a1 * cy;
     this.part(this.thigh, hx, JOINT.hipY, 0, thigh, WHITE, 1, ry);
     this.part(this.shin, kx, ky, kz, shin, WHITE, 1, ry);
-    this.part(this.boot, ax, ay, az, foot, WHITE, 1, ry);
+    // (`level`: how far the body leans to its left - the boot is turned back by as much, to stand flat.)
+    this.part(this.boot, ax, ay, az, foot, WHITE, 1, ry, level);
     if (armed) {
       this.part(this.cuisse, hx, JOINT.hipY, 0, thigh, WHITE, 1, ry);
       this.part(this.greave, kx, ky, kz, shin, WHITE, 1, ry);
-      this.part(this.sabaton, ax, ay, az, foot, WHITE, 1, ry);
+      this.part(this.sabaton, ax, ay, az, foot, WHITE, 1, ry, level);
     }
   }
 
@@ -891,6 +899,7 @@ export class ActorsView {
         B.breath = breath;
         B.out = jab;
         B.lift = this.wallLift;
+        B.beat = this.wallBeat;
         B.room = this.roomOf(id, px, fy, pz, dt);
         hold = bear(B, this.borne);
         lean = hold.lean;
@@ -915,7 +924,7 @@ export class ActorsView {
           if (going || act === A_CLIMB) armR = C.hold + breath * 0.012;
         } else if (act !== A_LIFT) armL = -2.35;
       }
-      mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, roll, 'YXZ'));
+      mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, hold ? roll - hold.roll : roll, 'YXZ'));
     }
     mB.scale(vS.set(L.broad, L.tall, L.broad));
     // One who is lifted stands on the shoulders of the one who lifts.
@@ -930,10 +939,12 @@ export class ActorsView {
       this.part(this.gear, 0, 0, 0, 0);
     }
     const NY = JOINT.neckY * chest;
-    this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw);
-    if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw);
-    else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
-    this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
+    // (One that leans along the wall, to have its head out of the way of its own spear, carries its head half upright.)
+    const headRoll = hold ? hold.side * HEAD_UP : 0;
+    this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw, headRoll);
+    if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw, headRoll);
+    else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw, headRoll);
+    this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw, headRoll);
     const SY = JOINT.shoulderY * chest;
     if (hold) {
       // Each arm goes to what it holds: the one at +x to the grip of the shield, the other to the shaft of the spear.
@@ -956,8 +967,8 @@ export class ActorsView {
     // Its legs: the one at -x and the one at +x. They swing all of a piece as it goes; one that bears arms in the
     // wall has them bent, to stand as it is set.
     if (hold) {
-      this.legOf(-1, hold.legA, hold.shinA, hold.footA, hold.splay, armed);
-      this.legOf(1, hold.legB, hold.shinB, hold.footB, hold.splay, armed);
+      this.legOf(-1, hold.legA, hold.shinA, hold.footA, hold.splay, armed, hold.roll);
+      this.legOf(1, hold.legB, hold.shinB, hold.footB, hold.splay, armed, hold.roll);
     } else {
       this.legOf(-1, legA, legA, legA, 0, armed);
       this.legOf(1, -legA, -legA, -legA, 0, armed);
@@ -1384,8 +1395,8 @@ export class ActorsView {
     const wall = this.walled(-1, set ? 1 : 0, dt);
     // His look is where his eyes point; a figure faces the other way about from that.
     this.drawFigure(
-      -1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : -1, 0, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, down, time, dt, 0,
-      -1, 0, game.kingArmed, false, wall, game.line ? 3 : 1, ActorsView.thrust(game.time - game.kingThrust, set), true,
+      -1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : game.kingAct, game.kingSwing, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, down, time, dt, 0,
+      -1, 0, game.kingArmed, false, wall, game.line ? 3 : 1, ActorsView.thrust(game.time - game.kingThrust, set), true, walking ? 0 : game.kingRest,
     );
   }
 
@@ -1929,9 +1940,20 @@ export class ActorsView {
     }
     const all = this.figures;
     for (const b of all) b.begin();
-    // The wall of shields is borne off the ground while the block is on the move, and set down when it stands.
-    const marching = game.formed && game.wall && game.king.pace > 0.08;
+    // The wall of shields is borne off the ground while the block is on the move - going any way, or coming
+    // round - and set down when it stands. And on the move everybody in it steps on the spot, in time.
+    // (The game goes in steps longer than a frame: it has stood only when it has not stirred for a few of them.)
+    const kg = game.king, was = this.blockWas;
+    const turned = Math.atan2(Math.sin(game.unitAng - was[2]), Math.cos(game.unitAng - was[2]));
+    this.blockStill = Math.hypot(kg.x - was[0], kg.z - was[1]) > 1e-5 || Math.abs(turned) > 1e-5 ? 0 : this.blockStill + dt;
+    was[0] = kg.x;
+    was[1] = kg.z;
+    was[2] = game.unitAng;
+    const marching = game.formed && game.wall && this.blockStill < 0.14;
     this.wallLift += ((marching ? 1 : 0) - this.wallLift) * Math.min(1, dt * 6);
+    if (this.wallLift > 0.01) this.wallBeat += dt * 8.6;
+    // (A step is ended with both feet down: the next time they set off, it is with the same foot.)
+    else this.wallBeat = 0;
     for (const d of game.dwarfs) this.drawDwarf(game, d, alpha, time, dt);
     if (game.visitor) this.drawDwarf(game, game.visitor, alpha, time, dt);
     if (!this.hideKing) this.drawKing(game, time, dt);
