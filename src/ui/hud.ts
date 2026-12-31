@@ -3,7 +3,7 @@
 import './hud.css';
 import type { Quality } from '../render/stage';
 import { FINE, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { ARMS, DAY, DWARF, GATE, GATES, GROUND, RECIPES, STRUCTS, TRADES, TRADE_NAME, pieceCost } from '../sim/config';
+import { ARMS, DAY, DWARF, GATE, GATES, GROUND, RECIPES, STRUCTS, TRADES, TRADE_NAME, WAR, pieceCost } from '../sim/config';
 import type { Game, Struct, Trader } from '../sim/game';
 import { GROUP_ICON, ICON, RES_ICON, SUB_ICON, TOOL_ICON } from './icons';
 import { GROUPS, isSub, toolKeys, type Marker, type ToolDef, type ToolId } from './marker';
@@ -136,7 +136,10 @@ with no menu open, a click works things: a door, a furnace, the chest, a tree<br
 with a menu open and no tool: click an order of it to cancel it · <kbd>Shift</kbd>-click the whole<br>
 and click what was built from it to take it down<br>
 drag, then wheel or <kbd>↑</kbd><kbd>↓</kbd> for depth, then click or <kbd>Enter</kbd><br>
-<kbd>G</kbd> gate · <kbd>K</kbd> keep it by night · <kbd>V</kbd> shields<br>
+<kbd>G</kbd> gate · <kbd>K</kbd> keep it by night<br>
+under arms: <kbd>1</kbd> shield wall · <kbd>2</kbd> shield line · <kbd>Space</kbd> thrust, held to go on<br>
+from above, right-click sends them: press and pull to turn them · left-click takes it back<br>
+<kbd>Enter</kbd> closes a message<br>
 <kbd>X</kbd> cut open · <kbd>PgUp</kbd><kbd>PgDn</kbd> cut level<br>
 <kbd>P</kbd> pause · <kbd>-</kbd><kbd>=</kbd> speed`;
 
@@ -199,6 +202,15 @@ export class Hud {
   private readonly rackHold: Text;
   private readonly rackSay: Text;
   private readonly rackBtns: HTMLButtonElement[] = [];
+  /** How many dwarfs the king takes with him: the number, and the two buttons that change it. */
+  private rackN!: Text;
+  private rackStep!: HTMLElement;
+  /** Word of a band on its way: what is shown of it, and what waits to be shown after it. */
+  private readonly word: HTMLElement;
+  private readonly wordText: Text;
+  private readonly words: { of: 'raiders' | 'goblins'; secs: number }[] = [];
+  /** Top right, a band that is on its way or here: the box, its bar, its number - and when it was last seen to have any left. */
+  private readonly threat: Record<string, { box: HTMLElement; bar: HTMLElement; n: Text; here: boolean; gone: number }> = {};
   private rackTitle!: HTMLElement;
   private rackLine!: HTMLElement;
   private readonly armsBox: HTMLElement;
@@ -350,6 +362,17 @@ export class Hud {
     this.gateNoteText = new Text(this.gateNote, true);
     gate.append(this.gateBtn, this.keepBtn, this.gateNote);
     view.append(this.camBtn, this.cutBox);
+    for (const who of ['raiders', 'goblins']) {
+      const box = el('div', 'p threat hide');
+      const pic = el('span');
+      pic.innerHTML = who === 'raiders' ? ICON.bandit : ICON.goblin;
+      const track = el('span', 'track'), bar = el('i');
+      track.append(bar);
+      const n = el('b');
+      box.append(pic, track, n);
+      right.append(box);
+      this.threat[who] = { box, bar, n: new Text(n), here: false, gone: -1e9 };
+    }
     right.append(view);
     root.append(top, right, low, lowLeft);
 
@@ -401,6 +424,22 @@ export class Hud {
     this.knock.append(this.knockHead, kp, row, bar);
     root.append(this.knock);
 
+    // Word has come of a band on its way: it stays until it has been read.
+    this.word = el('div', 'p hide');
+    this.word.id = 'word';
+    const wp = el('p');
+    this.wordText = new Text(wp, true);
+    const wrow = el('div', 'row');
+    const ok = el('button', 'on');
+    ok.append('Close ', el('kbd', '', 'Enter'));
+    ok.onclick = () => {
+      link.press();
+      this.closeWord();
+    };
+    wrow.append(ok);
+    this.word.append(el('h3', '', 'A message'), wp, wrow);
+    root.append(this.word);
+
     this.cross = el('div', 'hide');
     this.cross.id = 'cross';
     this.look = el('div', 'p hide');
@@ -451,26 +490,41 @@ export class Hud {
     {
       const line = el('div', 'line');
       const what = el('div', 'what');
-      what.append(el('b', '', 'King and dwarfs'));
+      what.append(el('b', '', 'Dwarfs with the king'));
+      // How many go with him: said here, before the call or after it.
+      const step = (this.rackStep = el('span', 'btns step'));
+      step.title = 'How many dwarfs go armed with the king: those he calls drop their work and go for their sets at once. None, and he goes alone. An even number fills both ranks of the shield wall.';
+      const less = el('button', '', '−'), more = el('button', '', '+');
+      const n = el('b', 'n');
+      this.rackN = new Text(n);
+      const change = (by: number): void => {
+        link.press();
+        const g = link.game, folk = g.dwarfs.filter((d) => !d.visitor).length;
+        const now = Math.min(g.bandSize, folk) + by;
+        // (All of them is all of them, whoever joins later.)
+        g.setBand(now >= folk ? WAR.all : Math.max(0, now));
+        this.slow = 0;
+      };
+      less.onclick = (e) => change(e.shiftKey ? -5 : -1);
+      more.onclick = (e) => change(e.shiftKey ? 5 : 1);
+      step.append(less, n, more);
       const btns = el('span', 'btns');
-      // The three things that can be said here: all to arms, the king by himself, and at ease.
-      for (const [on, alone] of [[true, false], [true, true], [false, false]]) {
-        const b = el('button', '', !on ? 'At ease' : alone ? 'King alone' : 'Call to arms');
-        b.title = !on
-          ? 'The king lays his arms by here, and each dwarf under arms carries its own back to a rack'
-          : alone
-            ? 'The king takes his armour, his shield and his spear from this rack and goes armed by himself: no dwarf is called from its work'
-            : 'The king takes his armour, his shield and his spear from this rack, and an even number of dwarfs - as many as there are sets for - go to the weapon racks for theirs';
+      // The two things that can be said here: to arms, and at ease.
+      for (const on of [true, false]) {
+        const b = el('button', '', on ? 'Call to arms' : 'At ease');
+        b.title = on
+          ? 'The king takes his armour, his shield and his spear from this rack, and as many dwarfs as he has said drop their work and go to the weapon racks for theirs'
+          : 'The king lays his arms by here, and each dwarf under arms carries its own back to a rack';
         b.onclick = () => {
           link.press();
-          const why = link.game.setMuster(on, alone);
+          const why = link.game.setMuster(on, link.game.bandSize);
           if (why) this.toast(why, 'bad', 7);
           this.slow = 0;
         };
         this.rackBtns.push(b);
         btns.append(b);
       }
-      line.append(what, btns);
+      line.append(what, step, btns);
       this.rack.append(line);
       this.rackLine = line;
     }
@@ -843,6 +897,39 @@ export class Hud {
   }
 
   /** Say something that goes away again by itself. */
+  /** Word has come of a band on its way: it is shown, and stays until it is closed - one after another, if there are two. */
+  say(of: 'raiders' | 'goblins', secs: number): void {
+    this.words.push({ of, secs });
+    if (this.words.length === 1) this.showWord();
+  }
+
+  private showWord(): void {
+    const w = this.words[0];
+    this.word.classList.toggle('hide', !w);
+    if (!w) return;
+    const when = w.secs >= 90 ? `about ${Math.round(w.secs / 60)} minutes` : 'a moment';
+    this.wordText.set(
+      w.of === 'goblins'
+        ? `${ICON.goblin}<b>Goblins</b> have been seen in the nearby forest, heading this way.<i>They will be here in ${when}.</i>`
+        : `${ICON.bandit}Word has come of a <b>bandit camp</b> in the forest close by.<i>They are abroad in ${when}.</i>`,
+    );
+  }
+
+  /** The message that is shown is closed. Says whether there was one. */
+  closeWord(): boolean {
+    if (this.words.length === 0) return false;
+    this.words.shift();
+    this.showWord();
+    return true;
+  }
+
+  /** Another game is begun or read back: what was said in the last one is not shown in this. */
+  clearWords(): void {
+    this.words.length = 0;
+    this.showWord();
+    for (const v of Object.values(this.threat)) v.here = false;
+  }
+
   toast(text: string, kind: '' | 'good' | 'bad' = '', seconds = 6): void {
     if (!text) return;
     const t = el('div', 'p toast ' + kind, text);
@@ -922,7 +1009,7 @@ export class Hud {
     const kings = s.kind === 'kingrack';
     this.rackTitle.textContent = kings ? "King's rack" : 'Weapon racks';
     this.rackTitle.title = kings
-      ? "The king's own armour, shield and spear stand here: the dwarfs bring them first of all that is made. Here, and nowhere else, the call to arms is given. He takes an even number of dwarfs with him - as many as there are sets for on the weapon racks. Under arms they do no work: they follow the king."
+      ? "The king's own armour, shield and spear stand here: the dwarfs bring them first of all that is made. Here, and nowhere else, the call to arms is given. He takes as many dwarfs with him - as many as there are sets for on the weapon racks. Under arms they do no work: they follow the king."
       : "What is made at the armourer's bench is carried here: armour, shields and spears for the dwarfs who are called to arms. The call is given at the king's rack.";
     this.rackHold.set('');
     this.rackSay.set('');
@@ -1126,7 +1213,7 @@ export class Hud {
     this.gateBtn.classList.toggle('far', !near);
     this.gateBtn.classList.toggle('broken', g.gateBroken || g.gateDown);
     this.gateBtn.title = (g.gateDown ? 'The old gate is down while the new one is built: the way stands open to all until it hangs. ' : g.gateBroken ? `The gate is broken: it hangs open until it is mended, for ${g.gateMendCost} wood. ` : g.gateShut ? 'The gate is shut. ' : 'The gate is open. ') + (near
-      ? 'Shut the gate, or open it (G). The dwarfs push through it either way; daylight, the king, traders and raiders do not.'
+      ? 'Shut the gate, or open it (G). The dwarfs push through it either way; daylight, the king, traders and bandits do not.'
       : 'The king has to be at the gate to shut it or open it (G).');
     this.keepText.set(`${ICON.moon}<kbd>K</kbd>`);
     this.keepBtn.classList.toggle('on', g.gateKept);
@@ -1149,6 +1236,29 @@ export class Hud {
     }
     this.knock.classList.toggle('hide', !g.knocking);
     if (g.knocking && g.visitor) this.knockText.set(`<b>${g.visitor.name}</b> asks to join you.`);
+    // (A message stands clear of a knock at the gate.)
+    this.word.classList.toggle('low', g.knocking);
+    // A band on its way: how far the wait has got. Here: how many of it are left - and for a moment, that none is.
+    const bands = g.threats(), nowMs = performance.now();
+    for (const who of ['raiders', 'goblins']) {
+      const t = bands.find((b) => b.who === who), v = this.threat[who];
+      const name = who === 'raiders' ? 'Bandits' : 'Goblins';
+      if (t && t.left > 0) {
+        v.here = true;
+        v.gone = nowMs;
+        v.n.set(String(t.left));
+        v.box.title = `${name}: ${t.left} left`;
+      } else if (t) {
+        v.here = false;
+        v.bar.style.width = `${Math.round(t.part * 100)}%`;
+        v.box.title = `${name} on the way: here in about ${t.secs >= 90 ? `${Math.round(t.secs / 60)} min` : `${Math.max(1, Math.round(t.secs))} s`}`;
+      } else if (v.here && nowMs - v.gone < 4000) {
+        v.n.set('0');
+        v.box.title = `${name}: none left`;
+      } else v.here = false;
+      v.box.classList.toggle('hide', !t && !v.here);
+      v.box.classList.toggle('here', v.here);
+    }
     for (const [q, b] of this.qBtns) b.classList.toggle('on', q === l.quality);
     this.soundBtnText.set(l.sound ? ICON.sound : ICON.mute);
     this.soundBtn.classList.toggle('on', l.sound);
@@ -1189,22 +1299,23 @@ export class Hud {
         const kr = g.kingRack;
         this.rackLine.classList.toggle('hide', !kings && !(g.muster && !kr));
         this.rackBtns[0].classList.toggle('hide', !kings);
-        this.rackBtns[1].classList.toggle('hide', !kings);
-        this.rackBtns[0].classList.toggle('on', g.muster && !g.alone);
-        this.rackBtns[1].classList.toggle('on', g.muster && g.alone);
-        this.rackBtns[2].classList.toggle('on', !g.muster);
-        this.rackBtns[0].disabled = this.rackBtns[1].disabled = !g.muster && !g.kingSet;
+        this.rackStep.classList.toggle('hide', !kings);
+        this.rackBtns[0].classList.toggle('on', g.muster);
+        this.rackBtns[1].classList.toggle('on', !g.muster);
+        this.rackBtns[0].disabled = !g.muster && !g.kingSet;
         const armed = g.armedCount, folk = g.dwarfs.filter((d) => !d.visitor).length;
         const sets = Math.min(racked[0], racked[1], racked[2]);
-        // He takes an even number with him: the front rank of the block is one longer than the rear, with him in it.
-        const would = Math.min(sets, folk) & ~1;
+        // He takes as many as he has said, where there are sets for them.
+        const said = Math.min(g.bandSize, folk);
+        this.rackN.set(String(said));
+        const would = Math.min(sets, said);
         const lacks = ['armour', 'shield', 'spear'].filter((_, i) => !kr || kr.arms[i] < 1);
         this.rackSay.set(
           `<span class="who">${
             g.muster && g.alone
               ? `<b class="lit">The king under arms, alone</b>${armed > 0 ? ` · ${armed} bringing arms back` : ''}`
               : g.muster
-              ? `<b class="lit">Under arms</b> · ${armed >= folk ? 'all armed' : `${armed} armed · ${sets} ${sets === 1 ? 'set' : 'sets'} left`}`
+              ? `<b class="lit">Under arms</b> · ${armed >= said ? `${armed} armed` : `${armed} of ${said} armed${sets === 0 ? ' · no set left' : ''}`}`
               : armed > 0
                 ? `At ease · ${armed} bringing arms back`
                 : !kr

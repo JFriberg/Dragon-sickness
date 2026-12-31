@@ -1367,7 +1367,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     for (let i = 0; i < n; i++) {
       if (noon) mg.hour = 0.3;
       mg.tick(TICK);
-      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type === 'raid' ? `raid:${e.what}` : e.type === 'gate' && e.by ? `gate:${e.shut ? 'shut' : 'open'}` : e.type);
+      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type === 'raid' ? `raid:${e.what}` : e.type === 'word' ? `word:${e.of}` : e.type === 'gate' && e.by ? `gate:${e.shut ? 'shut' : 'open'}` : e.type);
       mg.events.length = 0;
       apart(mg);
       for (const t of mg.traders) {
@@ -1482,7 +1482,16 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // (What they do on a night is thrown for. Here it is fixed: they come to the gate.)
   mg.raidFix = 1;
   nightfall();
+  // Word of them comes with the dark, three minutes before they do: the wait is counted, and then those who are here.
+  walk(4, () => said.has('word:raiders'));
+  const warned = said.has('word:raiders'), wait0 = mg.threats().find((t) => t.who === 'raiders');
+  walk(RAID.after / 2 - 4, () => false);
+  const waitHalf = mg.threats().find((t) => t.who === 'raiders'), early = raiders().length;
   walk(RAID.after + RAID.gap * RAID.n + 8, () => raiders().length === RAID.n);
+  const hereNow = mg.threats().find((t) => t.who === 'raiders');
+  check('word of those who rob comes at nightfall, three minutes before they do: the wait is counted, and then how many are here',
+    warned && RAID.after === 180 && !!wait0 && wait0.left === 0 && wait0.part < 0.1 && !!waitHalf && waitHalf.left === 0 && Math.abs(waitHalf.part - 0.5) < 0.06 && early === 0 && !!hereNow && hereNow.left === RAID.n,
+    `${warned ? 'word came' : 'no word'}; wait ${wait0?.part.toFixed(2)} then ${waitHalf?.part.toFixed(2)} with ${early} about; ${hereNow?.left} counted once they were here`);
   check('with a market, three come in the night - and that is said', mg.night && raiders().length === 3 && said.has('dusk') && said.has('raid:come'), `${raiders().length} about`);
   check('they come out of the woods, not along the road: each from a place among the trees, beyond the road',
     raiders().every((t) => t.home >= 0 && keyZ(t.home) > ROAD_Z + 8 && Math.abs(keyX(t.home) - GATE_X) > 12) && new Set(raiders().map((t) => t.home)).size === 3,
@@ -1580,7 +1589,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     nightfall();
     walk(RAID.after + 60, () => raiders().length === 3);
     let nearest = 999;
-    walk(240, () => {
+    // (They come three minutes into a night of seven: they are watched for one, to be done before day.)
+    walk(60, () => {
       for (const t of raiders()) nearest = Math.min(nearest, t.z - GATE_Z);
       return false;
     });
@@ -1608,7 +1618,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     said.clear();
     nightfall();
     walk(RAID.after + 150, () => false);
-    check('and there are nights nobody comes, though the gate stands open', mg.night && raiders().length === 0 && !mg.robbed && !said.has('raid:come'));
+    check('and there are nights nobody comes, though the gate stands open: and no word of any', mg.night && raiders().length === 0 && !mg.robbed && !said.has('raid:come') && !said.has('word:raiders') && mg.threats().length === 0);
     daybreak();
     // How the nights fall out: four in ten to the gate, four in ten in the woods, two in ten nothing.
     const n = [0, 0, 0];
@@ -2112,14 +2122,14 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check("at the word the king takes his set off his own rack, and the dwarfs go to theirs: a set each",
     refused === '' && ag.dwarfs.length === 5 && ag.kingArmed && kr.arms.join() === '0,0,0' && ag.armedCount === 2 && ag.calledCount === 2 && ag.racked().join() === '0,0,0' && whole(ag, 3) && mustered === 1,
     `${ag.armedCount} of ${ag.dwarfs.length} armed, ${ag.racked().join('/')} left on the racks`);
-  // A third set is hung: one more would make three - and the king takes an even number. A fourth makes the pair.
+  // A third set is hung, and a third dwarf is called for it; a fourth, and a fourth: with no number said he takes as many as there are sets for.
   ag.hang(racks[0], [1, 1, 1]);
-  play(ag, 60);
-  const odd = ag.armedCount, oddCalled = ag.calledCount;
-  ag.hang(racks[0], [2, 2, 2]);
+  play(ag, 240, () => ag.armedCount >= 3);
+  const three = ag.armedCount, threeCalled = ag.calledCount;
+  ag.hang(racks[0], [1, 1, 1]);
   play(ag, 240, () => ag.armedCount >= 4);
-  check('the king takes an even number of dwarfs: a set for a third is left on the rack until there is one for a fourth',
-    odd === 2 && oddCalled === 2 && ag.armedCount === 4 && ag.calledCount === 4 && ag.racked().join() === '0,0,0', `${odd} armed with three sets, ${ag.armedCount} with four`);
+  check('with no number said the king takes as many dwarfs as there are sets for: a third arms when a third set is hung, and a fourth with a fourth',
+    three === 3 && threeCalled === 3 && ag.armedCount === 4 && ag.calledCount === 4 && ag.racked().join() === '0,0,0', `${three} armed with three sets, ${ag.armedCount} with four`);
   // Armed, they do no work: what is marked is cut by the one who is not.
   const hz = GATE_Z - 13, dug0 = ag.dug;
   ag.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 9, y1: GROUND + 1, z1: hz - 8 });
@@ -2182,7 +2192,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
           ag.events.length = 0;
         }
       };
-      const why = ag.setMuster(true, true);
+      const why = ag.setMuster(true, 0);
       hear(120, () => ag.kingArmed);
       hear(40, () => false);
       check('the king can arm alone: he goes armed, and none of the dwarfs is called though there are sets for them',
@@ -2191,10 +2201,10 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
       const again = reread(ag);
       check('and that he is alone is read back with a saved game', again.alone && again.muster && again.kingArmed && again.armedCount === 0);
       // The call to arms on top of that brings the dwarfs after him; and alone again sends them back.
-      ag.setMuster(true, false);
+      ag.setMuster(true);
       hear(240, () => ag.armedCount >= 2);
       const called = ag.armedCount;
-      ag.setMuster(true, true);
+      ag.setMuster(true, 0);
       hear(300, () => ag.armedCount === 0);
       check('called to arms after that, the dwarfs arm too - and with the king alone again they lay their arms by, and he keeps his',
         called >= 2 && ag.armedCount === 0 && ag.kingArmed && ag.alone, `${called} armed at the call; ${ag.armedCount} now`);
@@ -2204,7 +2214,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     }
     // His rack is taken down while he goes armed: at ease, his set goes on one of the dwarfs' - and there is nowhere to call from.
     ag.hang(two[0], [0, 0, 0]);
-    ag.setMuster(true);
+    // (Two are called, and no more: so that there is somebody left to take the rack down.)
+    ag.setMuster(true, 2);
     ag.markRemove({ x0: kr.x, y0: kr.y, z0: kr.z, x1: kr.x + kr.sx - 1, y1: kr.y, z1: kr.z + kr.sz - 1 });
     play(ag, 200, () => !ag.structs.has(kr.id));
     ag.setMuster(false);
@@ -2681,10 +2692,14 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const spot = wg.nav.nearestStand(GATE_X, GROUND, GATE_Z - 8, 3)!;
   wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
   const gold0 = wg.total[R_GOLD];
+  // (The dwarfs are kept from their work meanwhile: one of them would carry the gold off to the stores from under the small folk's hands.)
+  for (const d of wg.dwarfs) d.wait = 1e9;
   wg.gobAt = 0;
+  wg.gobPlan(0);
   go(30, () => wg.traders.some((t) => t.gob));
   const came = wg.traders.filter((t) => t.gob).length;
   go(300, () => gob.has('stole') || gob.has('gone'));
+  for (const d of wg.dwarfs) d.wait = 0;
   check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && said === 10 && gob.has('in') && came >= 1, `${came} seen at first, ${said} told of; ${[...gob].join(', ')}`);
   check('each stuffs its sack and makes off: the gold is gone with them', gob.has('stole') && stole === GOBLIN.n * GOBLIN.take && GOBLIN.take === 10 && wg.total[R_GOLD] === gold0 - 100 && !wg.traders.some((t) => t.gob), `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
   // ---- gates that are beaten down: the plank door by raiders and by goblins, the timber gate by goblins, the great gate by nobody ----
@@ -2725,6 +2740,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
   const gold1 = wg.total[R_GOLD];
   wg.gobAt = 0;
+  wg.gobPlan(0);
   gob.clear();
   go(60, () => gobs().length > 0);
   const cameTimber = gobs().length > 0;
@@ -2752,13 +2768,15 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
   const gold2 = wg.total[R_GOLD];
   wg.gobAt = 0;
+  const minded = wg.gobPlan(0);
   gob.clear();
   go(60, () => gobs().length > 0);
-  const cameShut = gobs().length > 0;
+  const cameShut = gobs().length > 0 || minded;
   go(300, () => gobs().length === 0);
   check('while the great gate is shut they do not come at all', !cameShut && !gob.has('come') && wg.total[R_GOLD] === gold2);
   // Opened, they come - and it is shut in their faces: they hang about, and go with nothing. Nobody beats that one down.
   wg.setGate(false);
+  wg.gobPlan(0);
   go(30, () => gobs().length > 0);
   wg.setGate(true);
   go(300, () => gobs().length === 0);
@@ -2812,8 +2830,38 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   most = 0;
   go(240, () => tg.armedCount === 0);
   laying = most;
+  const armedNow = (): number => tg.armedCount;
+  const stoodDown = !tg.kingArmed && armedNow() === 0;
   check("stood down, the king's set is on his rack again and every dwarf's on theirs: none is left on the floor",
     !tg.kingArmed && tg.armedCount === 0 && kr.arms.join() === '1,1,1' && tg.racked().join() === '12,12,12' && loose() === '1/4/3', `the king's rack ${kr.arms.join('/')}, the dwarfs' ${tg.racked().join('/')}, ${loose()} in the stores; ${laying} laying by at once (${lay0} arming)`);
+  // The king says how many: five. There is work, and they are at it - and at the call five of them drop it where
+  // they stand and go for their sets, while the rest work on.
+  if (stoodDown) {
+    const hz = GATE_Z - 13;
+    const marked = tg.markDig({ x0: GATE_X + 14, y0: GROUND, z0: hz - 6, x1: GATE_X + 20, y1: GROUND + 1, z1: hz + 6 });
+    const atWork = (): Dwarf[] => tg.dwarfs.filter((d) => d.task && d.task.kind !== 'arm');
+    go(60, () => atWork().length >= 9);
+    const before = new Set(atWork().map((d) => d.id));
+    tg.setMuster(true, 5);
+    const called = tg.dwarfs.filter((d) => d.called);
+    const dropped = called.filter((d) => before.has(d.id)).length, still = called.filter((d) => d.task && d.task.kind !== 'arm').length;
+    go(1.5);
+    const going = called.filter((d) => d.armed || d.task?.kind === 'arm').length;
+    go(240, () => armedNow() === 5);
+    const others = tg.dwarfs.filter((d) => !d.called);
+    check('the king says how many go with him: five are called, and no more - and those five drop their work where they stand and go for their sets at once',
+      marked > 0 && before.size >= 9 && called.length === 5 && dropped >= 2 && still === 0 && going >= 4 && armedNow() === 5 && tg.calledCount === 5 && tg.bandSize === 5 && others.length === 7 && others.every((d) => !d.armed),
+      `${before.size} at work; ${called.length} called, ${dropped} of them from their work, ${still} still at it; ${going} on their way to a rack 1.5 s later; ${armedNow()} armed`);
+    // Fewer, said while they are under arms: the rest lay their arms by. And it is kept with a saved game.
+    tg.setBand(2);
+    go(240, () => armedNow() === 2);
+    const back = reread(tg);
+    check('he says two while they are under arms, and three of the five lay their arms by: and how many he takes is read back with a saved game',
+      armedNow() === 2 && tg.calledCount === 2 && tg.kingArmed && tg.muster && !tg.alone && back.bandSize === 2 && back.muster && back.armedCount === 2, `${armedNow()} armed, ${tg.calledCount} called; read back ${back.bandSize}`);
+    tg.setBand(0);
+    go(240, () => armedNow() === 0);
+    check('none, and he goes on alone', armedNow() === 0 && tg.alone && tg.kingArmed, `${armedNow()} armed`);
+  }
 }
 
 // ---- a bowl of fire: two cells by two, the brightest light there is, and fed with coal ------------------------------
@@ -3051,6 +3099,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const vw = vg.world;
   const hz = GATE_Z - 13;
   const gob = new Set<string>();
+  const words: number[] = [];
   let stole = 0, swung = 0, clicks = 0;
   const doors = (g: Game = vg): Struct[] => [...g.structs.values()].filter((s) => isDoor(s.kind));
   const gate = (g: Game = vg): Struct => doors(g).find((s) => s.kind === 'ingate')!;
@@ -3070,6 +3119,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
           if (e.what === 'stole') stole = e.n;
         }
         if (e.type === 'door') clicks++;
+        if (e.type === 'word' && e.of === 'goblins') words.push(e.secs);
       }
       vg.events.length = 0;
       const g = doors().find((s) => s.kind === 'ingate');
@@ -3126,12 +3176,14 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   vg.kingGo(GATE_X, GROUND, hz - 3);
   go(60, () => !vg.kingWalking);
   vg.gobAt = 0;
+  const minded = vg.gobPlan(0);
   go(70);
-  const cameShut = gob.has('come') || vg.traders.some((t) => t.gob);
+  const cameShut = minded || gob.has('come') || vg.traders.some((t) => t.gob);
   const kept = vg.hoarded;
   check('gold behind a shut door is safe from the small folk: they do not come for what they cannot get at', !cameShut && kept === hoard0 + 240, `${kept} coins; ${cameShut ? 'they came' : 'none came'}`);
   // Opened, they come - and it is shut on them when the first of them is in the hall: they turn and go, with nothing.
   vg.toggleDoor(gate(), false);
+  vg.gobPlan(0);
   go(200, () => vg.traders.some((t) => t.gob && t.z < hz - 2));
   const inside = vg.traders.filter((t) => t.gob && t.z < GATE_Z - 1).length;
   vg.toggleDoor(gate(), true);
@@ -3142,6 +3194,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   vg.toggleDoor(gate(), false);
   gob.clear();
   vg.gobAt = 0;
+  vg.gobPlan(0);
   go(500, () => gob.has('stole') || gob.has('gone'));
   check('with the door open they come, and carry off what they can', gob.has('come') && gob.has('stole') && stole > 0 && vg.hoarded === kept - stole, `${[...gob].join(', ')}; ${stole} stolen, hoard ${kept} -> ${vg.hoarded}`);
   // Taken down, the way is as it was.
@@ -3150,6 +3203,36 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   go(240, () => doors().length === 1);
   check('a door is taken down as any of the works is: the way through is open again', n === 1 && doors().length === 1 && vw.get(dr.x, dr.y, dr.z) === (AIR | DUG) && vw.get(dr.x, dr.y + 1, dr.z) === (AIR | DUG) && !vg.structAt.has(cellKey(dr.x, dr.y, dr.z)),
     `${doors().length} doors; ${vw.get(dr.x, dr.y, dr.z)}`);
+  // Of themselves the small folk make up their minds only as night falls or as day breaks: word of them comes
+  // then, and they are here three minutes after it - not before, and whatever is shut against them by then.
+  go(400, () => !vg.traders.some((t) => t.gob));
+  vg.gobAt = 0;
+  gob.clear();
+  words.length = 0;
+  vg.hour = 0.3;
+  go(60);
+  const byDay = words.length > 0 || gob.has('come') || vg.threats().length > 0;
+  vg.hour = DAY.light - 2 / DAY.len;
+  go(4, () => words.length > 0);
+  const word0 = vg.threats().find((t) => t.who === 'goblins');
+  const wordBack = reread(vg).threats().find((t) => t.who === 'goblins');
+  go(GOBLIN.after - 20);
+  const soon = vg.threats().find((t) => t.who === 'goblins'), early = vg.traders.filter((t) => t.gob).length;
+  // (The door is shut on them while they are on their way: they come all the same, and find it so.)
+  vg.toggleDoor(gate(), true);
+  go(60, () => vg.traders.filter((t) => t.gob).length === GOBLIN.n);
+  const here = vg.threats().find((t) => t.who === 'goblins');
+  check('word of the small folk comes as night falls - not in the middle of the day - and they are here three minutes after it: the wait is counted, and kept with a saved game',
+    !byDay && words.join() === String(GOBLIN.after) && GOBLIN.after === 180 && !!word0 && word0.left === 0 && word0.part < 0.1 && !!wordBack && wordBack.left === 0 && Math.abs(wordBack.secs - word0.secs) < 1
+      && !!soon && soon.left === 0 && soon.part > 0.85 && early === 0,
+    `by day ${byDay ? 'they came' : 'nothing'}; word ${words.join()} s ahead; wait ${word0?.part.toFixed(2)} then ${soon?.part.toFixed(2)} with ${early} about; read back ${wordBack?.secs.toFixed(0)} s`);
+  check('once they are here they are counted, all ten of them - and they come whatever was shut against them while they were on their way', !!here && here.left === GOBLIN.n && gob.has('come'), `${here?.left} counted`);
+  // One of them is struck down, and the count is one less; and when they are gone there is none to count.
+  const one = vg.traders.find((t) => t.gob)!;
+  one.dead = 5;
+  const less = vg.threats().find((t) => t.who === 'goblins');
+  go(400, () => !vg.traders.some((t) => t.gob));
+  check('the count goes down as they fall, and is gone when they are', !!less && less.left === GOBLIN.n - 1 && vg.threats().length === 0, `${less?.left} with one down; ${vg.threats().length} bands left at the end`);
 }
 
 {

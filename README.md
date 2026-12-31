@@ -2,7 +2,7 @@
 
 Dig a dwarven fortress a thousand levels down. A game for the browser about digging and
 building under a mountain, and about keeping what is dug: there is no hunger, and the only
-enemies are the raiders who come for the market by night and the goblins who come for the
+enemies are the bandits who come for the market by night and the goblins who come for the
 gold - the rest is rock, light and what the roof will bear.
 
 Five dwarfs on a road, with what they could carry, and a hole in the foot of a mountain with
@@ -77,7 +77,7 @@ home first. Those who are under arms go with him, and where he stops they close 
 see [Arms](#what-to-know).
 
 **Out of doors nobody walks by the squares.** The king, his band, the dwarfs at their work, the
-raiders, the goblins and the merchants all go straight, at whatever angle; the merchants and
+bandits, the goblins and the merchants all go straight, at whatever angle; the merchants and
 those who come to knock keep to the road, and take its own line where it runs on the slant.
 Under the mountain a way still goes from one cell to the next.
 
@@ -178,7 +178,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   with none open, the same click leaves them alone. **One click does it**: nothing is asked
   twice.
 
-`Enter` also welcomes whoever knocks.
+`Enter` also welcomes whoever knocks, and puts away **a message** - word of bandits or of
+goblins on their way (see *Night* and *Goblins* below).
 
 ### What to know
 
@@ -272,17 +273,23 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   wide, three high; 12 wood and 4 iron - high enough for the tall folk of the valley) are hung
   in a way through, under the mountain, and are shut when they are hung. Your own folk and the
   traders go through a shut door as if it were not there; it stops the king until he opens it
-  (a click with nothing in hand, or `G` right before it), and it stops raiders and goblins on
+  (a click with nothing in hand, or `G` right before it), and it stops bandits and goblins on
   their way in - not on their way out. *Take down* and *Cancel orders* work on doors as on
   anything else. The gate in the face of the mountain is the **entrance gate** from now on.
 - **Goblins.** When more than a hundred coins can be got at and the way in stands open - or is
   shut with no more than a gate they can beat down - ten goblins come out of the woods for
   them: small, bent, long in the arm, with ears that stand out and eyes that shine. Each
-  carries off up to twenty-five coins. They find nothing to come for when every coin lies
-  behind shut doors, and they turn back empty-handed from a door that is shut on them. A shut
-  **plank door** or **timber gate** they beat down in a quarter of a minute, and are in; the
-  **great gate** holds, and while it is shut they do not come at all. A band does not come
-  twice in twenty-five minutes.
+  carries off up to ten coins. **They make up their minds as night falls or as day breaks**,
+  and not between: word of it comes then - *a message*, in the middle of the view, which
+  `Enter` puts away - and **they are here three minutes after it**, time enough to arm and go
+  out. A goblin's head in the upper right corner fills a bar while they are on their way;
+  once they are out of the woods it shows **how many of them are left**, and counts down to
+  nought as they are struck down or make off. They find nothing to come for when every coin
+  lies behind shut doors, and they turn back empty-handed from a door that is shut on them. A
+  shut **plank door** or **timber gate** they beat down in a quarter of a minute, and are in;
+  the **great gate** holds, and while it is shut they do not make up their minds to come at
+  all - but shut on them once word of them has come, they come all the same, hang about
+  before it and go with nothing. A band does not come twice in twenty-five minutes.
 - **Arms.** The **armourer's bench** (three cells wide, one deep, two high; 8 rock and 4 iron)
   makes, to order: click it to say how many.
 
@@ -314,11 +321,14 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   10 rock and 2 iron). There is one, and no more. The first armour, shield and spear that are
   made are carried to it: they are the king's own, and his helm is the only one of its kind -
   a crown of gold for a brow band, and a crest of steel blades edged in gold from brow to
-  nape. **Only here is the call to arms given**: click it, then **Call to arms**. The king
-  takes his set, and the dwarfs go to the weapon racks for theirs - as many as there are whole
-  sets for, and always **an even number**, because the front rank of the block is one longer
-  than the rear, with the king in it. **King alone** arms the king and nobody else: no dwarf
-  is called from its work, and any who were under arms lay theirs by and go back to it.
+  nape. **Only here is the call to arms given**: click it, say **how many dwarfs go with the
+  king** - `−` and `+`, five at a time with `Shift`; from none at all, which arms the king
+  alone, to every dwarf there is - and then **Call to arms**. The king takes his set, and that
+  many dwarfs go to the weapon racks for theirs: as many as he said, or as many as there are
+  whole sets for if that is fewer. **Those who are called drop what they are doing where they
+  stand** and go for their arms at once; the rest work on. The number can be changed while
+  they are under arms: more are called, or those who are too many lay their arms by and go
+  back to their work. It is kept for the next call, and with a saved game.
   **At ease**, at the same rack, sends everything back to the racks.
 - **Under arms.** A dwarf that goes armed does no work, carries no pack and does not run - nor
   does the king, in his armour. It follows the king, in a line behind him under the mountain.
@@ -327,6 +337,7 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   The same again puts the shields down. Out of doors, where the king stops, they close up into
   **a block** with him in it: side by side, two deep. **Press, pull and let go** when you send
   him, and the block faces the way you pulled; a plain click leaves it facing as it was.
+  **The other button, pressed while you pull, takes it back**: nobody is sent.
   Shields down, it turns to the way it goes as it marches. **Shields up, it goes as it stands**
   - forward, sideways or back, whichever way it is sent, without coming round to it - and
   turns, as it goes or where it stands, only to the way you pull.
@@ -358,17 +369,17 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 - **Fighting.** Everybody has a hundred points of life but a goblin, which has forty. Armour
   takes a part of every blow: fifty in a hundred, wherever it comes from - and with the
   shields up, ninety-nine in a hundred of one that comes from in front. A spear does a hundred
-  and reaches three cells, a raider's cudgel ten, a goblin's knife five. Shields down, each
+  and reaches three cells, a bandit's cudgel ten, a goblin's knife five. Shields down, each
   strikes of itself at whoever comes within reach. **Shields up, the spears wait for your
-  word: a click of the left button is a thrust**, as the king and looking on from above alike,
-  and wherever it is given. In the wall the front rank's spears go out, and come back; at the
-  next click the rear rank's; and so on, turn about. **In the shield line every spear goes out
-  at once**, at every click. **Hold the button, and they go on** for as long as you hold it.
-  From above, the right button sends them, as it always did; and the left button still turns
-  the camera when it is pressed and pulled - the thrust that the press began is the only one.
+  word: `Space` is a thrust**, as the king and looking on from above alike. In the wall the
+  front rank's spears go out, and come back; at the next the rear rank's; and so on, turn
+  about. **In the shield line every spear goes out at once**, every time. **Hold `Space`, and
+  they go on** for as long as you hold it. The mouse is left for sending them and for the
+  camera: from above the right button sends them, as it always did, and the left turns the
+  camera - or, pressed while the right one is held and pulled, takes that order back.
   It is said once, the first time the shields go up.
   A spear goes home at its full reach, in whoever is nearest before it; a thrust at nobody
-  costs nothing. Raiders and goblins go for whoever of the block stands between
+  costs nothing. Bandits and goblins go for whoever of the block stands between
   them and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone; one of
   yours, or the king, is down for nine seconds and gets up with half. With nobody about to
   fight, the block mends.
@@ -386,7 +397,7 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   behind it. Under arms there is no bag: a shield on the left arm, by a grip a hand can be seen
   to hold, and a spear in the right fist.
 - **How tall they are.** A dwarf stands 1.4 m, and so does a goblin when it straightens up;
-  the people of the valley - merchants and raiders - stand 1.8 m.
+  the people of the valley - merchants and bandits - stand 1.8 m.
 - **Stockpiles** (four cells by four and one high, behind a stone fence, under the mountain;
   4 rock). A place
   in one holds sixty of one thing. Rock may take half the places and no more, so that there is
@@ -401,8 +412,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
 
   | | wide × high | costs | |
   |---|---|---|---|
-  | **Plank door** | 2 × 2 | 20 wood | Rough planks on a frame of logs. It shuts, and can be kept by night. The folk of the valley are too tall for it: no trader comes, and no raider. Shut, it does not hold: raiders and goblins beat it down. |
-  | **Timber gate** | 2 × 3 | 40 wood | Framed and braced, under a hood of shingles. High enough for the valley folk and their barrows - and for those who rob markets. Shut, it holds against raiders; goblins beat it down. |
+  | **Plank door** | 2 × 2 | 20 wood | Rough planks on a frame of logs. It shuts, and can be kept by night. The folk of the valley are too tall for it: no trader comes, and no bandit. Shut, it does not hold: bandits and goblins beat it down. |
+  | **Timber gate** | 2 × 3 | 40 wood | Framed and braced, under a hood of shingles. High enough for the valley folk and their barrows - and for those who rob markets. Shut, it holds against bandits; goblins beat it down. |
   | **Great gate** | 3 × 4 | 60 wood, 10 iron | Oak bound with iron, in a frame of carved stone: the gate the earlier iterations began with. Shut, nobody beats it down. |
 
   Each is built on the one before, in that order. The dwarfs bring what it costs to the way
@@ -441,17 +452,21 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   and stops before the way in for six minutes. It buys one thing, a different one each day -
   coal, iron or rock - and sells nothing. Click it to trade.
 - **Night.** A day is twenty-five minutes: eighteen of light and seven of dark, shown by the
-  clock in the lower left corner. Once there is a market, three **raiders** may come out of the
-  woods three quarters of a minute after nightfall: hooded and cloaked in the colours of the
-  dark, a red cloth over the face and a cudgel in the fist - nobody takes them for traders. Two
+  clock in the lower left corner. Once there is a market, three **bandits** may come out of the
+  woods by night: hooded and cloaked in the colours of the dark, a red cloth over the face and
+  a cudgel in the fist - nobody takes them for traders. **Word of their camp comes at
+  nightfall** - *a message*, in the middle of the view, which `Enter` puts away - and **they
+  are abroad three minutes after it**, with four minutes of the night left to them. A hooded
+  head in the upper right corner fills a bar until then; once they are out it shows **how many
+  of them are left**, and counts down to nought as they are struck down or go. Two
   nights in five they come to the gate, shut or not. Two nights in five they keep to the woods,
   and come only if they see it standing open. One night in five nobody comes. One that
   has robbed goes off with a full sack on its back. If the gate stands open they go in, and each
   goes for a trader at its table: strikes it down, and breaks up its stall and its barrow. The
-  traders lie where they fell until the raiders are gone from under the mountain. Then they
+  traders lie where they fell until the bandits are gone from under the mountain. Then they
   come round, say that they have been robbed and what they think of the keeping of the gate,
   and go home without their barrows; what was broken lies in the market until the next
-  nightfall, and no trader comes the day after. If the gate is shut the raiders stand before
+  nightfall, and no trader comes the day after. If the gate is shut the bandits stand before
   it - a step out from the leaves, not in the doorway - beat on it and shout for the better
   part of a minute, the leaves shaking under the blows, and go back to the woods
   empty-handed. (A **plank door** they would beat down; but they come only where there is a
@@ -461,14 +476,14 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   door, 10 for the timber gate. If it is opened while they stand there, by the king or by a dwarf pushing
   through, they are in. The king shuts it himself (`G`, at the gate), or the dwarfs **keep** it
   (`K`): then the nearest of them runs to shut it at nightfall - it still has to get there -
-  and one opens it at daybreak. Raiders who are inside when the gate is shut open it on their
+  and one opens it at daybreak. Bandits who are inside when the gate is shut open it on their
   way out. A shut gate is still the surest defence; the other is the block.
 - **Room.** There is one dwarf to a cell, and one trader. Where two meet in a narrow place one
   waits, or goes round, or they squeeze past each other; none stands in another, and none in
   the king, whom they walk round. The king walks through nobody either: a dwarf or a trader in
   his way is pushed a little aside and begs his pardon - one with nowhere to go flattens itself
   against the wall after a moment and lets him by - a stall and a barrow are as solid to him
-  as rock, and a raider pushes *him* aside. A dwarf in a trader's way gets out of it. With many dwarfs and one stair or ladder, those behind one
+  as rock, and a bandit pushes *him* aside. A dwarf in a trader's way gets out of it. With many dwarfs and one stair or ladder, those behind one
   another wait in a line while it moves, two who meet face to face pass once and not again
   straight away, idle dwarfs keep off the ladders, stairs and narrow ways that others are
   going through, and only a few take work by the same ladder at a time. A barrow takes up room as its trader does, and so does a
@@ -511,11 +526,11 @@ it lies, a keeper for every furnace and an armourer for the bench, racks of ston
 shields and spears, the king's own rack and the call to arms that is given there, dwarfs that
 go armed and follow their king, a block of them out of doors that marches with shields down
 or stands with shields up - a wall two ranks deep, or a single bowed line - and thrusts by
-ranks at a click, fighting, walking straight at any
+ranks at the space bar, a call to arms for as many as the king says, fighting, walking straight at any
 angle out of doors, seams that the idle dig out,
 torches and lanterns, an entrance gate that is built in three sizes, the market hall and its
-traders, a merchant on the road before there is one, day and night, raiders out of the woods,
-goblins after the gold, a mead barrel for those with nothing to do, cave-ins, the king
+traders, a merchant on the road before there is one, day and night, bandits out of the woods,
+goblins after the gold, word of both three minutes before they come, a mead barrel for those with nothing to do, cave-ins, the king
 and the camera outside, the cut, newcomers, saving, and sound.
 
 To come later, none of it started:

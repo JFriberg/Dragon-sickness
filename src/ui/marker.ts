@@ -321,14 +321,12 @@ export class Marker {
   /** He is sent: to this ground, the block to face this way there (0..3, or -1 for the way he goes). */
   onOrder: ((x: number, y: number, z: number, ang: number, gx: number, gz: number) => void) | null = null;
   /**
-   * With the shields up, the word for the spears: given (and held) by a press of the left button, and let go
-   * with it. (The left button is the main one as the king - and, looking on from above, the one that turns
-   * the camera: there the right one sends the block.) Which button gave it (or -1), and where the cursor was.
+   * With the shields up, the word for the spears: given (and held) with the space bar, and let go with it.
+   * (The mouse is left for where they go: from above the right button sends the block, pressed and pulled
+   * to say which way it faces - and the left button takes that back.)
    */
   onThrust: ((on: boolean) => void) | null = null;
-  private jabbing = -1;
-  private jabX = 0;
-  private jabY = 0;
+  private jabbing = false;
   private readonly pdir = new THREE.Vector3();
   private readonly origin = new THREE.Vector3();
   private readonly dir = new THREE.Vector3();
@@ -820,10 +818,13 @@ export class Marker {
   }
 
   press(button: number): void {
-    // Under arms with the shields up, the left button is the word for the spears - whichever of the two it is
-    // just now: the main one as the king, and the one that turns the camera for whoever looks on from above.
-    if (this.tool === 'none' && this.armed && this.game.wall && this.game.formed && button === (this.input.swap ? 2 : 0)) return this.jab(button);
     if (button === 2) {
+      if (this.ord) {
+        // He is being sent somewhere, the other button held and pulled: this one takes it back, at once.
+        this.ord = null;
+        this.rt = -1;
+        return;
+      }
       // Under the mountain the right button takes a step back at once. Out of doors it also turns the
       // camera, so there it is taken for a step back only if it comes up again where it went down.
       if (this.input.locked) this.back();
@@ -962,28 +963,16 @@ export class Marker {
     return round[(round.indexOf(across) + this.turn) & 3];
   }
 
-  /** The word for the spears is given: and held, until the button comes up. */
-  private jab(button: number): void {
-    this.jabbing = button;
-    this.jabX = this.input.x;
-    this.jabY = this.input.y;
-    this.onThrust?.(true);
-  }
-
-  /** The word is held no longer. */
+  /** The word for the spears is held no longer. */
   private jabEnd(): void {
-    if (this.jabbing < 0) return;
-    this.jabbing = -1;
+    if (!this.jabbing) return;
+    this.jabbing = false;
     this.onThrust?.(false);
   }
   private readonly spot = { side: 0, back: 0, turn: 0 };
 
   release(button: number): void {
     if (button === 0) this.digging = false;
-    if (button === this.jabbing) {
-      this.jabEnd();
-      return;
-    }
     if (button === 2) {
       if (this.ord) {
         // The right button, while he is being sent: it is taken back.
@@ -1334,6 +1323,14 @@ export class Marker {
 
   /** A key the tools answer to. True if it was taken. */
   key(code: string): boolean {
+    if (code === 'Space' && this.armed && this.game.wall && this.game.formed) {
+      // Under arms with the shields up, the space bar is the word for the spears: one thrust - and held, one after another.
+      if (!this.jabbing) {
+        this.jabbing = true;
+        this.onThrust?.(true);
+      }
+      return true;
+    }
     if (this.phase === 2 && (code === 'ArrowUp' || code === 'ArrowDown')) {
       // Up is further: deeper into the rock, further out from it, or a step higher.
       this.wheel += (code === 'ArrowUp' ? 1 : -1) * (this.input.key('ShiftLeft', 'ShiftRight') ? 5 : 1);
@@ -1540,9 +1537,8 @@ export class Marker {
 
   /** Once a frame: follow the cursor, and show what is marked. */
   update(): void {
-    // The word for the spears is held as long as the button is. (From above that button also turns the camera:
-    // once the cursor is pulled it is a turn of the camera that is meant, and the thrust that was begun is the last.)
-    if (this.jabbing >= 0 && (!this.input.down[this.jabbing] || (this.jabbing === 2 && Math.hypot(this.input.x - this.jabX, this.input.y - this.jabY) > 8))) this.jabEnd();
+    // The word for the spears is held as long as the space bar is - and no longer than the shields are up.
+    if (this.jabbing && !(this.input.key('Space') && this.armed && this.game.wall && this.game.formed)) this.jabEnd();
     const def = toolOf(this.tool);
     const seeing = this.input.over || this.input.locked;
     if (!def) {
