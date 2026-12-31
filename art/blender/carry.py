@@ -12,6 +12,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import dskit  # noqa: E402
 import dwarf  # noqa: E402
+import keg as kegs  # noqa: E402
 
 from dskit import Skin, ball, box, cone, cyl, loft, part, rock, torus, tube  # noqa: E402
 from dwarf import ang, band, stud, tri  # noqa: E402
@@ -141,24 +142,33 @@ def make_loads():
     # A nugget of gold: as much as both hands will hold, with a smaller one on it.
     au = lambda i: Skin(0xf6b21a if i % 2 else 0xe09a12, metal=0.92, rough=0.3, glow=0.2, flat=True, vary=0.1)  # noqa: E731
     out.append(P('load10', [rock(0.25, 0.16, 0.19, au(0), seed=73, sub=2, rough=0.2).at(-0.02, 0.61, 0.34), rock(0.15, 0.1, 0.13, au(1), seed=75, sub=1, rough=0.22).at(0.07, 0.715, 0.335)], ao=(0.1, 0.5), edge=0.4))
-    # Coin: a coffer of oak bound with iron, open, heaped with it.
-    oak = Skin(0x6e4f33, rough=0.9)
-    cof = [box(0.4, 0.2, 0.27, oak, bevel=0.014).at(0, 0.6, 0.33).tint(0x4e361f, 0.6, lambda v: tri(v[:, 1] * 95) * 0.7)]
-    for x in (-0.12, 0.12):
-        cof.append(box(0.05, 0.212, 0.282, iron_dark, bevel=0.006).at(x, 0.6, 0.33))
-        for z in (0.2, 0.46):
-            cof.append(stud(x, 0.66, z + (0.012 if z > 0.33 else -0.012), 0.009, Skin(0x8a929c, metal=0.9, rough=0.3)))
-            cof.append(stud(x, 0.54, z + (0.012 if z > 0.33 else -0.012), 0.009, Skin(0x8a929c, metal=0.9, rough=0.3)))
+    # Coin: a small bag of it, as a merchant counts it out - of soft leather, drawn shut with a cord, so full that
+    # the neck will not close over the coins; held in both hands.
+    hide = Skin(0x8f6d45, rough=0.95, vary=0.06)
+    bag = loft([(0, 0.07, 0.065), (0.035, 0.13, 0.115), (0.115, 0.152, 0.132), (0.19, 0.128, 0.112), (0.238, 0.062, 0.058), (0.252, 0.052, 0.05), (0.3, 0.09, 0.085)], hide, seg=10, steps=1).soft(60)
+    # (It sags over the hands, and its folds run up to the neck.)
+    bag.tint(0x5e4428, 0.55, lambda v: tri(np.arctan2(v[:, 2], v[:, 0]) * 2.5) * np.clip(v[:, 1] / 0.25, 0, 1))
+    coins = [bag.at(0, 0.5, 0.33)]
+    coins.append(torus(0.058, 0.011, Skin(0x3a2a18, rough=0.9), seg=10, sides=4).at(0, 0.745, 0.33))
     for s in (-1, 1):
-        cof.append(torus(0.03, 0.007, iron_dark, seg=8, sides=4).rot('z', math.pi / 2).at(s * 0.208, 0.6, 0.33))
-    cof.append(box(0.37, 0.03, 0.24, Skin(0xdd9a10, metal=0.9, rough=0.33, glow=0.18), bevel=0.01).at(0, 0.705, 0.33))
-    for i in range(20):
-        c = cyl(0.034, 0.034, 0.01, Skin((0xffd04a, 0xf6b21a, 0xe9a418)[i % 3], metal=0.95, rough=0.26, glow=0.24), seg=8)
-        c.rot('x', (rr(i, 2) - 0.5) * 0.9).rot('z', (rr(i, 3) - 0.5) * 0.9)
-        dx, dz = (rr(i, 4) - 0.5) * 0.3, (rr(i, 5) - 0.5) * 0.17
-        cof.append(c.at(dx, 0.735 + 0.035 * max(0, 1 - math.hypot(dx / 0.15, dz / 0.09)), 0.33 + dz))
-    out.append(P('load11', cof, ao=(0.12, 0.45), edge=0.4))
+        coins.append(tube([(s * 0.05, 0.745, 0.375), (s * 0.075, 0.7, 0.42), (s * 0.06, 0.64, 0.445)], 0.007, Skin(0x3a2a18, rough=0.9), sides=4, steps=2))
+    coins.append(cyl(0.07, 0.07, 0.012, Skin(0xdd9a10, metal=0.9, rough=0.33, glow=0.2), seg=10).at(0, 0.79, 0.33))
+    for i in range(6):
+        c = cyl(0.032, 0.032, 0.01, Skin((0xffd04a, 0xf6b21a, 0xe9a418)[i % 3], metal=0.95, rough=0.26, glow=0.26), seg=8)
+        c.rot('x', (rr(i, 2) - 0.5) * 1.1).rot('z', (rr(i, 3) - 0.5) * 1.1)
+        coins.append(c.at(math.cos(i * 1.05) * 0.036, 0.805 + (i % 2) * 0.012, 0.33 + math.sin(i * 1.05) * 0.036))
+    # The mark of what is in it, stamped on its front: a coin.
+    coins.append(cyl(0.04, 0.04, 0.006, Skin(0xc98a14, metal=0.6, rough=0.5, glow=0.08), seg=8).rot('x', math.pi / 2).rot('x', -0.08).at(0, 0.62, 0.463))
+    out.append(P('load11', coins, ao=(0.12, 0.45), edge=0.35))
+    # Mead: a keg on the right shoulder, its bung up.
+    out.append(P('load12', each(kegs.lying(), lambda g: g.at(0.37, 1.0, 0)), ao=(0.12, 0.45), edge=0.35))
     return out
+
+
+def each(ps, fn):
+    for p in ps:
+        fn(p)
+    return ps
 
 
 # ---- the gathering place --------------------------------------------------------------------------------------------------
@@ -197,6 +207,7 @@ def make_meet():
     out = []
     R, LEN, CY = 0.265, 0.64, 0.6
     ps = []
+    stand = []
 
     def lie(p, z):
         return p.rot('x', math.pi / 2).at(0, CY, z)
@@ -220,6 +231,8 @@ def make_meet():
     ps.append(box(0.08, 0.016, 0.024, brass, bevel=0.006).at(0, tap_y + 0.045, tap_z + 0.06))
     ps.append(torus(0.03, 0.008, brass, seg=10, sides=4).rot('x', math.pi / 2).at(0, tap_y, tap_z + 0.004))
 
+    # (All of that is the cask. What follows stands whether there is one on it or not.)
+    cask, ps = ps, stand
     # The trestle: two cradles across, on four splayed legs, with a rail along each side.
     for z in (-0.2, 0.2):
         ps.append(box(0.62, 0.07, 0.08, timber, bevel=0.012).at(0, CY - R - 0.005, z))
@@ -240,7 +253,7 @@ def make_meet():
     ps.append(band(0.016, 0.03, 0.068, 0.068, hoop, n=2, seg=14, lip=0.004).at(0, 0, pz))
     ps.append(tube([(-0.078, 0.1, pz), (-0.06, 0.16, pz + 0.02), (0, 0.185, pz + 0.03), (0.06, 0.16, pz + 0.02), (0.078, 0.1, pz)], 0.005, hoop, sides=4, steps=3))
     for p in tankard():
-        ps.append(p.rot('x', math.pi).rot('y', 0.7).at(0.03, CY + R + 0.115, -0.17))
+        cask.append(p.rot('x', math.pi).rot('y', 0.7).at(0.03, CY + R + 0.115, -0.17))
 
     # The sign: a post at the back, an arm out over the cask, and a board hung from it with a mug painted on it.
     px, pz, top = -0.4, -0.4, 1.78
@@ -265,7 +278,9 @@ def make_meet():
         ps.append(torus(0.03, 0.009, paint, seg=8, sides=3).rot('x', math.pi / 2).scale(1, 1.2, 0.5).at(bx + 0.06, by - 0.02, z))
         for yy in (-0.06, 0.012):
             ps.append(box(0.112, 0.012, 0.014, Skin(0x8a6a2a, glow=0.05)).at(bx - 0.012, by + yy, z))
-    out.append(part('meet.cask', ps, group='meet', ao=(0.4, 0.55), edge=0.35, ground=0.0))
+    # The trestle with nothing on it; and the cask by itself, to set on that.
+    out.append(part('meet.stand', stand, group='meet', ao=(0.4, 0.55), edge=0.35, ground=0.0))
+    out.append(part('meet.keg', cask, group='meet', ao=(0.3, 0.5), edge=0.35))
 
     # The mug in the fist: upright when the arm is held out at MUG_HOLD (-0.5).
     held = tankard()
@@ -301,9 +316,11 @@ def build():
 
 def lineup(group='preview'):
     """Every load side by side, where a dwarf would hold it; and the gathering place."""
-    for k in range(12):
-        dskit.stand('ld%d' % k, 'carry.load%d' % k, ((k % 6) * 0.7, (k // 6) * 1.0, 0), group=group)
-    dskit.stand('mt.cask', 'meet.cask', (5.2, 0, 0), group=group)
+    for k in range(13):
+        dskit.stand('ld%d' % k, 'carry.load%d' % k, ((k % 7) * 0.7, 0, (k // 7) * -1.2), group=group)
+    dskit.stand('mt.stand', 'meet.stand', (5.6, 0, 0), group=group)
+    dskit.stand('mt.keg', 'meet.keg', (5.6, 0, 0), group=group)
+    dskit.stand('mt.stand0', 'meet.stand', (5.6, 0, -1.4), group=group)
     dskit.stand('mt.mug', 'meet.mug', (6.2, 0.9, 0), group=group)
     dskit.stand('mt.pipe', 'meet.pipe', (6.6, 0.5, 0), group=group)
     dskit.stand('mt.puff', 'meet.puff', (6.9, 0.5, 0), group=group)

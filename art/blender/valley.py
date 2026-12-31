@@ -16,6 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import dskit  # noqa: E402
+import keg as kegs  # noqa: E402
 
 from dskit import Piece, Skin, ball, box, cyl, join, loft, part, rock, torus, tube  # noqa: E402
 
@@ -259,6 +260,53 @@ def scales():
     return ps
 
 
+DRESSED = (0xb9b3a7, 0xa9a397, 0xc4beb2)
+TOP = 1.06  # the top of the boards
+
+
+def wood_for_sale(k):
+    """On the half of the table nearer the trader's elbow: logs laid three, two and one, and sawn boards on them or by them."""
+    ps = []
+    x0 = 0.24
+    spots = ((-1, 0), (0, 0), (1, 0), (-0.5, 1), (0.5, 1), (0, 2))
+    n = (6, 5, 3, 6)[k]
+    for i, (c, row) in enumerate(spots[:n]):
+        g = log(0.066, 0.6 + (rr(i + k, 1) - 0.5) * 0.06, Skin(0x7a5a3a if (i + k) % 2 else 0x6a4c30, vary=0.1), n=8).rot('y', i * 1.1).rot('x', X90)
+        ps.append(g.at(x0 + c * 0.134, TOP + 0.066 + row * 0.115, (rr(i, 2) - 0.5) * 0.04))
+    # Boards: on the logs where the stack is low, standing against it where it is not.
+    if n < 6:
+        for i in range(3 if n == 3 else 2):
+            y = TOP + 0.066 * 2 + (0.115 if n == 5 else 0) + 0.024 + i * 0.046
+            ps.append(bx(0.15, 0.044, 0.62, Skin(0xa98658 if i % 2 else 0x97764c, vary=0.1)).rot('y', (rr(i + k, 4) - 0.5) * 0.1).at(x0 + (0.07 if n == 5 else 0) + (i % 2) * 0.014, y, 0))
+    return ps
+
+
+def mead_for_sale(k):
+    """On the far half: kegs. Each stall sets its own out its own way - which is all that one stall is known from another by."""
+    ps = []
+    L, r = 0.4, 0.15
+
+    def stood(x, z, turn=0.0):
+        return [p.rot('y', turn).at(x, TOP, z) for p in kegs.keg(L, r)]
+
+    def laid(x, z, y=0.0, turn=0.0):
+        return [p.at(x, TOP + y, z) for p in kegs.lying(L, r, turn=turn)]
+
+    if k == 0:
+        ps += stood(0.61, -0.17, 0.4) + stood(0.79, 0.17, 2.1)
+    elif k == 1:
+        # One on its side with its head to the front, chocked: the one that is drawn from.
+        ps += laid(0.7, 0.02)
+        ps += [kegs.chock(0.7 + s * 0.13, 0.02, s).at(0, TOP, 0) for s in (-1, 1)]
+    elif k == 2:
+        # A great one, and a small one stood on its head.
+        ps += stood(0.69, -0.02, 1.2)
+        ps += [p.rot('y', 2.6).at(0.7, TOP + L, 0.0) for p in kegs.keg(0.26, 0.105, seg=10, n=8)]
+    else:
+        ps += stood(0.69, 0.02, 0.9)
+    return ps
+
+
 def stall_pieces(ware):
     ps = []
     # The boards of the top, and a batten under them at either end.
@@ -314,61 +362,37 @@ def stall_pieces(ware):
     ps.append(bx(0.36, 0.26, 0.03, pale, 0.47, 2.22, 0.43, b=0.01))
     for k in (-1, 1):
         ps.append(bx(0.012, 0.13, 0.012, cord, 0.47 + k * 0.14, 2.4, 0.43))
+    # What every one of them sells lies on its boards: wood, sawn and in the log, and mead by the keg. (What it
+    # buys - stone, coal, iron - goes into the crate under them, and is on its board.)
+    ps += wood_for_sale(ware)
+    ps += mead_for_sale(ware)
     if ware == 3:
-        # What it sells is wood: a pile of logs, and sawn boards beside it.
-        for i, (z, row) in enumerate(((-0.16, 0), (0, 0), (0.16, 0), (-0.08, 1), (0.08, 1), (0, 2))):
-            g = log(0.078, 0.62 + (rr(i, 1) - 0.5) * 0.05, Skin(0x7a5a3a if i % 2 else 0x6a4c30, vary=0.1), n=8).rot('y', i * 1.1).rot('z', X90)
-            ps.append(g.at(0.58 + (rr(i, 2) - 0.5) * 0.03, 1.14 + row * 0.136, z - 0.02))
-        for i in range(6):
-            ps.append(bx(0.15, 0.045, 0.6, Skin(0xa98658 if i % 2 else 0x97764c, vary=0.1)).rot('y', (rr(i, 4) - 0.5) * 0.09).at(0.1 + (i % 2) * 0.012, 1.083 + i * 0.046, 0))
         for i in range(3):
             ps.append(log(0.07, 0.44, Skin(0x6a4c30, vary=0.1), n=6).rot('z', 0.3 - i * 0.3).at(0.32 + i * 0.1, 0.36, -0.06 + i * 0.06))
         # A tree, cut into the board.
         ps.append(Piece([(0.385, 2.175, 0.446), (0.555, 2.175, 0.446), (0.47, 2.325, 0.446), (0.47, 2.2, 0.456)], [(0, 1, 3), (1, 2, 3), (2, 0, 3)], Skin(0x3e5a36, vary=0.06)))
         ps.append(bx(0.03, 0.07, 0.012, woodD, 0.47, 2.15, 0.447))
     elif ware == 0:
-        # It takes rock: what it has had of the dwarfs today lies in a heap on the boards, and in the crate.
-        heap = ((0.3, 0, -0.14, 1.0), (0.62, 0, -0.1, 1.15), (0.44, 0, 0.16, 0.95), (0.74, 0, 0.17, 0.85), (0.16, 0, 0.12, 0.7), (0.46, 0.17, 0.0, 0.9), (0.62, 0.16, 0.06, 0.7))
-        for i, (x, y, z, s) in enumerate(heap):
-            sk = Skin(RAW[i % 5], vary=0.1, flat=True, rough=0.95)
-            g = rock(0.29 * s, 0.2 * s, 0.25 * s, sk, seed=i + 31, sub=2 if s >= 1.0 else 1, rough=0.2 if s >= 1.0 else 0.26)
-            ps.append(g.rot('y', i * 1.3).at(x, 1.06 + 0.095 * s + y, z))
+        # Stone, dressed: what it has had of the dwarfs today is in the crate.
         for i in range(4):
-            g = rock(0.22, 0.17, 0.2, Skin(RAW[(i + 2) % 5], vary=0.1, flat=True, rough=0.95), seed=i + 41, sub=1, rough=0.26)
-            ps.append(g.rot('y', i * 2.1).at(0.3 + (i % 2) * 0.22, 0.36 + (0.07 if i > 1 else 0), -0.08 + (0.14 if i > 1 else 0)))
-        # A block of rock, cut into the board.
-        ps.append(rock(0.2, 0.15, 0.03, Skin(0x77736b, vary=0.1, flat=True), seed=9, sub=1, rough=0.2).at(0.47, 2.215, 0.447))
+            g = box(0.21, 0.15, 0.17, Skin(DRESSED[i % 3], vary=0.06, rough=0.9), bevel=0.014)
+            ps.append(g.rot('y', (rr(i, 6) - 0.5) * 0.3).at(0.3 + (i % 2) * 0.23, 0.33 + (0.155 if i > 1 else 0), -0.09 + (0.12 if i > 1 else 0) + (i % 2) * 0.03))
+        # A squared block, cut into the board.
+        ps.append(bx(0.2, 0.14, 0.03, Skin(0xb3ada1, vary=0.05), 0.47, 2.215, 0.447, b=0.012))
     elif ware == 1:
-        # It takes coal: a shallow tray of it on the boards, heaped, and more in the crate.
-        ps.append(bx(0.74, 0.03, 0.56, woodD, 0.47, 1.075, 0))
-        for k in (-1, 1):
-            ps.append(bx(0.74, 0.09, 0.03, wood, 0.47, 1.12, k * 0.28))
-            ps.append(bx(0.03, 0.09, 0.56, wood, 0.47 + k * 0.37, 1.12, 0))
-        black = Skin(0x0c0d10, rough=0.5, flat=True, vary=0.2)
-        ps.append(loft([(0, 0.35, 0.26), (0.07, 0.25, 0.19), (0.125, 0.1, 0.08)], black, seg=8, steps=1, caps='top').at(0.47, 1.09, 0))
-
+        # Coal: in the crate.
         def lump(i, size):
             sk = Skin(0x2c2e36, metal=0.6, rough=0.25, flat=True, vary=0.2) if i % 5 == 0 else Skin(0x15161a if i % 2 else 0x0c0d10, rough=0.5, flat=True, vary=0.22)
             r = (0.124 + rr(i, 5) * 0.072) * size
             return rock(r, r * 0.85, r, sk, seed=i + 1, sub=1, rough=0.3)
 
-        for i in range(13):
-            a, d = i * 2.4, math.sqrt((i + 0.5) / 13) * 0.28
-            ps.append(lump(i, 1.1).at(0.47 + math.cos(a) * d * 1.08, 1.135 + (0.3 - d) * 0.4, math.sin(a) * d * 0.8))
         for i in range(6):
             ps.append(lump(i + 3, 1.3).at(0.28 + (i % 3) * 0.14, 0.37 + (0.06 if i > 2 else 0), -0.1 + ((i * 3) % 4) * 0.07))
         # A black lump, cut into the board.
         ps.append(rock(0.2, 0.18, 0.032, Skin(0x17181c, vary=0.1, rough=0.5, flat=True), seed=4, sub=1, rough=0.2).at(0.47, 2.215, 0.447))
     else:
-        # It takes iron: the bars are stacked crosswise on the boards, and there are more in the crate.
+        # Iron: the bars it has had are in the crate.
         bsk = lambda i: Skin(0x7a828e if i % 2 else 0x6a717c, metal=0.85, rough=0.38, vary=0.04)  # noqa: E731
-        for row in range(3):
-            for i in range(3 - (1 if row > 1 else 0)):
-                g = ingot(0.5, 0.07, 0.112, bsk(i + row))
-                if row % 2:
-                    g.rot('y', X90)
-                o = (i - (0.5 if row > 1 else 1)) * 0.15
-                ps.append(g.at(0.47 + (o if row % 2 else 0), 1.095 + row * 0.072, 0 if row % 2 else o))
         for i in range(3):
             ps.append(ingot(0.42, 0.07, 0.11, bsk(i)).rot('z', 0.5).at(0.3 + i * 0.12, 0.33, -0.08 + i * 0.07))
         # A bar, cut into the board.
@@ -539,7 +563,8 @@ def wheel(R=0.3):
 
 
 def barrow_pieces():
-    """Pushed towards +z: one wheel before, two shafts behind, and a load of cut wood under a rope."""
+    """Pushed towards +z: one wheel before, two shafts behind; and what it has come to sell - cut wood in the bottom
+    of the tray, and two kegs of mead lying across on that, under a rope."""
     ps = [p.at(0, 0.3, 0.72) for p in wheel()]
     ps.append(cyl(0.022, 0.022, 0.66, iron, seg=6).rot('z', X90).at(0, 0.3, 0.72))
     for k in (-1, 1):
@@ -556,10 +581,13 @@ def barrow_pieces():
         ps.append(bx(0.05, 0.62, 0.05, woodD, k * 0.3, 0.31, -0.3))
     ps.append(bx(0.6, 0.04, 0.04, woodD, 0, 0.2, -0.3))
     # The load.
-    for i in range(6):
+    for i in range(3):
         g = log(0.085, 0.8 + (rr(i, 1) - 0.5) * 0.06, Skin(0x7a5a3a if i % 2 else 0x6a4c30, vary=0.1), n=7).rot('y', i * 0.9).rot('x', X90)
-        ps.append(g.at(-0.17 + (i % 3) * 0.17, 0.66 + (i // 3) * 0.15, 0.08 + (rr(i, 2) - 0.5) * 0.04))
-    ps.append(tube([(-0.295, 0.7, 0.08), (-0.25, 0.87, 0.08), (0, 0.915, 0.08), (0.25, 0.87, 0.08), (0.295, 0.7, 0.08)], 0.016, cord, sides=4, steps=1))
+        ps.append(g.at(-0.17 + (i % 3) * 0.17, 0.66, 0.08 + (rr(i, 2) - 0.5) * 0.04))
+    for i, z in enumerate((-0.13, 0.3)):
+        for g in kegs.lying(0.54, 0.2, turn=0.7 - i * 1.5):
+            ps.append(g.rot('y', X90 + (i - 0.5) * 0.08).at(0, 0.735, z))
+        ps.append(tube([(-0.31, 0.7, z), (-0.275, 0.9, z), (-0.16, 1.1, z), (0, 1.15, z), (0.16, 1.1, z), (0.275, 0.9, z), (0.31, 0.7, z)], 0.014, cord, sides=4, steps=1))
     for p in ps:
         p.scale(FOLK)
     return ps
@@ -648,6 +676,74 @@ def gate_pieces(side):
     return ps
 
 
+def gate_iron_pieces(side, king=False):
+    """The leaf of the two gates past the great one, of the same size about the same hinge; its outer face looks
+    towards +z.
+
+    The iron gate is the oak of the great gate sheathed in plate: three plates across and five up on either face,
+    black from the forge, a rivet at every corner; and without, a row of spikes at the height of a tall man's
+    chest and another at his knee. No runes: it shows nothing in the dark, and that is how it is known.
+
+    The gate of the king is that gate with gold let into it: a border of gold round each leaf, every rivet
+    gilded, and across the two leaves where they meet a great lozenge of gold with the king's runes in it,
+    that burn as gold does."""
+    ps = []
+    d = -side
+    dark = Skin(0x474c55, metal=0.88, rough=0.52, vary=0.07, flat=True)
+    lite = Skin(0x5a616b, metal=0.88, rough=0.46, vary=0.06, flat=True)
+    steel = Skin(0x8a919b, metal=0.9, rough=0.38)
+    gold = Skin(0xe0ae3a, metal=0.95, rough=0.3, glow=0.14)
+    rivet = gold if king else steel
+    # The oak under it: seen only at the edges of the plates.
+    ps.append(bx(1.44, 3.92, 0.1, Skin(0x3e2f20, vary=0.06), d * 0.75, 1.97, 0))
+    cols, rows = 3, 5
+    x0, y0, pw, ph = 0.075, 0.04, 1.365 / cols, 3.88 / rows
+    for z in (-1, 1):
+        for r_ in range(rows):
+            for c in range(cols):
+                sk = lite if (r_ + c) % 2 else dark
+                ps.append(bx(pw - 0.014, ph - 0.014, 0.034, sk, d * (x0 + pw * (c + 0.5)), y0 + ph * (r_ + 0.5), z * 0.06, b=0.007))
+        for r_ in range(rows + 1):
+            for c in range(cols + 1):
+                x = d * min(max(x0 + pw * c, x0 + 0.05), x0 + pw * cols - 0.05)
+                y = min(max(y0 + ph * r_, y0 + 0.06), y0 + ph * rows - 0.06)
+                ps.append(stud(x, y, z * 0.077, 0.03, z * 0.026, rivet))
+    # The frame of the leaf, and the hinges it hangs by: heavier than the great gate's.
+    ps.append(bx(0.1, 3.96, 0.21, iron, d * 0.05, 1.98, 0))
+    ps.append(bx(0.075, 3.96, 0.2, iron, d * 1.4625, 1.98, 0))
+    for y in (0.42, 1.97, 3.5):
+        ps.append(cyl(0.085, 0.085, 0.42, iron, seg=8).at(0, y, 0))
+        ps.append(bx(0.5, 0.2, 0.19, iron, d * 0.28, y, 0, b=0.012))
+    # Without: spikes, a hand long, in two rows.
+    for y in (1.2, 2.36):
+        ps.append(bx(1.3, 0.09, 0.03, iron, d * 0.76, y, 0.085))
+        for i in range(6):
+            ps.append(stud(d * (0.2 + i * 0.224), y, 0.098, 0.04, 0.17, steel))
+    # A ring to pull it to by, inside and out.
+    for z in (-1, 1):
+        ps.append(torus(0.11, 0.02, rivet, seg=8, sides=4).rot('x', X90).rot('x', -z * 0.12).at(d * 1.18, 1.62, z * 0.105))
+        ps.append(bx(0.05, 0.05, 0.05, iron, d * 1.18, 1.735, z * 0.09))
+    if king:
+        glow = Skin(0xffc94a, glow=1.1, edge=0, ao=0)
+        for z in (-1, 1):
+            zf = z * 0.083
+            # The border: gold along the head and the foot, and down the meeting edge.
+            for y in (0.11, 3.85):
+                ps.append(bx(1.3, 0.07, 0.016, gold, d * 0.76, y, zf))
+            ps.append(bx(0.06, 3.74, 0.016, gold, d * 1.39, 1.98, zf))
+            # Half of the lozenge: the two leaves make the whole of it between them.
+            cy, hw, hh = 3.02, 0.56, 0.6
+            ln = math.hypot(hw, hh)
+            a = math.atan2(hh, hw)
+            for up in (-1, 1):
+                ps.append(box(ln, 0.075, 0.018, gold).rot('z', d * up * a).at(d * (1.5 - hw / 2), cy + up * hh / 2, zf))
+            # The runes in it.
+            ps.append(bx(0.05, 0.46, 0.02, glow, d * 1.27, cy, zf))
+            ps.append(box(0.17, 0.05, 0.02, glow).rot('z', -d * 0.5).at(d * 1.2, cy + 0.14, zf))
+            ps.append(box(0.13, 0.05, 0.02, glow).rot('z', d * 0.5).at(d * 1.22, cy - 0.1, zf))
+    return ps
+
+
 # ---- all of it ---------------------------------------------------------------------------------------------------------------------
 
 
@@ -668,6 +764,8 @@ def makers():
     m['star'] = lambda: P('star', star_pieces(), ao=None, edge=0)
     for i, side in enumerate((-1, 1)):
         m['gate%d' % i] = lambda i=i, side=side: P('gate%d' % i, gate_pieces(side), ao=(0.25, 0.5), edge=0.4)
+        m['gateIron%d' % i] = lambda i=i, side=side: P('gateIron%d' % i, gate_iron_pieces(side), ao=(0.25, 0.5), edge=0.45)
+        m['gateKing%d' % i] = lambda i=i, side=side: P('gateKing%d' % i, gate_iron_pieces(side, True), ao=(0.25, 0.5), edge=0.45)
     return m
 
 

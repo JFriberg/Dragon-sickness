@@ -25,6 +25,8 @@ export interface DoorLib {
   gateFrame: Geo;
   /** A leaf of it, about its hinge: `[0]` runs towards +x, `[1]` towards -x. */
   gateLeaf: [Geo, Geo];
+  /** The leaves of the metal gate, which hangs in the same frame: plate below, a grille above. */
+  ironLeaf: [Geo, Geo];
 }
 
 /** Jambs and a lintel for a way `wide` cells across and `high` up. */
@@ -75,8 +77,24 @@ function leaf(wide: number, high: number, bands: number, dir: number, seed: numb
   return model(parts, { dist: 0.08, strength: 0.4 });
 }
 
+/** A leaf of the metal gate, as `leaf` is of the wooden one: a frame of flat bar, plate in its lower half, upright bars above. */
+function metalLeaf(wide: number, high: number, dir: number): Geo {
+  const parts: Geo[] = [];
+  const plate: Skin = { c: 0x474c55, metal: 0.88, rough: 0.5, vary: 0.07 };
+  const bar: Skin = { c: 0x2f333a, metal: 0.88, rough: 0.5, vary: 0.05 };
+  const mid = high * 0.5, z = 0.04;
+  for (const x of [0.035, wide - 0.035]) parts.push(at(box(0.07, high, 0.05, bar, 0.008), dir * x, high / 2 + 0.015, z));
+  for (const y of [0.065, mid, high - 0.035]) parts.push(at(box(wide, 0.09, 0.058, bar, 0.008), dir * wide * 0.5, y, z));
+  parts.push(at(box(wide - 0.14, mid - 0.12, 0.022, plate, 0.005), dir * wide * 0.5, mid / 2 + 0.03, z));
+  const n = Math.max(4, Math.round((wide - 0.14) / 0.13));
+  for (let i = 0; i < n; i++) parts.push(at(box(0.032, high - mid - 0.1, 0.032, plate).rotateY(0.785), dir * (0.07 + ((wide - 0.14) * (i + 0.5)) / n), (mid + high) / 2, z));
+  parts.push(at(torus(0.055, 0.012, 10, 5, ironL).rotateX(Math.PI / 2), dir * (wide - 0.12), Math.min(0.95, high * 0.36), z + 0.04));
+  return model(parts, { dist: 0.08, strength: 0.4 });
+}
+
 export function doorLib(): DoorLib {
   return {
+    ironLeaf: [made('gates', 'ironLeaf_0', () => metalLeaf(1 - JAMB, 2.84, 1)), made('gates', 'ironLeaf_1', () => metalLeaf(1 - JAMB, 2.84, -1))],
     doorFrame: made('gates', 'doorFrame', () => frame(1, 2)),
     doorLeaf: made('gates', 'doorLeaf', () => leaf(1 - JAMB * 2, 1.84, 2, 1, 0)),
     gateFrame: made('gates', 'gateFrame', () => frame(2, 3)),

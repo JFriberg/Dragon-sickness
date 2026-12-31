@@ -622,6 +622,59 @@ def door_leaf(wide, high, bands, d, seed, meet=False):
     return ps
 
 
+def metal_leaf(wide, high, d, seed):
+    """A leaf of the metal gate, in the wooden gate's frame and on its hinges: `wide` across and `high` up, about
+    its hinge, running towards +x (`d` 1) or -x. A frame of flat bar; plate in the lower half, riveted; and above
+    that a grille of upright bars, pointed - so that it is seen through, and known from the wooden one by that."""
+    ps = []
+    clear = 0.004
+    z0, th = 0.014, 0.05
+    zm = z0 + th / 2
+    y0, y1 = 0.02, high + 0.01
+    plate = Skin(0x3b4048, metal=0.88, rough=0.52, vary=0.07, flat=True)
+    plate_l = Skin(0x4d535d, metal=0.88, rough=0.46, vary=0.06, flat=True)
+    frame = Skin(0x2f333a, metal=0.88, rough=0.5, vary=0.05)
+    rivet = Skin(0x8a919b, metal=0.9, rough=0.36)
+    mid = high * 0.5
+    # The frame: two stiles, and rails at foot, middle and head.
+    for x in (clear + 0.035, wide - clear - 0.035):
+        ps.append(box(0.07, y1 - y0, th, frame, bevel=0.008).at(x, (y0 + y1) / 2, zm))
+    for y, h in ((y0 + 0.045, 0.09), (mid, 0.1), (y1 - 0.045, 0.09)):
+        ps.append(box(wide - clear * 2, h, th + 0.008, frame, bevel=0.008).at(wide / 2, y, zm))
+    # Plate below: two sheets, lapped, a rivet at each corner and down the lap.
+    for i in range(2):
+        w = (wide - 0.14) / 2
+        ps.append(box(w + 0.012, mid - y0 - 0.1, 0.022, plate_l if (i + seed) % 2 else plate, bevel=0.005).at(0.07 + w * (i + 0.5), (y0 + mid) / 2, zm + (i - 0.5) * 0.006))
+    for k in range(3):
+        x = 0.1 + (wide - 0.2) * k / 2
+        for j in range(4):
+            y = y0 + 0.16 + (mid - y0 - 0.3) * j / 3
+            for back in (False, True):
+                ps.append(stud(x, y, zm + (-0.014 if back else 0.014), r=0.017, sk=rivet, back=back))
+    # A brace across the plate, corner to corner: flat bar, proud of it.
+    ln = math.hypot(wide - 0.16, mid - y0 - 0.14)
+    ps.append(box(ln, 0.06, 0.018, frame).rot('z', math.atan2(mid - y0 - 0.14, wide - 0.16)).at(wide / 2, (y0 + mid) / 2 + 0.01, zm + 0.02))
+    # The grille above: square bars set on the corner, each drawn out to a point under the head rail's shadow; a flat across them.
+    n = max(4, round((wide - 0.14) / 0.13))
+    for i in range(n):
+        x = 0.07 + (wide - 0.14) * (i + 0.5) / n
+        bar_ = box(0.032, y1 - mid - 0.1, 0.032, plate_l if i % 2 else plate).rot('y', 0.785)
+        ps.append(bar_.at(x, (mid + y1) / 2, zm))
+    ps.append(box(wide - 0.14, 0.05, 0.016, frame).at(wide / 2, mid + (y1 - mid) * 0.52, zm + 0.02))
+    ps.append(box(wide - 0.14, 0.05, 0.016, frame).at(wide / 2, mid + (y1 - mid) * 0.52, zm - 0.02))
+    # The knuckles it turns on, each with its strap; and a ring in a plate to pull it by.
+    for y in (high * 0.17, high * 0.5, high * 0.83):
+        ps.append(cyl(0.022, 0.022, 0.16, frame, seg=5).at(0, y, 0))
+        ps.append(box(0.2, 0.07, 0.012, frame).at(0.1, y, z0 - 0.004))
+    rx, ry = wide - 0.12, min(0.95, high * 0.36)
+    ps.append(box(0.1, 0.14, 0.014, frame, bevel=0.004).at(rx, ry + 0.05, zm + 0.02))
+    ps.append(torus(0.055, 0.012, rivet.but(flat=False), seg=8, sides=4).rot('x', X90).rot('x', -0.12).at(rx, ry + 0.01, zm + 0.04))
+    ps.append(box(0.03, 0.16, 0.03, frame, bevel=0.006).at(rx, ry + 0.03, z0 - 0.02))
+    if d < 0:
+        each(ps, lambda g: g.scale(-1, 1, 1))
+    return ps
+
+
 # ---- all of it ------------------------------------------------------------------------------------------------------------
 
 
@@ -646,6 +699,8 @@ def parts():
         'gateFrame': (lambda: door_frame(2, 3), dict(ao=(0.12, 0.5), edge=0.4, ground=0.0)),
         'gateLeaf_0': (lambda: door_leaf(1 - JAMB, 2.84, 3, 1, 1, True), dict(ao=(0.08, 0.45), edge=0.4)),
         'gateLeaf_1': (lambda: door_leaf(1 - JAMB, 2.84, 3, -1, 2, True), dict(ao=(0.08, 0.45), edge=0.4)),
+        'ironLeaf_0': (lambda: metal_leaf(1 - JAMB, 2.84, 1, 0), dict(ao=(0.08, 0.45), edge=0.45)),
+        'ironLeaf_1': (lambda: metal_leaf(1 - JAMB, 2.84, -1, 1), dict(ao=(0.08, 0.45), edge=0.45)),
     }
     for b, (x0, x1, high, walk, fe) in SCAFFOLDS.items():
         for stock in range(3):

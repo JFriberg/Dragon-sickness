@@ -2,9 +2,9 @@
 import { readFileSync } from 'node:fs';
 import {
   AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
-  R_ARMOUR, R_GOLD_ORE, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
+  CRENEL, R_ARMOUR, R_GOLD_ORE, R_MEAD, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, DAY, DWARF, KEEP, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, CAMP, DAY, DOORS, DWARF, GATE_IRON, GUARD, KEEP, MEAD, MERCHANT, PIECES, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { WORKS_FIRE } from '../src/sim/blocks';
 import { A_BUILD, A_TEND, Game, KING_ID, blockSpot, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, daleMid } from '../src/sim/gen';
@@ -36,6 +36,15 @@ let nearest = 9, nearestAt = '', shared = 0, sharedAt = '';
 // And nobody is in the king, nor under the wheel of a barrow: how near anybody came to him (and how near,
 // of those who had to slip past him where there was no way round), and to the barrow of one of the tall folk.
 let nearKing = 9, nearKingAt = '', pastKing = 9, nearBarrow = 9, nearBarrowAt = '';
+/** The day or the night a band camped in is over: it gives up whatever it is at, and leaves the land. */
+const spanOver = (g: Game): void => {
+  for (const c of g.camps) c.until = g.time;
+};
+/** And it is not over until the checks say so. */
+const spanHeld = (g: Game): void => {
+  for (const c of g.camps) c.until = g.time + 1e6;
+};
+
 function apart(g: Game): void {
   const all: Mover[] = g.visitor ? [...g.dwarfs, ...g.traders, g.visitor] : [...g.dwarfs, ...g.traders];
   const k = g.king;
@@ -371,15 +380,19 @@ run(g, 400, () => g.litter.total === 0 && g.dwarfs.every((d) => d.load === 0));
 check('it is all carried in - from out by the road, too', g.heaps.size === 0 && loose(g, R_COAL) === 0 && loose(g, R_WOOD) === 0 && g.lying(R_WOOD) === 8 && g.lying(R_ROCK) === have(g, R_ROCK),
   `${g.heaps.size} heaps left, ${g.litter.total} wanted, after ${g.time.toFixed(0)} s`);
 {
-  // More rock than half the stockpile holds: half its places are filled, and the rest stays where it lies.
+  // More rock than the stockpile holds: it fills every place but those it leaves bare for other things -
+  // four, of a stockpile's sixteen - and the rest stays where it lies.
   g.layDown(GATE_X, GROUND, tz + 6, R_ROCK, 500);
   run(g, 900, () => g.litter.total === 0 && g.dwarfs.every((d) => d.load === 0));
-  let stonePlaces = 0, full = 0;
+  let stonePlaces = 0, full = 0, others = 0, bare = 0;
   for (const p of g.piles.values()) {
     if (p.kind === R_ROCK && p.n > 0) stonePlaces++;
     if (p.kind === R_ROCK && p.n === 60) full++;
+    if (p.kind !== R_ROCK && p.n > 0) others++;
+    if (p.n === 0) bare++;
   }
-  check('rock takes half its places and no more: the rest stays where it lies', stonePlaces === 8 && full === 8 && loose(g, R_ROCK) > 100, `${stonePlaces} places of rock, ${loose(g, R_ROCK)} rock on the floor`);
+  check('rock takes every place but four, which it leaves bare for other things: the rest stays where it lies',
+    bare === 4 && stonePlaces === 16 - others - 4 && full === stonePlaces && loose(g, R_ROCK) > 100, `${stonePlaces} places of rock, ${others} of other things, ${bare} bare; ${loose(g, R_ROCK)} rock on the floor`);
   run(g, 10);
   check('and nobody stands about with a load there is no room for', g.dwarfs.every((d) => d.load === 0 && !d.task), g.dwarfs.map((d) => `${d.load} ${d.task?.kind ?? '-'}`).join(','));
 }
@@ -1287,7 +1300,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   }
   const took = ended - began;
   check('one dwarf fells it, and it takes a minute', ended > 0 && most === 1 && took > TREE_CFG.time - 2 && took < TREE_CFG.time + 3, `${took.toFixed(1)} s of work, ${most} at it`);
-  check('how far it has got can be seen, on the tree and on the dwarf, and only goes up', back === 0 && last > 0.97 && seen > 1000, `${(last * 100).toFixed(0)}% at the last look`);
+  check('how far it has got is known of the tree and of the one who fells it, and only goes up (it is shown over the tree alone)', back === 0 && last > 0.97 && seen > 1000, `${(last * 100).toFixed(0)}% at the last look`);
   check('down it comes, and ten wood lies where it stood', base(fw.get(tx, ty, tz2)) !== TREE && fg.fells.size === 0 && fg.felled === 1 && have(fg, R_WOOD) === 8 + TREE_CFG.wood && (fg.heaps.get(key)?.[R_WOOD] ?? 0) === TREE_CFG.wood,
     `wood ${have(fg, R_WOOD)}`);
   // A stand of them, marked as an area: every tree in it comes down.
@@ -1362,12 +1375,15 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const wasAt = new Map<number, [number, number, number]>();
   // It is kept day, until the night is what is looked at.
   let noon = true;
+  // And a night can be held, too: see `hold`.
+  let dark = false;
   const walk = (seconds: number, until: () => boolean): void => {
     const n = Math.round(seconds / TICK);
     for (let i = 0; i < n; i++) {
       if (noon) mg.hour = 0.3;
+      else if (dark) mg.hour = 0.85;
       mg.tick(TICK);
-      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type === 'raid' ? `raid:${e.what}` : e.type === 'word' ? `word:${e.of}` : e.type === 'gate' && e.by ? `gate:${e.shut ? 'shut' : 'open'}` : e.type);
+      for (const e of mg.events) said.add(e.type === 'hint' ? `hint:${e.what}` : e.type === 'raid' ? `raid:${e.what}` : e.type === 'word' ? `word:${e.of}` : e.type === 'camp' ? `camp:${e.what}` : e.type === 'gate' && e.by ? `gate:${e.shut ? 'shut' : 'open'}` : e.type);
       mg.events.length = 0;
       apart(mg);
       for (const t of mg.traders) {
@@ -1405,31 +1421,38 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   }
   check('with the way made three high, one comes along the road, in at the gate, and sets up a table in the hall', mg.traders.some((t) => t.state === 1) && offRoad === 0 && steps > 500,
     `${mg.traders.length} about, ${offRoad} steps off the road in ${steps}`);
-  // Trade, with no stockpile: what is sold comes off the floor, and what is bought is set down by the table.
-  mg.layDown(GATE_X, GROUND, hz + 14, R_ROCK, Math.max(0, 230 - mg.spare(R_ROCK)));
-  const had = mg.total[R_ROCK], wood = mg.total[R_WOOD];
-  // (Each trader deals in one thing. The first to come takes rock; the same one is then made a seller of wood.)
+  // Trade, with no stockpile. The king says what is to be sold and bought: the dwarfs carry it over, and
+  // bring back what is paid. Nothing changes hands until they have.
+  const packs = (g: Game, k: number): number => g.dwarfs.reduce((a, d) => a + d.pack[k], 0);
+  const allOf = (g: Game, k: number): number => g.total[k] + packs(g, k);
+  mg.layDown(GATE_X, GROUND, hz + 14, R_STONE, 80 - allOf(mg, R_STONE));
   const dealer = mg.traders.find((t) => t.state === 1)!;
-  const firstDeal = dealer.deal;
-  const sold = mg.trade(dealer.id, 2);
-  check('two hundred rock off the floor sell for two gold', sold.done === 2 && mg.total[R_ROCK] === had - 200 && mg.total[R_GOLD] === 2, `${sold.done} done ${sold.why}`);
-  dealer.deal = 3;
-  const bought = mg.trade(dealer.id, 1);
-  const at = mg.stall(m, mg.traders.find((t) => t.state === 1)!.spot);
-  let near = 0;
-  for (const [k, h] of mg.heaps) if (Math.abs(keyX(k) - at.x) <= 2 && Math.abs(keyZ(k) - at.z) <= 2 && keyY(k) === GROUND) near += h[R_WOOD];
-  check('and a gold buys twenty wood, set down by the table', bought.done === 1 && mg.total[R_WOOD] === wood + 20 && mg.total[R_GOLD] === 1 && near === 20, `${bought.done} done ${bought.why}, ${near} wood by the table`);
-  dealer.deal = 2;
-  const iron0 = mg.spare(R_IRON);
-  check('nothing is sold that is not there', mg.trade(dealer.id, 50).done === Math.floor(iron0 / 10) && mg.trade(-5, 1).done === 0);
-  dealer.deal = firstDeal;
+  dealer.t = Math.max(dealer.t, 280);
+  const gold0 = allOf(mg, R_GOLD), wood0 = allOf(mg, R_WOOD);
+  const sold = mg.trade(dealer.id, 0, 2);
+  const atOnce = allOf(mg, R_STONE) === 80 && allOf(mg, R_GOLD) === gold0 && dealer.asked[0] === 2;
+  walk(300, () => dealer.asked[0] === 0 && !mg.dwarfs.some((d) => d.task && (d.task.kind === 'trade' || d.task.kind === 'haul')));
+  check('the king orders eighty stone sold: nothing changes hands at once - the dwarfs carry it over, and are paid two gold',
+    sold.done === 2 && atOnce && dealer.asked[0] === 0 && allOf(mg, R_STONE) === 0 && allOf(mg, R_GOLD) === gold0 + 2 && dealer.purse === MERCHANT.buys - 2,
+    `${sold.done} ordered ${sold.why}; ${dealer.asked[0]} still asked, ${allOf(mg, R_STONE)} stone left, ${allOf(mg, R_GOLD) - gold0} gold more, purse ${dealer.purse}`);
+  check('rock is not traded: it is stone the merchants take, forty for a gold - coal thirty, iron ten; a gold buys twenty wood, or two kegs of mead',
+    TRADES.length === 5 && TRADES.every((t) => t.give !== R_ROCK && t.get !== R_ROCK) && TRADES[0].give === R_STONE && TRADES[0].n === 40 && TRADES[1].n === 30 && TRADES[2].n === 10 && TRADES[3].m === 20 && TRADES[4].get === R_MEAD && TRADES[4].m === 2);
+  const bought = mg.trade(dealer.id, 3, 1);
+  walk(240, () => dealer.asked[3] === 0 && !mg.dwarfs.some((d) => d.task && d.task.kind === 'trade'));
+  check('and a gold of what was paid buys twenty wood: a dwarf carries the gold over, takes what it can carry, and the rest is set down by the table',
+    bought.done === 1 && dealer.asked[3] === 0 && allOf(mg, R_WOOD) === wood0 + 20 && allOf(mg, R_GOLD) === gold0 + 1 && dealer.wares === MERCHANT.sells - 1,
+    `${bought.done} ordered ${bought.why}; ${allOf(mg, R_WOOD) - wood0} wood more, ${allOf(mg, R_GOLD) - gold0} gold more, wares ${dealer.wares}`);
+  {
+    // It buys for five gold and no more; and what is ordered can be taken back.
+    const most = mg.trade(dealer.id, 1, 50);
+    const none = mg.trade(dealer.id, 2, 1);
+    const back = mg.untrade(dealer.id, 1, 50);
+    check('a merchant buys for five gold and no more - and an order can be taken back', most.done === MERCHANT.buys - 2 && none.done === 0 && back === most.done && dealer.asked[1] === 0 && mg.trade(-5, 0, 1).done === 0,
+      `${most.done} ordered, ${none.done} more, ${back} taken back`);
+  }
   const first = mg.traders.find((t) => t.state === 1)!;
   walk(330, () => false);
   const there = mg.traders.filter((t) => t.state === 1).length;
-  {
-    const deals = new Set(mg.traders.filter((t) => t.state === 1).map((t) => t.deal));
-    check('each trader deals in one thing, and between them the tables have all of it', firstDeal === 0 && deals.size === TRADES.length, `${[...deals].sort().join(',')}`);
-  }
   check('no lone merchant stops on the road where there is a market', !mg.traders.some((t) => t.lone));
   check('one comes every minute, and each stays five', there >= 4 && there <= MARKET.spots && new Set(mg.traders.filter((t) => t.state < 2).map((t) => t.spot)).size === mg.traders.filter((t) => t.state < 2).length,
     `${there} at their tables, ${mg.traders.length} about`);
@@ -1462,6 +1485,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     mg.hour = DAY.light - 2 / DAY.len;
   };
   const daybreak = (): void => {
+    dark = false;
     noon = false;
     mg.hour = 1 - 1 / DAY.len;
     walk(2, () => false);
@@ -1479,26 +1503,38 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('the king shuts the gate with his own hand, and only where he stands at it', !farOff && atIt && !mg.gateShut);
   mg.king.z = hz + 30.5;
   said.clear();
-  // (What they do on a night is thrown for. Here it is fixed: they come to the gate.)
+  // (Whether they come on a night is thrown for. Here it is fixed: they come.)
   mg.raidFix = 1;
+  // (A night is seven minutes, and they set out three minutes into it. It is held for as long as the checks
+  // want to look at what they do after: it is over when the checks say so.)
+  const hold = (): void => {
+    dark = true;
+    for (const c of mg.camps) c.until = mg.time + 1e6;
+  };
   nightfall();
-  // Word of them comes with the dark, three minutes before they do: the wait is counted, and then those who are here.
+  // Word of them comes with the dark, three minutes before they set out: they have lit a fire in the woods, and sit by it.
   walk(4, () => said.has('word:raiders'));
+  hold();
   const warned = said.has('word:raiders'), wait0 = mg.threats().find((t) => t.who === 'raiders');
+  const camp0 = mg.camps.find((c) => !c.gob);
+  const fireLit = !!camp0 && (mw.get(camp0.x, camp0.y, camp0.z) & 0x7f) === FIRE;
+  const byFire = (): boolean => !!camp0 && raiders().length === RAID.n && raiders().every((t) => t.state === 11 && Math.hypot(t.x - camp0.x, t.z - camp0.z) <= CAMP.ring + 4);
+  const sat0 = byFire();
   walk(RAID.after / 2 - 4, () => false);
-  const waitHalf = mg.threats().find((t) => t.who === 'raiders'), early = raiders().length;
-  walk(RAID.after + RAID.gap * RAID.n + 8, () => raiders().length === RAID.n);
+  const waitHalf = mg.threats().find((t) => t.who === 'raiders'), satHalf = byFire();
+  walk(RAID.after + RAID.gap * RAID.n + 8, () => raiders().every((t) => t.state !== 11));
   const hereNow = mg.threats().find((t) => t.who === 'raiders');
-  check('word of those who rob comes at nightfall, three minutes before they do: the wait is counted, and then how many are here',
-    warned && RAID.after === 180 && !!wait0 && wait0.left === 0 && wait0.part < 0.1 && !!waitHalf && waitHalf.left === 0 && Math.abs(waitHalf.part - 0.5) < 0.06 && early === 0 && !!hereNow && hereNow.left === RAID.n,
-    `${warned ? 'word came' : 'no word'}; wait ${wait0?.part.toFixed(2)} then ${waitHalf?.part.toFixed(2)} with ${early} about; ${hereNow?.left} counted once they were here`);
+  check('word of those who rob comes at nightfall, three minutes before they set out: the wait is counted, and then how many there are',
+    warned && RAID.after === 180 && !!wait0 && wait0.left === 0 && wait0.part < 0.1 && !!waitHalf && waitHalf.left === 0 && Math.abs(waitHalf.part - 0.5) < 0.06 && !!hereNow && hereNow.left === RAID.n,
+    `${warned ? 'word came' : 'no word'}; wait ${wait0?.part.toFixed(2)} then ${waitHalf?.part.toFixed(2)}; ${hereNow?.left} counted once they had set out`);
+  check('they have lit one fire among the trees, beyond the road, and the three of them wait by it until their hour',
+    fireLit && sat0 && satHalf && !!camp0 && camp0.z > ROAD_Z + 8 && Math.abs(camp0.x - GATE_X) > 12 && new Set(raiders().map((t) => t.home)).size === 3 && mg.camps.length === 1,
+    camp0 ? `fire at ${camp0.x},${camp0.z} ${fireLit ? 'lit' : 'not lit'}; by it at first ${sat0}, half way ${satHalf}` : 'no camp');
   check('with a market, three come in the night - and that is said', mg.night && raiders().length === 3 && said.has('dusk') && said.has('raid:come'), `${raiders().length} about`);
-  check('they come out of the woods, not along the road: each from a place among the trees, beyond the road',
-    raiders().every((t) => t.home >= 0 && keyZ(t.home) > ROAD_Z + 8 && Math.abs(keyX(t.home) - GATE_X) > 12) && new Set(raiders().map((t) => t.home)).size === 3,
-    raiders().map((t) => (t.home < 0 ? 'the road' : `${keyX(t.home)},${keyZ(t.home)}`)).join(' / '));
   const atTables = mg.traders.filter((t) => t.state === 1);
-  walk(260, () => mg.robbed);
-  check('the gate standing open, they go in and rob the market', mg.robbed && said.has('raid:in') && said.has('raid:robbed') && raiders().every((t) => t.z < GATE_Z || t.state === 9), `${raiders().map((t) => `${t.state}@${t.x},${t.z}`).join(' ')}`);
+  walk(400, () => mg.robbed);
+  check('the gate standing open, they do not stop at it: they go in and rob the market', mg.robbed && said.has('raid:in') && said.has('raid:robbed') && !said.has('raid:shut') && raiders().every((t) => t.z < GATE_Z || t.state === 9 || t.state === 12),
+    `${raiders().map((t) => `${t.state}@${t.x},${t.z}`).join(' ')}`);
   // (Whoever came to its table while they were on the road is among them.)
   const struck = mg.traders.filter((t) => !t.raid && t.state === 3);
   check('whoever was trading there is struck down, and lies by its stall', atTables.length > 0 && atTables.every((t) => t.state === 3) && said.has('raid:struck') && said.has('blow'), `${atTables.length} were at their tables: ${atTables.map((t) => t.state).join(',')}`);
@@ -1515,43 +1551,53 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // what they think of it, and go home on their own two feet.
   let upEarly = false;
   const words = new Set<string>();
-  walk(400, () => {
+  walk(600, () => {
     if (raiders().some((t) => t.z < GATE_Z - 1) && struck.some((t) => t.state !== 3)) upEarly = true;
     for (const t of struck) if (t.sayT > 0 && t.say) words.add(t.say);
-    return raiders().length === 0 && struck.every((t) => !mg.traders.includes(t));
+    return raiders().every((t) => t.state === 12) && struck.every((t) => !mg.traders.includes(t));
   });
-  check('and they make off, back into the woods', raiders().length === 0 && !mg.gateShut, `${raiders().length} still about`);
+  const backNow = mg.threats().find((t) => t.who === 'raiders');
+  check('and they make off, back to their fire - and sit by it for what is left of the night: that is said, and they are counted still',
+    raiders().length === 3 && raiders().every((t) => t.state === 12 && !!camp0 && Math.hypot(t.x - camp0.x, t.z - camp0.z) <= CAMP.ring + 4) && said.has('camp:back') && !mg.gateShut && !!backNow && backNow.left === 3 && backNow.back,
+    `${raiders().map((t) => `${t.state}@${t.x},${t.z}`).join(' ')}; counted ${backNow?.left}`);
   check('when those are gone the traders come round, and say what they think of it', !upEarly && said.has('raid:woke') && words.size >= 2, `${upEarly ? 'up too soon; ' : ''}${[...words].join(' / ')}`);
   check('and go home without their barrows', struck.every((t) => t.bare && !mg.traders.includes(t)), `${struck.filter((t) => mg.traders.includes(t)).length} still about`);
   daybreak();
+  walk(300, () => raiders().length === 0 && mg.camps.length === 0);
+  check('when the night is over they break camp and walk off the land: the fire is out, and they are gone',
+    raiders().length === 0 && mg.camps.length === 0 && !!camp0 && (mw.get(camp0.x, camp0.y, camp0.z) & 0x7f) !== FIRE && said.has('camp:left') && said.has('raid:gone'),
+    `${raiders().length} still about, ${mg.camps.length} camps`);
   said.clear();
   walk(240, () => false);
   check('nobody comes to trade the day after - and what was broken lies there', mg.robbed && !mg.night && mg.days === 1 && mg.traders.length === 0 && mg.wrecks.size === struck.length, `${mg.traders.length} about, ${mg.wrecks.size} broken stalls`);
-  // The night after, the gate is shut: they stand before it, and go off again.
+  // The night after, the gate is shut: they stand before it - and do not give it up.
   mg.setGate(true);
   said.clear();
   nightfall();
-  walk(RAID.after + 140, () => said.has('raid:shut'));
+  walk(4, () => said.has('word:raiders'));
+  hold();
+  walk(RAID.after + 200, () => said.has('raid:shut'));
   check('a shut gate stops them: they stand before it', said.has('raid:shut') && raiders().length === 3 && raiders().every((t) => t.z >= GATE_Z) && mg.wrecks.size === 0, `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}`);
-  // They beat on it and shout for a while.
+  // They beat on it and shout: and they are at it still, four minutes on.
   said.delete('blow');
   const shouts = new Set<string>();
   let atLeaves = 0, stoodBack = 0, inDoor = 0;
-  const since = mg.time;
-  walk(200, () => {
+  walk(240, () => {
     for (const t of raiders()) if (t.sayT > 0 && t.say) shouts.add(t.say);
     const at = raiders().filter((t) => t.job === 5 && t.z === GATE_Z + 1);
     atLeaves = Math.max(atLeaves, at.length);
     // Where they stand to do it: how far before the leaves, once they have settled there.
     if (at.length > 0) stoodBack = Math.max(stoodBack, Math.min(...at.map((t) => t.rz - RAID.lean - GATE_Z)));
     for (const t of raiders()) if (t.z <= GATE_Z) inDoor++;
-    return raiders().every((t) => t.state !== 6);
+    return false;
   });
-  const stayed = mg.time - since;
-  check('they beat on it and shout for a good while', said.has('blow') && shouts.size >= 2 && atLeaves >= 2 && stayed > 36 && RAID.linger >= 45 && mg.gateShut, `${atLeaves} at the leaves, ${shouts.size} things shouted, ${stayed.toFixed(0)} s`);
+  check('they beat on it and shout, and do not give it up: four minutes on they are at it still - the timber gate is more than they can break',
+    said.has('blow') && shouts.size >= 2 && atLeaves >= 2 && raiders().length === 3 && raiders().every((t) => t.state === 6) && mg.gateShut && !mg.gateBroken && RAID.breaks === 1,
+    `${atLeaves} at the leaves, ${shouts.size} things shouted; ${raiders().map((t) => t.state).join(',')}`);
   check('close to the leaves, and before them: not in the doorway', stoodBack >= 1.1 && stoodBack <= 1.25 && inDoor === 0, `${stoodBack.toFixed(2)} cells before the leaves, as they are drawn`);
-  walk(200, () => raiders().length === 0);
-  check('and go off empty-handed', raiders().length === 0 && !mg.robbed && said.has('raid:gone') && !said.has('raid:robbed') && mg.gateShut, `${raiders().length} still about`);
+  daybreak();
+  walk(300, () => raiders().length === 0);
+  check('and when the night is over they go off empty-handed', raiders().length === 0 && !mg.robbed && said.has('raid:gone') && !said.has('raid:robbed') && mg.gateShut, `${raiders().length} still about`);
   daybreak();
   mg.setGate(false);
   walk(200, () => mg.traders.some((t) => t.state === 1));
@@ -1559,17 +1605,23 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   // Shut behind them, the gate is opened by them on their way out.
   said.clear();
   nightfall();
-  walk(400, () => raiders().length === 3 && raiders().every((t) => t.z < GATE_Z - 6));
+  walk(4, () => said.has('word:raiders'));
+  hold();
+  walk(RAID.after + 400, () => raiders().length === 3 && raiders().every((t) => t.z < GATE_Z - 6));
   mg.setGate(true);
-  walk(400, () => raiders().length === 0);
-  check('shut in, they open the gate themselves on their way out', raiders().length === 0 && !mg.gateShut && said.has('raid:opened') && mg.robbed, `${raiders().length} still about, gate ${mg.gateShut ? 'shut' : 'open'}`);
+  walk(500, () => raiders().every((t) => t.state === 12));
+  check('shut in, they open the gate themselves on their way out', raiders().every((t) => t.z > GATE_Z) && !mg.gateShut && said.has('raid:opened') && mg.robbed,
+    `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}, gate ${mg.gateShut ? 'shut' : 'open'}`);
   daybreak();
+  walk(300, () => raiders().length === 0);
   {
     // The gate is shut, and they are at it - and a dwarf pushes it open for a moment to go out: they have their feet in it.
     mg.setGate(true);
     said.clear();
     nightfall();
-    walk(RAID.after + 140, () => raiders().some((t) => t.job === 5));
+    walk(4, () => said.has('word:raiders'));
+    hold();
+    walk(RAID.after + 200, () => raiders().some((t) => t.job === 5));
     const held = mg.gateShut && !said.has('raid:forced') && raiders().some((t) => t.job === 5);
     // (One of them is on its way out, and has come as far as the doorway: the leaves are pushed open for it.)
     const goer = mg.dwarfs.find((d) => !d.task && d.md <= 0 && !d.visitor) ?? mg.dwarfs[0];
@@ -1580,50 +1632,21 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     check('a dwarf pushes the shut gate open for a moment with them at it: they are in', held && sent && said.has('raid:forced') && !mg.gateShut, `${held ? 'held' : 'not held'}, ${sent ? 'sent' : 'no way'}, gate ${mg.gateShut ? 'shut' : 'open'}`);
     walk(300, () => mg.robbed);
     check('and the market is robbed for it', mg.robbed && said.has('raid:in'));
-    walk(400, () => raiders().length === 0);
     daybreak();
-    // A night they keep to the woods: with the gate shut they are seen among the trees, and never come near.
-    mg.raidFix = 2;
-    mg.setGate(true);
-    said.clear();
-    nightfall();
-    walk(RAID.after + 60, () => raiders().length === 3);
-    let nearest = 999;
-    // (They come three minutes into a night of seven: they are watched for one, to be done before day.)
-    walk(60, () => {
-      for (const t of raiders()) nearest = Math.min(nearest, t.z - GATE_Z);
-      return false;
-    });
-    check('on a night they keep to the woods, they stand among the trees and watch a shut gate - and do not come', raiders().length === 3 && raiders().every((t) => t.state === 10) && nearest > 20 && !said.has('raid:come') && !said.has('raid:shut'), `${raiders().length} about, nearest ${nearest} cells from the gate`);
-    // It is opened: now they come.
-    mg.setGate(false);
-    walk(160, () => said.has('raid:come') && raiders().some((t) => t.z < GATE_Z + 12));
-    const came = said.has('raid:come');
-    walk(300, () => mg.robbed);
-    check('they see it standing open, and come for it', came && mg.robbed && said.has('raid:in'), `${raiders().map((t) => `${t.state}@${t.z}`).join(',')}`);
-    walk(400, () => raiders().length === 0);
-    daybreak();
-    // The same, and it stays shut all night: with the day they are gone, and nothing has happened.
-    mg.setGate(true);
-    said.clear();
-    nightfall();
-    walk(RAID.after + 60, () => raiders().length === 3);
-    const lurked = raiders().length === 3;
-    daybreak();
-    walk(4, () => false);
-    check('kept shut till morning, and they are gone with the dark', lurked && raiders().length === 0 && !mg.robbed && !said.has('raid:come'), `${raiders().length} still about`);
+    walk(300, () => raiders().length === 0);
     // A night nobody comes at all.
     mg.raidFix = 0;
     mg.setGate(false);
     said.clear();
     nightfall();
     walk(RAID.after + 150, () => false);
-    check('and there are nights nobody comes, though the gate stands open: and no word of any', mg.night && raiders().length === 0 && !mg.robbed && !said.has('raid:come') && !said.has('word:raiders') && mg.threats().length === 0);
+    check('and there are nights nobody comes, though the gate stands open: no word of any, and no fire in the woods',
+      mg.night && raiders().length === 0 && mg.camps.length === 0 && !mg.robbed && !said.has('raid:come') && !said.has('word:raiders') && mg.threats().length === 0);
     daybreak();
-    // How the nights fall out: four in ten to the gate, four in ten in the woods, two in ten nothing.
-    const n = [0, 0, 0];
+    // How the nights fall out: one in two they come - and then they come for it, whatever is shut against them.
+    const n = [0, 0];
     for (let i = 0; i < 10000; i++) n[raidPlan((i + 0.5) / 10000)]++;
-    check('four nights in ten they come to the gate, four they keep to the woods, two they stay away', n[1] === 4000 && n[2] === 4000 && n[0] === 2000 && RAID.door === 0.4 && RAID.lurk === 0.4, n.join('/'));
+    check('one night in two they come, and the other they stay away', n[1] === 5000 && n[0] === 5000 && RAID.door === 0.5, n.join('/'));
     mg.raidFix = 1;
     mg.setGate(false);
   }
@@ -1635,12 +1658,13 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   walk(RAID.after + 100, () => mg.gateShut);
   const took = mg.time - fell;
   check('kept by the dwarfs, the gate is shut at nightfall: one of them runs to it', mg.gateShut && said.has('gate:shut') && took > 2, `${took.toFixed(0)} s after nightfall`);
-  walk(300, () => raiders().length === 0 && said.has('raid:gone'));
-  check('and those who come find it shut', !mg.robbed && said.has('raid:shut') && said.has('raid:gone'));
+  walk(RAID.after + 300, () => said.has('raid:shut'));
+  check('and those who come find it shut', !mg.robbed && said.has('raid:shut') && mg.gateShut);
   said.clear();
   daybreak();
   walk(120, () => !mg.gateShut);
   check('and at daybreak one of them opens it', !mg.gateShut && said.has('gate:open'));
+  walk(300, () => raiders().length === 0);
   mg.keepGate(false);
 }
 
@@ -1732,13 +1756,38 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   run(gg, 700, () => gg.gateLevel === 3);
   const upAgain = !gg.gateDown && !gg.gateShut;
   gg.setGate(true);
-  check('the great gate takes iron as well as wood, and there is none greater', gg.gateLevel === 3 && have(gg, R_WOOD) === 0 && have(gg, R_IRON) === 0 && gg.nextGate === null && gg.planGate() !== '',
+  check('the great gate takes iron as well as wood', gg.gateLevel === 3 && have(gg, R_WOOD) === 0 && have(gg, R_IRON) === 0 && gg.nextGate?.level === 4,
     `${have(gg, R_WOOD)} wood and ${have(gg, R_IRON)} iron left after ${gg.time.toFixed(0)} s`);
   check('it is three wide and four high, in a frame of carved stone',
     isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)) && gw.get(GATE_X - 2, GROUND, GATE_Z - 1) === GATEWORK && gw.get(GATE_X + 2, GROUND + 2, GATE_Z - 1) === RUNE &&
     gw.get(GATE_X, GROUND + 5, GATE_Z - 1) === RUNE && gw.get(GATE_X, GROUND - 1, GATE_Z - 1) === GATEWORK && Math.abs(gg.doorX - (GATE_X + 0.5)) < 0.01);
   check('down while it was built, it shuts once it stands: all of the new way is barred',
     openWhile && upAgain && gg.gateShut && base(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT && base(gw.get(GATE_X - 1, GROUND, GATE_Z - 1)) === GATE_SHUT && isVoid(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 2)));
+  // Two gates more, in the same way in: of iron over oak - and of iron inlaid with gold. Neither is beaten down by anybody.
+  gg.setGate(false);
+  gg.layDown(GATE_X + 4, GROUND, ROAD_Z + 2, R_IRON, 60);
+  wood(20);
+  const iron4 = gg.planGate();
+  run(gg, 900, () => gg.gateLevel === 4);
+  gg.setGate(true);
+  check('the iron gate is sixty iron and twenty wood, in the same way in: it shuts, and nobody beats it down',
+    iron4 === '' && gg.gateLevel === 4 && GATE_IRON === 4 && GATES[4].holds === 0 && GATES[4].w === 3 && GATES[4].h === 4 && have(gg, R_WOOD) === 0 && have(gg, R_IRON) === 0 && gg.gateShut && gg.nextGate?.level === 5 &&
+      base(gw.get(GATE_X + 1, GROUND + 3, GATE_Z - 1)) === GATE_SHUT,
+    `"${iron4}"; level ${gg.gateLevel}; ${have(gg, R_WOOD)} wood and ${have(gg, R_IRON)} iron left`);
+  gg.setGate(false);
+  gg.layDown(GATE_X + 4, GROUND, ROAD_Z + 2, R_IRON, 80);
+  gg.layDown(GATE_X + 5, GROUND, ROAD_Z + 2, R_STONE, 40);
+  gg.layDown(GATE_X + 6, GROUND, ROAD_Z + 2, R_GOLD, 200);
+  const king5 = gg.planGate();
+  run(gg, 1500, () => gg.gateLevel === 5);
+  gg.setGate(true);
+  check('the gate of the king is eighty iron, forty stone and two hundred coins - and there is none greater',
+    king5 === '' && gg.gateLevel === 5 && GATES.length === 6 && GATES[5].holds === 0 && have(gg, R_IRON) === 0 && have(gg, R_STONE) === 0 && have(gg, R_GOLD) === 0 && gg.gateShut && gg.nextGate === null && gg.planGate() !== '',
+    `"${king5}"; level ${gg.gateLevel}; ${have(gg, R_IRON)} iron, ${have(gg, R_STONE)} stone and ${have(gg, R_GOLD)} coins left`);
+  {
+    const again = reread(gg);
+    check('and it is read back as it stands', again.gateLevel === 5 && again.gateShut && again.nextGate === null);
+  }
 }
 
 // ---- the furnaces and the mint, to the second ---------------------------------------------------------------
@@ -2350,6 +2399,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
 // ---- the king's band: in a line behind him under the mountain, in a block out of doors, and how it fights ----
 {
   const wg = new Game(23);
+  // (From where the first band is sent it is kept day: a band's time is up when the checks say so.)
+  let noonW = false;
   demo(wg, 'armoury', 0);
   const inner = wg as unknown as { trail: number[]; raidSide: number; hurt(m: Mover, dmg: number, ax: number, az: number): void; sendRaider(i: number): boolean };
   const fell = [0, 0, 0], fellZ: number[] = [];
@@ -2361,6 +2412,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     const steps = Math.round(seconds / TICK);
     for (let i = 0; i < steps; i++) {
       // (No merchant comes along the road while they drill before the gate: the king waits for one to pass, and his marches are timed here.)
+      if (noonW) wg.hour = 0.3;
       wg.pedlarDay = wg.day;
       wg.tick(TICK);
       for (const e of wg.events) {
@@ -2574,9 +2626,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
       again.formed && again.wall && Math.abs(again.unitAng - wg.unitAng) < 1e-6 && same && held, `${again.formed ? 'formed' : 'not formed'}, ${again.wall ? 'shields up' : 'shields down'}, ${same ? 'the same places' : 'other places'}, ${held ? 'held' : 'not held'}`);
   }
   // Raiders come out of the woods for the gate, and the wall stands between: they go for it, and fall - on spears that are thrust by ranks.
-  wg.raidMode = 1;
-  inner.raidSide = 0;
-  for (let i = 0; i < 3; i++) inner.sendRaider(i);
+  noonW = true;
+  wg.sendBand(false, 0);
+  spanHeld(wg);
   const raiders0 = wg.traders.filter((t) => t.raid).length;
   went = 0;
   drills.length = 0;
@@ -2696,23 +2748,41 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   for (const d of wg.dwarfs) d.wait = 1e9;
   wg.gobAt = 0;
   wg.gobPlan(0);
-  go(30, () => wg.traders.some((t) => t.gob));
+  spanHeld(wg);
+  go(30, () => wg.traders.some((t) => t.gob && t.state !== 11));
   const came = wg.traders.filter((t) => t.gob).length;
+  // They stuff their sacks, and go back with them to their fire: there they sit until the day is over.
+  go(500, () => wg.traders.some((t) => t.gob) && wg.traders.filter((t) => t.gob).every((t) => t.state === 12));
+  const sacks = wg.traders.filter((t) => t.gob).reduce((a, t) => a + t.loot, 0);
+  const fire = wg.camps.find((c) => c.gob);
+  const sat = !!fire && wg.traders.filter((t) => t.gob).every((t) => t.state === 12 && Math.hypot(t.x - fire.x, t.z - fire.z) <= CAMP.ring + 5);
+  check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && said === 10 && gob.has('in') && came >= 1, `${came} seen at first, ${said} told of; ${[...gob].join(', ')}`);
+  check('each stuffs its sack, and they go back with it to their fire in the woods: there they sit, and nothing is said to be stolen yet',
+    sat && sacks === GOBLIN.n * GOBLIN.take && GOBLIN.take === 10 && wg.total[R_GOLD] === gold0 - 100 && !gob.has('stole') && !gob.has('gone'), `${sacks} in their sacks; ${[...gob].join(', ')}`);
+  {
+    // Written down as they sit there, and read back: they sit there still, sacks and all.
+    const again = reread(wg);
+    const theirs = again.traders.filter((t) => t.gob);
+    check('a game saved while they sit by their fire is read back with them there, and the gold in their sacks',
+      again.camps.length === 1 && theirs.length === GOBLIN.n && theirs.every((t) => t.state === 12) && theirs.reduce((a, t) => a + t.loot, 0) === sacks, `${theirs.length} of them, ${theirs.reduce((a, t) => a + t.loot, 0)} coins`);
+  }
+  // The day is over: they break camp, and are off the land with it.
+  spanOver(wg);
   go(300, () => gob.has('stole') || gob.has('gone'));
   for (const d of wg.dwarfs) d.wait = 0;
-  check('with more than a hundred coins and the way in open, ten of the small folk come out of the woods for it', GOBLIN.n === 10 && GOBLIN.gold === 100 && gob.has('come') && said === 10 && gob.has('in') && came >= 1, `${came} seen at first, ${said} told of; ${[...gob].join(', ')}`);
-  check('each stuffs its sack and makes off: the gold is gone with them', gob.has('stole') && stole === GOBLIN.n * GOBLIN.take && GOBLIN.take === 10 && wg.total[R_GOLD] === gold0 - 100 && !wg.traders.some((t) => t.gob), `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
+  check('when the day is over they break camp and are gone - and the gold with them', gob.has('stole') && stole === GOBLIN.n * GOBLIN.take && wg.total[R_GOLD] === gold0 - 100 && !wg.traders.some((t) => t.gob) && wg.camps.length === 0,
+    `${stole} stolen; ${gold0} -> ${wg.total[R_GOLD]} coins`);
   // ---- gates that are beaten down: the plank door by raiders and by goblins, the timber gate by goblins, the great gate by nobody ----
-  check('each gate holds so much: raiders break the plank door and no more, goblins the timber gate and no more',
-    RAID.breaks === 1 && GOBLIN.breaks === 2 && GATES[1].holds > 0 && GATES[2].holds > GATES[1].holds * 2 && GATES[3].holds > GATES[2].holds);
+  check('each gate holds so much: raiders break the plank door and no more; goblins every gate of wood - and the great gate holds longest of those',
+    RAID.breaks === 1 && GOBLIN.breaks === 3 && GATES[1].holds > 0 && GATES[2].holds > GATES[1].holds * 2 && GATES[3].holds > GATES[2].holds * 3);
   const gobs = (): Trader[] => wg.traders.filter((t) => t.gob);
   const raid = (): Trader[] => wg.traders.filter((t) => t.raid && !t.gob);
   wg.stock(R_WOOD, 40);
   // A plank door, shut: three raiders are at it, and it gives. (There is nothing in there for them: they look, and go.)
   wg.raiseGate(1);
   wg.setGate(true);
-  wg.raidMode = 1;
-  for (let i = 0; i < 3; i++) inner.sendRaider(i);
+  wg.sendBand(false);
+  spanHeld(wg);
   go(200, () => raid().some((t) => t.state === 6 && t.job === 5));
   const t0 = wg.time;
   go(120, () => broke.length > 0);
@@ -2722,25 +2792,31 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   wg.setGate(true);
   check('a gate that was beaten down does not shut', !wg.gateShut && wg.gateBroken);
   const woodA = wg.total[R_WOOD];
-  go(200, () => raid().length === 0 && mends.length > 0);
+  go(200, () => raid().every((t) => t.state === 12 || t.dead > 0));
+  spanOver(wg);
+  go(300, () => raid().length === 0 && mends.length > 0);
   check('once they are gone it is hung again, for a quarter of the wood it was built of: five',
     raid().length === 0 && !wg.gateBroken && mends.join() === '5' && wg.total[R_WOOD] === woodA - 5 && wg.gateMendCost === 5, `mended for ${mends.join() || 'nothing'}; wood ${woodA} -> ${wg.total[R_WOOD]}`);
-  // The timber gate, shut: raiders beat on it for the better part of a minute, and go.
+  // The timber gate, shut: raiders beat on it for as long as their night lasts, and go.
   wg.raiseGate(2);
   wg.setGate(true);
   broke.length = 0;
   mends.length = 0;
-  wg.raidMode = 1;
-  for (let i = 0; i < 3; i++) inner.sendRaider(i);
+  wg.sendBand(false);
+  spanHeld(wg);
   go(200, () => raid().some((t) => t.state === 6 && t.job === 5));
   const atIt = raid().filter((t) => t.state === 6).length;
+  go(120);
+  const stillAt = raid().length === 3 && raid().every((t) => t.state === 6);
+  spanOver(wg);
   go(300, () => raid().length === 0);
-  check('the timber gate holds against raiders: they beat on it, and go', atIt >= 1 && broke.length === 0 && wg.gateShut && !wg.gateBroken && raid().length === 0, `${atIt} at it; ${broke.length ? 'broken' : 'whole'}`);
+  check('the timber gate holds against raiders: they beat on it until their night is over, and go', atIt >= 1 && stillAt && broke.length === 0 && wg.gateShut && !wg.gateBroken && raid().length === 0, `${atIt} at it; ${stillAt ? 'at it still two minutes on' : 'gave it up'}; ${broke.length ? 'broken' : 'whole'}`);
   // Gold behind it, and the small folk: a shut timber gate does not keep them away. They beat it down, and are in.
   wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
   const gold1 = wg.total[R_GOLD];
   wg.gobAt = 0;
   wg.gobPlan(0);
+  spanHeld(wg);
   gob.clear();
   go(60, () => gobs().length > 0);
   const cameTimber = gobs().length > 0;
@@ -2748,7 +2824,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const t1 = wg.time;
   go(200, () => broke.length > 0);
   const tookGob = wg.time - t1;
-  go(400, () => gob.has('stole') || gob.has('gone'));
+  go(500, () => gobs().every((t) => t.state === 12));
+  spanOver(wg);
+  go(300, () => gob.has('stole') || gob.has('gone'));
   check('goblins come for the gold though the timber gate is shut, and beat it down: ten of them, in a quarter of a minute',
     cameTimber && broke.join() === 'goblins' && tookGob > 6 && tookGob < 40 && gob.has('in') && gob.has('stole') && wg.total[R_GOLD] < gold1,
     `broken by ${broke.join() || 'nobody'} after ${tookGob.toFixed(0)} s; ${[...gob].join(', ')}; ${gold1} -> ${wg.total[R_GOLD]} coins`);
@@ -2761,27 +2839,51 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     check('a broken gate is read back broken with a saved game', again.gateBroken && !again.gateShut && again.gateLevel === 2);
     wg.gateBroken = false;
   }
-  // The great gate, shut: they do not come at all.
+  // The great gate, shut: for all its iron bands it is a gate of wood. They come, and are a good while about it - but it gives.
   wg.raiseGate(3);
   wg.setGate(true);
   broke.length = 0;
+  mends.length = 0;
   wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
   const gold2 = wg.total[R_GOLD];
   wg.gobAt = 0;
   const minded = wg.gobPlan(0);
+  spanHeld(wg);
+  gob.clear();
+  go(200, () => gobs().some((t) => t.state === 6));
+  const t2 = wg.time;
+  go(900, () => broke.length > 0);
+  const tookGreat = wg.time - t2;
+  go(500, () => gobs().every((t) => t.state === 12));
+  check('goblins beat down every gate of wood - the great gate too, for all its iron bands: but they are a good while about that one',
+    minded && broke.join() === 'goblins' && tookGreat > tookGob * 3 && gob.has('in') && wg.total[R_GOLD] < gold2, `broken by ${broke.join() || 'nobody'} after ${tookGreat.toFixed(0)} s; ${[...gob].join(', ')}`);
+  spanOver(wg);
+  go(300, () => gobs().length === 0 && mends.length > 0);
+  // A gate of iron, shut: there is nothing for them to do about it, and they do not come at all.
+  wg.raiseGate(4);
+  wg.setGate(true);
+  broke.length = 0;
+  wg.layDown(spot[0], spot[1], spot[2], R_GOLD, 300);
+  const gold3 = wg.total[R_GOLD];
+  wg.gobAt = 0;
+  const mindedIron = wg.gobPlan(0);
   gob.clear();
   go(60, () => gobs().length > 0);
-  const cameShut = gobs().length > 0 || minded;
-  go(300, () => gobs().length === 0);
-  check('while the great gate is shut they do not come at all', !cameShut && !gob.has('come') && wg.total[R_GOLD] === gold2);
-  // Opened, they come - and it is shut in their faces: they hang about, and go with nothing. Nobody beats that one down.
+  check('while a gate of iron is shut they do not come at all: neither of the two last gates is beaten down by anybody',
+    wg.gateLevel === 4 && wg.gateShut && !mindedIron && gobs().length === 0 && wg.camps.length === 0 && !gob.has('come') && wg.total[R_GOLD] === gold3 && GATES[4].holds === 0 && GATES[5].holds === 0 && GATES.length === 6);
+  // Opened, they come - and it is shut in their faces: they beat on it until their time is up, and go with nothing.
   wg.setGate(false);
   wg.gobPlan(0);
-  go(30, () => gobs().length > 0);
+  spanHeld(wg);
+  go(30, () => gobs().some((t) => t.state !== 11));
   wg.setGate(true);
+  go(300, () => gobs().some((t) => t.state === 6 && t.job === 5));
+  go(120);
+  const atIron = gobs().filter((t) => t.state === 6).length;
+  spanOver(wg);
   go(300, () => gobs().length === 0);
-  check('shut in their faces, they hang about before the great gate and go with nothing: nobody beats that one down',
-    gob.has('come') && gob.has('shut') && gob.has('gone') && !gob.has('stole') && wg.total[R_GOLD] === gold2 && broke.length === 0 && wg.gateShut && !wg.gateBroken, `${[...gob].join(', ')}; ${wg.total[R_GOLD]} coins`);
+  check('shut in their faces, they beat on the iron gate until their time is up, and go with nothing: nobody beats that one down',
+    gob.has('come') && gob.has('shut') && gob.has('gone') && !gob.has('stole') && atIron >= 1 && wg.total[R_GOLD] === gold3 && broke.length === 0 && wg.gateShut && !wg.gateBroken, `${atIron} at it; ${[...gob].join(', ')}; ${wg.total[R_GOLD]} coins`);
 }
 
 // ---- arms: they go for their sets together, and what is worn keeps its place on the rack -------------------------
@@ -2944,21 +3046,25 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     !!p1 && p1.state === 1 && news === 1 && pg.day === 1 && !pg.night && p1.y === GROUND && Math.abs(p1.x - GATE_X) <= PEDLAR.off + 2 && Math.abs(p1.x - GATE_X) >= 3 && Math.abs(p1.z - ROAD_Z) <= 2,
     p1 ? `state ${p1.state} at ${p1.x},${p1.z} after ${pg.time.toFixed(0)} s` : 'none came');
   if (p1) {
-    const d = TRADES[p1.deal];
-    check('it takes one thing of the dwarfs, for gold', p1.deal === PEDLAR.deals[0] && d.get === R_GOLD, `deal ${p1.deal}`);
-    pg.layDown(GATE_X, GROUND, ROAD_Z - 3, d.give, d.n * 2 + 7);
-    const gold0 = pg.total[R_GOLD], had0 = pg.total[d.give];
-    const r = pg.trade(p1.id, 5);
-    check('and the trade is done with it there on the road: as much as there is to sell', r.done === Math.floor(had0 / d.n) && pg.total[R_GOLD] === gold0 + r.done * d.m && pg.total[d.give] === had0 - r.done * d.n, `${r.done} done, ${r.why}`);
+    const packs = (k: number): number => pg.dwarfs.reduce((a, d) => a + d.pack[k], 0);
+    const allOf = (k: number): number => pg.total[k] + packs(k);
+    check('it buys and sells everything a merchant does: for five gold each way', p1.purse === MERCHANT.buys && p1.wares === MERCHANT.sells && MERCHANT.buys === 5 && MERCHANT.sells === 5);
+    pg.layDown(GATE_X, GROUND, ROAD_Z - 3, R_COAL, 67 - allOf(R_COAL));
+    const gold0 = allOf(R_GOLD);
+    // Five times thirty coal is ordered: there is coal for two of them, and seven over.
+    const r = pg.trade(p1.id, 1, 5);
+    watch(240, () => p1.asked[1] === 3 && p1.got[1] === 7 && !pg.dwarfs.some((d) => d.task && d.task.kind === 'trade'));
+    check('the trade is done with it there on the road, by the dwarfs: as much as there is to sell - and what is over waits with the merchant',
+      r.done === 5 && p1.asked[1] === 3 && p1.got[1] === 7 && allOf(R_GOLD) === gold0 + 2 && allOf(R_COAL) === 0 && p1.purse === MERCHANT.buys - 2, `${r.done} ordered, ${p1.asked[1]} still asked, ${p1.got[1]} handed over, ${allOf(R_GOLD) - gold0} gold`);
     const side = p1.away;
-    watch(PEDLAR.stay + 200, () => !lone());
-    check('its time up, it goes on along the road to the other end', !lone() && (side === 0 || side === 1) && pg.day === 1, `${pg.traders.length} about, day ${pg.day}`);
+    watch(PEDLAR.stay + 300, () => !lone());
+    check('its time up, it goes on along the road to the other end - and what it was handed and has not paid for stays behind', !lone() && (side === 0 || side === 1) && pg.day === 1 && allOf(R_COAL) === 7, `${pg.traders.length} about, day ${pg.day}, ${allOf(R_COAL)} coal`);
     // No second one the same day.
     watch(120, () => false);
     check('one a day: no other comes by before tomorrow', !lone() && news === 1);
     watch(DAY.len, () => pg.day === 2 && lone()?.state === 1);
     const p2 = lone();
-    check('the next day another comes, and takes another thing', !!p2 && p2.state === 1 && news === 2 && p2.deal === PEDLAR.deals[1] && p2.deal !== p1.deal && p2.id !== p1.id, p2 ? `deal ${p2.deal} on day ${pg.day}` : `none on day ${pg.day}`);
+    check('the next day another comes, with gold to buy with again', !!p2 && p2.state === 1 && news === 2 && p2.id !== p1.id && p2.purse === MERCHANT.buys, p2 ? `purse ${p2.purse} on day ${pg.day}` : `none on day ${pg.day}`);
   }
 }
 
@@ -3100,6 +3206,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const hz = GATE_Z - 13;
   const gob = new Set<string>();
   const words: number[] = [];
+  const broken: string[] = [], mended: string[] = [];
   let stole = 0, swung = 0, clicks = 0;
   const doors = (g: Game = vg): Struct[] => [...g.structs.values()].filter((s) => isDoor(s.kind));
   const gate = (g: Game = vg): Struct => doors(g).find((s) => s.kind === 'ingate')!;
@@ -3119,6 +3226,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
           if (e.what === 'stole') stole = e.n;
         }
         if (e.type === 'door') clicks++;
+        if (e.type === 'doorBroken') broken.push(`${e.kind}:${e.by}`);
+        if (e.type === 'doorMended') mended.push(`${e.kind}:${e.wood}`);
         if (e.type === 'word' && e.of === 'goblins') words.push(e.secs);
       }
       vg.events.length = 0;
@@ -3171,41 +3280,93 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const again = reread(vg);
   check('doors are read back as they hung: the one shut, the other open', doors(again).length === 2 && gate(again).on && !door(again).on && shutCells(again, gate(again)) === 6 && shutCells(again, door(again)) === 0 &&
     gate(again).swing === 0 && door(again).swing === 1, `${doors(again).map((s) => `${s.kind} ${s.on ? 'shut' : 'open'} ${s.swing}`).join(', ')}`);
-  // Gold behind shut doors is out of reach of those who come to steal it: they do not come for it at all.
+  // Gold behind a shut gate of wood is not safe from those who come to steal it: they come all the same, and beat it down.
   vg.toggleDoor(door(), true);
   vg.kingGo(GATE_X, GROUND, hz - 3);
   go(60, () => !vg.kingWalking);
+  const kept = vg.hoarded;
+  const theirs = (): Trader[] => vg.traders.filter((t) => t.gob);
   vg.gobAt = 0;
   const minded = vg.gobPlan(0);
-  go(70);
-  const cameShut = minded || gob.has('come') || vg.traders.some((t) => t.gob);
-  const kept = vg.hoarded;
-  check('gold behind a shut door is safe from the small folk: they do not come for what they cannot get at', !cameShut && kept === hoard0 + 240, `${kept} coins; ${cameShut ? 'they came' : 'none came'}`);
-  // Opened, they come - and it is shut on them when the first of them is in the hall: they turn and go, with nothing.
-  vg.toggleDoor(gate(), false);
-  vg.gobPlan(0);
-  go(200, () => vg.traders.some((t) => t.gob && t.z < hz - 2));
-  const inside = vg.traders.filter((t) => t.gob && t.z < GATE_Z - 1).length;
+  spanHeld(vg);
+  go(400, () => broken.length > 0);
   vg.toggleDoor(gate(), true);
-  go(300, () => !vg.traders.some((t) => t.gob));
-  check('a door shut on them when they are already in the hall turns them back with nothing', gob.has('come') && gob.has('in') && inside >= 1 && !gob.has('stole') && vg.hoarded === kept && !vg.traders.some((t) => t.gob),
-    `${inside} of them inside when it was shut; ${[...gob].join(', ')}; hoard ${kept} -> ${vg.hoarded}`);
-  // Left open, they are in at it.
+  check('gold behind a shut gate of wood is not safe from the small folk: they come all the same and beat it down - and beaten down, it hangs open and will not shut',
+    minded && kept === hoard0 + 240 && broken.join() === 'ingate:goblins' && gate().broken && !gate().on && shutCells(vg, gate()) === 0 && DOORS.holds.ingate === 40 && DOORS.holds.door === 14 && DOORS.holds.irongate === 0,
+    `${minded ? 'they came' : 'none came'}; broken: ${broken.join() || 'nothing'}; the gate ${gate().on ? 'shut' : 'open'}`);
+  go(600, () => theirs().length > 0 && theirs().every((t) => t.state === 12));
+  const sacks = theirs().reduce((a, t) => a + t.loot, 0);
+  check('and they are in at the gold, and back by their fire with their sacks full', gob.has('in') && sacks === GOBLIN.n * GOBLIN.take && vg.hoarded === kept - sacks, `${sacks} in their sacks; hoard ${kept} -> ${vg.hoarded}`);
+  {
+    const back = reread(vg);
+    check('a gate that was beaten down is read back so', gate(back).broken && !gate(back).on && shutCells(back, gate(back)) === 0);
+  }
+  // They sit there until the day is over - which is time enough to go after them. Struck down by their
+  // fire, each drops what it carried: nothing is stolen, and the dwarfs carry the gold home.
+  for (const t of theirs()) (vg as unknown as { wound(t: Trader, dmg: number, by: number): void }).wound(t, 1000, KING_ID);
+  const lying = loose(vg, R_GOLD);
+  go(WAR.lie + 6, () => theirs().length === 0 && vg.camps.length === 0);
+  check('struck down by their fire, they drop what they carried: nothing is stolen, and with none of them left the fire goes out',
+    lying === sacks && theirs().length === 0 && vg.camps.length === 0 && !gob.has('stole'), `${lying} coins lying by the fire; ${vg.camps.length} camps; ${[...gob].join(', ')}`);
+  go(120, () => mended.length > 0);
+  check('once nobody of them is left about, the gate is hung again for a quarter of its wood: three', mended.join() === 'ingate:3' && !gate().broken && vg.toggleDoor(gate(), true) && gate().on, `mended: ${mended.join() || 'nothing'}`);
+  go(900, () => loose(vg, R_GOLD) === 0 && vg.dwarfs.every((d) => d.pack[R_GOLD] === 0));
+  check('and the dwarfs fetch the gold home from the woods', loose(vg, R_GOLD) === 0 && vg.hoarded === kept, `${loose(vg, R_GOLD)} still lying; hoard ${vg.hoarded} of ${kept}`);
+  // A gate of iron is another matter. One is hung in the same way through, a cell nearer the hall.
+  vg.stock(R_IRON, 20);
+  const ironWhy = vg.checkStruct('irongate', GATE_X - 1, GROUND, hz - 11, 2).why;
+  vg.planStruct('irongate', GATE_X - 1, GROUND, hz - 11, 2);
+  const iron = (g: Game = vg): Struct | undefined => doors(g).find((s) => s.kind === 'irongate');
+  go(500, () => !!iron()?.built);
+  check('a metal gate is 20 iron and 4 wood: it is hung where a wooden gate would be, and is shut',
+    ironWhy === '' && !!iron() && iron()!.built && iron()!.on && shutCells(vg, iron()!) === 6 && STRUCTS.irongate.cost.join() === `${R_IRON},20,${R_WOOD},4` && STRUCTS.ingate.name === 'Wooden gate' && STRUCTS.irongate.name === 'Metal gate',
+    `"${ironWhy}"; ${iron() ? (iron()!.built ? 'built' : 'planned') : 'none'}; costs ${STRUCTS.irongate.cost.join()}`);
+  // Gold behind a shut gate of iron is safe: the small folk do not come for what they cannot get at.
   vg.toggleDoor(gate(), false);
+  gob.clear();
+  broken.length = 0;
+  vg.gobAt = 0;
+  const mindedIron = vg.gobPlan(0);
+  go(70);
+  check('gold behind a shut gate of iron is safe from the small folk: they do not come for what they cannot get at',
+    !mindedIron && !gob.has('come') && theirs().length === 0 && vg.camps.length === 0 && vg.hoarded === kept, `${mindedIron ? 'they came' : 'none came'}; ${vg.hoarded} coins`);
+  // Opened, they come - and it is shut on them when the first of them is in the hall: there is no getting
+  // through that one. They go back to their fire with nothing, and are gone when their time is up.
+  vg.toggleDoor(iron()!, false);
+  vg.gobAt = 0;
+  vg.gobPlan(0);
+  spanHeld(vg);
+  go(300, () => vg.traders.some((t) => t.gob && t.z < hz - 2));
+  const inside = vg.traders.filter((t) => t.gob && t.z < GATE_Z - 1).length;
+  vg.toggleDoor(iron()!, true);
+  go(400, () => theirs().every((t) => t.state === 12 || (t.job === 5 && t.door === iron()!.id)));
+  const atIt = theirs().filter((t) => t.job === 5 && t.door === iron()!.id).length;
+  spanOver(vg);
+  go(400, () => theirs().length === 0);
+  check('a gate of iron shut on them when they are already in the hall stops them: nobody beats that one down, and they go with nothing',
+    gob.has('come') && gob.has('in') && inside >= 1 && broken.length === 0 && iron()!.on && !iron()!.broken && gob.has('gone') && !gob.has('stole') && vg.hoarded === kept && theirs().length === 0,
+    `${inside} of them inside when it was shut, ${atIt} beating on it at the end; ${[...gob].join(', ')}; hoard ${kept} -> ${vg.hoarded}`);
+  // Left open, they are in at it.
+  vg.toggleDoor(iron()!, false);
   gob.clear();
   vg.gobAt = 0;
   vg.gobPlan(0);
-  go(500, () => gob.has('stole') || gob.has('gone'));
-  check('with the door open they come, and carry off what they can', gob.has('come') && gob.has('stole') && stole > 0 && vg.hoarded === kept - stole, `${[...gob].join(', ')}; ${stole} stolen, hoard ${kept} -> ${vg.hoarded}`);
+  spanHeld(vg);
+  go(600, () => theirs().length > 0 && theirs().every((t) => t.state === 12));
+  spanOver(vg);
+  go(400, () => gob.has('stole') || gob.has('gone'));
+  check('with the gates open they come, and carry off what they can: it is gone with them when they leave the land', gob.has('come') && gob.has('stole') && stole > 0 && vg.hoarded === kept - stole && theirs().length === 0,
+    `${[...gob].join(', ')}; ${stole} stolen, hoard ${kept} -> ${vg.hoarded}`);
   // Taken down, the way is as it was.
   const dr = door();
   const n = vg.markRemove({ x0: dr.x, y0: dr.y, z0: dr.z, x1: dr.x, y1: dr.y + 1, z1: dr.z });
-  go(240, () => doors().length === 1);
-  check('a door is taken down as any of the works is: the way through is open again', n === 1 && doors().length === 1 && vw.get(dr.x, dr.y, dr.z) === (AIR | DUG) && vw.get(dr.x, dr.y + 1, dr.z) === (AIR | DUG) && !vg.structAt.has(cellKey(dr.x, dr.y, dr.z)),
+  go(240, () => doors().length === 2);
+  check('a door is taken down as any of the works is: the way through is open again', n === 1 && doors().length === 2 && vw.get(dr.x, dr.y, dr.z) === (AIR | DUG) && vw.get(dr.x, dr.y + 1, dr.z) === (AIR | DUG) && !vg.structAt.has(cellKey(dr.x, dr.y, dr.z)),
     `${doors().length} doors; ${vw.get(dr.x, dr.y, dr.z)}`);
   // Of themselves the small folk make up their minds only as night falls or as day breaks: word of them comes
-  // then, and they are here three minutes after it - not before, and whatever is shut against them by then.
-  go(400, () => !vg.traders.some((t) => t.gob));
+  // then - they have lit a fire in the woods, and sit by it - and they set out three minutes after it: not
+  // before, and whatever is shut against them by then.
+  go(400, () => theirs().length === 0);
   vg.gobAt = 0;
   gob.clear();
   words.length = 0;
@@ -3216,22 +3377,26 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   go(4, () => words.length > 0);
   const word0 = vg.threats().find((t) => t.who === 'goblins');
   const wordBack = reread(vg).threats().find((t) => t.who === 'goblins');
+  const fire = vg.camps.find((c) => c.gob);
+  const sat = !!fire && (vw.get(fire.x, fire.y, fire.z) & 0x7f) === FIRE && theirs().length === GOBLIN.n && theirs().every((t) => t.state === 11 && Math.hypot(t.x - fire.x, t.z - fire.z) <= CAMP.ring + 5);
   go(GOBLIN.after - 20);
-  const soon = vg.threats().find((t) => t.who === 'goblins'), early = vg.traders.filter((t) => t.gob).length;
-  // (The door is shut on them while they are on their way: they come all the same, and find it so.)
-  vg.toggleDoor(gate(), true);
-  go(60, () => vg.traders.filter((t) => t.gob).length === GOBLIN.n);
+  const soon = vg.threats().find((t) => t.who === 'goblins'), early = theirs().filter((t) => t.state !== 11).length;
+  // (The gate is shut on them while they wait: they come all the same, and find it so.)
+  vg.toggleDoor(iron()!, true);
+  go(60, () => theirs().length === GOBLIN.n && theirs().every((t) => t.state !== 11));
   const here = vg.threats().find((t) => t.who === 'goblins');
-  check('word of the small folk comes as night falls - not in the middle of the day - and they are here three minutes after it: the wait is counted, and kept with a saved game',
+  check('word of the small folk comes as night falls - not in the middle of the day - and they set out three minutes after it: the wait is counted, and kept with a saved game',
     !byDay && words.join() === String(GOBLIN.after) && GOBLIN.after === 180 && !!word0 && word0.left === 0 && word0.part < 0.1 && !!wordBack && wordBack.left === 0 && Math.abs(wordBack.secs - word0.secs) < 1
       && !!soon && soon.left === 0 && soon.part > 0.85 && early === 0,
     `by day ${byDay ? 'they came' : 'nothing'}; word ${words.join()} s ahead; wait ${word0?.part.toFixed(2)} then ${soon?.part.toFixed(2)} with ${early} about; read back ${wordBack?.secs.toFixed(0)} s`);
-  check('once they are here they are counted, all ten of them - and they come whatever was shut against them while they were on their way', !!here && here.left === GOBLIN.n && gob.has('come'), `${here?.left} counted`);
+  check('they have lit a fire in the woods, and the ten of them wait by it until then', sat, fire ? `fire at ${fire.x},${fire.z}; ${theirs().length} of them` : 'no fire');
+  check('once they have set out they are counted, all ten of them - and they come whatever was shut against them while they waited', !!here && here.left === GOBLIN.n && gob.has('come'), `${here?.left} counted`);
   // One of them is struck down, and the count is one less; and when they are gone there is none to count.
-  const one = vg.traders.find((t) => t.gob)!;
+  const one = theirs()[0];
   one.dead = 5;
   const less = vg.threats().find((t) => t.who === 'goblins');
-  go(400, () => !vg.traders.some((t) => t.gob));
+  spanOver(vg);
+  go(400, () => theirs().length === 0);
   check('the count goes down as they fall, and is gone when they are', !!less && less.left === GOBLIN.n - 1 && vg.threats().length === 0, `${less?.left} with one down; ${vg.threats().length} bands left at the end`);
 }
 
@@ -3249,6 +3414,71 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     }
     check('a mead barrel is taken down as any of the works is: pointed at, and the dwarfs carry it off',
       n === 1 && !rg.structs.has(c.id) && !rg.structAt.has(cellKey(c.x, c.y, c.z)) && (rg.world.get(c.x, c.y, c.z) & 0x7f) === AIR, `${rg.structs.has(c.id) ? 'still stands' : 'gone'} after ${rg.time.toFixed(0)} s`);
+  }
+  {
+    // Mead: a keg out of the stores is set up on the trestle - so many cups - and every dwarf draws one in
+    // the course of each day and of each night. A hold of ten with none gets no newcomers, and hears of it.
+    const ng = new Game(31);
+    demo(ng, 'meet', 0);
+    ng.gobAt = 1e9;
+    const meads = new Set<string>();
+    const tick = (seconds: number, until?: () => boolean): void => {
+      const steps = Math.round(seconds / TICK);
+      for (let i = 0; i < steps; i++) {
+        ng.tick(TICK);
+        for (const e of ng.events) if (e.type === 'mead') meads.add(e.what);
+        ng.events.length = 0;
+        apart(ng);
+        if (until && i % 15 === 0 && until()) return;
+      }
+    };
+    const barrel = [...ng.structs.values()].find((s) => s.kind === 'meet')!;
+    ng.nextKnock = ng.time + 1;
+    tick(4);
+    check('a hold of ten with no mead gets no newcomers: nobody comes to the gate, and that is said',
+      ng.dwarfs.length >= MEAD.need && MEAD.need === 10 && ng.meadLeft === 0 && !ng.visitor && meads.has('nobody'), `${ng.dwarfs.length} dwarfs; ${ng.visitor ? 'one came' : 'none came'}; said: ${[...meads].join() || 'nothing'}`);
+    ng.stock(R_MEAD, 1);
+    const kegs = ng.total[R_MEAD];
+    ng.nextKnock = ng.time + 1;
+    tick(4, () => !!ng.visitor);
+    check('with mead in the house somebody new comes again', kegs === 1 && !!ng.visitor);
+    tick(120, () => ng.meadCups > 0);
+    check('a keg out of the stores is set up on the barrel by a dwarf: two hundred cups', barrel.held === MEAD.cups && MEAD.cups === 200 && ng.total[R_MEAD] === 0 && ng.dwarfs.every((d) => d.pack[R_MEAD] === 0) && meads.has('tapped'),
+      `${barrel.held} cups, ${ng.total[R_MEAD]} kegs left; said: ${[...meads].join()}`);
+    {
+      const back = reread(ng);
+      const b = [...back.structs.values()].find((s) => s.kind === 'meet');
+      check('and a saved game has what is left in it', !!b && b.held === barrel.held && back.meadCups === ng.meadCups);
+    }
+    // Night falls: each of them has a cup in the course of it, at a time of its own.
+    ng.hour = DAY.light - 0.002;
+    tick(6, () => ng.night);
+    const cups0 = barrel.held, folk = ng.dwarfs.length;
+    const times = ng.dwarfs.map((d) => d.thirstAt);
+    const spread = Math.max(...times) - Math.min(...times);
+    let drinking = 0;
+    tick(400, () => {
+      drinking = Math.max(drinking, ng.dwarfs.filter((d) => d.task && d.task.kind === 'drink').length);
+      return ng.dwarfs.every((d) => d.thirstAt === Infinity && !(d.task && d.task.kind === 'drink'));
+    });
+    check('in the course of the night each of them draws one cup, at a time of its own', ng.night && cups0 - barrel.held === folk && ng.dwarfs.every((d) => !d.dry) && spread > 60 && drinking >= 1,
+      `${cups0 - barrel.held} cups drawn by ${folk}; their times ${spread.toFixed(0)} s apart; ${ng.night ? 'still night' : 'day already'}`);
+    tick(DAY.len, () => !ng.night);
+    tick(2);
+    const span = DAY.light * DAY.len;
+    check('and one more in the course of the day', !ng.night && ng.dwarfs.every((d) => d.thirstAt > ng.time && d.thirstAt < ng.time + span), `${ng.dwarfs.filter((d) => d.thirstAt < Infinity).length} of ${folk} will`);
+    // The cask runs dry, and there is no keg to follow it: they go without, and one of them says so - softly.
+    barrel.held = 1;
+    meads.clear();
+    for (const d of ng.dwarfs) d.thirstAt = ng.time + 1;
+    let words = 0;
+    tick(60, () => {
+      words = Math.max(words, ng.dwarfs.filter((d) => d.dry && d.sayT > 0 && !!d.say).length);
+      return ng.dwarfs.every((d) => d.thirstAt === Infinity && !(d.task && d.task.kind === 'drink')) && words > 0;
+    });
+    const dry = ng.dwarfs.filter((d) => d.dry).length;
+    check('with the cask dry and no keg to follow, they go without - and one of them says so, softly: it is said to the king once',
+      barrel.held === 0 && dry === folk - 1 && words >= 1 && words <= 2 && meads.has('none') && MEAD.grumble >= 30, `${dry} of ${folk} went without; ${words} said so at once; said: ${[...meads].join()}`);
   }
   const mg = new Game(31);
   demo(mg, 'meetplan', 0);
@@ -3287,8 +3517,13 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('those with nothing to do go to it, and stand about it', mg.gathered >= 10 && far <= MEET.near + 1 && !round.some((d) => d.x === c0.x && d.z === c0.z),
     `${mg.gathered} of ${mg.dwarfs.length} there after ${mg.time.toFixed(0)} s, the furthest ${far} cells from the cask`);
   go(60);
-  check('there they talk, smoke a pipe and drink - each in turn - and say things to each other', ways.has(1) && ways.has(2) && ways.has(3) && lines.size >= 4,
+  check('there they talk and smoke a pipe - each in turn - and say things to each other; with nothing in the cask nobody has a mug', ways.has(1) && ways.has(2) && !ways.has(3) && lines.size >= 4,
     `ways ${[...ways].sort().join(',')}; ${lines.size} things said, such as "${[...lines][0]}"`);
+  mg.stock(R_MEAD, 1);
+  go(120, () => mg.meadCups > 0);
+  ways.clear();
+  go(60);
+  check('with a keg set up on it, some of them stand with a mug too', mg.meadCups > 0 && ways.has(3), `${mg.meadCups} cups; ways ${[...ways].sort().join(',')}`);
   for (const d of mg.dwarfs) if (d.rest > 0) for (const o of mg.dwarfs) if (o !== d && o.rest > 0) worstGap = Math.min(worstGap, Math.hypot(o.rx - d.rx, o.rz - d.rz));
   check('each has a place of its own there', worstGap >= 0.9, `${worstGap.toFixed(2)} of a cell between the nearest two`);
   // Work: they leave their mugs and go to it; and come back when it is done.
@@ -3307,6 +3542,268 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   go(120, () => !cask());
   go(20);
   check('taken down, it is gone, its wood lies by, and nobody stands about', n === 1 && !cask() && mg.gathered === 0 && !mg.dwarfs.some((d) => d.rest > 0), `${mg.gathered} still about`);
+}
+
+{
+  // ---- the watch: guard stands, battlements along a balcony over the gate, and what the guards do when somebody comes ----
+  const kg = new Game(29);
+  demo(kg, 'watch', 0);
+  // (Those who come for gold come when they are sent for, here.)
+  kg.gobAt = 1e9;
+  const kw = kg.world;
+  const stands = (g: Game = kg): Struct[] => [...g.structs.values()].filter((s) => s.kind === 'guard');
+  const guards = (g: Game = kg): Dwarf[] => g.dwarfs.filter((d) => d.guard);
+  const gobs = (g: Game = kg): Trader[] => g.traders.filter((t) => t.gob && t.dead <= 0);
+  const said: string[] = [];
+  // When each guard loosed its bolts, and what every wound took.
+  const shots = new Map<number, number[]>();
+  const took = new Set<number>();
+  let bolts = 0, hews = 0, shutAt = -1, upAt = -1;
+  const play = (g: Game, seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      const hp = new Map<number, number>();
+      for (const t of g.traders) if (t.gob && t.dead <= 0) hp.set(t.id, t.hp);
+      const before = new Map<number, number>();
+      for (const d of g.dwarfs) if (d.guard) before.set(d.id, d.shotT);
+      g.tick(TICK);
+      for (const e of g.events) {
+        if (e.type === 'guard') said.push(e.what);
+        if (e.type === 'bolt') bolts++;
+        if (e.type === 'hew') hews++;
+      }
+      g.events.length = 0;
+      for (const d of g.dwarfs) {
+        if (!d.guard || !(d.shotT > (before.get(d.id) ?? 0) + 1)) continue;
+        if (!shots.has(d.id)) shots.set(d.id, []);
+        shots.get(d.id)!.push(g.time);
+      }
+      for (const t of g.traders) {
+        const was = hp.get(t.id);
+        if (was !== undefined && t.hp < was) took.add(Math.min(was, was - t.hp));
+      }
+      if (g === kg) {
+        if (shutAt < 0 && g.gateShut) shutAt = g.time;
+        if (upAt < 0 && guards().some((d) => d.y >= GROUND + 5)) upAt = g.time;
+      }
+      apart(g);
+      if (until && i % 15 === 0 && until()) break;
+    }
+  };
+  const go = (seconds: number, until?: () => boolean): void => play(kg, seconds, until);
+  const costOf = (k: number): number => STRUCTS.guard.cost.find(([r]) => r === k)?.[1] ?? 0;
+  check('a guard stand is one of the works: a cell of floor, of 8 iron and 4 wood - and there may be more than one',
+    STRUCTS.guard.w === 1 && STRUCTS.guard.d === 1 && costOf(R_IRON) === 8 && costOf(R_WOOD) === 4 && stands().length === 2 && stands().every((s) => s.built && s.arms[0] === 1),
+    `${stands().length} stands`);
+  // The battlements of the balcony: nobody walks through one, and one more is built by the dwarfs, of rock.
+  const bx = GATE_X - 3, by = GROUND + 5, bz = GATE_Z - 1;
+  const teeth = (): number => {
+    let n = 0;
+    for (let x = GATE_X - 3; x <= GATE_X + 3; x++) if ((base(kw.get(x, by, bz)) & ~FINE) === CRENEL) n++;
+    return n;
+  };
+  kw.set(bx, by, bz, AIR | DUG);
+  kg.stock(R_ROCK, 4);
+  const rock0 = have(kg, R_ROCK);
+  const planned = kg.planBuild('crenel', { x0: bx, y0: by, z0: bz, x1: bx, y1: by, z1: bz });
+  go(40);
+  const posted = guards().length, open0 = !kg.gateShut;
+  check('while the gate is kept, a dwarf takes up the arms of each stand and stands guard by it: the gate stays open',
+    kg.gateKept && posted === 2 && said.filter((w) => w === 'posted').length === 2 && open0 && stands().every((s) => s.arms[0] === 0 && guards().some((d) => d.id === s.keeper))
+      && guards().every((d) => !d.armed && stands().some((s) => s.keeper === d.id && Math.max(Math.abs(d.x - s.x), Math.abs(d.z - s.z)) <= 1)),
+    `${posted} on guard; gate ${open0 ? 'open' : 'shut'}; said ${said.join(',')}`);
+  go(200, () => teeth() === 7);
+  check('a battlement is a block like another: planned on the edge of a ledge, built by the dwarfs of one rock, and nobody walks through it',
+    PIECES.crenel.cost.length === 1 && PIECES.crenel.cost[0][0] === R_ROCK && PIECES.crenel.cost[0][1] === 1 && planned === 1 && teeth() === 7 && have(kg, R_ROCK) === rock0 - 1
+      && SOLID[CRENEL] === 1 && !kg.nav.stands(bx, by, bz) && kg.nav.stands(bx, by, bz - 1) && isFine(kw.get(GATE_X + 2, by, bz)) && !isFine(kw.get(bx, by, bz)),
+    `${teeth()} of 7 along the balcony; rock ${rock0} -> ${have(kg, R_ROCK)}`);
+  // Night falls: with guards on duty nobody shuts the gate.
+  kg.hour = DAY.light - 2 / DAY.len;
+  go(30);
+  const nightOpen = kg.night && !kg.gateShut && guards().length === 2;
+  kg.hour = 0.3;
+  go(5);
+  check('at nightfall the gate is left open: the guards keep it', nightOpen && !kg.gateShut, `gate ${kg.gateShut ? 'shut' : 'open'}`);
+  // Ten of the small folk, out of the woods.
+  said.length = 0;
+  const sent = kg.sendBand(true);
+  const t0 = kg.time;
+  spanHeld(kg);
+  go(240, () => gobs().length === 0 && said.includes('clear'));
+  const gaps: number[] = [];
+  for (const at of shots.values()) for (let i = 1; i < at.length; i++) gaps.push(at[i] - at[i - 1]);
+  const least = gaps.length ? Math.min(...gaps) : 0;
+  check('when one who has come to rob is seen, the guards shut the gate - and go up over it',
+    sent && said.includes('alarm') && shutAt >= t0 && upAt > shutAt - 5 && upAt >= t0, `alarm ${said.includes('alarm') ? 'given' : 'not given'}; gate shut ${(shutAt - t0).toFixed(0)} s after they set out, a guard up after ${(upAt - t0).toFixed(0)} s`);
+  check('from behind the battlements they shoot: a bolt takes 50, and is loosed a quarter as often as a spear is thrust',
+    GUARD.bolt === 50 && GUARD.reload === 4 && bolts >= GOBLIN.n && hews === 0 && took.size === 1 && took.has(Math.min(50, WAR.goblin.hp)) && gaps.length >= 4 && least >= WAR.every * GUARD.reload - 0.05,
+    `${bolts} bolts; each took ${[...took].join(',')}; the shortest wait between two bolts of one guard ${least.toFixed(2)} s of ${(WAR.every * GUARD.reload).toFixed(2)}`);
+  go(40, () => !kg.gateShut);
+  check('with none of them left the guards open the gate again, and go back to their stands',
+    gobs().length === 0 && said.includes('clear') && !kg.gateShut && kg.total[R_GOLD] === 420, `${gobs().length} left; gate ${kg.gateShut ? 'shut' : 'open'}`);
+  go(60, () => guards().every((d) => d.y === GROUND));
+  {
+    // (A game is not saved with anybody on guard: read back, the arms are on the stands, and are taken up again.)
+    const back = reread(kg);
+    const racked = stands(back).every((s) => s.arms[0] === 1);
+    play(back, 40);
+    check('a game read back has its battlements, and its stands with their arms - which are taken up again at once', racked && guards(back).length === 2 && stands(back).every((s) => s.arms[0] === 0 && s.keeper >= 0) && base(back.world.get(bx, by, bz)) === CRENEL && back.gateKept,
+      `${guards(back).length} on guard`);
+  }
+  // The gate is no longer kept: they stand down, and the arms are on the stands again.
+  kg.keepGate(false);
+  go(60, () => guards().length === 0);
+  check('when the gate is no longer kept they stand down, and their arms are on the stands again', guards().length === 0 && stands().every((s) => s.arms[0] === 1 && s.keeper < 0), `${guards().length} still on guard`);
+
+  // Nowhere to shoot from, and a plank door for a gate: it is beaten down, and then it is the halberd.
+  const hg = new Game(29);
+  demo(hg, 'watch', 0, 1);
+  hg.gobAt = 1e9;
+  // (The head of the steps to the balcony is walled up.)
+  for (let y = GROUND + 5; y <= GROUND + 7; y++) hg.world.set(GATE_X + 3, y, GATE_Z - 3, BLOCK);
+  said.length = 0;
+  took.clear();
+  bolts = 0;
+  hews = 0;
+  play(hg, 40);
+  const on = guards(hg).length;
+  hg.sendBand(true);
+  spanHeld(hg);
+  let brokenGate = false;
+  play(hg, 400, () => {
+    if (hg.gateBroken) brokenGate = true;
+    return gobs(hg).length === 0;
+  });
+  check('with no place over the gate to shoot from, that is said - and when the gate is beaten down they go at whoever comes in with their halberds: a blow takes 50',
+    on === 2 && said.includes('none') && bolts === 0 && brokenGate && hews >= 2 && GUARD.halberd === 50 && took.has(Math.min(50, WAR.goblin.hp)),
+    `${on} on guard; said ${[...new Set(said)].join(',')}; gate ${brokenGate ? 'beaten down' : 'held'}; ${hews} blows, each took ${[...took].join(',')}; ${gobs(hg).length} of them left`);
+
+  // By their fire they wait - until somebody comes near it under arms.
+  const cg = new Game(29);
+  demo(cg, 'watch', 0);
+  cg.gobAt = 0;
+  play(cg, 40);
+  const word = cg.gobPlan(900);
+  spanHeld(cg);
+  const fire = cg.camps.find((c) => c.gob)!;
+  play(cg, 20);
+  const sat = gobs(cg).length === GOBLIN.n && gobs(cg).every((t) => t.state === 11 && t.job !== 7);
+  // One with nothing in its hands walks up to the fire: they do not stir. One under arms does: they are at it.
+  const near = (dx: number): [number, number, number] => {
+    for (let r = 0; r < 6; r++) for (const dz of [0, 1, -1, 2, -2]) for (const dy of [0, 1, -1, 2, -2]) if (cg.nav.stands(fire.x + dx + r, fire.y + dy, fire.z + dz)) return [fire.x + dx + r, fire.y + dy, fire.z + dz];
+    return [fire.x + dx, fire.y, fire.z];
+  };
+  const p = near(CAMP.ring + 3);
+  const walker = cg.addDwarf(p[0], p[1], p[2]);
+  // (It stands where it is put, for as long as this takes.)
+  walker.wait = 60;
+  play(cg, 4);
+  const calm = gobs(cg).every((t) => t.job !== 7 && t.foe === -1 && t.state === 11);
+  const stood = Math.hypot(walker.x - fire.x, walker.z - fire.z);
+  // (As one of the watch would be, that had gone out to them.)
+  walker.guard = true;
+  play(cg, 12, () => gobs(cg).some((t) => t.job === 7));
+  const roused = gobs(cg).filter((t) => t.job === 7).length;
+  check('a band by its fire sits there until its hour - but goes for whoever comes near the fire under arms',
+    word && sat && calm && roused >= 1 && stood <= CAMP.near, `by the fire ${sat ? 'all' : 'not all'}; ${stood.toFixed(1)} cells from it unarmed: ${calm ? 'left alone' : 'set upon'}; under arms: ${roused} at it`);
+}
+
+{
+  // ---- a full pack, and where it goes: the stockpile at hand is full and one far off is not; and what nobody can get to ----
+  const sg = new Game(31);
+  demo(sg, 'watch', 0);
+  sg.keepGate(false);
+  sg.gobAt = 1e9;
+  const sw = sg.world;
+  const hz = GATE_Z - 13;
+  const said: string[] = [];
+  const play = (seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      sg.tick(TICK);
+      for (const e of sg.events) {
+        if (e.type === 'full') said.push('full:' + e.what);
+        if (e.type === 'lost') said.push('lost:' + e.name);
+        if (e.type === 'hint' && e.what === 'nochest') said.push('nochest');
+      }
+      sg.events.length = 0;
+      apart(sg);
+      if (until && i % 15 === 0 && until()) break;
+    }
+  };
+  const yards = (): Struct[] => [...sg.structs.values()].filter((s) => s.kind === 'yard');
+  const first = yards()[0];
+  // What lies in a stockpile: so much of a thing, within its fence.
+  const inYard = (s: Struct, kind: number): number => {
+    let n = 0;
+    for (const [key, p] of sg.piles) if (p.kind === kind && p.n > 0 && sg.structAt.get(key) === s) n += p.n;
+    return n;
+  };
+  const free = (s: Struct): number => {
+    let n = 0;
+    for (const [key, p] of sg.piles) if (p.n === 0 && sg.structAt.get(key) === s) n++;
+    return n;
+  };
+  // A way west out of the hall, fifty cells of it, and a room at its end with a second stockpile in it.
+  for (let x = GATE_X - 58; x <= GATE_X - 8; x++) for (let y = GROUND; y <= GROUND + 1; y++) sw.set(x, y, hz - 8, AIR | DUG);
+  for (let x = GATE_X - 66; x <= GATE_X - 59; x++) for (let z = hz - 11; z <= hz - 5; z++) for (let y = GROUND; y <= GROUND + 2; y++) sw.set(x, y, z, AIR | DUG);
+  const fit = sg.fitStruct('yard', GATE_X - 64, GROUND, hz - 9, 1, 4);
+  const why = fit.site.why || sg.planStruct('yard', fit.x, GROUND, fit.z, 1);
+  for (const s of sg.structs.values()) if (s.kind === 'yard' && !s.built) sg.raise(s);
+  const second = yards().find((s) => s !== first)!;
+  // The first is filled to the last place: stone, as much as it will take.
+  let filled = 0;
+  for (let i = 0; i < 40 && free(first) > 0; i++) {
+    sg.stock(R_STONE, 60);
+    filled += 60;
+  }
+  const stone0 = inYard(first, R_STONE) + inYard(second, R_STONE);
+  const full = free(first) === 0;
+  // And ore is thrown down in the hall, by the full one - which has none, and no place for any: it has to
+  // go to the far one.
+  const home = (): boolean => sg.dwarfs.every((d) => d.x > GATE_X - 28);
+  sg.layDown(GATE_X, GROUND, hz - 4, R_ORE, 24);
+  play(240, () => inYard(second, R_ORE) >= 24);
+  check('with the stockpile at hand full and one fifty cells off that is not, what lies about is carried to the far one - and nobody says the stockpiles are full',
+    why === '' && !!second && full && inYard(second, R_ORE) === 24 && inYard(first, R_ORE) === 0 && !said.some((w) => w.startsWith('full')),
+    `${why || 'second stockpile stands'}; the first ${full ? 'full' : free(first) + ' places free'} (${stone0} stone); ${inYard(second, R_ORE)} of 24 ore in the far one; said: ${said.join(',') || 'nothing'}`);
+  // The way to the far one is walled up: nobody can get to it. It is marked, and it is said - and a full pack
+  // with nowhere to go is said to have no way, not that the stockpiles are full.
+  play(120, home);
+  for (let y = GROUND; y <= GROUND + 1; y++) sw.set(GATE_X - 30, y, hz - 8, BLOCK);
+  said.length = 0;
+  play(60, () => second.lost);
+  play(4);
+  const marked = second.lost && sg.lostMarks.some((m) => m.id === second.id) && !first.lost;
+  sg.layDown(GATE_X, GROUND, hz - 4, R_ORE, 8);
+  play(200, () => said.includes('full:way'));
+  check('a stockpile that no dwarf can walk to is marked, and that is said; a full pack then finds no way - which is what is said, and not that the stockpiles are full',
+    marked && said.includes('lost:Stockpile') && said.includes('full:way') && !said.includes('full:all') && !said.includes('full:rock') && inYard(second, R_ORE) === 24,
+    `${marked ? 'marked' : 'not marked'}; said: ${[...new Set(said)].join(',') || 'nothing'}; ${inYard(second, R_ORE)} ore in it`);
+  // The wall is taken away again: the mark goes, and the coal is carried in.
+  for (let y = GROUND; y <= GROUND + 1; y++) sw.set(GATE_X - 30, y, hz - 8, AIR | DUG);
+  play(300, () => !second.lost && inYard(second, R_ORE) >= 32);
+  check('with the way open again the mark is gone, and what waited is carried in', !second.lost && sg.lostMarks.length === 0 && inYard(second, R_ORE) === 32, `${second.lost ? 'still marked' : 'no mark'}; ${inYard(second, R_ORE)} of 32 ore in it`);
+
+  // The treasury chest: coin is put in it only while a dwarf can get to it.
+  // (It is set down in the far room, which is shut off at once, as the stockpile was: the coin of the
+  // strongroom, which the dwarfs would carry to it, has to wait.)
+  play(120, home);
+  const begun = sg.placeHoard(GATE_X - 62, GROUND, hz - 6);
+  const chest = sg.chest;
+  for (let y = GROUND; y <= GROUND + 1; y++) sw.set(GATE_X - 30, y, hz - 8, BLOCK);
+  play(90, () => sg.chestLost);
+  play(4);
+  const chestMarked = sg.chestLost && sg.lostMarks.some((m) => m.id === -1);
+  const hoard0 = sg.hoarded, coin0 = sg.total[R_GOLD];
+  sg.layDown(GATE_X, GROUND, hz - 4, R_GOLD, 30);
+  play(60);
+  const kept = sg.hoarded;
+  for (let y = GROUND; y <= GROUND + 1; y++) sw.set(GATE_X - 30, y, hz - 8, AIR | DUG);
+  play(400, () => !sg.chestLost && sg.hoarded >= coin0 + 30);
+  check('a treasury chest that no dwarf can get to is marked too, and no coin is put in it until there is a way again: then all of it is',
+    begun === '' && !!chest && chestMarked && kept === hoard0 && !sg.chestLost && sg.lostMarks.length === 0 && sg.hoarded === coin0 + 30,
+    `${begun || 'chest set down'}; ${chestMarked ? 'marked' : 'not marked'}; in it ${hoard0} -> ${kept} while shut off -> ${sg.hoarded} of ${coin0 + 30}`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

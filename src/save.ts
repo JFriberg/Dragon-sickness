@@ -4,7 +4,7 @@
 // been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
 // who is where with what.
 import { R_COUNT, R_ROCK, R_STONE } from './sim/blocks';
-import { CHUNKS, CS, CX, CZ, WAR, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
+import { CHUNKS, CS, CX, CZ, TRADES, WAR, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
 import { Game } from './sim/game';
 
 const DB = 'dragon-sickness';
@@ -82,6 +82,9 @@ interface Saved {
     heat?: number; got?: number[]; mode?: number; rock?: number; stone?: number;
     /** A weapon rack: the suits of armour, shields and spears on it. */
     arms?: number[];
+    /** A door or a gate within: beaten down, and hanging open until it is mended; and how far one that still holds has been beaten. */
+    broken?: boolean;
+    hurt?: number;
   }[];
   /** What has been asked for at the workbench, by kind. */
   orders: number[];
@@ -99,6 +102,12 @@ interface Saved {
    */
   traders?: number[][];
   wrecks?: number[][];
+  /** What a merchant on the road had been handed and had not paid for: where, what, and how much. It is set down there. */
+  owed?: number[][];
+  /** The camps in the woods: see `Game.campsSaved`. */
+  camps?: number[][];
+  /** Who shut the gate last: 0 the king or nobody, 1 the keeper for the night, 2 a guard. */
+  gateBy?: number;
   /** When those who rob by night are due, or -1. */
   raidAt?: number;
   /** The dwarfs go armed; or the king does, by himself (as games saved before he could say how many had it); and how many he takes with him. */
@@ -196,7 +205,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     carve: [...game.carve],
     structs: [...game.structs.values()].map((t) => ({
       kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.held, coal: t.coal, iron: t.made, t: t.t, on: t.on, open: t.open,
-      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }), ...(isRack(t.kind) ? { arms: [...t.arms] } : {}),
+      heat: t.heat, ...(t.built ? {} : { got: [...t.got] }), ...(isRack(t.kind) ? { arms: [...t.arms] } : {}), ...(t.broken ? { broken: true } : {}), ...(t.hurt > 0 ? { hurt: Math.round(t.hurt * 10) / 10 } : {}),
     })),
     orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
@@ -207,8 +216,14 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     // (Those on the road are not kept: others come.)
     traders: game.traders
       .filter((t) => !t.raid && (t.state === 1 || t.state === 3 || t.state === 4))
-      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look, 0, t.deal] : [t.spot, 0, t.look, 1, t.deal])),
+      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look, 0, t.deal, t.purse, t.wares, ...t.asked, ...t.got] : [t.spot, 0, t.look, 1, t.deal])),
     wrecks: [...game.wrecks],
+    ...(() => {
+      const owed = game.traders.filter((t) => !t.raid && t.lone).flatMap((t) => t.got.map((n, i) => [t.x, t.y, t.z, TRADES[i].give, n]).filter((o) => o[4] > 0));
+      return owed.length > 0 ? { owed } : {};
+    })(),
+    ...(game.camps.length > 0 ? { camps: game.campsSaved() } : {}),
+    ...(game.gateBy ? { gateBy: game.gateBy } : {}),
     raidAt: game.raidDue,
     ...(game.raidDue >= 0 ? { raidFrom: game.raidFrom } : {}),
     muster: game.muster,
@@ -282,6 +297,8 @@ export function restore(s: Saved): Game {
   for (const t of s.structs) {
     const made = game.restoreStruct(t.kind, t.x, t.y, t.z, t.dir, t.built, t.remove, t.ore, t.coal, t.iron, t.t, t.on, t.heat ?? 0, t.got ?? null);
     made.open = t.open;
+    made.broken = t.broken === true && !t.on;
+    made.hurt = t.hurt ?? 0;
     if (t.arms) for (let i = 0; i < 3; i++) made.arms[i] = Math.max(0, t.arms[i] ?? 0);
   }
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
@@ -308,7 +325,9 @@ export function restore(s: Saved): Game {
   for (const k of s.removals) if (w.dig.has(keyX(k), keyY(k), keyZ(k))) game.removals.add(k);
   game.restoreRigged(s.rigged ?? [], s.unrig ?? -1, s.unrigTop === true);
   for (const w of s.wrecks ?? []) game.wrecks.set(w[0], w[1]);
-  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4]);
+  for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4], t.slice(5));
+  for (const [x, y, z, kind, n] of s.owed ?? []) game.layDown(x, y, z, kind, n);
+  game.gateBy = s.gateBy ?? 0;
   game.raidDue = s.raidAt ?? -1;
   if (s.raidFrom !== undefined) game.raidFrom = s.raidFrom;
   game.muster = s.muster === true;
@@ -319,6 +338,7 @@ export function restore(s: Saved): Game {
   game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
   game.gobDue = s.gobDue ?? -1;
   game.gobFrom = s.gobFrom ?? 0;
+  for (const c of s.camps ?? []) game.restoreCamp(c[0] === 1, c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] ?? -1, c[9] ?? 0, c[10] === 1);
   if (s.unit) game.restoreUnit(s.unit[0], s.unit[1], s.unit[2] ?? NaN, s.unit[3] ?? NaN, s.unit[4] ?? NaN, (s.unit[5] ?? 0) >= 1, s.unit[5] === 2);
   // What shows of coal and ore is found again; and what the dwarfs had marked of it themselves is theirs still.
   game.findSeams();

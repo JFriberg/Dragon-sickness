@@ -12,8 +12,8 @@ import { Stage, type Quality } from './render/stage';
 import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
-import { RES_NAME } from './sim/blocks';
-import { GATE, GATES, GATE_X, GATE_Z, GROUND, MOUTH, SMELT, STRUCTS, TICK, TRADES, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
+import { RES_NAME, R_GOLD, R_MEAD } from './sim/blocks';
+import { GATE, GATES, GATE_IRON, GATE_X, GATE_Z, GROUND, MEAD, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
@@ -897,7 +897,9 @@ function hear(e: GameEvent): void {
           ? `${GATES[1].name} built. Too low for traders.`
           : e.level === 2
             ? `${GATES[2].name} built: traders can come in.`
-            : `${GATES[3].name} built.`,
+            : e.level >= GATE_IRON
+              ? `${GATES[e.level].name} built: nobody beats it down.`
+              : `${GATES[e.level].name} built.`,
         'good', 12);
       break;
     case 'gateBroken':
@@ -987,6 +989,49 @@ function hear(e: GameEvent): void {
     case 'door':
       sound.door(Math.max(0.35, nearness(e.x, e.y, e.z)), e.shut);
       break;
+    case 'doorBroken':
+      sound.warn();
+      hud.toast(`The ${e.by === 'goblins' ? 'goblins' : 'bandits'} have beaten a ${STRUCTS[e.kind].name.toLowerCase()} down!`, 'bad', 9);
+      break;
+    case 'doorMended':
+      sound.thud(0.5);
+      hud.toast(`A ${STRUCTS[e.kind].name.toLowerCase()} is mended${e.wood > 0 ? `: ${e.wood} wood` : ''}.`, 'good', 6);
+      break;
+    case 'camp': {
+      const who = e.who === 'goblins' ? 'goblins' : 'bandits';
+      const where = e.side ? 'east' : 'west';
+      if (e.what === 'back') {
+        hud.toast(
+          e.who === 'goblins' && e.n > 0
+            ? `The goblins are back by their fire, ${where} of the gate, with ${e.n} coins. They are gone when the ${game.night ? 'night' : 'day'} is over: go and get it back.`
+            : `The ${who} are back by their fire, ${where} of the gate, until the ${game.night ? 'night' : 'day'} is over.`,
+          e.n > 0 && e.who === 'goblins' ? 'bad' : '', 12);
+      } else if (e.n > 0) hud.toast(`The ${who} break camp and leave.`, '', 7);
+      break;
+    }
+    case 'bolt':
+      sound.bolt(Math.max(0.25, nearness(e.x, e.y, e.z)));
+      actors.shoot(e.x, e.y, e.z, e.tx, e.ty, e.tz);
+      break;
+    case 'hew':
+      sound.stab(Math.max(0.25, nearness(e.x, e.y, e.z)));
+      break;
+    case 'guard':
+      if (e.what === 'posted') hud.toast(`${e.name} stands guard.`, '', 5);
+      else if (e.what === 'alarm') {
+        sound.warn();
+        hud.toast('The guards have seen them coming!', 'bad', 7);
+      } else if (e.what === 'clear') hud.toast('All quiet: the guards open the gate again.', 'good', 6);
+      else hud.toast('The guards have no place over the gate to shoot from: dig a ledge or a balcony above it, open to the front, and set battlements on its edge.', '', 14);
+      break;
+    case 'mead':
+      if (e.what === 'tapped') {
+        sound.chime();
+        hud.toast('A keg of mead is tapped: 200 cups.', 'good', 6);
+      } else if (e.what === 'dry') hud.toast('A cask has run dry: a keg is fetched from the stores.', '', 6);
+      else if (e.what === 'none') hud.toast(game.dwarfs.length >= MEAD.need ? 'There is no mead, and the dwarfs grumble. A merchant sells it: 2 kegs for 1 gold.' : 'There is no mead. A merchant sells it: 2 kegs for 1 gold.', 'bad', 10);
+      else hud.toast(`Nobody new comes to a hold of ${MEAD.need} with no mead: buy kegs of a merchant, and build a mead barrel (3).`, 'bad', 12);
+      break;
     case 'razed':
       hud.toast(`${STRUCTS[e.kind].name} taken down.`, '', 4);
       break;
@@ -1016,7 +1061,7 @@ function hear(e: GameEvent): void {
     case 'word':
       // Word of a band on its way: a message that stays until it is read, and a count in the corner.
       sound.warn();
-      hud.say(e.of, e.secs);
+      hud.say(e.of, e.secs, e.side);
       break;
     case 'thrust':
       sound.stab(Math.max(0.2, nearness(e.x, e.y, e.z)));
@@ -1067,20 +1112,22 @@ function hear(e: GameEvent): void {
       if (e.open) {
         sound.chime();
         if (game.gateLevel >= GATE.tall) hud.toast('Market open: click a trader to trade.', 'good', 10);
-        else hud.toast(`Market built - but traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5).`, 'bad', 12);
+        else hud.toast(`Market built - but traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5, 1).`, 'bad', 12);
       } else hud.toast('Market removed.', '', 4);
       break;
     case 'trader':
       // The first to come is news; after that they come and go.
-      if (e.came && e.lone) {
-        const d = TRADES[e.deal ?? 0];
-        hud.toast(`A merchant at the gate: ${d.n} ${RES_NAME[d.give].toLowerCase()} for ${d.m} gold.`, 'good', 9);
-      } else if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come.', '', 5);
+      if (e.came && e.lone) hud.toast('A merchant at the gate: it buys stone, coal and iron, and sells wood and mead. Click it to say what to trade.', 'good', 10);
+      else if (e.came && game.traders.filter((t) => t.state < 2).length <= 1) hud.toast('A trader has come.', '', 5);
+      else if (!e.came && e.sold) hud.toast('A merchant has nothing left to buy with or to sell, and goes home.', '', 6);
       break;
-    case 'trade':
+    case 'trade': {
       sound.chime();
-      hud.toast(`${e.n} ${RES_NAME[e.give].toLowerCase()} → ${e.m} ${RES_NAME[e.get].toLowerCase()}`, 'good', 3);
+        // Said as it is: so much sold for so much gold, or so much bought for it.
+        const what = (k: number, n: number): string => (k === R_MEAD ? `${n} ${n === 1 ? 'keg' : 'kegs'} of mead` : k === R_GOLD ? `${n} gold` : `${n} ${RES_NAME[k].toLowerCase()}`);
+        hud.toast(e.get === R_GOLD ? `${what(e.give, e.n)} sold for ${what(e.get, e.m)}` : `${what(e.get, e.m)} bought for ${what(e.give, e.n)}`, 'good', 4);
       break;
+    }
     case 'hint':
       if (e.what === 'bench') hud.toast('No workbench: Build (3), Workbench (1).', 'bad', 10);
       else if (e.what === 'wood') hud.toast('No wood for ladders: click a tree to chop it down.', 'bad', 10);
@@ -1091,8 +1138,9 @@ function hear(e: GameEvent): void {
       else if (e.what === 'rack') hud.toast('Arms want a rack: Arms (4), Weapon rack (2).', '', 10);
       else if (e.what === 'arms') hud.toast("The king's arms are ready: click his rack.", 'good', 10);
       else if (e.what === 'blockway') hud.toast('The block is stopped: send it round.', '', 7);
+      else if (e.what === 'nochest') hud.toast(game.hoards.length === 0 ? 'Gold wants a treasury chest to be kept in: Build (3).' : 'No way on foot leads to the treasury chest: the gold stays where it is.', 'bad', 10);
       else if (e.what === 'furnaces') hud.toast('Rock is burnt in a Stone furnace now: Build (3), 6.', '', 14);
-      else if (e.what === 'lowgate') hud.toast(`Traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5).`, 'bad', 12);
+      else if (e.what === 'lowgate') hud.toast(`Traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5, 1).`, 'bad', 12);
       else hud.toast('Traders need a way three cells high to the market.', 'bad', 10);
       break;
     case 'chop':
@@ -1113,7 +1161,15 @@ function hear(e: GameEvent): void {
       break;
     case 'full':
       sound.warn();
-      hud.toast('Stockpiles full: build another (3, 4).', 'bad', 8);
+      hud.toast(
+        e.what === 'rock' ? 'The stockpiles take no more rock - they keep a few places free for other things. Build another (3, 4), or burn rock into stone.'
+          : e.what === 'way' ? 'A dwarf with a full pack finds no way to a stockpile with room. One that cannot be got to is marked with a red !.'
+            : 'Stockpiles full: build another (3, 4).',
+        'bad', 9);
+      break;
+    case 'lost':
+      sound.warn();
+      hud.toast(`No way on foot leads to the ${e.name.toLowerCase()}: nobody can use it. It is marked with a red !.`, 'bad', 9);
       break;
     case 'depth':
       sound.chime();
@@ -1474,15 +1530,15 @@ function speak(titled: boolean, alpha: number): void {
     vSay.set((k & 255) + 0.5, (k >> 16) + 0.5, ((k >> 8) & 255) + 0.5).project(cam);
     if (vSay.z < 1 && vSay.z > -1) bars.push({ id: -6000000, x: (vSay.x * 0.5 + 0.5) * canvas.clientWidth, y: (-vSay.y * 0.5 + 0.5) * canvas.clientHeight - 26, part: game.kingDigT / game.kingDigOf, kind: 'dig' });
   }
-  if (!titled && (game.fells.size > 0 || game.gatePlan || fight || smithing.length > 0)) {
+  if (!titled && (game.fells.size > 0 || game.gatePlan || fight || smithing.length > 0 || game.lostMarks.length > 0)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
     const put = (id: number, x: number, y: number, z: number, part: number, kind?: string): void => {
       vSay.set(x, y, z);
       const far = vSay.distanceTo(c);
       if (far > 90 || far < 0.5) return;
-      // Not through the mountain.
-      if (w.raycast(c.x, c.y, c.z, (x - c.x) / far, (y - c.y) / far, (z - c.z) / far, far - 0.6)) return;
+      // Not through the mountain - but through what of it the view is cut open above.
+      if (w.raycast(c.x, c.y, c.z, (x - c.x) / far, (y - c.y) / far, (z - c.z) / far, far - 0.6, false, link.cut ?? Infinity)) return;
       vSay.project(cam);
       if (vSay.z > 1 || vSay.z < -1) return;
       const sx = (vSay.x * 0.5 + 0.5) * wd, sy = (-vSay.y * 0.5 + 0.5) * ht;
@@ -1507,10 +1563,11 @@ function speak(titled: boolean, alpha: number): void {
       const f = game.felling(key);
       if (done <= 0 && !(f.who && f.who.act === A_FELL)) continue;
       const x = key & 255, z = (key >> 8) & 255, y = Math.floor(key / 65536);
+      // (Over the tree, and nowhere else: not over the one who fells it as well.)
       put(key, x + 0.5, y + 2.5, z + 0.5, f.part);
-      const d = f.who;
-      if (d && d.act === A_FELL) put(-1 - d.id, d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + 1.68, d.oz + (d.rz - d.oz) * alpha, f.part);
     }
+    // What nobody can get to: a red mark over it.
+    for (const m of game.lostMarks) put(-7000000 - m.id, m.x, m.y, m.z, 1, 'lost');
     // What is being made at an armourer's bench: a bar over the bench, as over a tree that is being felled.
     for (const s of smithing) put(-4000000 - s.id, s.x + s.sx / 2, s.y + 2.15, s.z + s.sz / 2, s.part);
     // And how much of what the gate being built wants has been brought: a bar before the way in.

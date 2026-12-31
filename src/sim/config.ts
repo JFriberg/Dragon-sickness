@@ -1,6 +1,6 @@
 // Sizes and tunables of the simulation. Free of DOM and rendering code, so the game can be played headless
 // (see scripts/simtest.ts).
-import { R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from './blocks';
+import { R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from './blocks';
 
 /** A chunk is a cube this many cells a side. */
 export const CS = 32;
@@ -326,8 +326,8 @@ export const CHEST = { cells: 2 };
 /** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
 export const GOBLIN = {
   n: 10,
-  /** The strongest gate they beat down when they find it shut: the timber gate, and what is under it. The great gate holds. */
-  breaks: 2,
+  /** The strongest gate they beat down when they find it shut: every gate of wood, the great gate with them. Gates of iron hold. */
+  breaks: 3,
   gold: 100,
   /** What each of them carries off, and seconds it takes to stuff its sack. */
   take: 10,
@@ -373,21 +373,38 @@ export interface Trade {
   m: number;
 }
 export const TRADES: readonly Trade[] = [
-  { give: R_ROCK, n: 100, get: R_GOLD, m: 1 },
-  { give: R_COAL, n: 100, get: R_GOLD, m: 1 },
+  { give: R_STONE, n: 40, get: R_GOLD, m: 1 },
+  { give: R_COAL, n: 30, get: R_GOLD, m: 1 },
   { give: R_IRON, n: 10, get: R_GOLD, m: 1 },
   { give: R_GOLD, n: 1, get: R_WOOD, m: 20 },
+  { give: R_GOLD, n: 1, get: R_MEAD, m: 2 },
 ];
 
 /** What each of the TRADES is called, from the dwarfs' side of the table. */
-export const TRADE_NAME = ['Buys rock', 'Buys coal', 'Buys iron', 'Sells wood'] as const;
+export const TRADE_NAME = ['Buys stone', 'Buys coal', 'Buys iron', 'Sells wood', 'Sells mead'] as const;
+
+/**
+ * What a merchant has with it. Every one of them does every one of the TRADES: it has so much gold to buy
+ * with, and goods to sell for so much gold - wood and mead, in whatever parts they are asked for. With
+ * its gold spent and its goods sold it packs up and goes. The king only says what is to be bought and
+ * sold: the dwarfs carry it to the merchant and back. `near`: how near its table one of them stands to
+ * do that; `hand`: the seconds it takes.
+ */
+export const MERCHANT = { buys: 5, sells: 5, near: 2, hand: 1.6 };
 
 /**
  * The merchant who travels the road alone, where there is no market yet: one a day. When in the day it
- * comes by (as a part of the day), how long it stops before the gate, how far along the road from the
- * gate's line, and which of the TRADES it does - one a day, in turn. It buys, and sells nothing.
+ * comes by (as a part of the day), how long it stops before the gate, and how far along the road from the
+ * gate's line.
  */
-export const PEDLAR = { at: 0.04, stay: 360, off: 5, deals: [1, 2, 0] as readonly number[] };
+export const PEDLAR = { at: 0.04, stay: 360, off: 5 };
+
+/**
+ * Mead. A keg holds so many cups. Every dwarf draws one by day and one by night, at a time of its own.
+ * A hold of `need` dwarfs or more that has none gets no newcomers, and its dwarfs say so - softly.
+ * `sip`: the seconds a cup takes. `grumble`: at least so many seconds between two of them saying it.
+ */
+export const MEAD = { cups: 200, need: 10, sip: 4, grumble: 45 };
 
 /** A day and a night, in seconds; how much of it is light; and the hour a new game begins at (0 is sunrise). */
 export const DAY = { len: 1500, light: 0.72, start: 0.1 };
@@ -434,10 +451,14 @@ export interface GateDef {
  */
 export const GATES: readonly GateDef[] = [
   { level: 0, name: 'Cave mouth', w: 2, h: 2, cost: [], holds: 0, blurb: 'A hole in the foot of the cliff. Nothing shuts it.' },
-  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], holds: 36, blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes. Raiders and goblins beat it down.' },
-  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], holds: 110, blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows. It holds against raiders; a band of goblins beats it down.' },
-  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], holds: 600, blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone. Nobody beats it down.' },
+  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], holds: 36, blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes. Bandits and goblins beat it down.' },
+  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], holds: 110, blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows. It holds against bandits; a band of goblins beats it down.' },
+  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], holds: 600, blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone. It holds against bandits; a band of goblins beats it down in a minute.' },
+  { level: 4, name: 'Iron gate', w: 3, h: 4, cost: [[R_IRON, 60], [R_WOOD, 20]], holds: 0, blurb: 'The same way in, with leaves of black iron plate riveted over oak. Nobody beats it down.' },
+  { level: 5, name: 'Gate of the king', w: 3, h: 4, cost: [[R_IRON, 80], [R_STONE, 40], [R_GOLD, 200]], holds: 0, blurb: 'Leaves of iron inlaid with gold, the runes of the hold on them. Nobody beats it down - and it is seen from the far side of the valley.' },
 ];
+/** The first gate that is of iron and not of wood: from it on, no gate is beaten down. */
+export const GATE_IRON = 4;
 
 /** Those who come by night to rob the market. */
 export const RAID = {
@@ -445,12 +466,10 @@ export const RAID = {
   /** The strongest gate they beat down when they find it shut: the plank door, and nothing above it. */
   breaks: 1,
   /**
-   * Of the nights there is a market to rob: on this part of them they come to the gate, whether it is shut
-   * or not; on this part they keep to the woods, and come only if they see it standing open; on the rest
-   * nobody comes at all.
+   * Of the nights there is a market to rob: on this part of them they light a fire in the woods at
+   * nightfall, and come to the gate, whether it is shut or not; on the rest nobody comes at all.
    */
-  door: 0.4,
-  lurk: 0.4,
+  door: 0.5,
   /** Where in the woods they come out of: so far to one side of the gate's line, and so far out from it. */
   wood: { dx: 21, dz: 33 },
   /**
@@ -495,7 +514,7 @@ export const LIGHT_CFG = {
 
 // ---- pieces ------------------------------------------------------------------------------------------
 
-export type PieceId = 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'torch' | 'lantern' | 'ladder';
+export type PieceId = 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'crenel' | 'torch' | 'lantern' | 'ladder';
 
 export interface PieceDef {
   id: PieceId;
@@ -512,6 +531,7 @@ export const PIECES: Record<PieceId, PieceDef> = {
   pillar: { id: 'pillar', name: 'Pillar', cost: [[R_ROCK, 2]], work: 1.4, blurb: 'Holds the roof six cells out, where bare rock holds four. One a click.' },
   bigpillar: { id: 'bigpillar', name: 'Great pillar', cost: [[R_ROCK, 2]], work: 1.6, blurb: 'Two cells by two, two a quarter. Holds the roof eight cells out. One a click.' },
   stairs: { id: 'stairs', name: 'Stairs', cost: [[R_ROCK, 1]], work: 1.2, blurb: 'Built steps, one for each level they climb, on masonry of their own.' },
+  crenel: { id: 'crenel', name: 'Battlement', cost: [[R_ROCK, 1]], work: 1.2, blurb: 'For the top of a wall: a low parapet with a merlon on it. A dwarf sees out over it, and a guard shoots over it - and it is cover all the same.' },
   torch: { id: 'torch', name: 'Torch', cost: [[R_TORCH, 1], [R_COAL, 1]], work: 0.8, blurb: 'A bracket of iron on a wall or the floor. Burns coal.' },
   lantern: { id: 'lantern', name: 'Lantern', cost: [[R_LANTERN, 1], [R_COAL, 1]], work: 1.0, blurb: 'Brighter and thriftier than a torch. Hangs from a roof too.' },
   ladder: { id: 'ladder', name: 'Ladder', cost: [[R_LADDER, 1]], work: 0.8, blurb: 'Made fast to a wall. Each one takes a dwarf a cell higher.' },
@@ -536,13 +556,19 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'meet' | 'brazier';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard';
 /** A weapon rack: the dwarfs', or the king's own. */
 export const isRack = (k: StructKind): boolean => k === 'rack' || k === 'kingrack';
 /** How many of each kind of arms a rack holds. */
 export const rackHolds = (k: StructKind): number => (k === 'kingrack' ? ARMS.kingRack : ARMS.rack);
-/** A door, or an inner gate: hung in a way through under the mountain, and shut or open. */
-export const isDoor = (k: StructKind): boolean => k === 'door' || k === 'ingate';
+/** A door, or a gate within - of wood or of iron: hung in a way through under the mountain, and shut or open. */
+export const isDoor = (k: StructKind): boolean => k === 'door' || k === 'ingate' || k === 'irongate';
+/**
+ * What a shut door within stands of beating, from those who have come to rob, in seconds of one of them
+ * at it - a gate of iron stands it for ever (0). One that was beaten down hangs open until it is mended:
+ * for `mend` of the wood it was built of, once they are gone.
+ */
+export const DOORS = { holds: { door: 14, ingate: 40, irongate: 0 }, mend: 0.25 };
 
 export interface StructDef {
   kind: StructKind;
@@ -566,11 +592,29 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   rack: { kind: 'rack', name: 'Weapon rack', w: 3, d: 1, h: 2, cost: [[R_ROCK, 8]], work: 5, blurb: 'Of stone, three wide. It holds four suits of armour, four shields and four spears, ready to be taken up.' },
   kingrack: { kind: 'kingrack', name: "King's rack", w: 2, d: 1, h: 3, cost: [[R_ROCK, 10], [R_IRON, 2]], work: 6, blurb: "Of stone, two wide and three high: the king's own armour, shield and spear, and his helm. There is one, and only there is the call to arms given." },
   door: { kind: 'door', name: 'Door', w: 1, d: 1, h: 2, cost: [[R_WOOD, 4], [R_IRON, 1]], work: 4, blurb: 'Of plank, banded with iron: hung in a way through that is one cell wide. Shut, it keeps out all but your own folk.' },
-  ingate: { kind: 'ingate', name: 'Inner gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault.' },
-  meet: { kind: 'meet', name: 'Mead barrel', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A cask on a trestle, under a sign. Those with nothing to do come here: they talk, light a pipe, and draw a mug.' },
+  ingate: { kind: 'ingate', name: 'Wooden gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault. Shut, it keeps out all but your own folk - until bandits or goblins beat it down.' },
+  irongate: { kind: 'irongate', name: 'Metal gate', w: 2, d: 1, h: 3, cost: [[R_IRON, 20], [R_WOOD, 4]], work: 10, blurb: 'Two leaves of iron bars and plate, two cells wide and three high. Shut, nobody beats it down: what lies behind it is safe.' },
+  meet: { kind: 'meet', name: 'Mead barrel', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A trestle under a sign, for a keg of mead out of the stores: two hundred cups of it. Every dwarf draws one by day and one by night; and those with nothing to do come here to talk and light a pipe.' },
+  guard: { kind: 'guard', name: 'Guard stand', w: 1, d: 1, h: 2, cost: [[R_IRON, 8], [R_WOOD, 4]], work: 6, blurb: 'A stand with a suit of armour, a halberd and a crossbow on it. While the gate is kept (K) a dwarf takes them up and stands guard: the gate stays open day and night, and is shut when an attacker is seen. From a balcony over the gate the guard shoots; with the gate down, the halberd.' },
   brazier: { kind: 'brazier', name: 'Fire bowl', w: 2, d: 2, h: 2, cost: [[R_IRON, 3], [R_COAL, 2]], work: 5, blurb: 'A wide bowl of black iron on a foot, two cells by two, with a fire of coal in it. The brightest light there is: it is seen thirty-six cells off. The dwarfs keep it fed.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
+
+/**
+ * Those who come out of the woods - bandits by night, the small folk by day or by night - make a camp
+ * there first, about one fire, when word of them comes. They set out from it; they go back to it; and
+ * when the day or the night they came in is over they leave it, and the land.
+ * `near`: one under arms who comes this near the fire is gone for. `ring`: how far from it they sit.
+ */
+export const CAMP = { near: 9, ring: 2, least: 150 };
+
+/**
+ * A guard: posted at a guard stand while the gate is kept. It shuts the gate when one who has come to rob
+ * is within `see` of it, and opens it when none has been for `calm` seconds. From a place above the
+ * gate it shoots at whoever is within `range`: a bolt does `bolt`, one for every `reload` thrusts of a
+ * spear. Its halberd does `halberd` at the pace of a spear, to whoever is within `reach`.
+ */
+export const GUARD = { see: 30, calm: 6, range: 22, bolt: 50, reload: 4, halberd: 50, reach: 2.4, perch: 9 };
 
 /** Where those with nothing to do gather. */
 export const MEET = {

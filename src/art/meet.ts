@@ -21,8 +21,10 @@ const ember: Skin = { c: 0xff9a3c, glow: 1.5, vary: 0 };
 const smoke: Skin = { c: 0xbdb8ae, vary: 0, glow: 0.08 };
 
 export interface MeetLib {
-  /** The cask on its trestle, with its tap and a pail under it, and the sign over it. */
-  cask: Geo;
+  /** The trestle, with a pail before it and the sign over it: as it stands with nothing on it. */
+  stand: Geo;
+  /** The cask that is set on it while there is mead: on its side, tapped, a mug upside down on it. */
+  keg: Geo;
   /** A mug, as held in the fist of an arm that is held out a little way before it. */
   mug: Geo;
   /** A pipe, in the teeth: about the neck of the one who smokes it. */
@@ -57,7 +59,7 @@ export function meetLib(): MeetLib {
 
   // ---- the cask: on its side, its head with the tap to the front ----
   const R = 0.265, LEN = 0.64, CY = 0.6;
-  const parts: Geo[] = [];
+  let parts: Geo[] = [];
   const lie = (g: Geo, z: number): Geo => at(g.rotateX(Math.PI / 2), 0, CY, z);
   // The staves: a barrel's belly, turned on a lathe.
   parts.push(lie(lathe([[0.2, 0], [0.235, 0.09], [R, 0.24], [R, 0.4], [0.235, 0.55], [0.2, LEN]], 12, stave, 'none'), -LEN / 2));
@@ -72,6 +74,10 @@ export function meetLib(): MeetLib {
   parts.push(at(cyl(0.016, 0.014, 0.05, 6, brass), 0, tapY - 0.03, tapZ + 0.095));
   parts.push(at(box(0.075, 0.014, 0.022, brass, 0.004), 0, tapY + 0.032, tapZ + 0.06));
   parts.push(at(cyl(0.008, 0.008, 0.03, 5, brass), 0, tapY + 0.018, tapZ + 0.06));
+
+  // (All of that is the cask; what follows stands whether there is one on it or not.)
+  const caskParts = parts;
+  parts = [];
 
   // ---- the trestle: two cradles across, on four splayed legs, with a rail along each side ----
   for (const z of [-0.2, 0.2]) {
@@ -91,7 +97,7 @@ export function meetLib(): MeetLib {
   parts.push(at(cyl(0.066, 0.066, 0.012, 8, hoop, true), 0, 0.022, tapZ + 0.1));
   const spare = model(tankard(), false);
   spare.rotateX(Math.PI).rotateY(0.7);
-  parts.push(at(spare, 0.03, CY + R + 0.115, -0.17));
+  caskParts.push(at(spare, 0.03, CY + R + 0.115, -0.17));
 
   // ---- the sign: a post at the back, an arm out over the cask, and a board hung from it with a mug painted on it ----
   const px = -0.4, pz = -0.4, top = 1.78;
@@ -111,7 +117,8 @@ export function meetLib(): MeetLib {
     parts.push(at(box(0.125, 0.035, 0.014, foam), bx - 0.012, by + 0.058, z));
     parts.push(at(box(0.035, 0.07, 0.012, paint), bx + 0.066, by - 0.02, z));
   }
-  const cask = model(parts, { dist: 0.45, strength: 0.55 });
+  const stand = model(parts, { dist: 0.45, strength: 0.55 });
+  const keg = model(caskParts, { dist: 0.3, strength: 0.5, ground: null });
 
   // ---- the mug in the fist: upright when the arm is held out at `MUG_HOLD` ----
   // (The fist is at the end of the arm, which hangs from the shoulder; the mug is before it, its handle in it.)
@@ -134,7 +141,7 @@ export function meetLib(): MeetLib {
 
   // Made in Blender (art/blender/carry.py); what is built above stands in for any part that has not come.
   const m = (name: string, g: Geo): Geo => made('meet', name, g);
-  lib = { cask: m('cask', cask), mug: m('mug', held), pipe: m('pipe', pipe), puff: m('puff', puff) };
+  lib = { stand: m('stand', stand), keg: m('keg', keg), mug: m('mug', held), pipe: m('pipe', pipe), puff: m('puff', puff) };
   return lib;
 }
 

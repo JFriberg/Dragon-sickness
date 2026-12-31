@@ -79,6 +79,7 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .panel .state { color: var(--dim); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .panel .state b { color: var(--ink); }
 .panel .state em { color: var(--gold); font-style: normal; }
+.panel .asked { min-width: 62px; text-align: right; color: var(--gold); font-size: 12px; white-space: nowrap; }
 .panel .btns { display: flex; gap: 4px; }
 .panel .btns button { min-width: 34px; padding: 3px 7px; }
 .panel .have { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 2px 0 9px; }
@@ -258,6 +259,10 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .meter.foe { width: 34px; height: 6px; }
 /* The king's own pick: how far through the rock it is. */
 .meter.dig { width: 72px; height: 9px; }
+/* What nobody can get to: a red mark, and no bar. */
+.meter.lost { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: #d3281c; border: 2px solid #fff3e6; box-shadow: 0 1px 7px rgba(0, 0, 0, 0.6); }
+.meter.lost i { display: none; }
+.meter.lost::after { content: '!'; display: block; text-align: center; font: 700 17px/18px Georgia, serif; color: #fff; }
 .meter.dig i { background: linear-gradient(#ffe2a0, #e2a13a); transition: width 0.08s linear; }
 .meter.foe i { background: linear-gradient(#ff9a7a, #c9402c); transition: width 0.12s linear; }
 .meter i { display: block; height: 100%; width: 0; background: linear-gradient(#e6f08a, #9fc24a); border-radius: 2px; transition: width 0.25s linear; }

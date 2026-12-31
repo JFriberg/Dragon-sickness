@@ -268,6 +268,14 @@ export class Sound {
     this.tone(150, 0.1, 0.16 * near, 'triangle', 0.5, 0.05);
   }
 
+  /** A crossbow is loosed: the string, the bolt through the air, and where it stops. */
+  bolt(near: number): void {
+    if (near <= 0.02) return;
+    this.tone(310, 0.06, 0.14 * near, 'square', 0.35);
+    this.burst(2400, 1.6, 0.12, 0.12 * near);
+    this.tone(120, 0.1, 0.14 * near, 'triangle', 0.5, 0.16);
+  }
+
   /** The small folk of the woods: thin, quick voices, one over another. */
   chitter(): void {
     for (let i = 0; i < 6; i++) this.tone(700 + Math.random() * 900, 0.07, 0.035, 'sawtooth', 0.6, i * 0.08 + Math.random() * 0.05);

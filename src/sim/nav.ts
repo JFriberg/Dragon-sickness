@@ -5,7 +5,7 @@
 // has over it - and climbs ladders. Where there is no way it can put up ladders of its own, if it carries
 // any: so a search can be asked for ways that need ladders as well as ways that do not.
 import { AIR, BUSH, CLIMB, GATE_SHUT, PASS, SOLID, STAIR_DX, STAIR_DZ, isStairs, stairDir } from './blocks';
-import { COST, WX, WY, WZ } from './config';
+import { COST, WX, WY, WZ, cellKey } from './config';
 import type { World } from './world';
 
 const CAP = 1 << 17;
@@ -67,6 +67,12 @@ export class Nav {
    * business under the mountain cannot. (Set for one search, and set back.)
    */
   doors = true;
+
+  /**
+   * Set for one search, and set back: cells no step is taken into - the doors that nobody beats down, for
+   * one who would go through the others by beating on them.
+   */
+  barred: Set<number> | null = null;
 
   /**
    * Set for one search, and set back: the way is to be one that is still there when everything that is
@@ -243,7 +249,19 @@ export class Nav {
       }
     }
     if (!this.doors) n = this.shutOut(n);
+    else if (this.barred) n = this.barOut(n, this.barred);
     return this.head > 2 ? this.tallOnly(x, y, z, n) : n;
+  }
+
+  /** Of the steps just worked out, those that go into no cell that is barred - with the feet, or with the head. */
+  private barOut(n: number, barred: Set<number>): number {
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const mx = this.nx[i], my = this.ny[i], mz = this.nz[i];
+      if (barred.has(cellKey(mx, my, mz)) || barred.has(cellKey(mx, my + 1, mz))) continue;
+      this.nx[m] = mx; this.ny[m] = my; this.nz[m] = mz; this.nc[m++] = this.nc[i];
+    }
+    return m;
   }
 
   /** Of the steps just worked out, those that do not go through a door that is shut. */

@@ -11,7 +11,19 @@ Nothing is kept in a `.blend` file: the script is the model.
 | `arms.py` | Arms, all of dark iron: helm and the king's helm, cuirass, arm plates, and the leg's plates in three pieces to go with the leg's (`cuisse`, `greave`, `sabaton`); the spear, bound with leather for all the length a hand has it by (`SPEAR_BOUND`: in the wall the front rank grips the fore end of it and the rear rank the after end, which brings both ranks' points to one line); and the shield - a metre high, pointed at the foot, with a cut in its top for a spear. Its measures are `SHIELD`, the same numbers as `SHIELD` in `src/art/arms.ts`: the game stands two courses of them into a wall by those numbers (`foot`, `lap`, `notch`), so a change to one is a change to the other. `wall_pieces()` stands such a wall up in Blender, to see that it closes. Also the racks, the armourer's bench, and arms as they lie in heaps |
 | `stores.py` | What is kept and what lies about - among it the treasury chest (`treasury`: closed on every side, lid and all, since the king can look into it from close by) and the coin in it, a stack for every number from one to ten (`pile1` to `pile10`): the game sets them side by side, so that every coin in the chest is drawn and none besides |
 | `works.py` | The works - among them the three furnaces, each in three states: cold with black coals (`forge0`, `kiln0`, `gold0`), at work with flames (`forge1`, ...), and lit but waiting, with red coals and no flame (`forge2`, ...) - and the fire bowl, out and burning (`bowl0`, `bowl1`) |
+| `keg.py` | A keg of mead, one design for every place it is seen: short and full in the belly, four black hoops, and yellow wax over the bung and in a seal on each head. It makes pieces only - `valley.py` (stall and barrow), `stores.py` (the piles of kegs), and `carry.py` (on a shoulder, on the trestle) each put them where they want them and write their own file |
 | `land.py` | The land itself: pines, broad trees and birches turned gold (three sizes of each, and two of every one), what grows low, what lies on the ground near to (the fringe of a bank, sward, pebbles, scree, the rim of a snowfield), and the tiles that the faces of the cells are laid with |
+
+Parts that came with the camps, the trade and the guards, and where they are made: in `arms.py` the guard's
+`halberd`, `crossbow` and `crossbowSpanned`, a `bolt`, the `guardStand` (stump and post) and the `guardGear`
+that hangs on it; in `fittings.py` the battlement, of rock and of stone (`crenel_raw_pieces`, `crenel_pieces`: a
+sill and one tooth, the same from both sides); in `gates.py` the leaves of the metal gate (`ironLeaf_0`,
+`ironLeaf_1`: plate below, a grille above, for the wooden gate's frame); in `valley.py` the leaves of the two
+iron entrance gates (`gateIron0/1`: black plate and spikes; `gateKing0/1`: the same with a gold border, a
+lozenge and runes), and logs and kegs on every stall and barrow (`wood_for_sale`, `mead_for_sale`); in
+`carry.py` a bag of coin for the hand and a keg for the shoulder, and the mead barrel as two parts (`stand`: the
+trestle, pail and sign; `keg`: what is set on it while there is mead); in `stores.py` the piles of kegs
+(`mead_pile`).
 
 ## Making and changing a model
 

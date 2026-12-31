@@ -2,8 +2,8 @@
 // dwarfs say to their king.
 import './hud.css';
 import type { Quality } from '../render/stage';
-import { FINE, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { ARMS, DAY, DWARF, GATE, GATES, GROUND, RECIPES, STRUCTS, TRADES, TRADE_NAME, WAR, pieceCost } from '../sim/config';
+import { FINE, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
+import { ARMS, DAY, DWARF, GATE, GATES, GROUND, MERCHANT, RECIPES, STRUCTS, TRADES, WAR, pieceCost } from '../sim/config';
 import type { Game, Struct, Trader } from '../sim/game';
 import { GROUP_ICON, ICON, RES_ICON, SUB_ICON, TOOL_ICON } from './icons';
 import { GROUPS, isSub, toolKeys, type Marker, type ToolDef, type ToolId } from './marker';
@@ -71,7 +71,7 @@ export interface Saying {
 }
 
 /** What is counted at the top of the screen from the first: and the coin beside the wood. */
-const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD, R_GOLD];
+const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD, R_GOLD, R_MEAD];
 /** Gold on its way to the coin: the ore and the nuggets are shown once there are any. */
 const GOLDS = [R_GOLD_ORE, R_NUGGET];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
@@ -84,7 +84,7 @@ const BENCH_HEAD: Record<'bench' | 'smithy', [string, string]> = {
   bench: ['Workbench', 'The dwarfs make what plans call for by themselves. Ask here for more, to keep in the stores.'],
   smithy: ["Armourer's bench", 'Heavy armour, great shields and spears, made to order of iron and wood. A weapon rack keeps them, and from the rack the dwarfs take them up.'],
 };
-const SHORT = ['rock', 'coal', 'ore', 'iron', 'coins', 'wood', 'torches', 'lanterns', 'ladders', 'stone', 'gold ore', 'nuggets', 'armour', 'shields', 'spears'];
+const SHORT = ['rock', 'coal', 'ore', 'iron', 'coins', 'wood', 'torches', 'lanterns', 'ladders', 'stone', 'gold ore', 'nuggets', 'armour', 'shields', 'spears', 'mead'];
 /** What a furnace turns out, as it is said of the one in hand. */
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''): HTMLElementTagNameMap[K] {
@@ -208,7 +208,7 @@ export class Hud {
   /** Word of a band on its way: what is shown of it, and what waits to be shown after it. */
   private readonly word: HTMLElement;
   private readonly wordText: Text;
-  private readonly words: { of: 'raiders' | 'goblins'; secs: number }[] = [];
+  private readonly words: { of: 'raiders' | 'goblins'; secs: number; side: number }[] = [];
   /** Top right, a band that is on its way or here: the box, its bar, its number - and when it was last seen to have any left. */
   private readonly threat: Record<string, { box: HTMLElement; bar: HTMLElement; n: Text; here: boolean; gone: number }> = {};
   private rackTitle!: HTMLElement;
@@ -217,6 +217,7 @@ export class Hud {
   private readonly trade: HTMLElement;
   private readonly tradeRows: HTMLButtonElement[][] = [];
   private readonly tradeLines: HTMLElement[] = [];
+  private readonly tradeAsked: Text[] = [];
   private readonly tradeTitle: Text;
   private readonly tradeHead: HTMLElement;
   /** The trader the panel is open for: its number. */
@@ -225,6 +226,7 @@ export class Hud {
   private readonly tradeSay: Text;
   private readonly resBox: HTMLElement[] = [];
   private readonly goldsBox: HTMLElement;
+  private seenMead = false;
   /** What was short when the counts were last looked at: a bit for each kind. */
   private lastShort = 0;
   private seeBox!: HTMLInputElement;
@@ -549,12 +551,21 @@ export class Hud {
       what.innerHTML = `${resHtml(t.give, t.n)}<span class="arrow">→</span>${resHtml(t.get, t.m)}`;
       const btns = el('span', 'btns');
       const row: HTMLButtonElement[] = [];
-      for (const [text, n] of [['×1', 1], ['×5', 5], ['All', 100000]] as const) {
+      // How many times it is ordered, and how much of it has been carried over so far.
+      const asked = el('span', 'asked');
+      this.tradeAsked.push(new Text(asked));
+      for (const [text, n] of [['−', -1], ['+1', 1], ['+5', 5]] as const) {
         const b = el('button', '', text);
+        b.title = n < 0 ? 'Take one back' : `Order ${n} more: the dwarfs carry it over`;
         b.onclick = () => {
           link.press();
-          const r = link.game.trade(this.tradeWith, n);
-          this.tradeSay.set(r.done > 0 ? `${t.n * r.done} ${SHORT[t.give]} → ${t.m * r.done} ${SHORT[t.get]}` : r.why);
+          if (n < 0) {
+            const back = link.game.untrade(this.tradeWith, i, 1);
+            this.tradeSay.set(back > 0 ? 'Taken back.' : '');
+          } else {
+            const r = link.game.trade(this.tradeWith, i, n);
+            this.tradeSay.set(r.done > 0 ? `Ordered: ${t.n * r.done} ${SHORT[t.give]} for ${t.m * r.done} ${SHORT[t.get]}. The dwarfs carry it over.${r.why ? ' ' + r.why + '.' : ''}` : r.why);
+          }
           this.slow = 0;
         };
         row.push(b);
@@ -562,7 +573,7 @@ export class Hud {
       }
       this.tradeRows.push(row);
       this.tradeLines.push(line);
-      line.append(what, btns);
+      line.append(what, asked, btns);
       this.trade.append(line);
     });
     const say = el('div', 'say');
@@ -898,8 +909,8 @@ export class Hud {
 
   /** Say something that goes away again by itself. */
   /** Word has come of a band on its way: it is shown, and stays until it is closed - one after another, if there are two. */
-  say(of: 'raiders' | 'goblins', secs: number): void {
-    this.words.push({ of, secs });
+  say(of: 'raiders' | 'goblins', secs: number, side = -1): void {
+    this.words.push({ of, secs, side });
     if (this.words.length === 1) this.showWord();
   }
 
@@ -908,10 +919,11 @@ export class Hud {
     this.word.classList.toggle('hide', !w);
     if (!w) return;
     const when = w.secs >= 90 ? `about ${Math.round(w.secs / 60)} minutes` : 'a moment';
+    const where = w.side < 0 ? '' : w.side ? ', east of the gate' : ', west of the gate';
     this.wordText.set(
       w.of === 'goblins'
-        ? `${ICON.goblin}<b>Goblins</b> have been seen in the nearby forest, heading this way.<i>They will be here in ${when}.</i>`
-        : `${ICON.bandit}Word has come of a <b>bandit camp</b> in the forest close by.<i>They are abroad in ${when}.</i>`,
+        ? `${ICON.goblin}<b>Goblins</b> have been seen in the nearby forest, heading this way.<i>They have lit a fire among the trees${where}, and set out from it in ${when}.</i>`
+        : `${ICON.bandit}Word has come of a <b>bandit camp</b> in the forest close by.<i>Their fire burns among the trees${where}: they set out from it in ${when}.</i>`,
     );
   }
 
@@ -1017,17 +1029,13 @@ export class Hud {
     this.slow = 0;
   }
 
-  /** Trade with one of the valley folk: each of them deals in one thing. */
+  /** Trade with one of the valley folk: the king says what is to be sold and bought, and the dwarfs carry it. */
   openTrade(t: Trader): void {
     this.closePanel();
     this.tradeWith = t.id;
-    const d = TRADES[t.deal];
-    this.tradeTitle.set(`${t.lone ? 'Merchant' : 'Trader'} · ${TRADE_NAME[t.deal].toLowerCase()}`);
-    this.tradeHead.title = (
-      (d.get === R_GOLD ? `This one takes ${SHORT[d.give]} for gold: ${d.n} for ${d.m}.` : `This one sells cut ${SHORT[d.get]}: ${d.m} for ${d.n} gold.`) +
-        (t.lone ? ' It deals in one thing, and tomorrow\'s merchant in another.' : ' Each trader deals in one thing: ask at the other tables for the rest.')
-    );
-    this.tradeLines.forEach((line, i) => line.classList.toggle('hide', i !== t.deal));
+    this.tradeTitle.set(t.lone ? 'Merchant' : 'Trader');
+    this.tradeHead.title =
+      `Say what to sell and what to buy. A dwarf carries the goods over - or the gold out of the treasury chest - and brings back what is paid: gold in a bag, straight to the chest. A merchant buys for ${MERCHANT.buys} gold and sells for ${MERCHANT.sells} gold, and then goes home.`;
     this.trade.classList.remove('hide');
     this.tradeSay.set('');
     this.slow = 0;
@@ -1125,7 +1133,7 @@ export class Hud {
     if (!built('rack') && g.total[R_ARMOUR] + g.total[R_SHIELD] + g.total[R_SPEAR] > 0) return `Weapon rack ${keysOf('rack')}`;
     if (built('rack') && !built('kingrack') && !g.muster) return `King's rack ${keysOf('kingrack')}`;
     if (!built('mint') && g.total[R_NUGGET] > 0) return `Mint ${keysOf('mint')}`;
-    if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate')) return `Shut the gold in: door ${keysOf('door')} · inner gate ${keysOf('ingate')}`;
+    if (g.hoards.length > 0 && g.hoarded >= 1000 && !built('door') && !built('ingate') && !built('irongate')) return `Shut the gold in: wooden gate ${keysOf('ingate')} · metal gate ${keysOf('irongate')}`;
     if (!built('meet') && g.dug > 60 && g.idlers >= 2 && g.total[R_WOOD] >= 2 && ![...g.structs.values()].some((s) => s.kind === 'meet')) return `Mead barrel ${keysOf('meet')}`;
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Click a tree to chop it down';
     if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Traders need the ${GATES[GATE.tall].name.toLowerCase()} ${keysOf('gate')}`;
@@ -1182,6 +1190,14 @@ export class Hud {
     }
     // Ore and nuggets of gold are not spoken of until there are some.
     if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
+    // (Kegs of mead are counted once there has been one: and the cups in the casks are said with them.)
+    const cups = g.meadCups;
+    if (g.total[R_MEAD] > 0 || cups > 0) this.seenMead = true;
+    const mead = this.resBox[R_MEAD];
+    if (mead) {
+      mead.classList.toggle('hide', !this.seenMead);
+      mead.title = `Kegs of mead in the stores: ${g.total[R_MEAD]} · cups in the casks: ${cups}`;
+    }
     this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
     this.resBox[R_NUGGET]?.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
     this.goldsBox.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
@@ -1243,15 +1259,16 @@ export class Hud {
     for (const who of ['raiders', 'goblins']) {
       const t = bands.find((b) => b.who === who), v = this.threat[who];
       const name = who === 'raiders' ? 'Bandits' : 'Goblins';
+      const where = t && t.side >= 0 ? (t.side ? 'east of the gate' : 'west of the gate') : '';
       if (t && t.left > 0) {
         v.here = true;
         v.gone = nowMs;
         v.n.set(String(t.left));
-        v.box.title = `${name}: ${t.left} left`;
+        v.box.title = `${name}: ${t.left} left${t.back ? ` · back by their fire${where ? ', ' + where : ''}` : ''}`;
       } else if (t) {
         v.here = false;
         v.bar.style.width = `${Math.round(t.part * 100)}%`;
-        v.box.title = `${name} on the way: here in about ${t.secs >= 90 ? `${Math.round(t.secs / 60)} min` : `${Math.max(1, Math.round(t.secs))} s`}`;
+        v.box.title = `${name} by their fire${where ? ', ' + where : ''}: they set out in about ${t.secs >= 90 ? `${Math.round(t.secs / 60)} min` : `${Math.max(1, Math.round(t.secs))} s`}`;
       } else if (v.here && nowMs - v.gone < 4000) {
         v.n.set('0');
         v.box.title = `${name}: none left`;
@@ -1332,14 +1349,21 @@ export class Hud {
     if (!this.trade.classList.contains('hide')) {
       const who = g.traders.find((t) => t.id === this.tradeWith && !t.raid);
       const here = !!who && who.state === 1;
-      const d = who ? TRADES[who.deal] : null;
+      const buys = here ? g.tradeLeft(who, true) : 0, sells = here ? g.tradeLeft(who, false) : 0;
       this.tradeHave.set(
-        (d ? [d.give, d.get] : [R_GOLD]).map((k) => resHtml(k, g.total[k])).join('') +
-          `<div class="who">${here ? `${ICON.clock} ${Math.max(1, Math.ceil(who.t / 60))} min` : 'Gone'}</div>`,
+        [R_STONE, R_COAL, R_IRON, R_GOLD, R_WOOD, R_MEAD].map((k) => resHtml(k, g.total[k])).join('') +
+          `<div class="who">${here ? `buys for <b>${buys}</b> more gold · sells for <b>${sells}</b> more gold · ${ICON.clock} ${Math.max(1, Math.ceil(Math.max(0, who.t) / 60))} min` : 'Gone'}</div>`,
       );
       TRADES.forEach((t, i) => {
-        const can = here && who.deal === i && g.spare(t.give) >= t.n;
-        for (const b of this.tradeRows[i]) b.disabled = !can;
+        const buy = t.get === R_GOLD;
+        const n = here ? who.asked[i] : 0;
+        // (More can be ordered while the merchant has the gold for it - or the goods - left.)
+        const more = here && (buy ? buys >= t.m : sells >= t.n);
+        const row = this.tradeRows[i];
+        row[0].disabled = n <= 0;
+        row[1].disabled = !more;
+        row[2].disabled = !more;
+        this.tradeAsked[i].set(n > 0 ? `×${n} · ${who!.got[i] % t.n}/${t.n}` : '');
       });
     }
   }
