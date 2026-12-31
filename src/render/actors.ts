@@ -142,8 +142,6 @@ const smooth = (t: number): number => t * t * (3 - 2 * t);
 const SLUNG = { shieldY: 0.7, shieldZ: -0.36, spearX: -0.2, spearY: 0.2, spearZ: -0.45 };
 /** One lifted stands on the shoulders of the one who lifts: so high. */
 const LIFT_H = 1.03;
-/** One that leans along the wall carries its head so much of the way back to upright. */
-const HEAD_UP = 0.5;
 
 /** How each load is carried: the dwarf's own loads, and after them the arms - a suit, a shield, two spears, four. */
 const CARRIES = [...CARRY, ...ARMS_CARRY];
@@ -686,7 +684,7 @@ export class ActorsView {
    * and its boot about the ankle - by the same for a leg that is straight - and the whole of it turned out by
    * `splay`. One that goes armed has a plate over each.
    */
-  private legOf(side: number, thigh: number, shin: number, foot: number, splay: number, armed: boolean, level = 0): void {
+  private legOf(side: number, thigh: number, shin: number, foot: number, splay: number, armed: boolean): void {
     const ry = side * splay, sy = Math.sin(ry), cy = Math.cos(ry);
     const L1 = JOINT.knee, L2 = JOINT.ankle - JOINT.knee;
     // (What hangs so far below its joint, turned so, ends there.)
@@ -695,12 +693,11 @@ export class ActorsView {
     const a1 = -L2 * Math.sin(shin), ax = kx + a1 * sy, ay = ky - L2 * Math.cos(shin), az = kz + a1 * cy;
     this.part(this.thigh, hx, JOINT.hipY, 0, thigh, WHITE, 1, ry);
     this.part(this.shin, kx, ky, kz, shin, WHITE, 1, ry);
-    // (`level`: how far the body leans to its left - the boot is turned back by as much, to stand flat.)
-    this.part(this.boot, ax, ay, az, foot, WHITE, 1, ry, level);
+    this.part(this.boot, ax, ay, az, foot, WHITE, 1, ry);
     if (armed) {
       this.part(this.cuisse, hx, JOINT.hipY, 0, thigh, WHITE, 1, ry);
       this.part(this.greave, kx, ky, kz, shin, WHITE, 1, ry);
-      this.part(this.sabaton, ax, ay, az, foot, WHITE, 1, ry, level);
+      this.part(this.sabaton, ax, ay, az, foot, WHITE, 1, ry);
     }
   }
 
@@ -924,7 +921,7 @@ export class ActorsView {
           if (going || act === A_CLIMB) armR = C.hold + breath * 0.012;
         } else if (act !== A_LIFT) armL = -2.35;
       }
-      mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, hold ? roll - hold.roll : roll, 'YXZ'));
+      mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, roll, 'YXZ'));
     }
     mB.scale(vS.set(L.broad, L.tall, L.broad));
     // One who is lifted stands on the shoulders of the one who lifts.
@@ -939,12 +936,10 @@ export class ActorsView {
       this.part(this.gear, 0, 0, 0, 0);
     }
     const NY = JOINT.neckY * chest;
-    // (One that leans along the wall, to have its head out of the way of its own spear, carries its head half upright.)
-    const headRoll = hold ? hold.side * HEAD_UP : 0;
-    this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw, headRoll);
-    if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw, headRoll);
-    else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw, headRoll);
-    this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw, headRoll);
+    this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+    if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+    else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
+    this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
     if (hold) {
       // Each arm goes to what it holds: the one at +x to the grip of the shield, the other to the shaft of the spear.
@@ -967,8 +962,8 @@ export class ActorsView {
     // Its legs: the one at -x and the one at +x. They swing all of a piece as it goes; one that bears arms in the
     // wall has them bent, to stand as it is set.
     if (hold) {
-      this.legOf(-1, hold.legA, hold.shinA, hold.footA, hold.splay, armed, hold.roll);
-      this.legOf(1, hold.legB, hold.shinB, hold.footB, hold.splay, armed, hold.roll);
+      this.legOf(-1, hold.legA, hold.shinA, hold.footA, hold.splay, armed);
+      this.legOf(1, hold.legB, hold.shinB, hold.footB, hold.splay, armed);
     } else {
       this.legOf(-1, legA, legA, legA, 0, armed);
       this.legOf(1, -legA, -legA, -legA, 0, armed);
