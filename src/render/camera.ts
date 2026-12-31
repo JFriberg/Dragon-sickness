@@ -3,8 +3,8 @@
 // others - the king - and sees with his eyes: he walks, climbs the stairs and ladders the dwarfs have
 // made, and is stopped by rock.
 import * as THREE from 'three';
-import { CLIMB, GATE_SHUT, PASS, SOLID, isStairs, stairDir } from '../sim/blocks';
-import { GATE_X, GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
+import { CLIMB, GATE_SHUT, HOIST, PASS, SOLID, isStairs, stairDir } from '../sim/blocks';
+import { CAGE, GATE_X, GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
 import { DOOR_X, DOOR_Z, type Body, type King } from '../sim/game';
 import type { World } from '../sim/world';
 import type { Input } from '../ui/input';
@@ -460,6 +460,17 @@ function rampAt(d: number, cx: number, cy: number, cz: number, x: number, z: num
   return cy + clamp(t, 0, 1);
 }
 
+/**
+ * The deck of a lift, as the king's feet know it: the corner of its shaft, how high its deck is at this
+ * moment, and whether it is his to stand on - it stands, or it is going and takes him with it.
+ */
+export interface Deck {
+  x: number;
+  z: number;
+  y: number;
+  carry: boolean;
+}
+
 /** The king, walked by the one who plays: the mouse turns his head, the keys move his feet. */
 export class KingRig {
   yaw = 0;
@@ -489,6 +500,10 @@ export class KingRig {
    */
   crowd: Body[] = [];
   solid: Set<number> | null = null;
+  /** The lifts there are: set, each frame, by whoever drives him. */
+  readonly decks: Deck[] = [];
+  /** On the deck of one, he wants it up (1) or down (-1): Space, and Ctrl. */
+  ride = 0;
   /** He goes armed: in plate, he walks and does not run. */
   heavy = false;
   /** His shield is up: he goes as a wall goes, a step at a time. */
@@ -519,6 +534,12 @@ export class KingRig {
     k.pace = this.pace;
   }
 
+  /** The deck of a lift at a place, if it is within a short step up or down of where his feet are - and is his to stand on. */
+  private deckAt(x: number, y: number, z: number): Deck | null {
+    for (const d of this.decks) if (d.carry && x >= d.x && x < d.x + 2 && z >= d.z && z < d.z + 2 && Math.abs(d.y - y) < CAGE.reach) return d;
+    return null;
+  }
+
   /** Is there anything in the way of him, standing with his feet at (x, y, z)? */
   private blocked(world: World, x: number, y: number, z: number): boolean {
     const y0 = Math.floor(y + 0.02), y1 = Math.floor(y + KING_H);
@@ -539,6 +560,11 @@ export class KingRig {
             return true;
           }
           if (PASS[id]) {
+            if ((id & 0x7f) === HOIST) {
+              // The shaft of a lift: he steps into it only onto the deck of its cage - or at its foot, where there is a floor.
+              if (cy === y0 && PASS[world.get(cx, cy - 1, cz)] && !this.deckAt(cx + 0.5, y, cz + 0.5)) return true;
+              continue;
+            }
             if ((id & 0x7f) !== GATE_SHUT) continue;
             // The gate, shut, stops him at its leaves.
             if (cz === GATE_Z - 1 && cy <= GROUND + 6 && Math.abs(cx - GATE_X) <= 4) {
@@ -610,6 +636,9 @@ export class KingRig {
   private floorUnder(world: World, x: number, y: number, z: number): number | null {
     const cx = Math.floor(x), cz = Math.floor(z);
     if (cx < 0 || cz < 0 || cx >= WX || cz >= WZ) return null;
+    // The deck of a lift is a floor - one that goes up and down under him.
+    const deck = this.deckAt(x, y, z);
+    if (deck) return deck.y;
     for (let cy = Math.floor(y + 0.5); cy >= Math.floor(y - 0.62) && cy >= 0; cy--) {
       const id = world.get(cx, cy, cz);
       if (PASS[id]) continue;
@@ -680,6 +709,8 @@ export class KingRig {
 
     const p = this.pos;
     const ladder = this.onLadder(world);
+    // On the deck of a lift the same keys take it up and down.
+    this.ride = !ladder && this.grounded && this.deckAt(p.x, p.y, p.z) ? (input.key('Space') ? 1 : 0) - (input.key('ControlLeft', 'KeyC') ? 1 : 0) : 0;
     if (ladder) {
       // On a ladder he goes up when he pushes at it, down when he looks down it; and the keys do as well.
       let climb = 0;

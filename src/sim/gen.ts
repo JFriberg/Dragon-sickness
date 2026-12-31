@@ -143,6 +143,9 @@ export class Gen {
   private readonly fCoal = new Float32Array(LN * LN * LN);
   private readonly fIron = new Float32Array(LN * LN * LN);
   private readonly fGold = new Float32Array(LN * LN * LN);
+  /** For every cell of a chunk being filled: nothing, where it is not plain rock or a seam inside the mountain; -1 for the rock; and for a seam, how far over its measure the rock ran there. */
+  private readonly ex = new Float32Array(CS * CS * CS);
+  private readonly exSort = new Float32Array(BAND.size * BAND.size * BAND.size);
   private readonly rCave = new Float32Array(LN);
   private readonly rCoal = new Float32Array(LN);
   private readonly rIron = new Float32Array(LN);
@@ -475,6 +478,8 @@ export class Gen {
       return;
     }
     const wantCave = y0 < GROUND - 40 && top >= MAGMA_TOP + 4;
+    const ex = this.ex;
+    ex.fill(NaN);
     const cave = this.fCave, coal = this.fCoal, iron = this.fIron, gold = this.fGold;
     const W = SEAM.wide;
     for (let lz = 0, i = 0; lz < LN; lz++) {
@@ -513,18 +518,19 @@ export class Gen {
       // The further down, the richer: every seam is found oftener, and runs wider, the deeper it lies.
       // (Quickly at first - forty levels down is already better ground than the first hall - and then more slowly.)
       const rich = depth <= 0 ? 0 : 1 - Math.exp(-depth / 180);
-      const coalT = 0.722 - 0.042 * rich;
-      const ironT = depth < 12 ? 2 : 0.737 - 0.047 * rich;
+      const coalT = COAL_T - 0.042 * rich;
+      // (Iron lies in all the mountain now: over the gate too, where there was none.)
+      const ironT = IRON_T - 0.06 * rich;
       // Gold lies in the mountain as coal and iron do, but far thinner: in veins a hand wide, wherever one
       // digs - and from forty levels down ever more of it, until far below it runs in seams.
-      const goldT = GOLD_T - 0.062 * (1 - Math.exp(-Math.max(0, depth - GOLD_FROM) / 250));
+      const goldT = GOLD_T - 0.078 * (1 - Math.exp(-Math.max(0, depth - GOLD_FROM) / 250));
       const nearGate = depth < 90;
       for (let lz = 0; lz < CS; lz++) {
         const z = z0 + lz;
         const az = lz >> 2, fz = (lz & 3) * 0.25;
         if (caveT < 2) row(cave, rCave, ay, az, fy, fz);
         row(coal, rCoal, ay, az, fy, fz);
-        if (ironT < 2) row(iron, rIron, ay, az, fy, fz);
+        row(iron, rIron, ay, az, fy, fz);
         row(gold, rGold, ay, az, fy, fz);
         let i = (ly * CS + lz) * CS;
         for (let lx = 0; lx < CS; lx++, i++) {
@@ -579,14 +585,30 @@ export class Gen {
               }
             }
           }
-          let id = STONE;
-          if (rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx > goldT) id = GOLD;
-          else if (ironT < 2 && rIron[ax] + (rIron[ax + 1] - rIron[ax]) * fx > ironT) id = IRON;
-          else if (rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx > coalT) id = COAL;
+          let id = STONE, over = -1;
+          const vg = rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx - goldT;
+          if (vg > 0) {
+            id = GOLD;
+            over = vg;
+          } else {
+            const vi = rIron[ax] + (rIron[ax + 1] - rIron[ax]) * fx - ironT;
+            if (vi > 0) {
+              id = IRON;
+              over = vi;
+            } else {
+              const vc = rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx - coalT;
+              if (vc > 0) {
+                id = COAL;
+                over = vc;
+              }
+            }
+          }
           out[i] = id;
+          ex[i] = over;
         }
       }
     }
+    this.band(x0, y0, z0, out);
     // Three seams the first tunnels are sure to find - coal, iron, and a small vein of gold - and, under the first halls, more of the gold.
     for (const [sx, sy, sz, id, size] of STARTERS) {
       if (sy + 4 < y0 || sy - 4 >= y0 + CS) continue;
@@ -603,12 +625,90 @@ export class Gen {
       }
     }
   }
+
+  /** Keep what lies in each block of a chunk that has just been filled within bounds: see BAND. */
+  private band(x0: number, y0: number, z0: number, out: Uint8Array): void {
+    const ex = this.ex, vals = this.exSort, s = this.seed, B = BAND.size;
+    const c = [0, 0, 0];
+    for (let by = 0; by < CS; by += B) for (let bz = 0; bz < CS; bz += B) for (let bx = 0; bx < CS; bx += B) {
+      let n = 0;
+      c[0] = c[1] = c[2] = 0;
+      for (let ly = by; ly < by + B; ly++) for (let lz = bz; lz < bz + B; lz++) {
+        let i = (ly * CS + lz) * CS + bx;
+        for (let lx = 0; lx < B; lx++, i++) {
+          const e = ex[i];
+          if (e !== e) continue;
+          n++;
+          if (e >= 0) c[out[i] === COAL ? 0 : out[i] === IRON ? 1 : 2]++;
+        }
+      }
+      if (n < BAND.least) continue;
+      for (let k = 0; k < 3; k++) {
+        const id = BAND_IDS[k];
+        const hi = Math.ceil(n * BAND.hi[k]);
+        if (c[k] > hi) {
+          // Too rich: the seam is narrowed, from its edges in, until no more of it is left than may be.
+          let m = 0;
+          for (let ly = by; ly < by + B; ly++) for (let lz = bz; lz < bz + B; lz++) {
+            let i = (ly * CS + lz) * CS + bx;
+            for (let lx = 0; lx < B; lx++, i++) if (out[i] === id && ex[i] >= 0) vals[m++] = ex[i];
+          }
+          const cut = vals.subarray(0, m).sort()[m - hi];
+          for (let ly = by; ly < by + B; ly++) for (let lz = bz; lz < bz + B; lz++) {
+            let i = (ly * CS + lz) * CS + bx;
+            for (let lx = 0; lx < B; lx++, i++) {
+              if (out[i] !== id || !(ex[i] >= 0) || ex[i] >= cut) continue;
+              out[i] = STONE;
+              ex[i] = -1;
+            }
+          }
+          continue;
+        }
+        const lo = Math.floor(n * BAND.lo[k]);
+        if (c[k] >= lo) continue;
+        // Too poor: a pocket of it, somewhere in the block where the rock is plain - an egg that lies flat,
+        // ragged at the rim, and never less than half of what a block is to hold.
+        const want = Math.max(lo - c[k], lo >> 1);
+        const r = Math.cbrt(want / 2.96), rr = Math.ceil(r + 0.6);
+        for (let t = 0; t < 6; t++) {
+          const q = s + 520 + k * 32 + t * 3;
+          const px = bx + 4 + Math.floor(hash3(x0 + bx, y0 + by, z0 + bz, q) * 8);
+          const py = by + 3 + Math.floor(hash3(x0 + bx, y0 + by, z0 + bz, q + 1) * 10);
+          const pz = bz + 4 + Math.floor(hash3(x0 + bx, y0 + by, z0 + bz, q + 2) * 8);
+          if (ex[(py * CS + pz) * CS + px] !== -1) continue;
+          for (let dy = -rr; dy <= rr; dy++) for (let dz = -rr; dz <= rr; dz++) for (let dx = -rr; dx <= rr; dx++) {
+            const lx = px + dx, ly = py + dy, lz = pz + dz;
+            if (lx < 0 || ly < 0 || lz < 0 || lx >= CS || ly >= CS || lz >= CS) continue;
+            if (dx * dx + dy * dy * 2 + dz * dz > r * r * (0.8 + 0.5 * hash3(x0 + lx, y0 + ly, z0 + lz, s + 590 + k))) continue;
+            const i = (ly * CS + lz) * CS + lx;
+            if (ex[i] !== -1) continue;
+            out[i] = id;
+            ex[i] = 0;
+          }
+          break;
+        }
+      }
+    }
+  }
 }
 
+/**
+ * What lies in the rock is kept within bounds, block by block - a block is `size` cells each way - so that
+ * no great dig comes on next to nothing, nor on a hall of solid ore. Of the rock of a block that lies inside
+ * the mountain, `lo` is the least part that is coal, iron and gold: where the seams leave a block short of
+ * one, a pocket of it is put there. And `hi` is the most: a lode that runs richer is narrowed to that, from
+ * its edges in. A block with fewer than `least` such cells - one that is mostly open air - is left alone.
+ */
+export const BAND = { size: 16, least: 800, lo: [0.02, 0.015, 0.005], hi: [0.2, 0.2, 0.07] };
+const BAND_IDS = [COAL, IRON, GOLD];
+
+/** How rich the rock has to run for there to be coal in it, and iron, at the level of the gate and over it. */
+const COAL_T = 0.712;
+const IRON_T = 0.727;
 /** How many levels below the gate the gold begins to lie thicker: above that it is in small veins only, far between. */
 export const GOLD_FROM = 40;
-/** How rich the rock has to run for there to be gold in it, down to there: a little less than a third as often as coal. */
-const GOLD_T = 0.797;
+/** How rich the rock has to run for there to be gold in it, down to there: a fifth as often as coal, or so. */
+const GOLD_T = 0.784;
 
 /**
  * How big the seams lie. Each is twice the find it would be by the measure of its noise alone: the noise

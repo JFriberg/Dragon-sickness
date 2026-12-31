@@ -62,7 +62,7 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
   }
   const w = g.world;
   const back = GATE_Z - 3;
-  if (gate < 0 && (name === 'hall' || name === 'town' || name === 'watch')) gate = 3;
+  if (gate < 0 && (name === 'hall' || name === 'town' || name === 'watch' || name === 'lift')) gate = 3;
   if (gate > 0) g.raiseGate(gate);
   if (name === 'tunnel') {
     g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: back, x1: GATE_X + 1, y1: GROUND + 2, z1: back - 13 });
@@ -301,7 +301,7 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       for (const s of g.structs.values()) if (!s.built) g.raise(s);
       for (const s of g.structs.values()) if (s.kind === 'door') g.toggleDoor(s, false);
     }
-  } else if (name === 'watch') {
+  } else if (name === 'watch' || name === 'lift') {
     // A hold that keeps watch. A hall behind the gate, with two guard stands by its way in; a balcony cut in
     // the face of the cliff over the gate, battlements along its edge - half of rock, half of dressed stone -
     // and a flight of steps up to it from within. At the back of the hall two ways to a strongroom with coin
@@ -349,8 +349,18 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     g.planStruct('guard', GATE_X - 3, GROUND, hz - 1, 2);
     g.planStruct('guard', GATE_X + 2, GROUND, hz - 1, 2);
     g.planStruct('meet', GATE_X - 5, GROUND, hz - 7, 1);
+    if (name === 'lift') {
+      // A shaft in the floor of the hall, twelve deep, with a room at its foot and rock marked to be dug
+      // along the far wall of that: and a lift over the shaft, which is the only way down.
+      const sx = GATE_X - 7, sz = hz - 6, foot = GROUND - 12;
+      open(g, sx, foot, sz, sx + 1, GROUND - 1, sz + 1);
+      open(g, sx - 6, foot, sz - 2, sx - 1, foot + 2, sz + 3);
+      g.planStruct('hoist', sx, GROUND, sz, 3);
+      g.planBuild('lantern', { x0: sx - 3, y0: foot + 2, z0: sz - 2, x1: sx - 3, y1: foot + 2, z1: sz - 2 });
+      g.markDig({ x0: sx - 12, y0: foot, z0: sz - 2, x1: sx - 7, y1: foot + 1, z1: sz + 3 });
+    }
     for (const s of g.structs.values()) if (!s.built) g.raise(s);
-    g.keepGate(true);
+    g.keepGate(name === 'watch');
   } else if (name === 'bowl') {
     // A hall on four pillars with no other light in it: a fire bowl burning in the middle of its floor, one
     // that is out beside the stores, and a torch and a lantern on the far wall to measure it by.

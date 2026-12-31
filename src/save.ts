@@ -69,6 +69,8 @@ interface Saved {
   /** Trees to be felled: the cell, and the seconds of work done on each. */
   fells: number[][];
   builds: [number, PieceId, number][];
+  /** What the king bade dug and built, box by box (see `Bidding`): six corners and whether it is building. A game written down before they were kept has none. */
+  biddings?: number[][];
   carve: number[][];
   /**
    * The works: stockpiles, benches, furnaces, the mint and the market, planned or standing. Of a furnace
@@ -202,6 +204,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     heaps: [...game.heaps].map(([k, h]) => [k, ...h]),
     fells: [...game.fells],
     builds: [...game.builds].map(([k, b]) => [k, b.piece, b.id]),
+    biddings: game.biddings.map((o) => [o.x0, o.y0, o.z0, o.x1, o.y1, o.z1, o.build ? 1 : 0]),
     carve: [...game.carve],
     structs: [...game.structs.values()].map((t) => ({
       kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.held, coal: t.coal, iron: t.made, t: t.t, on: t.on, open: t.open,
@@ -283,8 +286,11 @@ export function restore(s: Saved): Game {
   game.gateBroken = s.gateBroken === true && game.gateLevel > 0 && !game.gateShut;
   game.robbed = s.robbed === true;
   Object.assign(game.king, s.king);
+  // (One who was on the deck of a lift is on it still: its cage is hung, further on, at the level it was written down at.)
+  const onDeck = (x: number, y: number, z: number): boolean =>
+    s.structs.some((t) => t.kind === 'hoist' && t.built && !t.remove && x >= t.x && x < t.x + 2 && z >= t.z && z < t.z + 2 && y === t.y - Math.max(0, Math.round(t.t)));
   for (const d of s.dwarfs) {
-    const at = game.nav.stands(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
+    const at = game.nav.stands(d.x, d.y, d.z) || onDeck(d.x, d.y, d.z) ? [d.x, d.y, d.z] : (game.nav.nearestStand(d.x, d.y, d.z, 12) ?? [d.x, d.y, d.z]);
     const pack = new Array(R_COUNT).fill(0);
     for (let k = 0; k < R_COUNT; k++) pack[k] = d.pack[k] ?? 0;
     const back = game.restoreDwarf(d.name, d.look, at[0], at[1], at[2], pack);
@@ -319,6 +325,7 @@ export function restore(s: Saved): Game {
   }
   for (const [k, done] of s.fells ?? []) game.restoreFell(k, done);
   for (const [k, piece, id] of s.builds) game.restorePlan(k, piece, id);
+  for (const o of s.biddings ?? []) game.bid({ x0: o[0], y0: o[1], z0: o[2], x1: o[3], y1: o[4], z1: o[5] }, o[6] === 1);
   for (const [k, id] of s.carve) game.carve.set(k, id);
   for (let k = 0; k < R_COUNT; k++) game.orders[k] = s.orders[k] ?? 0;
   for (const [k, kind, fuel, burn, lit] of s.lights) game.restoreLight(k, { kind, fuel, burn, lit: lit === 1 });

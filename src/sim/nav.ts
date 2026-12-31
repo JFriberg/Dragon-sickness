@@ -4,7 +4,7 @@
 // It walks, steps up or down one cell at a time - jumping up onto a block needs no more room than the block
 // has over it - and climbs ladders. Where there is no way it can put up ladders of its own, if it carries
 // any: so a search can be asked for ways that need ladders as well as ways that do not.
-import { AIR, BUSH, CLIMB, GATE_SHUT, PASS, SOLID, STAIR_DX, STAIR_DZ, isStairs, stairDir } from './blocks';
+import { AIR, BUSH, CLIMB, GATE_SHUT, HOIST, PASS, SOLID, STAIR_DX, STAIR_DZ, isStairs, stairDir } from './blocks';
 import { COST, WX, WY, WZ, cellKey } from './config';
 import type { World } from './world';
 
@@ -85,9 +85,27 @@ export class Nav {
    * nothing that is - they would come down with it. (So it is too with `shun`.)
    */
   fast = false;
+  /**
+   * How hard a search leans towards what it is given to lean towards: at 1 it finds the cheapest way, and
+   * looks at a great deal to be sure of it; above that it makes for the place, and takes a way that will do.
+   * Set for one search, and set back.
+   */
+  greed = 1;
 
   /** Set for one search, and set back: where new ladders are wanted. Anywhere else they cost dear. */
   plan: Set<number> | null = null;
+
+  /**
+   * May the way go by a lift? For the dwarfs of the hold it may. Those who have no business under the
+   * mountain do not work one: set to false while they look for their ways, and set back.
+   */
+  rides = true;
+
+  /** In the shaft of a lift, with nothing underfoot but the cage: a place to pass through, and never one to stop in. */
+  afloat(x: number, y: number, z: number): boolean {
+    const w = this.w;
+    return (w.get(x, y, z) & 0x7f) === HOIST && SOLID[w.get(x, y - 1, z)] !== 1;
+  }
 
   /** A dwarf fits here: room for feet and head. */
   fits(x: number, y: number, z: number): boolean {
@@ -145,7 +163,9 @@ export class Nav {
     if (this.plan && !this.plan.has(x + (z << 8) + y * 65536)) return COST.newRung + 40;
     // One more rung on a ladder that is there is less trouble than a new ladder somewhere else: and one
     // long ladder is of more use afterwards than many short ones.
-    return CLIMB[this.w.get(x, y + 1, z)] === 1 || CLIMB[this.w.get(x, y - 1, z)] === 1 ? COST.newRung - 2 : COST.newRung;
+    const by = CLIMB[this.w.get(x, y + 1, z)] === 1 || CLIMB[this.w.get(x, y - 1, z)] === 1 ? COST.newRung - 2 : COST.newRung;
+    // And one that leans on a wall - or on the pillar it is put up for - is better than one that stands free.
+    return this.canRig(x, y, z) ? by : by + COST.freeRung;
   }
 
   /** Is the cell empty, so that a ladder could be put in it? */
@@ -175,6 +195,9 @@ export class Nav {
     const below = w.get(x, y - 1, z);
     const onFloor = SOLID[below] === 1 || CLIMB[below] === 1;
     const onClimb = CLIMB[here] === 1;
+    // In the cage of a lift - or where it stands, at the foot of its shaft.
+    const rides = this.rides;
+    const onRide = rides && (here & 0x7f) === HOIST;
     // A flight of stairs is walked under a roof that slopes as it does: going down it, the head needs no
     // more room than the flight was cut with.
     const flight = isStairs(below) ? stairDir(below) : -1;
@@ -187,7 +210,11 @@ export class Nav {
         const under = w.get(mx, y - 1, mz);
         if (PASS[head] && (SOLID[under] || CLIMB[under] || CLIMB[feet])) {
           open |= 1 << d;
-          this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = 1;
+          // (Into the foot of a lift's shaft from beside it, the cage is waited for as it is higher up.)
+          this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = rides && !onRide && (feet & 0x7f) === HOIST ? 1 + COST.board : 1;
+        } else if (rides && PASS[head] && (feet & 0x7f) === HOIST && (onFloor || onRide)) {
+          // Onto the cage of a lift, from the floor beside its shaft - or across its deck.
+          this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = onRide ? 1 : 1 + COST.board;
         } else if (PASS[under] && onFloor) {
           // Nothing underfoot there. A step down, if the drop is one - into a place that need be no higher
           // than the dwarf is, just as it can jump up out of one; else out onto a ladder made fast below.
@@ -224,6 +251,9 @@ export class Nav {
     if (y + 2 < WY && PASS[w.get(x, y + 2, z)]) {
       if (onClimb || CLIMB[w.get(x, y + 1, z)]) {
         this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.rung;
+      } else if (onRide && (w.get(x, y + 1, z) & 0x7f) === HOIST) {
+        // Up with the cage.
+        this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.ride;
       } else if (rig && this.bare(x, y, z) && (!(this.shun || this.fast) || SOLID[below] !== 1 || !w.dig.has(x, y - 1, z) || this.canRig(x, y, z))) {
         // A new ladder in the cell it is in: against a wall, or stood on what it stands on itself - the
         // floor, or the rung it came up by. (Whoever is here came by floor or by rungs.) Not on rock
@@ -242,6 +272,9 @@ export class Nav {
         } else if (rig && this.canRig(x, y - 1, z)) {
           this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = this.rungCost(x, y - 1, z);
         }
+      } else if (onRide && (below & 0x7f) === HOIST) {
+        // Down with the cage.
+        this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.ride;
       } else if (rig && !onClimb && PASS[below] && this.canRig(x, y - 1, z)) {
         // Nothing here to stand on or to hold to: a search with ladders got here on new rungs, and goes
         // on down by them - as far as there is a wall to make them fast to.
@@ -317,9 +350,12 @@ export class Nav {
    */
   rungFor(x: number, y: number, z: number, tx: number, ty: number, tz: number): number {
     const w = this.w;
+    // (Up and down the shaft of a lift, and onto its cage, no ladder is wanted.)
+    const to = w.get(tx, ty, tz);
+    if ((to & 0x7f) === HOIST && (tx !== x || tz !== z || (w.get(x, y, z) & 0x7f) === HOIST)) return -1;
     if (tx === x && tz === z) {
       if (ty > y) return CLIMB[w.get(x, y, z)] || CLIMB[w.get(x, y + 1, z)] ? -1 : x + (z << 8) + y * 65536;
-      const dn = w.get(tx, ty, tz);
+      const dn = to;
       if (CLIMB[dn]) return -1;
       const under = w.get(tx, ty - 1, tz);
       return SOLID[under] || CLIMB[under] ? -1 : tx + (tz << 8) + ty * 65536;
@@ -392,10 +428,11 @@ export class Nav {
     this.searches++;
     const gen = this.gen;
     const lean = tx >= 0;
+    const greed = this.greed;
     const hOf = (x: number, y: number, z: number): number => {
       if (!lean) return 0;
       const dx = Math.abs(x - tx), dz = Math.abs(z - tz), dy = Math.abs(y - ty);
-      return Math.max(dx, dz) + 0.42 * Math.min(dx, dz) + dy * 1.1 - 3;
+      return (Math.max(dx, dz) + 0.42 * Math.min(dx, dz) + dy * 1.1 - 3) * greed;
     };
     const s0 = this.slot(sx + (sz << 8) + sy * 65536);
     this.stamp[s0] = gen;
@@ -415,7 +452,8 @@ export class Nav {
       this.closed[s] = 1;
       const key = this.keys[s];
       const x = key & 255, z = (key >> 8) & 255, y = key >> 16;
-      const token = goal(x, y, z);
+      // (Nobody's way ends in the shaft of a lift, with nothing underfoot but the cage.)
+      const token = this.afloat(x, y, z) ? 0 : goal(x, y, z);
       if (token !== 0) {
         const path: number[] = [];
         for (let p = s; this.parent[p] >= 0; p = this.parent[p]) path.push(this.keys[p]);

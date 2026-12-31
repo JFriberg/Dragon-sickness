@@ -32,6 +32,12 @@ export const WORKS = 14;
 export const WORKS_LIT = 15;
 /** The same, where the fire is an open one in a wide bowl: it lights a hall. */
 export const WORKS_FIRE = 9;
+/**
+ * The shaft of a lift: open, with nothing in it to stand on or to hold to - but the cage, where it is. A
+ * dwarf steps into it only where the cage stands, and goes up and down it only with the cage (see
+ * sim/game.ts, Cage). At the foot of the shaft it is a floor like any other.
+ */
+export const HOIST = 10;
 /** Set on a void that was dug out. */
 export const DUG = 0x80;
 
@@ -228,6 +234,7 @@ for (const id of BUILT) {
 export const BLOCK_NAME: Record<number, string> = {
   [AIR]: 'Open air',
   [LADDER]: 'Ladder',
+  [HOIST]: 'Lift shaft',
   [TORCH]: 'Torch',
   [LANTERN]: 'Lantern',
   [CAVERN]: 'Rock',

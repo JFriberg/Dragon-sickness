@@ -9,6 +9,7 @@ import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
 import { JAMB, doorLib } from '../art/door';
 import { BOWL, MUG_HOLD, meetLib } from '../art/meet';
+import { HOIST_BAIL, HOIST_DRUM, hoistLib } from '../art/hoist';
 import { box, merge } from '../art/kit';
 import { DRESSED } from '../art/stone';
 import { FOLK_GEAR, flatOf, flatten, propLib, type PropGeo } from '../art/props';
@@ -369,6 +370,9 @@ export class ActorsView {
   private readonly doorLeaves: Batch[] = [];
   private readonly doorAt: { s: Struct; lit: [number, number, number] }[] = [];
   private readonly mintAt: { s: Struct; lit: [number, number, number] }[] = [];
+  /** What goes of each lift, and what hangs in its shaft: the cages, the drums, the rope a metre at a time, the guides a level at a time. */
+  private readonly hoistParts: Batch[] = [];
+  private readonly hoistAt: Struct[] = [];
   private seenStruct = -1;
   private structAge = 0;
   /** The king is not drawn: the camera is in his head. */
@@ -538,6 +542,11 @@ export class ActorsView {
       this.looks.set('brazier', { cold: bowl[0], hot: bowl[1], warm: bowl[0], coal: [], inn: [], out: [] });
       this.ghostGeo.set('brazier', wl.bowl[0]);
       this.mintArms = new Batch(wl.mintArm, 2, mat, g);
+      // A lift: its head frame stands still; the cage, the drum and the rope are drawn as they go. (Planned, it is shown with its cage up.)
+      const hl = hoistLib();
+      plain('hoist', hl.frame);
+      this.ghostGeo.set('hoist', merge([hl.frame.clone(), hl.cage.clone(), hl.drum.clone().translate(0, HOIST_DRUM.y, HOIST_DRUM.z)]));
+      this.hoistParts.push(new Batch(hl.cage, 2, mat, g), new Batch(hl.drum, 2, mat, g), new Batch(hl.rope, 8, mat, g), new Batch(hl.guide, 16, mat, g));
       // Doors: the frame stands still, as any of the works does; the leaves are hung in it as they swing.
       const dl = doorLib();
       plain('door', dl.doorFrame);
@@ -1662,6 +1671,7 @@ export class ActorsView {
     this.forgeSeen = 0;
     this.mintAt.length = 0;
     this.doorAt.length = 0;
+    this.hoistAt.length = 0;
     for (const s of game.structs.values()) {
       const look = this.looks.get(s.kind);
       if (!s.built || !look) continue;
@@ -1679,6 +1689,7 @@ export class ActorsView {
       // A furnace says how it stands by its fire: black coals when it is banked, red ones when it is lit, and flames over them when it is at work.
       (s.lit ? look.hot : s.on ? look.warm : look.cold).add(mO, this.lit[0], this.lit[1], this.lit[2]);
       if (s.kind === 'mint') this.mintAt.push({ s, lit: [this.lit[0], this.lit[1], this.lit[2]] });
+      if (s.kind === 'hoist') this.hoistAt.push(s);
       // A trestle with mead has its cask on it; a guard stand whose guard is off duty has its suit, its halberd and its crossbow.
       if (s.kind === 'meet' && s.held > 0) this.meetKegs.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       if (s.kind === 'guard' && s.arms[0] > 0) {
@@ -1763,6 +1774,51 @@ export class ActorsView {
       }
     }
     for (const b of this.doorLeaves) b.end();
+  }
+
+  /**
+   * The lifts: each cage where it is in its shaft, the rope down to it from the drum, the drum turned as far
+   * as the rope is paid out - and the guides in the corners of the shaft, as far down as it goes. Each in
+   * the light of the level it is at: a shaft is dark at the foot.
+   */
+  private drawHoists(alpha: number): void {
+    const [cages, drums, ropes, guides] = this.hoistParts;
+    let levels = 0;
+    for (const s of this.hoistAt) levels += s.cage ? s.cage.depth : 0;
+    cages.reserve(this.hoistAt.length);
+    drums.reserve(this.hoistAt.length);
+    ropes.reserve(levels + this.hoistAt.length * 3);
+    guides.reserve(levels);
+    for (const b of this.hoistParts) b.begin();
+    for (const s of this.hoistAt) {
+      const c = s.cage;
+      const cx = s.x + 1, cz = s.z + 1;
+      const deck = c ? c.odeck + (c.deck - c.odeck) * alpha : s.y;
+      mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(cx, s.y, cz);
+      // The drum: the rope leaves the front of it, so that it turns over towards the front as the cage goes down.
+      this.lightAt(s.x, s.y + 1, s.z);
+      mT.makeRotationX((s.y - deck) / HOIST_DRUM.r).setPosition(0, HOIST_DRUM.y, HOIST_DRUM.z);
+      mB.multiplyMatrices(mO, mT);
+      drums.add(mB, this.lit[0], this.lit[1], this.lit[2]);
+      // The rope, a metre at a time, from the drum down to where it is made fast to the cage.
+      const from = s.y + HOIST_DRUM.y, to = deck + HOIST_BAIL;
+      for (let y = from; y > to + 0.01; y -= 1) {
+        this.lightAt(s.x, Math.floor(y - 0.5), s.z);
+        mT.makeScale(1, Math.min(1, y - to), 1).setPosition(cx, y, cz);
+        ropes.add(mT, this.lit[0], this.lit[1], this.lit[2]);
+      }
+      // The cage.
+      this.lightAt(s.x, Math.floor(deck + 0.5), s.z);
+      mO.setPosition(cx, deck, cz);
+      cages.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      // The guides, a level at a time under the frame.
+      for (let k = 1; c && k <= c.depth; k++) {
+        this.lightAt(s.x, s.y - k, s.z);
+        mT.makeTranslation(cx, s.y - k + 1, cz);
+        guides.add(mT, this.lit[0], this.lit[1], this.lit[2]);
+      }
+    }
+    for (const b of this.hoistParts) b.end();
   }
 
   /** The press of each mint: a stroke a second while it works - the arm swung round, the die driven down - and back up. */
@@ -2178,6 +2234,7 @@ export class ActorsView {
     }
     this.drawPresses(game);
     this.drawDoors();
+    this.drawHoists(alpha);
     this.pileAge += dt;
     // (And what lies about is drawn only near the eye: again when the eye has gone some way.)
     const moved = game.heaps.size > 0 && this.heapAt.distanceToSquared(this.eye) > 144;

@@ -61,7 +61,7 @@ this page says *click*, it is the button that does the work.
 
 Going in is open once the tunnel is ten cells deep. The camera then goes in by the way in - the
 hole in the rock, or the gate that has been built in it - through the king who stands there, and
-is him. He walks, climbs stairs and ladders, and is stopped by rock and by a shut gate. When he
+is him. He walks, climbs stairs and ladders, rides a lift (`Space` up, `Ctrl` down), and is stopped by rock and by a shut gate. When he
 walks out by the way in he stays in the doorway and the camera goes on.
 It is the same wherever a tunnel of his own breaks out through the side of the mountain: he stops
 in its mouth, and the camera flies out and looks back at where he stands. He waits there, and
@@ -110,7 +110,7 @@ keys. `Esc` again, or a click beside it, puts it away.
 |---|---|
 | `1` **Dig** | Flat, Up stairs, Down stairs |
 | `2` **Blocks** | Block, Pillar, Great pillar, Stairs, Battlement - of rock or of stone |
-| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Iron furnace, Gold furnace), Market, Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel |
+| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Iron furnace, Gold furnace), Market, Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel, Lift |
 | `4` **Arms** | Armourer's bench, Weapon rack, King's rack, Guard stand |
 
 At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, wood,
@@ -138,7 +138,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   for every cell they go in; scroll down for steps going down. The steps are left in the rock.
 - **Pillar** and **Great pillar** (two cells by two) are planned from the floor to the roof by
   one click: one pillar a click, however the mouse is dragged. A plain pillar holds the roof
-  six cells out, a great one eight.
+  six cells out, a great one eight. However high the hall, a pillar is built to the top: the
+  dwarfs lean ladders against it as it grows, and take them down again when it stands.
 - **Stairs** are built steps, where Up stairs and Down stairs are steps left in the rock. Drag
   across a floor for how wide, and let go: the flight climbs away from you, one step for each
   level, on masonry of its own. Pointed at a ledge, it is planned up to that ledge. Scroll up
@@ -206,6 +207,22 @@ goblins on their way (see *Night* and *Goblins* below).
   from the bottom up, and carry it back to the stores; whoever stands about where it leads is
   called out first. A ladder you asked for stays. If something marked cannot be reached at
   all, the game says so.
+- **The lift** (*Build*; 10 wood and 4 iron) is for a deep mine. Dig a hole two cells by two,
+  as deep as it is to go, and click the floor at its edge: a head frame of timber is set over
+  the hole, with a winding drum on it, and a **cage** hangs in the shaft on a rope. The cage
+  goes as deep as the hole is dug - dig the hole deeper and it goes deeper - and stops at
+  every level that has floor beside the shaft. The dwarfs ride it wherever that is quicker
+  than their legs and their ladders: one who waits by the shaft calls it, **four** go at a
+  time, and one who is aboard moves over on the deck to let the next on. Nobody stands under
+  it: at the foot of the shaft, too, they wait beside it until it is down. As the king you walk
+  onto the deck: **Space** takes it up and **Ctrl** down, and it comes to you when you stand by
+  the shaft. Nobody else works it - not a trader, a bandit or a goblin - so a shaft with no
+  other way down is a way they cannot take. Lamps and ladders in the shaft are left where
+  they are. Taken down (in *Build*, a click on it), the shaft is a hole again.
+- **Several biddings at once.** Dig here, dig there and build a third thing, and the dwarfs
+  share themselves out between the three: each gets its share of those who dig and build, so
+  that no bidding waits for another to be done. What the king has bidden comes before the
+  coal and ore the dwarfs dig of themselves.
 - **The roof.** Rock over a hollow holds four cells out from a wall, or from a column that
   stands on something. Dig wider than that and it comes down, a piece at a time, until what is
   left is an arch that holds. A built pillar under it carries it two cells further, a great
@@ -253,7 +270,9 @@ goblins on their way (see *Night* and *Goblins* below).
   when it is banked, and with **flames** over them while it is at work.
 - **Seams that show.** Coal and ore that lie open in what has been dug are dug out by dwarfs
   who have nothing else to do, a few cells at a time, where it can be done without bringing
-  anything down. *Cancel orders* over such a seam leaves it in the rock.
+  anything down. It is spare-time work: whatever you have marked is looked for first, and a
+  seam is dug only by one who cannot get at any of that. *Cancel orders* over such a seam
+  leaves it in the rock.
 - **Gold** is dug as **ore**, melted into **nuggets** in the gold furnace, and struck into
   **coin** at the **mint** (six cells wide, two deep, two high; 12 rock and 4 iron). The mint
   holds six nuggets, burns nothing, and strikes one coin a second: four hundred from a nugget,
@@ -429,7 +448,9 @@ goblins on their way (see *Night* and *Goblins* below).
   in its heap until there is. A dwarf with a full pack looks for the nearest place that will
   take something of what it carries - not the nearest stockpile, which may be the full one -
   and the game says which it is when it finds none: that the stockpiles take no more rock,
-  that they take no more of anything, or that **there is no way** to one that would.
+  that they take no more of anything, or that **there is no way** to one that would. A
+  stockpile is taken down with whatever lies in it: the goods are left on the floor where
+  they lay, and carried to another when there is one.
 - **What cannot be got to.** A stockpile, a bench, a furnace, the mead barrel or any other of
   the works that no dwarf can walk to - walled in, or beyond a pit - has **a red `!`** over it
   for as long as that is so, and the game says so once. Nothing is carried to it or fetched
@@ -576,11 +597,16 @@ goblins on their way (see *Night* and *Goblins* below).
   it has gone.
 - **What is in the rock** is not seen until it has been dug to: coal, iron ore and gold in
   seams, crystal that gives a cold light, great caverns in the deep, and fire under the bottom.
-  The rock holds more the deeper it is dug: coal and iron grow richer with depth, and from
+  The rock holds more the deeper it is dug: coal and iron grow richer with depth, and
   gold lies in the mountain as they do, from the first levels on - in small veins, far
   thinner than coal - and richer below forty levels. One vein lies sure a little way behind
-  the first halls. A cell of coal or of iron ore gives two. The
-  seams lie twice as big as they did, and one in ten of them four times as big.
+  the first halls. A cell of coal or of iron ore gives two. **Iron** lies everywhere in the
+  mountain now, over the gate as well as under it. And there is **never nothing, and never
+  all of one thing**: of every piece of the mountain sixteen cells each way, at least a
+  fiftieth is coal, three in two hundred iron and one in two hundred gold - a pocket is put
+  where the seams leave it short - and at most a fifth coal, a fifth iron and seven in a
+  hundred gold. A dig twenty-five cells each way holds some 160 cells of coal, 100 of iron
+  and 20 of gold at the very least, wherever it is made.
 - **Newcomers.** One who comes up the road waits two and a half minutes for an answer, and
   goes away again without one. There is room for thirty dwarfs. **From ten dwarfs on, nobody
   new comes to a hold with no mead**: see *Mead*.
@@ -621,7 +647,7 @@ shields and spears, the king's own rack and the call to arms that is given there
 go armed and follow their king, a block of them out of doors that marches with shields down
 or stands with shields up - a wall two ranks deep, or a single bowed line - and thrusts by
 ranks at the space bar, a call to arms for as many as the king says, fighting, walking straight at any
-angle out of doors, seams that the idle dig out,
+angle out of doors, seams that the idle dig out, a lift with a cage in a shaft,
 torches and lanterns, an entrance gate that is built five times over, the market hall and its
 merchants, a merchant on the road before there is one, trade that the dwarfs carry to the
 table and home, day and night, bandits out of the woods, goblins after the gold, the camps
@@ -720,14 +746,18 @@ stands with the gate kept, a wooden and a metal gate before a strongroom, and ke
 stores), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
 standing, with a dozen idle dwarfs), `?demo=bowl` (a fire bowl burning in a hall with no other
 light, and one that is out), `?demo=ladders` (a pit marked in a hall's floor and a
-loft over it, with ladders in the stores) and `?play=1` (no title screen, and no opening - `&opening=1` plays it all the same); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
+loft over it, with ladders in the stores), `?demo=lift` (a shaft twelve deep with a lift over
+it, and rock marked in a room at its foot) and `?play=1` (no title screen, and no opening - `&opening=1` plays it all the same); `&models=0` draws every figure as it is built in code, without what was made in Blender, and the ground flat; `&quality=high` (or `medium`, `low`) sets the level of the picture; `&view=king` begins as the king, `&day=0.7` sets the hour
 (the night begins at 0.72), `&gate=2` has a gate standing (1 the plank door, 2 the timber gate,
 3 the great gate, 4 the iron gate, 5 the gate of the king) and `&gateplan=0.5` has the next being built, half brought. Games started
 that way are not saved by themselves.
 
 A game saved before the seams lay twice as big and there was a valley before the way in cannot
 be read: it is another mountain. The title screen says so, and begins a new one. A game saved
-since then is read as it was. One saved before there were hoards has the coin that lay in its
+since then is read as it was. What lies in the rock is made anew from the seed wherever the
+mountain has not been touched, and kept as it was saved in every piece (32 cells each way)
+that has been dug into: so a game begun before gold lay in veins, or before iron lay over the
+gate, has the old rock about its halls and the new rock everywhere else. One saved before there were hoards has the coin that lay in its
 stockpiles lying beside them. One saved before the valley came up to the way in itself keeps
 the land it was begun in - a level court before the cliff, and banks only beyond the road
 (`LAND` in `src/sim/gen.ts`); a new game gets the valley. One saved before there was a king's

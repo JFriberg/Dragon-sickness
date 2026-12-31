@@ -16,7 +16,7 @@ import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
-  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard';
+  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'hoist';
 
 export interface ToolDef {
   id: ToolId;
@@ -136,6 +136,7 @@ export const GROUPS: ToolGroup[] = [
         ],
       },
       { id: 'meet', name: 'Mead barrel', hint: 'Click a floor under the mountain (R turns it): a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
+      { id: 'hoist', name: 'Lift', hint: 'Click the floor at the edge of a hole two cells by two - dig the hole first, as deep as the lift is to go. A head frame is set over it, and a cage goes up and down the hole on a rope, as far as it is dug: it takes four, and the dwarfs ride it wherever that is quicker than their legs. On its deck yourself, Space takes it up and Ctrl down.', struct: 'hoist', colour: GREEN, how: 'works' },
     ],
   },
   {
@@ -528,6 +529,8 @@ export class Marker {
   private setDown(kind: StructKind, hit: Hit, dir: number): { site: StructSite; x: number; z: number } {
     const g = this.game;
     if (kind === 'market') return g.fitStruct(kind, hit.x, hit.y + 1, hit.z, dir, MARKET_REACH);
+    // A lift stands over the hole beside the floor that is pointed at: the nearest two by two of it.
+    if (kind === 'hoist') return g.fitStruct(kind, hit.x, hit.y + 1, hit.z, dir, 2);
     const site = g.checkStruct(kind, hit.x, hit.y + 1, hit.z, dir);
     if (site.why && (this.wallX !== 0 || this.wallZ !== 0)) {
       const def = STRUCTS[kind];
@@ -1758,6 +1761,12 @@ export class Marker {
         return `${STRUCTS[s.kind].name} · ${state} · ${holds}`;
       }
       if (s.kind === 'bench') return 'Workbench';
+      if (s.kind === 'hoist') {
+        const c = s.cage;
+        if (!c) return 'Lift · to be taken down';
+        const down = Math.round(s.y - c.deck);
+        return `Lift · ${c.depth} deep · the cage ${down <= 0 ? 'up' : down >= c.depth ? 'at the foot' : `${down} down`}`;
+      }
       if (s.kind === 'brazier') return s.lit ? `Fire bowl · burning · ${s.coal} coal in it` : 'Fire bowl · out: it wants coal';
       if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'}`;
       if (s.kind === 'smithy') return "Armourer's bench";
