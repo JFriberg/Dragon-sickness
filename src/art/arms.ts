@@ -200,8 +200,8 @@ function sabatonParts(): Geo[] {
  * by side they close edge to edge; how far its edges lie behind the ridge down its middle; how high the point
  * of its foot is cut; how deep the cut for a spear in the middle of its top is, half how wide at its mouth and
  * at its sill; how much is cut off its upper corners; where its band runs, and its boss stands. And where its
- * grip is, from its middle: a bar that stands upright behind the ridge, in the middle of the shield - who bears
- * it stands straight behind it - from `gripLo` to `gripHi`.
+ * grip is, from its middle: a bar that stands upright behind the panel at the bearer's left, from `gripLo` to
+ * `gripHi`.
  *
  * In the wall a second course stands on the first, each shield over the joint between two, and lapped over
  * them by its pointed foot - all of it but `lap`: so that over the cut in the top of each lower shield there
@@ -211,7 +211,7 @@ function sabatonParts(): Geo[] {
  */
 export const SHIELD = {
   h: 1.0, w: 0.82, keel: 0.035, foot: 0.21, lap: 0.045, off: 0.06, notch: 0.15, notchW: 0.075, sillW: 0.03, corner: 0.07, band: 0.19, bandH: 0.06, boss: -0.07,
-  gripX: 0, gripZ: -0.11, gripLo: -0.22, gripHi: 0.19,
+  gripX: 0.26, gripZ: -0.11, gripLo: -0.22, gripHi: 0.19,
 };
 
 /**

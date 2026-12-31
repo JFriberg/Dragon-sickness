@@ -4,7 +4,7 @@
 // a short one. The arms are then laid on what they hold: each is aimed from its shoulder at the grip, and
 // shows as much of its length as lies between the two, as an arm that bends would.
 import * as THREE from 'three';
-import { DWARF_SIZE, JOINT } from '../art/dwarf';
+import { JOINT } from '../art/dwarf';
 import { SHIELD, SPEAR } from '../art/arms';
 import { WAR } from '../sim/config';
 
@@ -23,9 +23,7 @@ const SHORT = 0.7, LONG = 1.07;
  * over it, the rear rank's over the top of the wall.
  *
  * `front`, `rear` and `line` are how the bearers stand: how far from their places, turned how far (the left
- * shoulder forward), leaning how much - forward, and along the wall to the left - and sunk on their legs how
- * much (one of the common height: a taller sinks further by as much, and a shorter less, so that the heads
- * of a rank are level); how far before its hips each foot stands (the
+ * shoulder forward), leaning and sunk on their legs how much; how far before its hips each foot stands (the
  * one at the spear side, and the one at the shield side) and how far the knees are turned out; how far
  * behind the place where its shaft rests the hand has the spear, how far from the butt, and how the spear
  * lies; where on its grip the hand has the shield (0 its foot, 1 its head); how far a thrust carries the
@@ -35,13 +33,8 @@ const SHORT = 0.7, LONG = 1.07;
  * (Both ranks have their spears by the binding of dark leather - the front rank by the fore end of it, the
  * rear rank, which stands a pace further back, by the hind end: so the points of both stand as far out
  * before the wall, at rest and in the thrust. The shafts of the front rank run back between those who
- * stand behind, who are half a place along.)
- *
- * Each stands straight behind its own shield, which it has by a grip in the middle of it - and so its
- * spear, which goes out through the cut in the middle of the top, lies where its head would be. In the
- * wall it leans along the wall, to its left, by `side`, and has the shaft by its right ear: the front
- * rank over its shoulder, the rear rank past its helm. In the line, which shows its heads over the shields,
- * nobody leans: each has its spear by the hind end of the binding, the butt set against its breast.
+ * stand behind: who therefore stand side on, the left shoulder to the wall, and upright - each between
+ * its own spear and the next one of the front rank.)
  *
  * The front rank sits on its heels behind the lower course, its feet flat and its knees out: so that the
  * rear rank, standing a pace behind, reaches forward over it to the upper course - and is not in it.
@@ -49,7 +42,7 @@ const SHORT = 0.7, LONG = 1.07;
  * its point before it.
  */
 export const WALLS = {
-  foot: { x: 0, y: -0.08, z: 0.5, tilt: 0.3 },
+  foot: { x: -0.12, y: -0.08, z: 0.5, tilt: 0.3 },
   /** Marching, the whole wall is borne this far off the ground. */
   lift: 0.1,
   /**
@@ -58,9 +51,9 @@ export const WALLS = {
    * stood and behind it; and the body rises so far between two steps.
    */
   step: { up: 0.085, fore: 0.035, bob: 0.014 },
-  front: { bx: -0.03, bz: -0.19, turn: 0.35, lean: 0.12, side: 0.14, squat: 0.29, feet: [0.03, 0.1], splay: 0.34, hand: 0.25, grip: 1.12, pitch: 0.02, grasp: 0.5, thrust: 0.6, reach: 0.14, short: 0.42 },
-  rear: { bx: -0.03, bz: 0.1, turn: 1.0, lean: 0.05, side: 0.2, squat: 0.05, feet: [-0.17, 0.13], splay: 0.1, hand: 0.65, grip: 0.508, pitch: 0.15, grasp: 0.1, thrust: 0.6, reach: 0.2, short: SHORT },
-  line: { bx: 0, bz: -0.14, turn: 0.1, lean: 0.14, side: 0, squat: 0.1, feet: [-0.14, 0.15], splay: 0.14, hand: 0.07, grip: 0.42, pitch: 0.04, grasp: 0.5, thrust: 0.38, reach: 0.03, short: 0.5, footZ: 0.42, tilt: 0.1 },
+  front: { bx: 0.13, bz: -0.19, turn: 0.35, lean: 0.12, squat: 0.29, feet: [0.03, 0.1], splay: 0.34, hand: 0.25, grip: 1.12, pitch: 0.02, grasp: 0.5, thrust: 0.6, reach: 0.14, short: 0.42 },
+  rear: { bx: 0.1, bz: 0.1, turn: 1.0, lean: 0.05, squat: 0.03, feet: [-0.17, 0.13], splay: 0.1, hand: 0.6, grip: 0.5, pitch: 0.28, grasp: 0.1, thrust: 0.6, reach: 0.2, short: SHORT },
+  line: { bx: 0.13, bz: -0.1, turn: 0.35, lean: 0.14, squat: 0.1, feet: [-0.14, 0.15], splay: 0.14, hand: 0.34, grip: 0.9, pitch: 0.04, grasp: 0.5, thrust: 0.75, reach: 0.22, short: 0.5, footZ: 0.42, tilt: 0.1 },
 };
 
 /** What is asked: who bears them, and what it is at. */
@@ -88,16 +81,11 @@ export interface Bearing {
 
 /** What comes of it. */
 export interface Borne {
-  /**
-   * The body: where it stands from its place, how far it is turned about, how it leans - forward, and to its
-   * own left - and how far it is sunk on its legs. `side` is how far it leans along the wall, to the left.
-   */
+  /** The body: where it stands from its place, how far it is turned about, how it leans, and how far it is sunk on its legs. */
   bx: number;
   bz: number;
   turn: number;
   lean: number;
-  roll: number;
-  side: number;
   squat: number;
   /**
    * Its legs, the one at -x and the one at +x: how the thigh is turned about the hip, the shin about the knee
@@ -123,7 +111,7 @@ export interface Borne {
 }
 
 export function borne(): Borne {
-  return { bx: 0, bz: 0, turn: 0, lean: 0, roll: 0, side: 0, squat: 0, legA: 0, legB: 0, shinA: 0, shinB: 0, footA: 0, footB: 0, splay: 0, sRx: 0, sRy: 0, sLen: 1, pRx: 0, pRy: 0, pLen: 1, shield: new THREE.Matrix4(), spear: new THREE.Matrix4() };
+  return { bx: 0, bz: 0, turn: 0, lean: 0, squat: 0, legA: 0, legB: 0, shinA: 0, shinB: 0, footA: 0, footB: 0, splay: 0, sRx: 0, sRy: 0, sLen: 1, pRx: 0, pRy: 0, pLen: 1, shield: new THREE.Matrix4(), spear: new THREE.Matrix4() };
 }
 
 const mBody = new THREE.Matrix4(), mInv = new THREE.Matrix4(), mA = new THREE.Matrix4(), mR = new THREE.Matrix4();
@@ -134,9 +122,9 @@ const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 
 /** The body in the frame of its place. */
-function body(bx: number, by: number, bz: number, lean: number, turn: number, roll: number, tall: number, broad: number): THREE.Matrix4 {
-  // (Turned with the left shoulder forward: a figure's left is at +x. And leaning by `roll` to that side.)
-  mBody.makeRotationFromEuler(eu.set(lean, -turn, -roll, 'YXZ'));
+function body(bx: number, by: number, bz: number, lean: number, turn: number, tall: number, broad: number): THREE.Matrix4 {
+  // (Turned with the left shoulder forward: a figure's left is at +x.)
+  mBody.makeRotationFromEuler(eu.set(lean, -turn, 0, 'YXZ'));
   mBody.scale(vS.set(broad, tall, broad));
   mBody.setPosition(bx, by, bz);
   return mBody;
@@ -207,13 +195,12 @@ export function bear(i: Bearing, o: Borne): Borne {
   const give = i.pace > 0 ? Math.sin(i.ph * 2) * 0.03 * i.pace : i.breath * 0.012;
   const stride = Math.sin(i.ph) * i.pace;
 
-  // ---- borne at its side: the shield on the left arm, its face turned half forward - the grip is in the middle of
-  // it, so the arm comes across before the body to it; the spear in the right hand, upright where there is room
-  // for it over its head, and sloped forward under a roof.
+  // ---- borne at its side: the shield on the left arm, its face turned half forward; the spear in the right hand, upright
+  // where there is room for it over its head, and sloped forward under a roof.
   // (A thrust from there: the spear comes down level before it, and goes out.)
   const jab = i.out * (1 - k);
-  body(0, i.bob, 0, i.lean, 0, 0, i.tall, i.broad);
-  const sF = fist(1, -0.66 - 0.06 * i.pace - give, -0.75, vA);
+  body(0, i.bob, 0, i.lean, 0, i.tall, i.broad);
+  const sF = fist(1, -0.2 - 0.06 * i.pace - give, 0.45, vA);
   const cYaw = 0.5;
   // A walking dwarf bears them a hand's breadth off the floor; one that stands, grounds them.
   const off = i.pace * (0.1 + 0.02 * Math.sin(i.ph * 2));
@@ -258,17 +245,10 @@ export function bear(i: Bearing, o: Borne): Borne {
   o.bx = T.bx * k;
   o.bz = T.bz * k;
   o.turn = T.turn * k;
-  // Behind its own shield, the shaft of its spear lies where its head would be: it leans along the wall, to
-  // its left, and has the shaft by its right ear. (Turned as it is, that is partly a lean back, and partly
-  // one to its own left.)
-  o.side = T.side * k;
-  o.lean = mix(i.lean, T.lean + 0.05 * i.out, k) - o.side * Math.sin(o.turn);
-  o.roll = o.side * Math.cos(o.turn);
+  o.lean = mix(i.lean, T.lean + 0.05 * i.out, k);
   // (In the wall, on the move: it steps on the spot, and rises a little between two steps.)
   const step = i.lift > 0 ? Math.sin(i.beat) * i.lift : 0;
-  // (The heads of a rank are level: a taller one sinks further on its legs, a shorter one less.)
-  const even = (i.tall - DWARF_SIZE.tall) * JOINT.neckY;
-  o.squat = Math.max(0, T.squat + even - (1 - Math.abs(step)) * W.step.bob * i.lift) * k;
+  o.squat = (T.squat - (1 - Math.abs(step)) * W.step.bob * i.lift) * k;
   const by = i.bob * (1 - k) - o.squat;
   // On its legs. At its side they swing as it strides, each all of a piece. In the wall each foot is set flat on
   // the ground where it is to stand, and the leg bent to it - and on the move each in turn is lifted and set down.
@@ -278,13 +258,11 @@ export function bear(i: Bearing, o: Borne): Borne {
   o.splay = T.splay * k;
   if (k > 0) {
     const flat = -Math.atan((i.broad / i.tall) * Math.tan(o.lean));
-    // (Leaning to its left, the hip at that side is lower and the other higher: each leg is bent to what is left under it.)
-    const dip = JOINT.hipX * i.broad * Math.sin(o.roll);
-    let b = leg(by, o.lean, i.tall, i.broad, T.feet[0] + step * W.step.fore, Math.max(0, step) * W.step.up - dip, o.splay);
+    let b = leg(by, o.lean, i.tall, i.broad, T.feet[0] + step * W.step.fore, Math.max(0, step) * W.step.up, o.splay);
     o.legA = mix(swing, b.thigh, k);
     o.shinA = mix(swing, b.shin, k);
     o.footA = mix(swing, flat, k);
-    b = leg(by, o.lean, i.tall, i.broad, T.feet[1] - step * W.step.fore, Math.max(0, -step) * W.step.up + dip, o.splay);
+    b = leg(by, o.lean, i.tall, i.broad, T.feet[1] - step * W.step.fore, Math.max(0, -step) * W.step.up, o.splay);
     o.legB = mix(-swing, b.thigh, k);
     o.shinB = mix(-swing, b.shin, k);
     o.footB = mix(-swing, flat, k);
@@ -302,7 +280,7 @@ export function bear(i: Bearing, o: Borne): Borne {
   o.spear.makeTranslation(0, -hold, 0).premultiply(mA).premultiply(mR.makeTranslation(handX, handY, handZ));
 
   // ---- the arms, laid on them
-  mInv.copy(body(o.bx, by, o.bz, o.lean, o.turn, o.roll, i.tall, i.broad)).invert();
+  mInv.copy(body(o.bx, by, o.bz, o.lean, o.turn, i.tall, i.broad)).invert();
   vA.set(S.gripX, S.gripLo, S.gripZ).applyMatrix4(o.shield);
   vB.set(S.gripX, S.gripHi, S.gripZ).applyMatrix4(o.shield);
   // (At its side it has the grip where its hand hangs; in the wall, low for the upper course and at the middle for the lower.)

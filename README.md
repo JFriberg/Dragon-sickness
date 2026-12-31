@@ -303,8 +303,7 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   long, twice a dwarf and more. A shield is a metre high and exactly as wide as a dwarf's place
   in the line: flat across the top with the corners taken off, straight down the sides, and
   drawn to **a point at the foot**; a low ridge runs down the middle, a band crosses its
-  shoulders, and in the middle of its top edge is **a cut for a spear to lie in**. Behind, in
-  the middle of it, is the grip: a shield is held **straight before its bearer**. Two of them,
+  shoulders, and in the middle of its top edge is **a cut for a spear to lie in**. Two of them,
   one stood on the other with the point of the upper lapped over the top of the lower, are as
   tall as the king in his armour to the tip of his crest.
   **Nothing is made twice.** A set that is worn keeps its place on its rack: while the king or
@@ -343,17 +342,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
     shield**: the front rank's between the two courses, the rear rank's over the top. Both
     ranks hold their spears **by the binding of dark leather** - the front rank at the fore end
     of it, the rank behind at the after end - so that **the points of both ranks stand in one
-    line** before the wall. **Each stands straight behind its own shield**, and so its spear
-    lies where its head would be: it leans to its left along the wall, and has the shaft by
-    its right ear - the front rank over its shoulder, the rear rank past its helm. And the
-    heads of a rank are level: a taller dwarf sinks further on its legs, a shorter one less.
+    line** before the wall.
   - **The shield line** is a single rank, **bent like a bow** towards whoever comes, the king
     at the middle of it and the furthest forward. Each stands behind its own shield, stood
     upright on its point, and faces outwards from the bow; the shields close edge to edge all
-    the way round it. It is twice as long as the wall and half as deep. Here nobody leans - a
-    head shows over the middle of every shield - and each has its spear by the hind end of the
-    binding, **the butt set against its breast**: so the spears of the line stand further out
-    than the wall's, and a thrust of them is shorter.
+    the way round it. It is twice as long as the wall and half as deep.
   - Either moves, but very slowly - and while it moves **every dwarf of it steps on the
     spot**, a foot at a time and all in time, behind shields that do not stir.
   - **The block goes through nobody.** Where a merchant on the road or a dwarf at its work
@@ -390,9 +383,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   before it, spears on the shoulder.
   While its hands are at work, what it carries stands on the floor behind it. The bag on its
   back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand
-  behind it. Under arms there is no bag: a shield on the left arm, by a grip in the middle of
-  it that a hand can be seen to hold - the arm comes across before the body to it - and a
-  spear in the right fist.
+  behind it. Under arms there is no bag: a shield on the left arm, by a grip a hand can be seen
+  to hold, and a spear in the right fist.
 - **How tall they are.** A dwarf stands 1.4 m, and so does a goblin when it straightens up;
   the people of the valley - merchants and raiders - stand 1.8 m.
 - **Stockpiles** (four cells by four and one high, behind a stone fence, under the mountain;
