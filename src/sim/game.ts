@@ -327,6 +327,14 @@ export function blockSpot(line: boolean, rank: number, off: number, out: { side:
 }
 
 /** What those who rob do on a night, by the throw of the dice: 1 they come to the gate, 2 they keep to the woods, 0 nobody comes. */
+/** A band there is word of, or that is here: see `Game.threats`. */
+export interface Threat {
+  who: 'raiders' | 'goblins';
+  part: number;
+  secs: number;
+  left: number;
+}
+
 export function raidPlan(r: number): number {
   return r < RAID.door ? 1 : r < RAID.door + RAID.lurk ? 2 : 0;
 }
@@ -436,7 +444,9 @@ export type GameEvent =
   | { type: 'door'; x: number; y: number; z: number; shut: boolean; kind: StructKind }
   /** A dwarf has taken up arms at a rack there, or laid them by. And the word has been given, to go armed or not. */
   | { type: 'armed'; x: number; y: number; z: number; on: boolean }
-  | { type: 'muster'; on: boolean; alone: boolean }
+  | { type: 'muster'; on: boolean; alone: boolean; band: number; again: boolean }
+  /** Word has come of a band that is on its way: who they are, and in how many seconds they are here. */
+  | { type: 'word'; of: 'raiders' | 'goblins'; secs: number }
   | { type: 'fall'; x: number; y: number; z: number; first: boolean }
   | { type: 'land'; x: number; y: number; z: number }
   | { type: 'cavern'; x: number; y: number; z: number }
@@ -851,6 +861,8 @@ export class Game {
   robbed = false;
   /** When those who rob set out, or -1; how many of them are still to come; and which end of the road they come from. */
   private raidAt = -1;
+  /** When word of them came: the wait for them is counted from then. */
+  raidFrom = 0;
   /** What they do tonight: nothing, come to the gate, or keep to the woods and come only if it stands open. */
   raidMode = 0;
   /** For the checks, and to show it: what they do every night, whatever the dice say. -1 leaves it to the dice. */
@@ -869,8 +881,12 @@ export class Game {
   /** A rack that has room for a set is in somebody's hands. */
   private rackBusy = false;
   private benchCalls = 0;
+  /** How many dwarfs the king takes with him when he goes armed: so many, where there are sets and dwarfs for them. None, and he goes by himself. */
+  bandSize: number = WAR.all;
   /** The king goes armed by himself: under arms, but no dwarf is called from its work. */
-  alone = false;
+  get alone(): boolean {
+    return this.muster && this.bandSize === 0;
+  }
   /** The block has its shields up: the wall. Down, it marches. */
   wall = false;
   private saidArms = false;
@@ -1429,9 +1445,15 @@ export class Game {
     this.raidLeft = 0;
     this.raidMode = !market ? 0 : this.raidFix >= 0 ? this.raidFix : raidPlan(this.rng.next());
     this.raidAt = this.raidMode ? this.time + RAID.after : -1;
+    this.raidFrom = this.time;
     this.raidSide = this.rng.int(2);
     if (this.gateKept) this.gateWant = this.gateShut ? -1 : 1;
     this.events.push({ type: 'dusk', market, kept: this.gateKept });
+    // Word of them comes with the dark, while there is time to arm: of those who would rob the market -
+    // whether they mean to come to the gate or to keep to the woods - and of the small folk, if they are
+    // coming for the gold tonight.
+    if (this.raidMode) this.events.push({ type: 'word', of: 'raiders', secs: RAID.after });
+    this.gobPlan();
   }
 
   /** Day breaks. */
@@ -1442,6 +1464,8 @@ export class Game {
     this.events.push({ type: 'dawn', robbed: this.robbed });
     // The first of the day's traders is not long in coming.
     this.nextTrader = Math.min(this.nextTrader, this.time + 20);
+    // And the small folk, if it is by day that they are coming for the gold.
+    this.gobPlan();
   }
 
   /** Whoever keeps the gate sees to it: the nearest dwarf who can get there runs to it. */
@@ -3290,20 +3314,20 @@ export class Game {
   /**
    * The call to arms, and the word to stand down. It is given at the king's rack and nowhere else: the
    * king takes his own set off it, and the dwarfs go to theirs - an even number of them, for the block
-   * has the king and half of them in its front rank, and the other half behind. `alone`: the king arms,
-   * and nobody is called to go with him. (Given again while they are under arms, it changes only that:
-   * the dwarfs are called, or lay their arms by and go back to their work.)
+   * has the king and half of them in its front rank, and the other half behind. `band`: how many of them
+   * he takes - none, and he arms alone. (Given again while they are under arms, it changes only that: more
+   * are called, or some lay their arms by and go back to their work.)
    */
-  setMuster(on: boolean, alone = false): string {
-    if (!on) alone = false;
+  setMuster(on: boolean, band: number = WAR.all): string {
+    band = Math.max(0, Math.min(WAR.all, Math.floor(band)));
     if (this.muster === on) {
-      if (on && this.alone !== alone) {
-        this.alone = alone;
+      if (on && this.bandSize !== band) {
+        this.bandSize = band;
         this.structVersion++;
         this.workVersion++;
         this.tendRacks();
         this.ranks();
-        this.events.push({ type: 'muster', on, alone });
+        this.events.push({ type: 'muster', on, alone: band === 0, band, again: true });
       }
       return '';
     }
@@ -3343,13 +3367,21 @@ export class Game {
       }
     }
     this.muster = on;
-    this.alone = alone;
+    // (At ease, what he said last is kept for the next call.)
+    if (on) this.bandSize = band;
     this.structVersion++;
     this.workVersion++;
     this.tendRacks();
     this.ranks();
-    this.events.push({ type: 'muster', on, alone });
+    this.events.push({ type: 'muster', on, alone: on && band === 0, band: this.bandSize, again: false });
     return '';
+  }
+
+  /** How many he takes with him is said: at once, if they are under arms - and for the next call to arms, if they are not. */
+  setBand(n: number): void {
+    n = Math.max(0, Math.min(WAR.all, Math.floor(n)));
+    if (this.muster) this.setMuster(true, n);
+    else this.bandSize = n;
   }
 
   /**
@@ -3480,10 +3512,11 @@ export class Game {
   }
 
   /**
-   * Who is to go armed. The king takes an even number of dwarfs with him - as many as there are whole sets
-   * for on the racks, less one if that is odd: those who keep no work first, and the nearest to a rack of
-   * them. When a set is made that makes another pair up, two more are called; and when there is one too
-   * many - a set is gone, or a dwarf - the odd one lays its arms by.
+   * Who is to go armed. The king takes as many dwarfs with him as he has said - or as there are whole sets
+   * for on the racks, if that is fewer: those who keep no work first, and the nearest to a rack of them.
+   * Whoever is called drops what it was doing where it stands, and goes for its set at once. When a set is
+   * made that one more is wanted for, one more is called; and when there is one too many - a set is gone,
+   * or a dwarf, or he has said fewer - the last lays its arms by.
    */
   private callUp(sets: number): void {
     if (!this.muster) {
@@ -3503,7 +3536,7 @@ export class Game {
     }
     const most = armed + Math.min(sets, coming + free);
     // (Where the king goes armed alone, nobody is wanted: whoever was called lays its arms by.)
-    const want = this.alone ? 0 : most - (most % 2);
+    const want = Math.min(this.bandSize, most);
     let have = armed + coming;
     if (have === want) return;
     // Too many: those still on their way to a rack stay at their work; then the last to arm lays its arms by.
@@ -3532,7 +3565,8 @@ export class Game {
           if (s.kind !== 'rack' || !s.built || s.remove || s.arms[0] + s.arms[1] + s.arms[2] <= 0) continue;
           near = Math.min(near, Math.abs(d.x - s.x) + Math.abs(d.z - s.z) + 2 * Math.abs(d.y - s.y));
         }
-        const score = near + (d.post >= 0 ? 1000 : 0) + (d.stun > 0 ? 300 : 0);
+        // (One that lately found no way to a rack is the last to be asked again.)
+        const score = near + (d.post >= 0 ? 1000 : 0) + (d.stun > 0 ? 300 : 0) + (this.time - d.rackFail < 30 ? 2000 : 0);
         if (score < bestD) {
           bestD = score;
           best = d;
@@ -3540,9 +3574,10 @@ export class Game {
       }
       if (!best) break;
       best.called = true;
-      // What it was about can wait: arms come first.
+      // What it was about is dropped where it stands: arms come first, and at once.
+      if (best.task && best.task.kind !== 'arm') this.dropTask(best);
       best.seen = -1;
-      best.wait = Math.min(best.wait, 0.2);
+      best.wait = 0;
       best.rackFail = -1000;
       have++;
     }
@@ -6706,6 +6741,20 @@ export class Game {
         }
       }
     }
+    // One who is called to arms goes for its set, before anything else - with whatever it has on its back -
+    // and takes up no other work until it has it.
+    if (d.called) {
+      if (this.rackCalls > 0 && this.time - d.rackFail > 2 && this.rackFirst(d)) return;
+      if (this.time - d.rackFail < 0.05) {
+        // There is no way from here to a rack with a set on it: somebody else is called in its place.
+        d.called = false;
+        this.workVersion++;
+      } else {
+        // Every place at the racks is taken, or enough looking has been done for now: it waits its turn there.
+        d.wait = 0.3;
+        return;
+      }
+    }
     if (d.load >= DWARF.pack) {
       d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
       return;
@@ -6713,8 +6762,6 @@ export class Game {
     if (this.calls.size > 0 && this.answerCall(d)) return;
     // Somebody is shut in a hole: a ladder is brought, before anything else.
     if (this.wayUrgent && this.time - this.wayWant < 12 && this.ladderWay(d)) return;
-    // One who is called to arms goes for its set, before anything else.
-    if (d.called && this.rackCalls > 0 && this.time - d.rackFail > 2 && this.rackFirst(d)) return;
     // One who keeps a furnace or the armourer's bench sees to that: before anything is dug, built or carried.
     if (d.post >= 0 && this.postWork(d)) return;
     // The mint is fed first too, and the workbench gone to.
@@ -10129,6 +10176,9 @@ export class Game {
 
   /** When they may next come; how many of a band are still to come out of the woods, and when the next does; which bank they come from. */
   gobAt: number = GOBLIN.first;
+  /** Word has come of them: when they will be here (or -1), and when the word came. */
+  gobDue = -1;
+  gobFrom = 0;
   private gobLeft = 0;
   private gobNext = 0;
   private gobSide = 0;
@@ -10139,6 +10189,44 @@ export class Game {
   /** Does the way in stand open: no gate, or one that is not shut? */
   get wayOpen(): boolean {
     return this.gateLevel < 1 || !this.gateShut;
+  }
+
+  /**
+   * The small folk of the woods smell gold: where there is more than a little of it, and the way in stands
+   * open - or is shut with no more than a gate they can beat down - they make up their minds to come for
+   * it. They do that at daybreak and at nightfall, and word of it comes at once: `after` seconds later
+   * they are here, whatever has been shut against them by then. Says whether they are coming.
+   */
+  gobPlan(after: number = GOBLIN.after): boolean {
+    if (this.gobDue >= 0 || this.gobLeft > 0 || this.time < this.gobAt || this.traders.some((t) => t.gob)) return false;
+    if (this.coinsOpen <= GOBLIN.gold || !(this.wayOpen || this.gateLevel <= GOBLIN.breaks)) return false;
+    // All of it lies behind doors that are shut: there is nothing here for them.
+    if (!this.coinsInReach()) return false;
+    this.gobFrom = this.time;
+    this.gobDue = this.time + after;
+    this.events.push({ type: 'word', of: 'goblins', secs: after });
+    return true;
+  }
+
+  /**
+   * For whoever shows it: each band there is word of, or that is here. While it is on its way, how far
+   * the wait for it has got (0 to 1) and the seconds that are left of it; once it is here, how many of it
+   * are left - those still to come out of the woods counted with those who have.
+   */
+  threats(): Threat[] {
+    const out: Threat[] = [];
+    let r = this.raidLeft, g = this.gobLeft;
+    for (const t of this.traders) {
+      if (!t.raid || t.dead > 0) continue;
+      if (t.gob) g++;
+      else r++;
+    }
+    const wait = (from: number, at: number): number => (at > from ? Math.max(0, Math.min(1, (this.time - from) / (at - from))) : 1);
+    if (r > 0) out.push({ who: 'raiders', part: 1, secs: 0, left: r });
+    else if (this.raidAt >= 0) out.push({ who: 'raiders', part: wait(this.raidFrom, this.raidAt), secs: Math.max(0, this.raidAt - this.time), left: 0 });
+    if (g > 0) out.push({ who: 'goblins', part: 1, secs: 0, left: g });
+    else if (this.gobDue >= 0) out.push({ who: 'goblins', part: wait(this.gobFrom, this.gobDue), secs: Math.max(0, this.gobDue - this.time), left: 0 });
+    return out;
   }
 
   private sayGob(what: 'come' | 'shut' | 'in' | 'stole' | 'gone', bit: number, n: number): void {
@@ -10567,6 +10655,8 @@ export class Game {
   set raidDue(at: number) {
     this.raidAt = at;
     if (at >= 0 && !this.raidMode) this.raidMode = 1;
+    // (Where it is not said when word of them came: the usual wait before they were due.)
+    if (at >= 0) this.raidFrom = at - RAID.after;
   }
 
   /** From a save: one of the valley folk at its table in the market, with so long still to stay. */
@@ -11435,18 +11525,15 @@ export class Game {
     }
     this.tendHoards();
     this.chat();
-    // The small folk of the woods smell gold: where there is more than a little of it, and the way in
-    // stands open - or is shut with no more than a gate they can beat down - they come for it.
-    if (this.gobLeft === 0 && this.time >= this.gobAt && this.coinsOpen > GOBLIN.gold && (this.wayOpen || this.gateLevel <= GOBLIN.breaks) && !this.traders.some((t) => t.gob)) {
-      if (this.coinsInReach()) {
+    // The small folk of the woods, of whom word came: now they are here, whatever has been shut against them since.
+    if (this.gobDue >= 0 && this.time >= this.gobDue) {
+      this.gobDue = -1;
+      if (this.gobLeft === 0 && !this.traders.some((t) => t.gob)) {
         this.gobLeft = GOBLIN.n;
         this.gobSide = this.rng.int(2);
         this.gobAt = this.time + GOBLIN.every;
         this.gobStole = 0;
         this.gobSaid = 0;
-      } else {
-        // All of it lies behind doors that are shut: there is nothing here for them. They think again in a while.
-        this.gobAt = this.time + GOBLIN.sniff;
       }
     }
     // What is planned that wants something made; and coal for the lights: two fills for every one there

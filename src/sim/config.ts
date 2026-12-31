@@ -248,6 +248,8 @@ export const SEAMS = { batch: 6, every: 1.5, far: 60, on: true };
 /** The king's band, and those it fights. */
 export const WAR = {
   hp: 100,
+  /** How many dwarfs the king takes with him when he has said "all of them": more than there will ever be. */
+  all: 99,
   /** Armour takes so many parts in a hundred off a blow: one that comes from in front, and one from the side or behind. */
   front: 99,
   side: 50,
@@ -336,8 +338,8 @@ export const GOBLIN = {
   gap: 0.9,
   every: 1500,
   first: 90,
-  /** With all the gold behind shut doors there is nothing for them: seconds before they think again. */
-  sniff: 20,
+  /** They make up their minds at daybreak or at nightfall, and word of it comes at once: so many seconds later they are here. */
+  after: 180,
   wood: { dx: 25, dz: 31 },
 };
 /** The four ways the block can face: into the mountain, east, out from it, west. */
@@ -456,8 +458,11 @@ export const RAID = {
    * in so far to beat on them.
    */
   lean: 0.34,
-  /** Seconds after nightfall that they set out, and between one and the next. */
-  after: 45,
+  /**
+   * Word of them comes at nightfall: so many seconds after it they set out - time enough to arm and to go
+   * out to meet them. And seconds between one and the next.
+   */
+  after: 180,
   gap: 2.5,
   walk: 3,
   /** Seconds they are at a shut gate, beating on it and shouting; and seconds they are at it in a market with nobody in it. */

@@ -276,7 +276,7 @@ function shields(line: boolean): void {
 
 /** The king is sent somewhere on foot, by a click with nothing in hand. */
 function wireOrders(): void {
-  // With the shields up a left click is the word for the spears: one thrust, and held, one after another.
+  // With the shields up the space bar is the word for the spears: one thrust, and held, one after another.
   marker.onThrust = (on) => {
     if (on) game.thrust(true);
     else game.thrustEnd();
@@ -341,6 +341,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   blend = null;
   input.lock(false);
   hud.closePanel();
+  hud.clearWords();
   link.mode = 'orbit';
   link.seenInside = false;
   mouth = null;
@@ -780,6 +781,8 @@ input.onKey = (raw, e) => {
     opening.key(code);
     return;
   }
+  // A message that stands on the screen is closed with Enter, before Enter is anything else.
+  if (code === 'Enter' && hud.closeWord()) return;
   if (hud.menuOpen) return;
   if (marker.key(code)) return;
   const step = e.shiftKey ? 10 : 1;
@@ -899,7 +902,7 @@ function hear(e: GameEvent): void {
       break;
     case 'gateBroken':
       sound.warn();
-      hud.toast(e.by === 'goblins' ? 'The goblins have beaten the gate down!' : 'The raiders have beaten the gate down!', 'bad', 10);
+      hud.toast(e.by === 'goblins' ? 'The goblins have beaten the gate down!' : 'The bandits have beaten the gate down!', 'bad', 10);
       break;
     case 'gateMended':
       sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
@@ -919,7 +922,7 @@ function hear(e: GameEvent): void {
             ? 'Night: keep the gate shut.'
             : e.kept
               ? 'Night: a dwarf is shutting the gate.'
-              : 'Night: shut the gate (G) against raiders.',
+              : 'Night: shut the gate (G) against bandits.',
           game.gateShut ? '' : 'bad', 10);
       } else hud.toast('', '', 4);
       break;
@@ -929,22 +932,22 @@ function hear(e: GameEvent): void {
     case 'raid':
       if (e.what === 'come') {
         sound.warn();
-        hud.toast(game.gateShut ? 'Raiders! The gate is shut.' : 'Raiders - and the gate is open!', 'bad', 9);
+        hud.toast(game.gateShut ? 'Bandits! The gate is shut.' : 'Bandits - and the gate is open!', 'bad', 9);
       } else if (e.what === 'shut') hud.toast('', '', 6);
       else if (e.what === 'in') {
         sound.warn();
-        hud.toast('Raiders are inside!', 'bad', 8);
+        hud.toast('Bandits are inside!', 'bad', 8);
       } else if (e.what === 'struck') {
         sound.warn();
-        hud.toast('Raiders are wrecking the market!', 'bad', 8);
+        hud.toast('Bandits are wrecking the market!', 'bad', 8);
       } else if (e.what === 'robbed') hud.toast('Market robbed: no trade tomorrow.', 'bad', 9);
       else if (e.what === 'woke') hud.toast('', 'bad', 11);
-      else if (e.what === 'opened') hud.toast('The raiders threw the gate open.', 'bad', 7);
+      else if (e.what === 'opened') hud.toast('The bandits threw the gate open.', 'bad', 7);
       else if (e.what === 'forced') {
         sound.warn();
-        hud.toast('Raiders forced the gate!', 'bad', 8);
+        hud.toast('Bandits forced the gate!', 'bad', 8);
       }
-      else hud.toast('The raiders left empty-handed.', 'good', 7);
+      else hud.toast('The bandits left empty-handed.', 'good', 7);
       break;
     case 'blow': {
       // Under the mountain a blow carries; at the gate it is heard from the hall behind it.
@@ -1002,10 +1005,18 @@ function hear(e: GameEvent): void {
       sound.clank(Math.max(0.25, nearness(e.x, e.y, e.z)));
       break;
     case 'muster':
-      if (e.on) sound.horn();
+      // (Said again while they are under arms, it is how many go with him that has changed: no horn for that.)
+      if (e.on && !e.again) sound.horn();
       hud.toast(
-        e.on ? (e.alone ? 'The king arms alone.' : 'To arms!')
-          : 'At ease.', '', 9);
+        !e.on ? 'At ease.'
+          : e.alone ? (e.again ? 'The king goes on alone.' : 'The king arms alone.')
+          : e.again ? (e.band >= WAR.all ? 'All who can go with the king.' : `${e.band} to go with the king.`)
+          : 'To arms!', '', e.again ? 4 : 9);
+      break;
+    case 'word':
+      // Word of a band on its way: a message that stays until it is read, and a count in the corner.
+      sound.warn();
+      hud.say(e.of, e.secs);
       break;
     case 'thrust':
       sound.stab(Math.max(0.2, nearness(e.x, e.y, e.z)));
@@ -1021,7 +1032,7 @@ function hear(e: GameEvent): void {
       // The first time the shields go up: how the spears are told to thrust.
       if (e.on && !saidJab) {
         saidJab = true;
-        hud.toast('Left-click to thrust: hold, and they go on. Right-click sends them - any way, as they stand; press and pull to turn them.', '', 12);
+        hud.toast('Space to thrust: hold, and they go on. Right-click sends them - any way, as they stand; press and pull to turn them, left-click to take it back.', '', 12);
       }
       break;
     case 'kingin':
@@ -1032,7 +1043,7 @@ function hear(e: GameEvent): void {
       sound.thud(Math.max(0.3, nearness(e.x, e.y, e.z)));
       if (e.who === 0) hud.toast(e.king ? 'The king is down!' : 'A dwarf is down.', 'bad', 6);
       // (Counted here: the game counts them at the start of a tick, and this one fell in the middle of it.)
-      else if (!game.traders.some((t) => t.raid && t.dead <= 0)) hud.toast(e.who === 2 ? 'The goblins are beaten.' : 'The raiders are beaten.', 'good', 6);
+      else if (!game.traders.some((t) => t.raid && t.dead <= 0)) hud.toast(e.who === 2 ? 'The goblins are beaten.' : 'The bandits are beaten.', 'good', 6);
       break;
     case 'goblins':
       if (e.what === 'come') {

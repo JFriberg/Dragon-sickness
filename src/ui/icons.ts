@@ -79,6 +79,10 @@ export const ICON = {
   axe: line('<path d="M5 20L14.5 8.5M13 4l7 7c-3 2-6 2-8 0s-1-5 1-7z"/>'),
   bin: line('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
   mouse: line('<rect x="7" y="3" width="10" height="18" rx="5"/><path d="M12 7v3"/>'),
+  // those who rob: a hood, and eyes in the dark of it
+  bandit: pic('<path d="M12 1.5C7.5 4.5 4.5 8.6 4.5 13.6c0 3 1.2 5.800 3 7.900h9c1.800-2.100 3-4.900 3-7.900 0-5-3-9.100-7.500-12.100z" fill="#8a6848" stroke="#ecd0a4" stroke-width="1.100" stroke-linejoin="round"/><path d="M12 7c-2.800 0-4.700 2.300-4.700 5.400 0 2.700 1.300 5.100 2.700 6.600h4c1.400-1.500 2.700-3.900 2.700-6.600C16.700 9.300 14.800 7 12 7z" fill="#15100c"/><path d="M7.400 13.400h9.200c-.200 2.100-1.300 4.100-2.600 5.600h-4c-1.300-1.500-2.400-3.500-2.600-5.600z" fill="#c2362c"/><circle cx="10" cy="11.200" r="1.100" fill="#ffe9c4"/><circle cx="14" cy="11.200" r="1.100" fill="#ffe9c4"/>'),
+  // the small folk of the woods: a green head with long ears
+  goblin: pic('<path d="M1.500 6.500l6.300 3-1 4.500zM22.500 6.500l-6.300 3 1 4.500z" fill="#4f7d32" stroke="#b9e08a" stroke-width="0.800" stroke-linejoin="round"/><path d="M12 4.500c3.600 0 5.800 2.600 5.800 6.200 0 4.300-2.600 8.300-5.800 8.300s-5.800-4-5.800-8.300c0-3.600 2.200-6.200 5.800-6.200z" fill="#6a9a40" stroke="#b9e08a" stroke-width="1"/><circle cx="9.800" cy="10.800" r="1.300" fill="#ffe36a"/><circle cx="14.200" cy="10.800" r="1.300" fill="#ffe36a"/><path d="M9.500 15l1.200 1 1.300-1 1.300 1 1.200-1" fill="none" stroke="#1d2a12" stroke-width="1.100" stroke-linecap="round" stroke-linejoin="round"/>'),
 } as const;
 
 /** The tools, each by its name in the menu (see `ToolId`). */

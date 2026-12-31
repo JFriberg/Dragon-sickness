@@ -4,7 +4,7 @@
 // been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
 // who is where with what.
 import { R_COUNT, R_ROCK, R_STONE } from './sim/blocks';
-import { CHUNKS, CS, CX, CZ, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
+import { CHUNKS, CS, CX, CZ, WAR, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
 import { Game } from './sim/game';
 
 const DB = 'dragon-sickness';
@@ -101,9 +101,14 @@ interface Saved {
   wrecks?: number[][];
   /** When those who rob by night are due, or -1. */
   raidAt?: number;
-  /** The dwarfs go armed; or the king does, by himself. */
+  /** The dwarfs go armed; or the king does, by himself (as games saved before he could say how many had it); and how many he takes with him. */
   muster?: boolean;
   alone?: boolean;
+  band?: number;
+  /** When word of those who rob came; and of the small folk of the woods, when they will be here and when word of them came. */
+  raidFrom?: number;
+  gobDue?: number;
+  gobFrom?: number;
   /** The king goes armed; what he and each dwarf have left of their hundred; where the block stands and faces, out of doors. */
   kingArmed?: boolean;
   kingHp?: number;
@@ -205,8 +210,10 @@ export function snapshot(game: Game, camera: CameraState): Saved {
       .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look, 0, t.deal] : [t.spot, 0, t.look, 1, t.deal])),
     wrecks: [...game.wrecks],
     raidAt: game.raidDue,
+    ...(game.raidDue >= 0 ? { raidFrom: game.raidFrom } : {}),
     muster: game.muster,
     ...(game.alone ? { alone: true } : {}),
+    band: game.bandSize,
     kingArmed: game.kingArmed,
     kingHp: game.kingHp,
     hp: game.dwarfs.map((d) => Math.round(d.hp * 10) / 10),
@@ -215,6 +222,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     ...(game.formed || game.wall ? { unit: [game.formed ? game.unitAt : -1, quarter(game.unitAng), game.unitX, game.unitZ, game.unitAng, game.wall ? (game.line ? 2 : 1) : 0] } : {}),
     hoards: game.hoards.map((h) => [h.x, h.y, h.z, ...h.cells.flatMap((k) => [k, game.piles.get(k)?.n ?? 0])]),
     gobAt: game.gobAt,
+    ...(game.gobDue >= 0 ? { gobDue: game.gobDue, gobFrom: game.gobFrom } : {}),
     ...(game.seamMarks.size > 0 ? { seams: [...game.seamMarks] } : {}),
     ...(game.seamLeft.size > 0 ? { seamsLeft: [...game.seamLeft] } : {}),
   };
@@ -302,12 +310,15 @@ export function restore(s: Saved): Game {
   for (const w of s.wrecks ?? []) game.wrecks.set(w[0], w[1]);
   for (const t of s.traders ?? []) game.restoreTrader(t[0], t[1], t[2], t[3] === 1, t[4]);
   game.raidDue = s.raidAt ?? -1;
+  if (s.raidFrom !== undefined) game.raidFrom = s.raidFrom;
   game.muster = s.muster === true;
-  game.alone = game.muster && s.alone === true;
+  game.bandSize = s.band ?? (s.alone === true ? 0 : WAR.all);
   game.kingArmed = s.kingArmed === true;
   game.kingHp = s.kingHp ?? game.kingHp;
   game.dwarfs.forEach((d, i) => (d.hp = s.hp?.[i] ?? d.hp));
   game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
+  game.gobDue = s.gobDue ?? -1;
+  game.gobFrom = s.gobFrom ?? 0;
   if (s.unit) game.restoreUnit(s.unit[0], s.unit[1], s.unit[2] ?? NaN, s.unit[3] ?? NaN, s.unit[4] ?? NaN, (s.unit[5] ?? 0) >= 1, s.unit[5] === 2);
   // What shows of coal and ore is found again; and what the dwarfs had marked of it themselves is theirs still.
   game.findSeams();

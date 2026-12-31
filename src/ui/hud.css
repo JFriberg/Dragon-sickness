@@ -127,6 +127,28 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 #knock kbd { color: #fff3d6; border-color: rgba(255, 243, 214, 0.5); margin-left: 3px; }
 #knock .bar { height: 3px; background: rgba(255, 255, 255, 0.12); margin-top: 10px; border-radius: 2px; overflow: hidden; }
 #knock .bar i { display: block; height: 100%; background: var(--rune); }
+/* Word of a band on its way: where a knock at the gate is shown, and below it if there is one. */
+#word { position: absolute; left: 50%; top: 150px; transform: translateX(-50%); padding: 12px 16px; text-align: center; width: 340px; border-color: rgba(255, 120, 70, 0.7) !important; z-index: 5; }
+#word.low { top: 300px; }
+#word h3 { margin: 0 0 6px; font: 600 17px var(--serif); color: #ffb08a; letter-spacing: 0.04em; }
+#word p { margin: 0 0 10px; color: var(--ink); line-height: 1.35; }
+#word p .ic { width: 30px; height: 30px; display: block; margin: 0 auto 6px; }
+#word p i { display: block; margin-top: 5px; font-style: normal; font-size: 12px; color: var(--dim, #b9b3a4); }
+#word .row { display: flex; justify-content: center; }
+#word kbd { color: #fff3d6; border-color: rgba(255, 243, 214, 0.5); margin-left: 3px; }
+/* Top right: a band on its way - a bar that fills until it is here - and then how many of it are left. */
+#topr > .p.threat { gap: 6px; border-color: rgba(255, 120, 70, 0.6) !important; pointer-events: auto; }
+#topr .threat .ic { width: 20px; height: 20px; display: block; }
+#topr .threat .track { width: 58px; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+#topr .threat .track i { display: block; height: 100%; width: 0; background: #ff7846; }
+#topr .threat b { display: none; min-width: 14px; text-align: center; font-size: 15px; color: #ffb08a; }
+#topr .threat.here .track { display: none; }
+#topr .threat.here b { display: block; }
+#topr .threat.here { background: rgba(120, 30, 14, 0.55); }
+/* The king's rack: how many go with him. */
+.panel .btns.step { align-items: center; }
+.panel .btns.step button { min-width: 26px; }
+.panel .btns.step .n { min-width: 22px; text-align: center; color: var(--gold); }
 
 #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 1.5px solid rgba(255, 255, 255, 0.75); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
 
