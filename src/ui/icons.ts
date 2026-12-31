@@ -44,6 +44,8 @@ export const RES_ICON: readonly string[] = [
   pic(`<path d="${SHIELD}" fill="#6f7c8c" ${EDGE}/><path d="M12 6v12M7.5 10h9" fill="none" stroke="#c3cad3" stroke-width="1.2"/>`),
   // spear
   pic(`<path d="M4 20L15 9" fill="none" stroke="#b59a6c" stroke-width="2" stroke-linecap="round"/><path d="M13.5 6.5L21 3l-3.5 7.5z" fill="#cfd6de" ${EDGE}/>`),
+  // mead: a keg on its side
+  pic(`<ellipse cx="12" cy="12" rx="8" ry="6.500" fill="#9a6a3c" ${EDGE}/><path d="M7 6.800v10.400M17 6.800v10.400" fill="none" stroke="#3a3530" stroke-width="1.600"/><circle cx="12" cy="12" r="1.300" fill="#f2c94c"/>`),
 ];
 
 /** The groups of tools, in the order of the menu. */
@@ -126,6 +128,12 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   hoard: line('<path d="M4 10a8 5 0 0 1 16 0v9H4zM4 12h16M12 11v4"/>'),
   door: line('<path d="M6 21V4h12v17M4 21h16M15 12v2"/>'),
   ingate: line('<path d="M4 21V4h16v17M2 21h20M12 4v17M9.5 12v2M14.5 12v2"/>'),
+  // a gate of iron plate: its rivets
+  irongate: line('<path d="M4 21V4h16v17M2 21h20M12 4v17M7 8h.01M7 16h.01M17 8h.01M17 16h.01M9.5 12v2M14.5 12v2"/>'),
+  // a battlement: teeth along the top of a wall
+  crenel: line('<path d="M3 20V9h4v4h3V9h4v4h3V9h4v11z"/>'),
+  // a guard stand: a halberd upright on its foot
+  guard: line('<path d="M12 21V3M8 21h8M12 5c3 0 5 2 5 5-2-1-3.500-1.500-5-1.500M12 6L9 8.500"/>'),
 };
 
 /** The smaller menus within a group, each by what it is called by (see `ToolSub`). */
@@ -133,4 +141,5 @@ export const SUB_ICON: Readonly<Record<string, string>> = {
   furnace: TOOL_ICON.furnace,
   light: line('<circle cx="12" cy="12" r="3.500"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/>'),
   treasury: RES_ICON[4],
+  gates: TOOL_ICON.gate,
 };

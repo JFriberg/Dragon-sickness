@@ -1,5 +1,5 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
-import { AIR, BLOCK, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
+import { AIR, BLOCK, CRENEL, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
 import { GATE_X, GATE_Z, GROUND, HOARD, TICK, cellKey } from './sim/config';
 import { COIN_STEPS } from './art/hoard';
 import type { Game } from './sim/game';
@@ -62,7 +62,7 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
   }
   const w = g.world;
   const back = GATE_Z - 3;
-  if (gate < 0 && (name === 'hall' || name === 'town')) gate = 3;
+  if (gate < 0 && (name === 'hall' || name === 'town' || name === 'watch')) gate = 3;
   if (gate > 0) g.raiseGate(gate);
   if (name === 'tunnel') {
     g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: back, x1: GATE_X + 1, y1: GROUND + 2, z1: back - 13 });
@@ -301,6 +301,56 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       for (const s of g.structs.values()) if (!s.built) g.raise(s);
       for (const s of g.structs.values()) if (s.kind === 'door') g.toggleDoor(s, false);
     }
+  } else if (name === 'watch') {
+    // A hold that keeps watch. A hall behind the gate, with two guard stands by its way in; a balcony cut in
+    // the face of the cliff over the gate, battlements along its edge - half of rock, half of dressed stone -
+    // and a flight of steps up to it from within. At the back of the hall two ways to a strongroom with coin
+    // in it: a wooden gate in the one, a metal gate in the other. And a mead barrel, with kegs in the stores.
+    open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+    const hz = back - 10;
+    open(g, GATE_X - 7, GROUND, hz - 10, GATE_X + 7, GROUND + 3, hz);
+    for (const px of [-4, 4]) for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz - 5, PILLAR);
+    // The balcony: two cells deep, seven wide, over the lintel; and the steps to it, east of the way in.
+    open(g, GATE_X - 3, GROUND + 5, GATE_Z - 2, GATE_X + 3, GROUND + 6, GATE_Z - 1);
+    open(g, GATE_X + 2, GROUND, back - 1, GATE_X + 9, GROUND + 2, back - 1);
+    open(g, GATE_X + 9, GROUND, back, GATE_X + 9, GROUND + 2, back);
+    for (let i = 0; i < 5; i++) {
+      open(g, GATE_X + 8 - i, GROUND + i, back, GATE_X + 8 - i, GROUND + i + 3, back);
+      w.set(GATE_X + 8 - i, GROUND + i, back, STAIRS + 1);
+    }
+    open(g, GATE_X + 3, GROUND + 5, back, GATE_X + 3, GROUND + 7, back);
+    for (let x = GATE_X - 3; x <= GATE_X + 3; x++) w.set(x, GROUND + 5, GATE_Z - 1, CRENEL | (x > GATE_X ? FINE : 0));
+    // The strongroom, and the two ways to it.
+    open(g, GATE_X - 4, GROUND, hz - 13, GATE_X - 3, GROUND + 2, hz - 11);
+    open(g, GATE_X + 3, GROUND, hz - 13, GATE_X + 4, GROUND + 2, hz - 11);
+    open(g, GATE_X - 6, GROUND, hz - 20, GATE_X + 6, GROUND + 3, hz - 14);
+    for (const px of [-3, 3]) for (let y = GROUND; y <= GROUND + 3; y++) w.set(GATE_X + px, y, hz - 17, PILLAR);
+    g.unlocked = true;
+    g.reach = 36;
+    yard(g, GATE_X + 4, hz - 3, 3);
+    g.stock(R_WOOD, 30);
+    g.stock(R_IRON, 30);
+    g.stock(R_COAL, 40);
+    g.stock(R_STONE, 80);
+    g.stock(R_MEAD, 4);
+    g.stock(R_LANTERN, 12);
+    for (const [lx, lz] of [[-7, -3], [7, -8], [-3, -10], [2, -10], [-6, -16], [6, -16], [0, -20]]) {
+      g.planBuild('lantern', { x0: GATE_X + lx, y0: GROUND + 2, z0: hz + lz, x1: GATE_X + lx, y1: GROUND + 2, z1: hz + lz });
+    }
+    g.layDown(GATE_X, GROUND, hz - 17, R_GOLD, 300);
+    g.layDown(GATE_X - 1, GROUND, hz - 18, R_GOLD, 120);
+    while (g.dwarfs.length < 8) {
+      const i = g.dwarfs.length;
+      g.addDwarf(GATE_X - 3 + (i % 4) * 2, GROUND, hz - 2 - ((i / 4) | 0) * 2);
+    }
+    g.resetClaims();
+    g.planStruct('ingate', GATE_X - 4, GROUND, hz - 12, 2);
+    g.planStruct('irongate', GATE_X + 3, GROUND, hz - 12, 2);
+    g.planStruct('guard', GATE_X - 3, GROUND, hz - 1, 2);
+    g.planStruct('guard', GATE_X + 2, GROUND, hz - 1, 2);
+    g.planStruct('meet', GATE_X - 5, GROUND, hz - 7, 1);
+    for (const s of g.structs.values()) if (!s.built) g.raise(s);
+    g.keepGate(true);
   } else if (name === 'bowl') {
     // A hall on four pillars with no other light in it: a fire bowl burning in the middle of its floor, one
     // that is out beside the stores, and a torch and a lantern on the far wall to measure it by.

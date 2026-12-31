@@ -54,6 +54,11 @@ export const GATEWORK = 33;
 export const PATH = 34;
 /** Snow on the heights. */
 export const SNOW = 35;
+/**
+ * A battlement: a low parapet with a merlon standing on it. It is built on the top of a wall. Nobody walks
+ * through it, but it is seen over, and shot over: a dwarf behind it looks out between the merlons.
+ */
+export const CRENEL = 37;
 /** A stone of the gate with a rune cut in it, which gives a little light. */
 export const RUNE = 36;
 /**
@@ -106,11 +111,13 @@ export const R_NUGGET = 11;
 export const R_ARMOUR = 12;
 export const R_SHIELD = 13;
 export const R_SPEAR = 14;
-export const R_COUNT = 15;
+/** Mead, by the keg: bought of the merchants, kept in the stores, and set up on a mead barrel's trestle to be drunk. */
+export const R_MEAD = 15;
+export const R_COUNT = 16;
 export const RES_NAME = [
-  'Rock', 'Coal', 'Iron ore', 'Iron', 'Gold coins', 'Wood', 'Torches', 'Lanterns', 'Ladders', 'Stone', 'Gold ore', 'Gold nuggets', 'Suits of armour', 'Shields', 'Spears',
+  'Rock', 'Coal', 'Iron ore', 'Iron', 'Gold coins', 'Wood', 'Torches', 'Lanterns', 'Ladders', 'Stone', 'Gold ore', 'Gold nuggets', 'Suits of armour', 'Shields', 'Spears', 'Kegs of mead',
 ] as const;
-export const RES_KEY = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder', 'stone', 'goldore', 'nugget', 'armour', 'shield', 'spear'] as const;
+export const RES_KEY = ['rock', 'coal', 'ore', 'iron', 'gold', 'wood', 'torch', 'lantern', 'ladder', 'stone', 'goldore', 'nugget', 'armour', 'shield', 'spear', 'mead'] as const;
 /**
  * How many of a thing go where one of anything else goes: in a dwarf's arms, and on a place in a
  * stockpile. Coins are small, and are carried by the chestful.
@@ -152,7 +159,7 @@ for (let id = 0; id < 256; id++) {
   if (b >= 16 && id < 128) {
     SOLID[id] = 1;
     const p = plain(b);
-    const model = p === PILLAR || (p >= STAIRS && p < STAIRS + 4) || (p >= PILLAR_BIG && p < PILLAR_BIG + 4);
+    const model = p === PILLAR || p === CRENEL || (p >= STAIRS && p < STAIRS + 4) || (p >= PILLAR_BIG && p < PILLAR_BIG + 4);
     if (!model) {
       OPAQUE[id] = 1;
       CUBE[id] = 1;
@@ -166,10 +173,10 @@ for (let id = 0; id < 256; id++) {
   }
 }
 for (let id = 0; id < 256; id++) DARK[id] = OPAQUE[id] || (id & 0x7f) === GATE_SHUT ? 1 : 0;
-for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PATH, SNOW]) DIGGABLE[id] = 1;
+for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, RUBBLE, BLOCK, PILLAR, CRENEL, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PATH, SNOW]) DIGGABLE[id] = 1;
 for (let q = 0; q < 4; q++) DIGGABLE[PILLAR_BIG + q] = 1;
 /** Every piece that is built, as it is of rock. */
-export const BUILT = [BLOCK, PILLAR, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PILLAR_BIG, PILLAR_BIG + 1, PILLAR_BIG + 2, PILLAR_BIG + 3] as const;
+export const BUILT = [BLOCK, PILLAR, CRENEL, STAIRS, STAIRS + 1, STAIRS + 2, STAIRS + 3, PILLAR_BIG, PILLAR_BIG + 1, PILLAR_BIG + 2, PILLAR_BIG + 3] as const;
 for (const id of BUILT) DIGGABLE[id | FINE] = 1;
 for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAGMA]) NATURAL[id] = 1;
 
@@ -198,6 +205,7 @@ HARD[CRYSTAL] = 2.2;
 HARD[RUBBLE] = 0.8;
 HARD[BLOCK] = 1.2;
 HARD[PILLAR] = 1.2;
+HARD[CRENEL] = 1.2;
 for (let d = 0; d < 4; d++) HARD[STAIRS + d] = 1.0;
 for (let q = 0; q < 4; q++) HARD[PILLAR_BIG + q] = 2.0;
 
@@ -208,6 +216,7 @@ YIELD[IRON] = R_ORE;
 YIELD[GOLD] = R_GOLD_ORE;
 YIELD[BLOCK] = R_ROCK;
 YIELD[PILLAR] = R_ROCK;
+YIELD[CRENEL] = R_ROCK;
 for (let d = 0; d < 4; d++) YIELD[STAIRS + d] = R_ROCK;
 for (let q = 0; q < 4; q++) YIELD[PILLAR_BIG + q] = R_ROCK;
 // What is built of stone is as hard to take down, and gives its stone back.
@@ -235,6 +244,8 @@ export const BLOCK_NAME: Record<number, string> = {
   [RUBBLE]: 'Rubble',
   [MAGMA]: 'Lava',
   [BLOCK]: 'Rock block',
+  [CRENEL]: 'Battlement',
+  [CRENEL | FINE]: 'Battlement of stone',
   [BLOCK | FINE]: 'Stone block',
   [PILLAR | FINE]: 'Pillar of stone',
   [STAIRS | FINE]: 'Stairs of stone',

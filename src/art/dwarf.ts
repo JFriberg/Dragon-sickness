@@ -63,7 +63,7 @@ export const JOINT = {
 };
 
 /** What a dwarf can have in its arms: the place of each in `DwarfParts.loads`. A basket is a little full, or heaped. */
-export const LOAD = { coal: 0, coalFull: 1, ore: 2, oreFull: 3, gold: 4, goldFull: 5, iron: 6, rock: 7, stone: 8, wood: 9, nugget: 10, coins: 11 } as const;
+export const LOAD = { coal: 0, coalFull: 1, ore: 2, oreFull: 3, gold: 4, goldFull: 5, iron: 6, rock: 7, stone: 8, wood: 9, nugget: 10, coins: 11, mead: 12 } as const;
 
 /**
  * How each of them is carried: how high its underside is and how far before the dwarf its middle, as it
@@ -86,6 +86,7 @@ export const CARRY: readonly Carry[] = [
   { y: 1.005, z: 0, hold: -2.3, roll: 0, shoulder: true },
   { y: 0.535, z: 0.34, hold: -1.02, roll: 0.2, shoulder: false },
   { y: 0.5, z: 0.33, hold: -0.98, roll: 0.16, shoulder: false },
+  { y: 1.0, z: 0, hold: -2.3, roll: 0, shoulder: true },
 ];
 
 let parts: DwarfParts | null = null;
@@ -373,10 +374,23 @@ export function dwarfParts(): DwarfParts {
     const dx = (rr(i, 4) - 0.5) * 0.3, dz = (rr(i, 5) - 0.5) * 0.17;
     coffer.push(at(c, dx, 0.735 + 0.03 * Math.max(0, 1 - Math.hypot(dx / 0.15, dz / 0.09)), 0.33 + dz));
   }
-  const coinLoad = model(coffer, { dist: 0.12, strength: 0.45, ground: null });
+  // (That was a coffer. Coin goes in a small bag now, as a merchant counts it out: the bag is made in Blender, and
+  // what stands in for it here is the heap of the coffer in a sack.)
+  const bag = [at(cyl(0.09, 0.15, 0.24, 9, { c: 0x8f6d45, vary: 0.06 }), 0, 0.62, 0.33), at(cyl(0.085, 0.05, 0.06, 9, { c: 0x8f6d45, vary: 0.06 }), 0, 0.77, 0.33), ...coffer.slice(-6).map((g) => g.translate(0, 0.07, 0))];
+  const coinLoad = model(bag, { dist: 0.12, strength: 0.45, ground: null });
+  // Mead: a keg on the shoulder, hooped.
+  const kegLoad = model(
+    [
+      at(cyl(0.16, 0.19, 0.25, 10, { c: 0x7a5a36, vary: 0.08 }).rotateX(Math.PI / 2), 0.37, 1.19, -0.125),
+      at(cyl(0.19, 0.16, 0.25, 10, { c: 0x7a5a36, vary: 0.08 }).rotateX(Math.PI / 2), 0.37, 1.19, 0.125),
+      ...[-0.15, 0.15].map((z) => at(cyl(0.192, 0.192, 0.035, 10, ironDark).rotateX(Math.PI / 2), 0.37, 1.19, z)),
+      at(cyl(0.03, 0.036, 0.03, 6, { c: 0xe2b23c, glow: 0.1, vary: 0 }), 0.37, 1.385, 0),
+    ],
+    { dist: 0.12, strength: 0.45, ground: null },
+  );
   const loads = [
     basketOf(false, coalLump), basketOf(true, coalLump), basketOf(false, oreLump), basketOf(true, oreLump), basketOf(false, goldLump), basketOf(true, goldLump),
-    ingot, rockLoad, stoneLoad, logs, nuggetLoad, coinLoad,
+    ingot, rockLoad, stoneLoad, logs, nuggetLoad, coinLoad, kegLoad,
   ];
 
   // The lantern: an iron frame with horn panes, and a flame in it. It hangs from the origin.

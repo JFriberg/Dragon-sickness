@@ -2,7 +2,7 @@
 // their barrows, rock on its way down, the works the dwarfs have built and what lies in the stockpiles,
 // what has been planned and not yet built, and the shape being marked out.
 import * as THREE from 'three';
-import { ARMS_CARRY, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
+import { ARMS_CARRY, CROSSBOW, CROSSBOW_FORE, HALBERD_GRIP, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
 import { GOBLIN_SIZE, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
 import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
@@ -14,9 +14,9 @@ import { DRESSED } from '../art/stone';
 import { FOLK_GEAR, flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
-import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
-import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_LIFT, A_RIG, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
+import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
+import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
 import { bear, borne, type Bearing, type Borne } from './bearing';
@@ -27,6 +27,10 @@ const mT = new THREE.Matrix4();
 const mO = new THREE.Matrix4();
 const vS = new THREE.Vector3();
 const vP = new THREE.Vector3();
+const vGX = new THREE.Vector3(), vGY = new THREE.Vector3(), vGZ = new THREE.Vector3(), vGA = new THREE.Vector3(), vGB = new THREE.Vector3();
+/** How the two arms of a guard are laid on what it holds: the one at +x, and the other. */
+const guardHold = { aRx: 0, aRy: 0, aLen: 1, bRx: 0, bRy: 0, bLen: 1 };
+const smoothStep = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
 const eT = new THREE.Euler();
 const cT = new THREE.Color();
 const STAR = new THREE.Color(1, 1, 1);
@@ -160,6 +164,7 @@ const GOODS: readonly (readonly [number, number, number])[] = [
   [R_GOLD, LOAD.coins, LOAD.coins],
   [R_IRON, LOAD.iron, LOAD.iron],
   [R_WOOD, LOAD.wood, LOAD.wood],
+  [R_MEAD, LOAD.mead, LOAD.mead],
   [R_ARMOUR, LOAD_ARMS, LOAD_ARMS],
   [R_SHIELD, LOAD_ARMS + 1, LOAD_ARMS + 1],
   [R_SPEAR, LOAD_ARMS + 2, LOAD_ARMS + 3],
@@ -232,6 +237,8 @@ function fullness(kind: number, n: number): number {
   if (kind === R_ARMOUR) return Math.min(3, Math.max(0, n - 1));
   if (kind === R_SHIELD) return n <= 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : 3;
   if (kind === R_SPEAR) return n <= 1 ? 0 : n <= 3 ? 1 : n <= 7 ? 2 : 3;
+  // Kegs too: one, three, five, and six or more.
+  if (kind === R_MEAD) return n <= 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : 3;
   if (kind === R_TORCH || kind === R_LANTERN || kind === R_LADDER) return n <= 2 ? 0 : n <= 5 ? 1 : n <= 11 ? 2 : 3;
   return Math.min(3, Math.max(0, Math.ceil((n / (PILE * BULK[kind])) * 4) - 1));
 }
@@ -295,6 +302,14 @@ export class ActorsView {
   private readonly borne: Borne = borne();
   // What stands on the weapon racks.
   private readonly rackSuits: Batch;
+  /** A guard's: its halberd, its crossbow - unspanned, and spanned with a bolt on it - and the bolts in the air. */
+  private readonly halberd: Batch;
+  private readonly crossbow: Batch;
+  private readonly crossbowSpanned: Batch;
+  private readonly boltB: Batch;
+  /** What stands on a guard stand besides its suit; and the cask on a trestle that has mead. */
+  private readonly guardGear: Batch;
+  private readonly meetKegs: Batch;
   private readonly rackShields: Batch;
   private readonly rackSpears: Batch;
   private readonly kingSuits: Batch;
@@ -431,13 +446,20 @@ export class ActorsView {
     this.rackShields = new Batch(al.shield, 8, mat, g);
     this.rackSpears = new Batch(al.spear, 8, mat, g);
     this.kingSuits = new Batch(al.kingRackSuit, 1, mat, g);
+    this.halberd = new Batch(al.halberd, 8, mat, g);
+    this.crossbow = new Batch(al.crossbow, 8, mat, g);
+    this.crossbowSpanned = new Batch(al.crossbowSpanned, 8, mat, g);
+    this.boltB = new Batch(al.bolt, 16, mat, g);
+    this.guardGear = new Batch(al.guardGear, 4, mat, g);
     const ml = meetLib();
+    this.meetKegs = new Batch(ml.keg, 4, mat, g);
     this.mug = new Batch(ml.mug, 36, mat, g);
     this.pipe = new Batch(ml.pipe, 36, mat, g);
     this.puff = new Batch(ml.puff, 108, mat, g);
     this.figures = [
       this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.thigh, this.shin, this.boot, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
       this.helm, this.cuirass, this.armPlate, this.cuisse, this.greave, this.sabaton, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff,
+      this.halberd, this.crossbow, this.crossbowSpanned,
     ];
     const v = villagerParts();
     this.vBody = new Batch(v.body, 8, mat, g);
@@ -497,7 +519,12 @@ export class ActorsView {
       plain('smithy', al.smithy);
       plain('rack', al.rack);
       plain('kingrack', al.kingRack);
-      plain('meet', ml.cask);
+      // The trestle stands whether there is mead or not: the cask is set on it while there is. (Planned, it is shown with one.)
+      plain('meet', ml.stand);
+      this.ghostGeo.set('meet', merge([ml.stand.clone(), ml.keg.clone()]));
+      // The guard stand: bare, as the racks are; what is on it is drawn over it.
+      plain('guard', al.guardStand);
+      this.ghostGeo.set('guard', merge([al.guardStand.clone(), al.guardGear.clone(), al.rackSuit.clone()]));
       // The iron furnace and the stone furnace have the same bins before them: the coal in them is one model.
       const coal = fg.coal.map(mk);
       const forge = lib.forge.map(mk), kiln = wl.kiln.map(mk), gold = wl.goldForge.map(mk), mint = mk(wl.mint);
@@ -515,10 +542,12 @@ export class ActorsView {
       const dl = doorLib();
       plain('door', dl.doorFrame);
       plain('ingate', dl.gateFrame);
-      this.doorLeaves.push(new Batch(dl.doorLeaf, 2, mat, g), new Batch(dl.gateLeaf[0], 2, mat, g), new Batch(dl.gateLeaf[1], 2, mat, g));
+      plain('irongate', dl.gateFrame);
+      this.doorLeaves.push(new Batch(dl.doorLeaf, 2, mat, g), new Batch(dl.gateLeaf[0], 2, mat, g), new Batch(dl.gateLeaf[1], 2, mat, g), new Batch(dl.ironLeaf[0], 2, mat, g), new Batch(dl.ironLeaf[1], 2, mat, g));
       // What is planned is shown shut, leaves and all.
       this.ghostGeo.set('door', merge([dl.doorFrame.clone(), dl.doorLeaf.clone().translate(-(0.5 - JAMB), 0, 0)]));
       this.ghostGeo.set('ingate', merge([dl.gateFrame.clone(), dl.gateLeaf[0].clone().translate(-(1 - JAMB), 0, 0), dl.gateLeaf[1].clone().translate(1 - JAMB, 0, 0)]));
+      this.ghostGeo.set('irongate', merge([dl.gateFrame.clone(), dl.ironLeaf[0].clone().translate(-(1 - JAMB), 0, 0), dl.ironLeaf[1].clone().translate(1 - JAMB, 0, 0)]));
     }
     for (let k = 0; k < lib.piles.length; k++) this.piles.push(lib.piles[k].map((geo) => new Batch(geo, 16, mat, g)));
     {
@@ -600,7 +629,10 @@ export class ActorsView {
       hang(this.gatePart('timberFrame', () => timberFrame(wide)), x0, 0);
       for (const side of [-1, 1]) hang(this.gatePart(`timberLeaf${side}`, () => timberLeaf(side)), side < 0 ? x0 : x0 + wide, side, LEAF_PIVOT);
     } else {
-      for (let i = 0; i < 2; i++) hang(this.gatePart(`greatLeaf${i}`, () => this.gateLeaves[i]), i === 0 ? x0 : x0 + wide, i === 0 ? -1 : 1);
+      // The great gate - or, past it, the iron gate and the gate of the king: leaves of the same size on the same hinges.
+      const lib = propLib();
+      const leaves = level >= 5 ? lib.gateKing : level === 4 ? lib.gateIron : this.gateLeaves;
+      for (let i = 0; i < 2; i++) hang(this.gatePart(`greatLeaf${Math.min(level, 5)}:${i}`, () => leaves[i]), i === 0 ? x0 : x0 + wide, i === 0 ? -1 : 1);
     }
     if (building) {
       // The scaffold stands clear of what is there, and as wide and as high as what is to come.
@@ -701,6 +733,23 @@ export class ActorsView {
     }
   }
 
+  /** How the arm at +x (`side` 1) or the other is turned to lay its fist on a point of the figure's own frame: into `guardHold`. */
+  private reach(side: number, p: THREE.Vector3, which: number): void {
+    const dx = p.x - side * JOINT.shoulderX, dy = p.y - JOINT.shoulderY, dz = p.z;
+    const d = Math.hypot(dx, dy, dz) || 1;
+    const rx = -Math.acos(Math.max(-1, Math.min(1, -dy / d))), ry = Math.atan2(dx, dz), len = Math.max(0.7, Math.min(1.07, d / 0.452));
+    const G = guardHold;
+    if (which === 0) {
+      G.aRx = rx;
+      G.aRy = ry;
+      G.aLen = len;
+    } else {
+      G.bRx = rx;
+      G.bRy = ry;
+      G.bLen = len;
+    }
+  }
+
   /** A limb that is laid on what it holds: turned about its joint as `part` turns it, and showing `len` of its length. */
   private limb(b: Batch, jx: number, jy: number, jz: number, rx: number, ry: number, len: number, colour: THREE.Color = WHITE): void {
     mT.makeRotationFromEuler(eT.set(rx, ry, 0, 'YXZ'));
@@ -748,11 +797,15 @@ export class ActorsView {
    * of it (1 the front, 2 behind; 3 in the single line), and `jab` how far its spear is out in a thrust (0 drawn back, 1 at its full reach).
    * `crown` is for the king: his helm is his own.
    * `rest` is what it is at where the idle gather: 0 nothing, 1 talk, 2 a pipe, 3 a mug.
+   * `guard` is for one that stands guard: it goes in the same plate, with a halberd in both hands and a
+   * crossbow on its back - or, when it shoots, the crossbow in its hands and the halberd on its back; `span`
+   * is then how long it is to its next bolt (1 just loosed, 0 ready), and `jab` the kick of the bolt just
+   * gone - or, with the halberd, how far a blow of it has come down.
    */
   private drawFigure(
     id: number, look: number, px: number, py: number, pz: number, face: number, act: number, swing: number,
     ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number, lifted = 0,
-    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false, rest = 0,
+    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false, rest = 0, guard = false, span = 0,
   ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = dwarfLook(look);
@@ -768,6 +821,7 @@ export class ActorsView {
     const C = carry >= 0 ? CARRIES[carry] : null;
     let held = 0;
     let inHand = false;
+    let gHeld = false, gun = false, gLow = 0, gPitch = 0, gChop = 0;
     const going = act === A_WALK || act <= 0;
     if (C && !stun && lifted < 0.5) held = going && !C.shoulder ? 1 : 2;
     const yaw = this.turned(id, face, dt);
@@ -879,7 +933,35 @@ export class ActorsView {
           }
         }
       }
-      if (armed && held === 0 && tool === 0 && lifted < 0.5 && (act === A_WALK || act <= 0)) {
+      if (guard && held === 0 && tool === 0 && lifted < 0.5) {
+        // A guard. Where its two fists are, in its own frame - and so where what they hold is.
+        gun = act === A_SHOOT;
+        if (gun) {
+          // The crossbow at its shoulder, levelled: lowered between bolts, to span it, and brought up again.
+          gLow = smoothStep((span - 0.12) / 0.14) * smoothStep((0.94 - span) / 0.08);
+          gPitch = 1.15 * gLow - 0.1 * jab * (1 - gLow);
+          const hy = 0.93 - 0.3 * gLow, hz = 0.3 - 0.03 * jab * (1 - gLow);
+          const cp = Math.cos(gPitch), sp = Math.sin(gPitch);
+          vGA.set(0.06, hy - 0.05 * cp + 0.06 * sp, hz - 0.05 * sp - 0.06 * cp);
+          vGB.set(0.03, hy - 0.05 * cp - 0.22 * sp, hz - 0.05 * sp + 0.22 * cp);
+          vGX.set(0.06, hy, hz);
+          headYaw = 0;
+          headPitch = 0.05 + 0.3 * gLow;
+          lean += 0.16 * gLow;
+        } else {
+          // The halberd across its body, head up over the shoulder at +x: brought down before it in a blow.
+          const q = act === A_HEW ? jab : 0;
+          const sway = act === A_WALK ? Math.sin(ph) * 0.02 * pace : breath * 0.006;
+          vGA.set(0.17 - 0.1 * q, 0.8 - 0.06 * q + sway, 0.3 + 0.22 * q);
+          vGB.set(-0.14 + 0.08 * q, 0.5 + 0.12 * q - sway, 0.27 - 0.13 * q);
+          lean += 0.2 * q;
+          gChop = q;
+        }
+        gHeld = true;
+        this.reach(1, vGA, 0);
+        this.reach(-1, vGB, 1);
+      }
+      if (armed && !guard && held === 0 && tool === 0 && lifted < 0.5 && (act === A_WALK || act <= 0)) {
         // Its hands are free: the shield in the hand at +x - a figure that faces +z has its left there - and the
         // spear in the other. Where they are, and how it stands to them, is worked out in true measure; its arms
         // are laid on their grips.
@@ -948,6 +1030,14 @@ export class ActorsView {
         this.limb(b, -JOINT.shoulderX, SY, 0, hold.pRx, hold.pRy, hold.pLen, c);
         this.limb(b, JOINT.shoulderX, SY, 0, hold.sRx, hold.sRy, hold.sLen, c);
       }
+    } else if (gHeld) {
+      // A guard's arms, laid on its halberd or its crossbow.
+      const G = guardHold;
+      for (const b of [this.arm, this.hand, this.armPlate]) {
+        const c = b === this.arm ? cloth : WHITE;
+        this.limb(b, JOINT.shoulderX, SY, 0, G.aRx, G.aRy, G.aLen, c);
+        this.limb(b, -JOINT.shoulderX, SY, 0, G.bRx, G.bRy, G.bLen, c);
+      }
     } else {
       this.part(this.arm, -JOINT.shoulderX, SY, 0, armL, cloth, 1, 0, rollL);
       this.part(this.arm, JOINT.shoulderX, SY, 0, armR, cloth, 1, yawR, rollR);
@@ -989,6 +1079,31 @@ export class ActorsView {
       this.part(this.pack, 0, 0, 0, 0);
       if (tool !== 1 && !stun) this.part(this.pickBack, 0, 0, 0, 0);
       for (let k = 0; k < ladders && k < 2; k++) this.part(this.ladderBack, k * 0.03, 0, -k * 0.065, 0, WHITE, 1, 0, k * 0.13 - 0.05);
+    } else if (guard) {
+      if (!stun) {
+        const l0 = this.lit[0], l1 = this.lit[1], l2 = this.lit[2];
+        const bow = gun && span < 0.12 ? this.crossbowSpanned : this.crossbow;
+        if (gHeld && gun) {
+          // The crossbow in its hands; the halberd on its back, its head over its shoulder.
+          mT.makeRotationX(gPitch).setPosition(vGX.x, vGX.y, vGX.z);
+          bow.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+          mT.makeRotationFromEuler(eT.set(0.07, 0, 0.13, 'YXZ')).setPosition(-0.1, 0.06, -0.3);
+          this.halberd.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+        } else {
+          if (gHeld) {
+            // The halberd, from the lower fist to the upper: its blade forward - and, as a blow comes down, under it.
+            vGY.subVectors(vGA, vGB).normalize();
+            vGX.set(0, -gChop, 1 - gChop).normalize();
+            vGX.addScaledVector(vGY, -vGX.dot(vGY)).normalize();
+            vGZ.crossVectors(vGX, vGY);
+            mT.makeBasis(vGX, vGY, vGZ).setPosition(vGB.x - vGY.x * HALBERD_GRIP[0], vGB.y - vGY.y * HALBERD_GRIP[0], vGB.z - vGY.z * HALBERD_GRIP[0]);
+          } else mT.makeRotationFromEuler(eT.set(0.07, 0, 0.13, 'YXZ')).setPosition(-0.1, 0.06, -0.3);
+          this.halberd.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+          // The crossbow on its back: its bow across its shoulders, a little askew, as a thing is that hangs by a strap.
+          mT.makeRotationFromEuler(eT.set(-Math.PI / 2, 0, 0.32, 'ZXY')).setPosition(0.03, 0.9 - CROSSBOW * CROSSBOW_FORE + 0.06, -0.265);
+          this.crossbow.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+        }
+      }
     } else if (!stun) {
       // Shield and spear are of one size, whoever bears them: they are set in the frame of its place, not of its body.
       mT.makeRotationY(yaw).setPosition(px, fy + lifted * LIFT_H, pz);
@@ -1044,8 +1159,8 @@ export class ActorsView {
     const wall = this.walled(d.id, set ? 1 : 0, dt);
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
-      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed, kind === 'arm' || kind === 'feed', wall, game.line ? 3 : d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
-      false, d.md <= 0 && !d.task ? d.rest : 0,
+      loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed || d.guard, kind === 'arm' || kind === 'feed', wall, game.line ? 3 : d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
+      false, d.md <= 0 && !d.task ? d.rest : 0, d.guard, d.guard ? Math.max(0, Math.min(1, d.shotT / (WAR.every * GUARD.reload))) : 0,
     );
   }
 
@@ -1125,6 +1240,21 @@ export class ActorsView {
         armL = -0.8 + Math.sin(time * 7 + t.id) * 0.25;
         lean = f < 0.34 ? 0.26 : 0.06;
         headPitch = 0.12;
+      } else if (raid && (t.state === 11 || t.state === 12) && t.md <= 0) {
+        // By their fire, waiting: stooped to it, their hands held out over it; now and then one looks round at the mountain.
+        const look = Math.sin(w * 0.37 + t.id) > 0.82 ? 1 : 0;
+        armL = -1.0 + Math.sin(w * 1.3) * 0.06;
+        armR = -1.05 + Math.sin(w * 1.1 + 1) * 0.06;
+        lean = 0.2;
+        headPitch = 0.18 * (1 - look);
+        headYaw = look * 1.1 + Math.sin(w * 0.6) * 0.12;
+      } else if (raid && t.job === 5 && t.state !== 6 && t.md <= 0) {
+        // At a door within: the cudgel on it, and a fist beside it.
+        const f = Math.max(0, Math.min(1, t.hit / RAID.bangEvery));
+        armR = ActorsView.blow(f);
+        armL = -1.5 + Math.sin(time * 9 + t.id * 2) * 0.5;
+        lean = f < 0.34 ? 0.22 : 0.04;
+        headPitch = -0.05;
       } else if (walking) {
         legA = Math.sin(ph) * 0.55 * pace;
         armL = legA * 0.75;
@@ -1317,6 +1447,23 @@ export class ActorsView {
       lean = 0.3 + 0.12 * pace;
       py += Math.abs(Math.cos(ph)) * 0.06 * pace;
       headYaw = Math.sin(w * 2) * 0.3;
+    } else if (t.job === 5) {
+      // At a door, or the gate: both fists on it by turns, and its whole weight after them.
+      const s = Math.sin(time * 13 + t.id * 1.7);
+      armL = -1.7 + s * 0.6;
+      armR = -1.7 - s * 0.6;
+      lean = 0.38 + Math.abs(s) * 0.14;
+      py += Math.max(0, s) * 0.05;
+      headPitch = -0.3;
+    } else if (t.state === 11 || t.state === 12) {
+      // By their fire: squatting on their heels round it, long hands to the flames, heads never still.
+      py -= 0.16;
+      legA = 0.5;
+      armL = -1.2 + Math.sin(w * 2.1) * 0.12;
+      armR = -1.25 + Math.sin(w * 1.7 + 1) * 0.12;
+      lean = 0.5;
+      headYaw = Math.sin(w * 1.4) * 0.7;
+      headPitch = -0.1;
     } else if (t.state === 8) {
       // Both hands in the gold, by turns.
       const s = Math.sin(time * 11 + t.id);
@@ -1414,6 +1561,8 @@ export class ActorsView {
       }
       case 'stairs':
         return (fine ? lib.stairsFine : lib.stairs)[stairDir(plan.id)];
+      case 'crenel':
+        return fine ? lib.crenelFine : lib.crenel;
       case 'bigpillar': {
         const same = (yy: number): boolean => w.get(x, yy, z) === plan.id || game.builds.get(cellKey(x, yy, z))?.id === plan.id;
         return (fine ? lib.pillarBigFine : lib.pillarBig)[plan.id & 3][same(y - 1) ? 0 : 1][same(y + 1) ? 0 : 1];
@@ -1493,20 +1642,21 @@ export class ActorsView {
 
   /** The works that stand: each where it is, turned the way its front faces, in the light that falls before it. */
   private rebuildStructs(game: Game): void {
-    let n = 0, racks = 0;
+    let n = 0, racks = 0, guards = 0;
     for (const s of game.structs.values()) {
       if (!s.built || !this.looks.has(s.kind)) continue;
       n++;
       if (isRack(s.kind)) racks++;
+      else if (s.kind === 'guard') guards++;
     }
     // There are never many of them: every model has room for as many as there are works.
     for (const b of this.workBatches) {
       b.reserve(n);
       b.begin();
     }
-    const onRacks = [this.rackSuits, this.rackShields, this.rackSpears, this.kingSuits];
+    const onRacks = [this.rackSuits, this.rackShields, this.rackSpears, this.kingSuits, this.guardGear, this.meetKegs];
     for (const b of onRacks) {
-      b.reserve(racks * RACK.cols.length);
+      b.reserve(b === this.guardGear || b === this.meetKegs ? n : racks * RACK.cols.length + guards);
       b.begin();
     }
     this.forgeSeen = 0;
@@ -1529,6 +1679,12 @@ export class ActorsView {
       // A furnace says how it stands by its fire: black coals when it is banked, red ones when it is lit, and flames over them when it is at work.
       (s.lit ? look.hot : s.on ? look.warm : look.cold).add(mO, this.lit[0], this.lit[1], this.lit[2]);
       if (s.kind === 'mint') this.mintAt.push({ s, lit: [this.lit[0], this.lit[1], this.lit[2]] });
+      // A trestle with mead has its cask on it; a guard stand whose guard is off duty has its suit, its halberd and its crossbow.
+      if (s.kind === 'meet' && s.held > 0) this.meetKegs.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (s.kind === 'guard' && s.arms[0] > 0) {
+        this.guardGear.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+        this.rackSuits.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      }
       if (isDoor(s.kind)) {
         // A door is seen from both sides: it is lit by the brighter of them.
         const l0 = this.lit[0], l1 = this.lit[1], l2 = this.lit[2];
@@ -1577,35 +1733,36 @@ export class ActorsView {
 
   /** The leaves of the doors within, as far open as each stands: they open away from their front, back against the wall. */
   private drawDoors(): void {
-    const [one, left, right] = this.doorLeaves;
-    let doors = 0, gates = 0;
+    const [one, left, right, ironL, ironR] = this.doorLeaves;
+    let doors = 0, gates = 0, irons = 0;
     for (const { s } of this.doorAt) {
       if (s.kind === 'door') doors++;
+      else if (s.kind === 'irongate') irons++;
       else gates++;
     }
     one.reserve(doors);
     left.reserve(gates);
     right.reserve(gates);
-    one.begin();
-    left.begin();
-    right.begin();
+    ironL.reserve(irons);
+    ironR.reserve(irons);
+    for (const b of this.doorLeaves) b.begin();
     for (const { s, lit } of this.doorAt) {
       const e = s.swing * s.swing * (3 - 2 * s.swing), a = e * 1.5;
       mO.makeRotationY(FRONT_TURN[s.dir]).setPosition(s.x + s.sx / 2, s.y, s.z + s.sz / 2);
-      const hang = (b: Batch, hx: number, turn: number): void => {
-        mPress.makeRotationY(turn).setPosition(hx, 0, 0);
+      // One that has been beaten down hangs open off its top hinge, sagging, until it is mended.
+      const sag = s.broken ? 1 : 0;
+      const hang = (b: Batch, hx: number, turn: number, side: number): void => {
+        mPress.makeRotationFromEuler(eT.set(sag * 0.09, turn, sag * side * 0.07, 'YXZ')).setPosition(hx, -sag * 0.05, 0);
         mB.multiplyMatrices(mO, mPress);
         b.add(mB, lit[0], lit[1], lit[2]);
       };
-      if (s.kind === 'door') hang(one, -(0.5 - JAMB), a);
+      if (s.kind === 'door') hang(one, -(0.5 - JAMB), a, 1);
       else {
-        hang(left, -(1 - JAMB), a);
-        hang(right, 1 - JAMB, -a);
+        hang(s.kind === 'irongate' ? ironL : left, -(1 - JAMB), a, 1);
+        hang(s.kind === 'irongate' ? ironR : right, 1 - JAMB, -a * (1 - sag * 0.25), -1);
       }
     }
-    one.end();
-    left.end();
-    right.end();
+    for (const b of this.doorLeaves) b.end();
   }
 
   /** The press of each mint: a stroke a second while it works - the arm swung round, the die driven down - and back up. */
@@ -1927,6 +2084,37 @@ export class ActorsView {
   }
 
   /** Bring the picture up to date. `alpha` is how far the present moment lies between two steps of the game. */
+  /** Bolts in the air: where each was loosed and where it goes, and how far along it is (0 to 1). */
+  private readonly bolts: { x: number; y: number; z: number; tx: number; ty: number; tz: number; t: number }[] = [];
+
+  /** A crossbow is loosed: a bolt flies from there to there. */
+  shoot(x: number, y: number, z: number, tx: number, ty: number, tz: number): void {
+    this.bolts.push({ x, y, z, tx, ty, tz, t: 0 });
+  }
+
+  /** The bolts in the air: each flies flat and fast, drops a little, and is gone when it is home. */
+  private drawBolts(dt: number): void {
+    const b = this.boltB, all = this.bolts;
+    for (let i = all.length - 1; i >= 0; i--) {
+      const o = all[i];
+      o.t += (dt * 38) / Math.max(1, Math.hypot(o.tx - o.x, o.ty - o.y, o.tz - o.z));
+      if (o.t >= 1) all.splice(i, 1);
+    }
+    b.reserve(all.length);
+    b.begin();
+    for (const o of all) {
+      const dx = o.tx - o.x, dy = o.ty - o.y, dz = o.tz - o.z;
+      const len = Math.hypot(dx, dy, dz) || 1;
+      // A little above the straight line in the middle of its flight.
+      const up = Math.sin(o.t * Math.PI) * len * 0.012;
+      const x = o.x + dx * o.t, y = o.y + dy * o.t + up, z = o.z + dz * o.t;
+      this.lightAt(Math.floor(x), Math.floor(y), Math.floor(z));
+      mO.makeRotationFromEuler(eT.set(-Math.asin(Math.max(-1, Math.min(1, dy / len))) - Math.cos(o.t * Math.PI) * 0.04, Math.atan2(dx, dz), 0, 'YXZ')).setPosition(x, y, z);
+      b.add(mO, Math.max(this.lit[0], 0.35), this.lit[1], this.lit[2]);
+    }
+    b.end();
+  }
+
   update(game: Game, alpha: number, time: number, dt: number): void {
     this.capT -= dt;
     if (this.capT <= 0) {
@@ -1959,6 +2147,7 @@ export class ActorsView {
     this.drawWrecks(game);
     for (const b of this.folk) b.end();
     this.drawGate(game, dt);
+    this.drawBolts(dt);
 
     const r = this.rocks;
     r.begin();

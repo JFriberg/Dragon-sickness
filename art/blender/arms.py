@@ -380,6 +380,136 @@ def spear_pieces():
     return [cone(0.027, 0.12, plate_d, seg=5).rot('x', math.pi).at(0, 0.06, 0), sh] + bound + each(spear_head(), lambda g: g.at(0, top, 0))
 
 
+# ---- what a guard has: a halberd for both hands, a crossbow on its back, and bolts for it ----------------------------------
+#
+# The halberd is a dwarf's: short for a polearm - it has to go under a roof two cells high - and heavy in the
+# head: a broad blade to hew with, a fluke behind it to hook with, and a spike over both. It is known from a
+# spear at any distance by that head, and by its length.
+
+HALBERD = 1.8
+HALBERD_GRIP = (0.5, 1.05)
+
+
+def halberd_pieces():
+    """Standing on its butt at the origin, its blade towards +x: flat in the plane of x and y."""
+    sock = HALBERD - 0.5
+    sh = cyl(0.023, 0.026, sock - 0.1, shaft, seg=6).at(0, 0.1 + (sock - 0.1) / 2, 0)
+    sh.tint(0x3e2c1c, 0.45, lambda v: tri(v[:, 1] * 7 + np.arctan2(v[:, 2], v[:, 0])) * 0.8)
+    ps = [cone(0.028, 0.11, plate_d, seg=5).rot('x', math.pi).at(0, 0.055, 0), sh]
+    lo, hi = HALBERD_GRIP
+    ps.append(cyl(0.029, 0.029, hi - lo, leather, seg=6).at(0, (lo + hi) / 2, 0))
+    ps += [cyl(0.034, 0.034, 0.035, leather, seg=6).at(0, y, 0) for y in (lo, hi)]
+    # The socket, and the langets that run down the shaft from it, riveted through.
+    ps.append(cyl(0.032, 0.036, 0.3, plate_d, seg=6).at(0, sock + 0.13, 0))
+    for z in (-1, 1):
+        ps.append(box(0.022, 0.3, 0.008, plate_d).at(0, sock - 0.16, z * 0.027))
+        for y in (sock - 0.26, sock - 0.08):
+            ps.append(rivet(0, y, z * 0.033, 0.011))
+    ps.append(torus(0.036, 0.01, trim, seg=6, sides=4).at(0, sock - 0.015, 0))
+    y0 = sock + 0.02
+    # The blade: broad, its edge a shallow curve from beard to horn - the body black from the forge, the edge ground bright.
+    inner = [(0.18, y0 - 0.1), (0.243, y0 + 0.008), (0.26, y0 + 0.14), (0.238, y0 + 0.27), (0.168, y0 + 0.375)]
+    outer = [(0.208, y0 - 0.135), (0.288, y0 - 0.005), (0.31, y0 + 0.14), (0.283, y0 + 0.287), (0.196, y0 + 0.417)]
+    body = [(0.022, y0 + 0.03)] + [(x + 0.006, y) for x, y in inner] + [(0.022, y0 + 0.23)]
+    ps.append(prism(body, 0.022, plate_d).at(0, 0, -0.011))
+    # (The bevel: a band from the body out to the edge, thin as the edge is.)
+    ps.append(prism(outer + inner[::-1], 0.008, steel.but(flat=True)).at(0, 0, -0.004))
+    # (A hole through it, as their smiths cut one: it lightens the head, and the eye knows the weapon by it.)
+    ps.append(box(0.05, 0.05, 0.026, Skin(0x15171a, edge=0, ao=0)).rot('z', 0.785).at(0.15, y0 + 0.14, 0))
+    # The fluke behind: a hook to pull a shield down by.
+    fluke = [(-0.022, y0 + 0.06), (-0.2, y0 - 0.02), (-0.13, y0 + 0.12), (-0.022, y0 + 0.2)]
+    ps.append(prism(fluke, 0.018, plate_d).at(0, 0, -0.009))
+    # And the spike over both.
+    ps.append(loft([(sock + 0.26, 0.03, 0.014), (sock + 0.31, 0.04, 0.016), (HALBERD, 0.002, 0.001)], steel.but(flat=True), seg=4, steps=1, turn=0.0))
+    return ps
+
+
+CROSSBOW = 0.62  # the length of its tiller
+BOLT = 0.36
+
+
+def bolt_pieces():
+    """A bolt lying along z about its middle, its head towards +z: short, thick, with two vanes of leather."""
+    h = BOLT / 2
+    ps = [cyl(0.009, 0.009, BOLT - 0.07, oak, seg=5).rot('x', X90).at(0, 0, -0.035 + 0.035)]
+    ps.append(loft([(0, 0.016, 0.016), (0.075, 0.001, 0.001)], steel.but(flat=True), seg=4, steps=1).rot('x', X90).at(0, 0, h - 0.075))
+    for a in (0.5, -0.5):
+        ps.append(box(0.002, 0.036, 0.09, Skin(0x8a7350, rough=0.9)).rot('z', a).at(0, 0, -h + 0.06))
+    return ps
+
+
+def crossbow_pieces(loaded=False):
+    """A crossbow as it is held to shoot: its tiller along z about the hand, its bow across x at the fore end, the
+    stirrup before that. Unspanned unless `loaded`: then the string is back on the nut, and a bolt lies in the groove."""
+    ps = []
+    L = CROSSBOW
+    z0, z1 = -L * 0.44, L * 0.56
+    till = box(0.05, 0.056, L, oak, bevel=0.012).at(0, 0, (z0 + z1) / 2)
+    till.tint(0x3a2a1a, 0.5, lambda v: tri(v[:, 2] * 23 + v[:, 0] * 40) * 0.7)
+    ps.append(till)
+    # The butt: deeper than the rest of it, for the shoulder.
+    ps.append(box(0.054, 0.1, 0.13, oak_d, bevel=0.014).at(0, -0.018, z0 + 0.065))
+    # The bow: a lath of steel, lashed into the fore end, its arms swept back.
+    bz = z1 - 0.07
+    arms = [(-0.31, 0, bz - 0.1), (-0.2, 0, bz - 0.035), (0, 0, bz), (0.2, 0, bz - 0.035), (0.31, 0, bz - 0.1)]
+    pull = 0.2 if loaded else 0.0
+    if loaded:
+        arms = [(-0.29, 0, bz - 0.14), (-0.19, 0, bz - 0.05), (0, 0, bz), (0.19, 0, bz - 0.05), (0.29, 0, bz - 0.14)]
+    ps.append(tube(arms, [0.011, 0.016, 0.02, 0.016, 0.011], steel.but(flat=True), sides=4, steps=2).scale(1, 1.5, 1))
+    ps.append(box(0.07, 0.074, 0.06, leather, bevel=0.01).at(0, 0, bz))
+    tipz = arms[0][2]
+    ps.append(tube([(arms[0][0], 0.012, tipz), (0, 0.036, tipz - pull), (arms[-1][0], 0.012, tipz)], 0.006, Skin(0xd6caa8, rough=0.9, edge=0), sides=3, steps=1))
+    # The stirrup the foot goes in to span it.
+    ps.append(torus(0.045, 0.008, plate_d, seg=8, sides=4).rot('z', X90).scale(1, 1.25, 1).at(0, 0, z1 + 0.04))
+    # The nut and the long tickler under it.
+    ps.append(cyl(0.017, 0.017, 0.03, trim, seg=6).rot('z', X90).at(0, 0.03, bz - 0.3))
+    ps.append(box(0.012, 0.012, 0.24, plate_d).rot('x', 0.1).at(0, -0.045, bz - 0.4))
+    # A plate of iron over the top of the tiller where the string runs.
+    ps.append(box(0.036, 0.006, 0.3, plate_d).at(0, 0.03, bz - 0.15))
+    if loaded:
+        ps += each(bolt_pieces(), lambda g: g.at(0, 0.042, bz - 0.3 + BOLT / 2 + 0.02))
+    return ps
+
+
+# The guard stand: a cell of floor. A stump for the suit, as on the racks; behind it a post with a peg in its head
+# that the crossbow hangs from by its stirrup, its bow over the helm like a pair of horns; and at the post's
+# side a cup and a fork that the halberd stands in. By those two it is told from a rack at a glance.
+GUARD = dict(plinth=0.14, suitZ=0.2, postZ=-0.36, bowX=-0.19, bowY=1.66, halX=0.25, halZ=-0.3)
+
+
+def guard_stand_pieces():
+    G = GUARD
+    ps = [chisel(box(0.94, G['plinth'], 0.94, stone_d, bevel=0.022)).at(0, G['plinth'] / 2, 0)]
+    stump(ps, 0, G['plinth'], G['suitZ'])
+    # The post: oak, squared, on a foot of iron; a cross-piece under its head, and the peg.
+    post = box(0.1, 1.8 - G['plinth'], 0.1, oak_d, bevel=0.014).at(0, (1.8 + G['plinth']) / 2, G['postZ'])
+    post.tint(0x3a2a1a, 0.5, lambda v: tri(v[:, 1] * 17 + v[:, 0] * 30) * 0.7)
+    ps.append(post)
+    ps.append(box(0.15, 0.09, 0.15, plate_d, bevel=0.012).at(0, G['plinth'] + 0.045, G['postZ']))
+    ps.append(box(0.13, 0.04, 0.13, plate_d, bevel=0.01).at(0, 1.82, G['postZ']))
+    ps.append(box(0.56, 0.07, 0.07, oak_d, bevel=0.012).at(-0.03, 1.6, G['postZ']))
+    for s in (-1, 1):
+        ps.append(box(0.2, 0.05, 0.05, oak_d, bevel=0.008).rot('z', s * 0.785).at(s * 0.1, 1.5, G['postZ']))
+    # The peg, at the end of the cross-piece: the crossbow hangs clear of the post, where it can be seen whole.
+    ps.append(cyl(0.014, 0.014, 0.12, plate_d, seg=6).rot('x', X90).at(G['bowX'], G['bowY'] + 0.045, G['postZ'] + 0.08))
+    ps.append(cyl(0.024, 0.024, 0.012, plate_d, seg=6).rot('x', X90).at(G['bowX'], G['bowY'] + 0.045, G['postZ'] + 0.14))
+    # For the halberd: a cup of iron in the plinth, and a fork on an arm from the post.
+    ps.append(cyl(0.05, 0.055, 0.04, plate_d, seg=8).at(G['halX'], G['plinth'] + 0.02, G['halZ']))
+    ps.append(box(G['halX'] + 0.02, 0.03, 0.03, plate_d).at(G['halX'] / 2, 1.22, G['postZ'] + 0.02))
+    for s in (-1, 1):
+        ps.append(box(0.016, 0.05, 0.1, plate_d).at(G['halX'] + s * 0.04, 1.22, G['halZ'] + 0.01))
+    return ps
+
+
+def guard_gear_pieces():
+    """What stands on it besides the suit: the halberd in its fork, and the crossbow hung from the peg."""
+    G = GUARD
+    ps = each(halberd_pieces(), lambda g: g.rot('y', 0.6).at(G['halX'], G['plinth'] + 0.03, G['halZ']))
+    # (Hung by the stirrup: its fore end up, its top to the post.)
+    ps += each(crossbow_pieces(), lambda g: g.rot('x', -X90).at(G['bowX'], G['bowY'] - CROSSBOW * 0.56 - 0.01, G['postZ'] + 0.1))
+    return ps
+
+
 # ---- what a dwarf carries of them, and how they lie in the stores ---------------------------------------------------------
 
 
@@ -648,6 +778,12 @@ def build():
     obs.append(P('kingRack', king_rack_pieces(), ao=(0.3, 0.7), edge=0.4, ground=0.0))
     obs.append(P('kingRackSuit', rack_suit(True), ao=(0.2, 0.6), edge=0.45))
     obs.append(P('smithy', smithy_pieces(), ao=(0.3, 0.7), edge=0.4, ground=0.0))
+    obs.append(P('halberd', halberd_pieces(), ao=None, edge=0.45))
+    obs.append(P('crossbow', crossbow_pieces(), ao=None, edge=0.4))
+    obs.append(P('crossbowSpanned', crossbow_pieces(True), ao=None, edge=0.4))
+    obs.append(P('bolt', bolt_pieces(), ao=None, edge=0.35))
+    obs.append(P('guardStand', guard_stand_pieces(), ao=(0.3, 0.7), edge=0.4, ground=0.0))
+    obs.append(P('guardGear', guard_gear_pieces(), ao=(0.2, 0.5), edge=0.45))
     return {o.name: len(o.data.polygons) for o in obs}
 
 
@@ -674,6 +810,16 @@ def lineup(group='preview'):
     st('krack', 'kingRack', (12.2, 0, 0))
     st('krs', 'kingRackSuit', (12.2, 0, 0))
     st('smithy', 'smithy', (15.5, 0, 0))
+    # The guard stand, full and bare; and what a guard has, by a spear for the size of it.
+    st('gstand', 'guardStand', (18.5, 0, 0))
+    st('gsuit', 'rackSuit', (18.5, 0, 0))
+    st('ggear', 'guardGear', (18.5, 0, 0))
+    st('gstand0', 'guardStand', (20, 0, 0))
+    st('halberd', 'halberd', (21.2, 0, 0))
+    st('spear2', 'spear', (21.7, 0, 0))
+    st('xbow', 'crossbow', (22.5, 0.9, 0))
+    st('xbow1', 'crossbowSpanned', (23.4, 0.9, 0))
+    st('bolt', 'bolt', (24.1, 0.9, 0))
     # A dwarf under the armour, to see that it fits.
     for n, m, at in (('head', 'head', (0, NK, 0)), ('b0', 'beard0', (0, NK, 0)), ('hand1', 'hand', (SHOULDER_X, 0.9, 0)), ('hand-1', 'hand', (-SHOULDER_X, 0.9, 0)), ('arm1', 'arm', (SHOULDER_X, 0.9, 0)), ('arm-1', 'arm', (-SHOULDER_X, 0.9, 0)), ('thigh1', 'thigh', (0.115, 0.42, 0)), ('thigh-1', 'thigh', (-0.115, 0.42, 0)), ('shin1', 'shin', (0.115, 0.42 - KNEE, 0)), ('shin-1', 'shin', (-0.115, 0.42 - KNEE, 0)),
                      ('boot1', 'boot', (0.115, 0.42 - ANKLE, 0)), ('boot-1', 'boot', (-0.115, 0.42 - ANKLE, 0))):

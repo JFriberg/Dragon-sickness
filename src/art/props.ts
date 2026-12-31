@@ -403,6 +403,33 @@ function stairs(): Geo {
   return fit('stairs', model(parts, false));
 }
 
+/**
+ * A battlement: a sill as high as a dwarf's chest over the whole of its cell, and a tooth on the middle of
+ * it as high as the dwarf. A row of them is a wall with gaps in it, whichever way it runs.
+ */
+function crenel(): Geo {
+  const parts: Geo[] = [at(box(1, 0.46, 1, stone), 0, 0.23, 0), at(box(0.62, 0.42, 0.62, stone), 0, 0.67, 0), at(box(0.68, 0.12, 0.68, stone), 0, 0.94, 0)];
+  return fit('crenel', model(parts, false));
+}
+
+/** The same of rock as it was dug: rough blocks laid dry, and one great stone stood on end. */
+function crenelRaw(): Geo {
+  const parts: Geo[] = [];
+  const r = rnd(211);
+  for (const [x0, x1, z0, z1] of [[-0.5, -0.02, -0.5, 0.04], [-0.02, 0.5, -0.5, -0.06], [-0.5, 0.08, 0.04, 0.5], [0.08, 0.5, -0.06, 0.5]]) {
+    const c = Convex.box(x1 - x0, 0.46, z1 - z0);
+    for (const [nx, nz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) knock(c, nx, 0.4 + r() * 0.8, nz, 0.02 + r() * 0.03);
+    c.move((x0 + x1) / 2, 0.23, (z0 + z1) / 2);
+    parts.push(c.geo(rawSkin(parts.length)));
+  }
+  const tooth = Convex.box(0.64, 0.56, 0.64);
+  for (let s = 0; s < 4; s++) knock(tooth, Math.cos(0.8 + s * 1.57), 0, Math.sin(0.8 + s * 1.57), 0.05 + r() * 0.04);
+  for (let s = 0; s < 5; s++) knock(tooth, Math.cos(s * 1.3), 0.8 + r(), Math.sin(s * 1.3), 0.04 + r() * 0.05);
+  tooth.move(0, 0.71, 0);
+  parts.push(tooth.geo(rawSkin(1)));
+  return fit('crenelRaw', model(parts, { dist: 0.16, strength: 0.6, ground: null }));
+}
+
 // ---- works: what the dwarfs build that is bigger than a cell -------------------------------------------
 // Each stands about the middle of its floor, with its front towards +z.
 
@@ -1063,6 +1090,42 @@ export function gateLeaf(side: number): Geo {
   return made('valley', side < 0 ? 'gate0' : 'gate1', () => model(parts, false));
 }
 
+/**
+ * A leaf of the two gates past the great one, of its size and about its hinge: the iron gate - oak under
+ * black plate, riveted, with two rows of spikes without - and the gate of the king, which is that gate
+ * with gold let into it and the king's runes burning on it.
+ */
+export function gateLeafIron(side: number, king: boolean): Geo {
+  const name = `${king ? 'gateKing' : 'gateIron'}${side < 0 ? 0 : 1}`;
+  return made('valley', name, () => {
+    const parts: Geo[] = [];
+    const dir = -side;
+    const gold = { c: 0xe0ae3a, metal: 0.95, rough: 0.3, glow: 0.14 };
+    const rivet = king ? gold : { c: C.bar, metal: 0.9 };
+    for (let r = 0; r < 5; r++) {
+      for (let c = 0; c < 3; c++) parts.push(at(box(0.44, 0.762, 0.154, { c: (r + c) % 2 ? 0x5a616b : 0x474c55, metal: 0.88, rough: 0.5, vary: 0.07 }, 0.007), dir * (0.075 + 0.455 * (c + 0.5)), 0.04 + 0.776 * (r + 0.5), 0));
+      for (let c = 0; c < 4; c++) for (const z of [-0.085, 0.085]) parts.push(at(ball(0.03, rivet, 5, 4), dir * Math.min(1.39, Math.max(0.125, 0.075 + 0.455 * c)), Math.max(0.1, 0.04 + 0.776 * r), z));
+    }
+    parts.push(at(box(0.1, 3.96, 0.21, iron), dir * 0.05, 1.98, 0), at(box(0.075, 3.96, 0.2, iron), dir * 1.4625, 1.98, 0));
+    for (const y of [0.42, 1.97, 3.5]) parts.push(at(cyl(0.085, 0.085, 0.42, 8, iron), 0, y, 0));
+    for (const y of [1.2, 2.36]) {
+      parts.push(at(box(1.3, 0.09, 0.03, iron), dir * 0.76, y, 0.085));
+      for (let i = 0; i < 6; i++) parts.push(at(cone(0.05, 0.17, 4, { c: C.bar, metal: 0.9 }).rotateX(Math.PI / 2), dir * (0.2 + i * 0.224), y, 0.18));
+    }
+    for (const z of [-0.105, 0.105]) parts.push(at(torus(0.11, 0.02, 10, 5, rivet).rotateX(Math.PI / 2), dir * 1.18, 1.62, z));
+    if (king) {
+      const glow = { c: 0xffc94a, glow: 1.1 };
+      for (const z of [-0.083, 0.083]) {
+        for (const y of [0.11, 3.85]) parts.push(at(box(1.3, 0.07, 0.016, gold), dir * 0.76, y, z));
+        parts.push(at(box(0.06, 3.74, 0.016, gold), dir * 1.39, 1.98, z));
+        for (const up of [-1, 1]) parts.push(at(box(Math.hypot(0.56, 0.6), 0.075, 0.018, gold).rotateZ(dir * up * Math.atan2(0.6, 0.56)), dir * 1.22, 3.02 + up * 0.3, z));
+        parts.push(at(box(0.05, 0.46, 0.02, glow), dir * 1.27, 3.02, z));
+      }
+    }
+    return model(parts, false);
+  });
+}
+
 // ---- what grows ------------------------------------------------------------------------------------
 
 const BARK = 0x5d4630;
@@ -1404,6 +1467,14 @@ function piles(): Geo[][] {
   }
 
   // Each stage as it was made in Blender (`art/blender/stores.py`), or as it is built here when it was not.
+  // Kegs: each a belly, a hoop round it, and a seal of yellow wax on its head.
+  const meadAll: Geo[] = [];
+  for (const [c, row] of [[0, 0], [-1, 0], [1, 0], [-0.5, 1], [0.5, 1], [0, 2]]) {
+    const x = c * 0.306, y = 0.19 + row * 0.26;
+    meadAll.push(at(cyl(0.15, 0.15, 0.5, 9, { c: 0x7a5a36, vary: 0.08 }).rotateX(X90), x, y, 0));
+    meadAll.push(at(cyl(0.155, 0.155, 0.3, 9, iron, true).rotateX(X90), x, y, 0));
+    meadAll.push(at(cyl(0.05, 0.05, 0.01, 6, { c: 0xe2b23c, glow: 0.1, vary: 0 }).rotateX(X90), x, y, 0.252));
+  }
   const from = (name: string, stages: (() => Geo)[]): Geo[] => stages.map((g, s) => made('stores', `${name}${s}`, g));
   return [
     from('rock', stage(rockAll, quarters(rockAll.length))),
@@ -1425,6 +1496,8 @@ function piles(): Geo[][] {
     from('nugget', stage(nuggetAll, quarters(nuggetAll.length))),
     // Suits of armour, shields and spears, as they lie until they are carried to a rack.
     ...armsLib().piles,
+    // Mead: kegs laid three, two and one, their heads to the front.
+    from('mead', stage(meadAll, [1, 3, 5, 6].map((n) => n * 3))),
   ];
 }
 
@@ -1455,6 +1528,9 @@ export interface PropLib {
   stairsFine: PropGeo[];
   /** By the way it climbs: +x, -x, +z, -z. */
   stairs: PropGeo[];
+  /** A battlement, of rock and of stone. */
+  crenel: PropGeo;
+  crenelFine: PropGeo;
   /** Trees: three pines, three broad trees, three birches whose leaves have turned gold; each small, middling and tall; and two of each of those. */
   tree: PropGeo[][];
   /** What grows low: two bushes, two tufts, two stands of flowers, a fern, a mossed stone; two of each. */
@@ -1463,6 +1539,9 @@ export interface PropLib {
   scatter: Scatter | null;
   /** The gate's two leaves, left and right, each about its own hinge. */
   gate: THREE.BufferGeometry[];
+  /** The leaves of the iron gate, and of the gate of the king. */
+  gateIron: THREE.BufferGeometry[];
+  gateKing: THREE.BufferGeometry[];
   /** [kind][stage] as geometry, for drawing many at once. */
   piles: THREE.BufferGeometry[][];
   /** The bigger things, each about the middle of its floor with its front towards +z. */
@@ -1531,6 +1610,8 @@ export function propLib(): PropLib {
     pillarFine: pillarsOf(pillar).map((row) => row.map(pale)),
     pillarBigFine: bigsOf(pillarBig).map((a) => a.map((row) => row.map(pale))),
     stairsFine: flightsOf(stairs).map(pale),
+    crenel: flatten(crenelRaw()),
+    crenelFine: pale(flatten(crenel())),
     tree: [0, 1, 2].map((n) => TWICE.map((w) => grown(pine(n, w), 0.55))).concat(
       [0, 1, 2].map((n) => TWICE.map((w) => grown(broad(n, false, w), 0.5))),
       [0, 1, 2].map((n) => TWICE.map((w) => grown(broad(n, true, w), 0.5))),
@@ -1538,6 +1619,8 @@ export function propLib(): PropLib {
     bush: [0, 1, 2, 3, 4, 5, 6, 7].map((k) => TWICE.map((w) => grown(lowGrowth(k, w), k < 2 ? 0.25 : k === 7 ? 0 : 0.9))),
     scatter: landScatter(),
     gate: [gateLeaf(-1), gateLeaf(1)],
+    gateIron: [gateLeafIron(-1, false), gateLeafIron(1, false)],
+    gateKing: [gateLeafIron(-1, true), gateLeafIron(1, true)],
     piles: heaps,
     bench: bench(),
     forge: [forge(COLD), forge(WORKING), forge(WAITING)],

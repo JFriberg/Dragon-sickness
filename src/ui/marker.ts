@@ -16,7 +16,7 @@ import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
-  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate';
+  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard';
 
 export interface ToolDef {
   id: ToolId;
@@ -87,18 +87,19 @@ export const GROUPS: ToolGroup[] = [
   },
   {
     name: 'Blocks',
-    hint: 'Blocks, pillars to hold the roof, and stairs: of rock as it was dug, dark and rough - or of stone, which is rock burnt pale in the furnace and dressed smooth.',
+    hint: 'Blocks, pillars to hold the roof, stairs, and battlements for the top of a wall: of rock as it was dug, dark and rough - or of stone, which is rock burnt pale in the furnace and dressed smooth.',
     material: true,
     tools: [
       { id: 'block', name: 'Block', hint: `Drag across a wall or a floor and let go. ${DEPTH}`, piece: 'block', colour: CYAN, how: 'out' },
       { id: 'pillar', name: 'Pillar', hint: 'Click a floor: one pillar is planned there, up to the roof.', piece: 'pillar', colour: CYAN, how: 'pillar' },
       { id: 'bigpillar', name: 'Great pillar', hint: 'Click a floor: one pillar two cells by two is planned up to the roof. It holds the roof twice as far out.', piece: 'bigpillar', colour: CYAN, how: 'pillar' },
       { id: 'stairs', name: 'Stairs', hint: 'Drag across a floor and let go: a flight is built that climbs away from you - or point at a ledge, and it climbs up to it. Scroll up for more steps; then click.', piece: 'stairs', colour: CYAN, how: 'flight' },
+      { id: 'crenel', name: 'Battlement', hint: 'Drag along the top of a wall, or a ledge, and let go: a battlement in each cell - a low sill with a tooth on it. Nobody walks through it; a dwarf sees over it, and a guard shoots over it.', piece: 'crenel', colour: CYAN, how: 'cell' },
     ],
   },
   {
     name: 'Build',
-    hint: 'The works under the mountain, the gate in the way in, furnaces, lights, and the treasury.',
+    hint: 'The works under the mountain, gates, furnaces, lights, and the treasury.',
     tools: [
       { id: 'bench', name: 'Workbench', hint: 'Click a floor under the mountain (R turns it). Torches, lanterns and ladders are made at it.', struct: 'bench', colour: GREEN, how: 'works' },
       {
@@ -111,7 +112,14 @@ export const GROUPS: ToolGroup[] = [
       },
       { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high (R turns it). Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
       { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain (R turns it). What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
-      { id: 'gate', name: 'Entrance gate', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
+      {
+        sub: 'gates', name: 'Gates', hint: 'Gates: the one in the way in, and gates of wood and of iron to hang in a way through under the mountain.',
+        tools: [
+          { id: 'gate', name: 'Entrance', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
+          { id: 'ingate', name: 'Wooden gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of timber are hung there, and the tall folk of the valley get through. Shut, it stops all but your own folk - until it is beaten down: a band is not long about that. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'ingate', colour: GOLDEN, how: 'door' },
+          { id: 'irongate', name: 'Metal gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of iron plate are hung there. Nobody beats it down. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'irongate', colour: STEEL, how: 'door' },
+        ],
+      },
       {
         sub: 'light', name: 'Light', hint: 'Lights: a torch, a lantern, and a bowl of fire that stands on the floor.',
         tools: [
@@ -137,14 +145,7 @@ export const GROUPS: ToolGroup[] = [
       { id: 'smithy', name: "Armourer's bench", hint: 'Click a floor under the mountain - it wants three cells along a wall (R turns it). Suits of armour, great shields and spears are made at it, of iron and wood.', struct: 'smithy', colour: STEEL, how: 'works' },
       { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall (R turns it). It keeps four suits of armour, four shields and four spears; for the dwarfs who are called to arms.', struct: 'rack', colour: STEEL, how: 'works' },
       { id: 'kingrack', name: "King's rack", hint: "Click a floor under the mountain - it wants two cells along a wall, three high (R turns it). It keeps the king's own armour, shield and spear, and there is only ever one. Here, and nowhere else, the call to arms is given: click it.", struct: 'kingrack', colour: STEEL, how: 'works' },
-    ],
-  },
-  {
-    name: 'Hold',
-    hint: 'Doors to shut the gold in.',
-    tools: [
-      { id: 'door', name: 'Door', hint: 'Click the floor of a way through under the mountain that is one cell wide and two high: a door of plank and iron is hung there. Shut, it stops all but your own folk - and the king, until he opens it. Click it with nothing in hand, or press G beside it, to shut or open it; Shift-click takes it down.', struct: 'door', colour: GREEN, how: 'door' },
-      { id: 'ingate', name: 'Inner gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of timber are hung there, and the tall folk of the valley get through. Click it with nothing in hand, or press G beside it, to shut or open it; Shift-click takes it down.', struct: 'ingate', colour: GREEN, how: 'door' },
+      { id: 'guard', name: 'Guard stand', hint: 'Click a floor under the mountain (R turns it): a stand with heavy armour, a halberd and a crossbow on it. While the dwarfs keep the gate (K), one of them is posted at it. With a guard on duty the gate stands open day and night: the guard shuts it when a band comes in sight, shoots from a place over the gate if there is one to stand on, and goes for whoever gets in with the halberd. Build one near the gate - and as many as you like.', struct: 'guard', colour: STEEL, how: 'works' },
     ],
   },
 ];
@@ -180,7 +181,8 @@ export function toolKeys(id: ToolId): number[] {
  * marked is the diggers'; a ladder is in no menu (the dwarfs set those up themselves), and goes with the lights.
  */
 const DIG_GROUP = placeOf('dig')[0], BLOCKS_GROUP = placeOf('block')[0], BUILD_GROUP = placeOf('bench')[0];
-const groupOfStruct = (k: StructKind): number => GROUPS.findIndex((g) => toolsOf(g).some((t) => t.struct === k));
+// (A door from a game of before there were gates in the menu is the builders', like a gate.)
+const groupOfStruct = (k: StructKind): number => (k === 'door' ? BUILD_GROUP : GROUPS.findIndex((g) => toolsOf(g).some((t) => t.struct === k)));
 const groupOfPiece = (p: PieceId): number => {
   const i = GROUPS.findIndex((g) => toolsOf(g).some((t) => t.piece === p));
   return i >= 0 ? i : BUILD_GROUP;
@@ -945,7 +947,7 @@ export class Marker {
     const b = hit.id & 0x7f;
     const works = isVoid(hit.id) && (b === WORKS || b === WORKS_LIT || b === WORKS_FIRE);
     if (works && this.tool !== 'remove' && this.tool !== 'cancel') return false;
-    if ((def.how === 'works' || def.how === 'pillar' || def.how === 'flight') && hit.ny !== 1) return false;
+    if ((def.how === 'works' || def.how === 'pillar' || def.how === 'flight' || this.tool === 'crenel') && hit.ny !== 1) return false;
     // Trees are marked on the ground they stand on, under the sky.
     if (def.how === 'area' && (hit.ny !== 1 || !this.game.world.gen.outdoors(hit.x, hit.y + 1, hit.z))) return false;
     // A flight of steps is begun on a wall, or on a floor.
@@ -1733,9 +1735,8 @@ export class Marker {
     if (th?.trader) {
       const s = th.trader.state;
       if (s === 1) {
-        const d = TRADES[th.trader.deal];
-        const deal = d.get === R_GOLD ? `${d.n} ${RES_NAME[d.give].toLowerCase()} → ${d.m} gold` : `${d.n} gold → ${d.m} ${RES_NAME[d.get].toLowerCase()}`;
-        return `${th.trader.lone ? 'Merchant' : 'Trader'} · ${deal}`;
+        const buys = this.game.tradeLeft(th.trader, true), sells = this.game.tradeLeft(th.trader, false);
+        return `${th.trader.lone ? 'Merchant' : 'Trader'} · buys for ${buys} gold · sells for ${sells} gold · click to trade`;
       }
       if (s === 3) return 'Trader · out cold';
       if (s === 4 || th.trader.bare) return 'Trader · robbed';

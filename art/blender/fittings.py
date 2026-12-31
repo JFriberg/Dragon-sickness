@@ -1,5 +1,6 @@
 # What stands in a cell (src/art/props.ts): the ladder, torches and lanterns lit and out, the camp fire, pillars
-# and great pillars of dressed stone and of rock as it was dug, the two flights of stairs, and the workbench.
+# and great pillars of dressed stone and of rock as it was dug, the two flights of stairs, the battlement of
+# either, and the workbench.
 # Writes src/art/models/fittings.bin.
 #
 # Every one is modelled about the middle of the floor of its cell, in the measures of the code it replaces:
@@ -697,6 +698,112 @@ def stairs_raw_pieces():
     return ps
 
 
+# ---- the battlement ------------------------------------------------------------------------------------------------------
+#
+# What is set on the top of a wall: a sill as high as a dwarf's chest, the whole of its cell, and on the middle
+# of it one tooth as high as the dwarf. Side by side they make a wall with gaps in it - a tooth, a gap, a tooth -
+# whichever way the row runs, and at a corner too: the tooth is square, and stands clear of all four edges.
+
+SILL = 0.46  # the top of the sill: a dwarf sees over it
+TOOTH = 0.31  # half the width of the tooth
+
+
+def crenel_pieces():
+    """Of dressed stone: two courses that break joint under a coping, the tooth of two stones and a cap cut to four slopes."""
+    ps = []
+    sk = stone.but(vary=0.06)
+    E = 0.5
+    # The courses of the sill: the lower in two stones along x, the upper in three; the joints run through to the back.
+    for c, (y0, y1, cuts) in enumerate(((0.0, 0.2, (-E, 0.06, E)), (0.2, 0.39, (-E, -0.19, 0.2, E)))):
+        for s in range(len(cuts) - 1):
+            for k, (z0, z1) in enumerate(((-E, 0.0), (0.0, E)) if c == 0 else ((-E, -0.12), (-0.12, E))):
+                st = Convex.between(cuts[s], cuts[s + 1], y0, y1, z0, z1)
+                # Each stone's edges are taken off where it shows: at the faces of the wall, and along the bed.
+                for nx, nz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    st.knock(nx, 1, nz, 0.007)
+                    st.knock(nx, -1, nz, 0.005)
+                for nx, nz in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+                    st.knock(nx, 0, nz, 0.006)
+                p = st.piece(sk, drop=lambda n, m, c=c: n[1] < -0.99 and c == 0)
+                ps.append(chisel(p.tone(0.94 + ((c * 5 + s * 3 + k * 2) % 4) * 0.035), 48 + (c * 3 + s + k) * 9))
+    # The coping: one slab over all of it, its upper edges cut away so that the rain runs off.
+    cope = Convex.between(-E, E, 0.39, SILL, -E, E)
+    for nx, nz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        cope.knock(nx, 1.4, nz, 0.022)
+        cope.knock(nx, -1, nz, 0.006)
+    ps.append(chisel(cope.piece(sk.but(vary=0.04)).tone(1.05), 40))
+    # The tooth: two stones, and a cap that stands out a finger's breadth over them.
+    T = TOOTH
+    for c, (y0, y1) in enumerate(((SILL, 0.68), (0.68, 0.875))):
+        st = Convex.between(-T, T, y0, y1, -T, T)
+        for nx, nz in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            st.knock(nx, 0, nz, 0.012)
+        for nx, nz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            st.knock(nx, 1, nz, 0.007)
+            st.knock(nx, -1, nz, 0.007)
+        ps.append(chisel(st.piece(sk, drop=lambda n, m: n[1] < -0.99).tone(0.97 + c * 0.05), 52 + c * 17))
+    cap = Convex.between(-T - 0.03, T + 0.03, 0.875, 1.0, -T - 0.03, T + 0.03)
+    for nx, nz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        cap.knock(nx, 0.62, nz, 0.085)
+        cap.knock(nx, -1, nz, 0.01)
+    ps.append(chisel(cap.piece(sk.but(vary=0.04)).tone(1.06), 44))
+    return ps
+
+
+def crenel_raw_pieces():
+    """Of rock as it was dug: rough blocks laid dry for the sill, and one great stone stood on end for the tooth."""
+    ps = []
+    r = random.Random(211)
+    R = r.random
+    E = 0.5
+
+    def rough(c, n=5, deep=0.02, top=True):
+        for _ in range(n):
+            a = R() * TAU
+            c.knock(math.cos(a), (R() - (0.2 if top else 0.5)) * 1.6, math.sin(a), deep * (0.5 + R()))
+        return c
+
+    # Two courses of the sill: four blocks below, and three above that lie over their joints.
+    lower = ((-E, -0.02, -E, 0.04), (-0.02, E, -E, -0.06), (-E, 0.08, 0.04, E), (0.08, E, -0.06, E))
+    for i, (x0, x1, z0, z1) in enumerate(lower):
+        c = Convex.between(x0, x1, 0.0, 0.22 + (i % 2) * 0.02, z0, z1)
+        for nx, nz in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            c.knock(nx, 0, nz, 0.012 + R() * 0.02)
+        for nx, nz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            c.knock(nx, 1, nz, 0.012 + R() * 0.016)
+        ps.append(rough(c, 4).piece(raw_skin(i), drop=lambda n, m: n[1] < -0.99))
+    upper = ((-E, E, -E, -0.14), (-E, -0.1, -0.14, E), (-0.1, E, -0.14, E))
+    for i, (x0, x1, z0, z1) in enumerate(upper):
+        c = Convex.between(x0, x1, 0.2, SILL - (i % 2) * 0.015, z0, z1)
+        for nx, nz in ((1, 1), (-1, 1), (1, -1), (-1, -1)):
+            c.knock(nx, 0, nz, 0.014 + R() * 0.02)
+        for nx, nz in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+            c.knock(nx, 1, nz, 0.016 + R() * 0.02)
+            c.knock(nx, -1, nz, 0.01 + R() * 0.012)
+        ps.append(rough(c, 4).piece(raw_skin(i + 2)))
+    # The tooth: a stone as it came out of the rock, taller than it is broad, its corners knocked off and its head left rough.
+    T = TOOTH + 0.01
+    c = Convex.between(-T, T, SILL - 0.03, 0.99, -T, T)
+    for s in range(4):
+        a = math.pi / 4 + s * math.pi / 2 + (R() - 0.5) * 0.4
+        c.knock(math.cos(a), 0, math.sin(a), 0.04 + R() * 0.04)
+    for s in range(6):
+        a = R() * TAU
+        c.knock(math.cos(a), 0.7 + R() * 0.8, math.sin(a), 0.035 + R() * 0.05)
+    for s in range(4):
+        a = R() * TAU
+        c.knock(math.cos(a), (R() - 0.5) * 0.8, math.sin(a), 0.012 + R() * 0.02)
+    ps.append(c.piece(raw_skin(1), drop=lambda n, m: n[1] < -0.99))
+    # Chips wedged under it, where it rocked.
+    for i in range(3):
+        a = 0.6 + i * 2.1
+        w = Convex.box(0.13, 0.06, 0.1)
+        rough(w, 3, 0.02)
+        w.move(math.cos(a) * (T + 0.03), SILL + 0.02, math.sin(a) * (T + 0.03))
+        ps.append(w.piece(raw_skin(i + 3), drop=lambda n, m: n[1] < -0.99))
+    return ps
+
+
 # ---- the workbench -------------------------------------------------------------------------------------------------------
 
 BENCH_TOP = 0.79
@@ -804,6 +911,8 @@ def makers():
         'fire': lambda: P('fire', fire_pieces(), ao=(0.2, 0.6), edge=0.3, ground=0.0),
         'stairs': lambda: P('stairs', stairs_pieces(), ao=(0.2, 0.5), edge=0.3),
         'stairsRaw': lambda: P('stairsRaw', stairs_raw_pieces(), ao=(0.2, 0.6), edge=0.3),
+        'crenel': lambda: P('crenel', crenel_pieces(), ao=(0.16, 0.55), edge=0.35),
+        'crenelRaw': lambda: P('crenelRaw', crenel_raw_pieces(), ao=(0.16, 0.6), edge=0.3),
         'bench': lambda: P('bench', bench_pieces(), ao=(0.3, 0.7), edge=0.35, ground=0.0),
     }
     for lit in (True, False):
@@ -895,6 +1004,11 @@ def lineup(what='all'):
         column('pillarRaw', 3.9, -3, 1, False)
         st('stairs', (5.4, 0, -3), 0, True)
         st('stairsRaw', (6.9, 0, -3))
+    if what in ('all', 'crenel'):
+        # A wall three cells long with a corner to it, of each kind: the dressed one pale, as the game shows it.
+        for i, (x, z) in enumerate(((0, 0), (1, 0), (2, 0), (2, 1))):
+            st('crenel', (13.5 + x, 0, -3 + z), 0, True)
+            st('crenelRaw', (17.5 + x, 0, -3 + z), i * X90)
     if what in ('all', 'big'):
         great('pillarBig', 0.5, -7, 3, True)
         great('pillarBig', 3.5, -7, 1, True)

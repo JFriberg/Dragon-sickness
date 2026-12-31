@@ -1061,7 +1061,26 @@ def glint():
 
 # ---- all of it ------------------------------------------------------------------------------------------------------------------
 
-PILES = (('rock', rock_pile), ('coal', coal_pile), ('ore', ore_pile), ('iron', iron_pile), ('gold', gold_pile), ('wood', wood_pile), ('torch', torch_pile), ('lamp', lamp_pile), ('ladder', ladder_pile), ('stone', stone_pile), ('goldore', goldore_pile), ('nugget', nugget_pile))
+def mead_pile(s):
+    """Kegs laid on two bearers, their heads to the front: three, two on those, and one on top."""
+    import keg as kegs
+    L, r = kegs.KEG[0], 0.15
+    n = (1, 3, 5, 6)[s]
+    bearer = Skin(0x5a4029, rough=0.9, vary=0.1)
+    ps = [box(0.96, 0.045, 0.07, bearer, bevel=0.01).at(0, 0.0225, z) for z in (-0.15, 0.15)]
+    spots = [(0, 0), (-1, 0), (1, 0), (-0.5, 1), (0.5, 1), (0, 2)]
+    for i, (c, row) in enumerate(spots[:n]):
+        x, y = c * (r * 2 + 0.006), 0.04 + row * r * 1.74
+        ps += each(kegs.lying(L, r, turn=(rr(i, 3) - 0.5) * 1.6, seg=8, n=8), lambda g: g.rot('y', (rr(i, 4) - 0.5) * 0.06).at(x, y, (rr(i, 5) - 0.5) * 0.03))
+    # Chocks under the outermost of the bottom row.
+    lo = 0 if n == 1 else 1
+    for sx in (-1, 1):
+        for z in (-0.15, 0.15):
+            ps.append(kegs.chock(sx * (lo * (r * 2 + 0.006) + r * 0.82), z, sx, bearer).at(0, 0.045, 0))
+    return ps
+
+
+PILES = (('rock', rock_pile), ('coal', coal_pile), ('ore', ore_pile), ('iron', iron_pile), ('gold', gold_pile), ('wood', wood_pile), ('torch', torch_pile), ('lamp', lamp_pile), ('ladder', ladder_pile), ('stone', stone_pile), ('goldore', goldore_pile), ('nugget', nugget_pile), ('mead', mead_pile))
 RICHES = ('goblet', 'crown', 'goldbar', 'dish', 'sword', 'chest')
 
 

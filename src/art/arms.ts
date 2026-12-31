@@ -296,6 +296,90 @@ function spearParts(): Geo[] {
   ];
 }
 
+// ---- what a guard has: a halberd for both hands, a crossbow on its back, and bolts for it ---------------------------
+// (Made in Blender - `halberd_pieces` and what follows it in art/blender/arms.py; these stand in for them.)
+
+/** The halberd, from butt to point; and where on its shaft the two hands have it. */
+export const HALBERD = 1.8;
+export const HALBERD_GRIP = [0.5, 1.05] as const;
+/** The crossbow: the length of its tiller, and how much of that is before the hand; and the length of a bolt. */
+export const CROSSBOW = 0.62;
+export const CROSSBOW_FORE = 0.56;
+export const BOLT = 0.36;
+/** The guard stand: where the halberd stands on it, and where the crossbow hangs. */
+export const GUARD_STAND = { plinth: 0.14, suitZ: 0.2, postZ: -0.36, bowX: -0.19, bowY: 1.66, halX: 0.25, halZ: -0.3 };
+
+/** Standing on its butt at the origin, its blade towards +x. */
+function halberdParts(): Geo[] {
+  const sock = HALBERD - 0.5, y0 = sock + 0.02;
+  return [
+    at(cone(0.028, 0.11, 5, plateD).rotateX(Math.PI), 0, 0.055, 0),
+    at(cyl(0.023, 0.026, sock - 0.1, 6, shaft), 0, 0.1 + (sock - 0.1) / 2, 0),
+    at(cyl(0.029, 0.029, HALBERD_GRIP[1] - HALBERD_GRIP[0], 6, leather), 0, (HALBERD_GRIP[0] + HALBERD_GRIP[1]) / 2, 0),
+    at(cyl(0.032, 0.036, 0.3, 6, plateD), 0, sock + 0.13, 0),
+    // The blade, its edge ground bright; the fluke behind it; and the spike over both.
+    at(box(0.24, 0.42, 0.022, plateD), 0.14, y0 + 0.14, 0),
+    at(box(0.04, 0.5, 0.008, steel), 0.28, y0 + 0.14, 0),
+    at(box(0.17, 0.12, 0.018, plateD), -0.1, y0 + 0.09, 0),
+    at(cone(0.03, 0.24, 4, steel), 0, HALBERD - 0.12, 0),
+  ];
+}
+
+/** A bolt along z about its middle, its head towards +z. */
+function boltParts(): Geo[] {
+  return [
+    at(cyl(0.009, 0.009, BOLT - 0.07, 5, oak).rotateX(Math.PI / 2), 0, 0, 0),
+    at(cone(0.016, 0.075, 4, steel).rotateX(Math.PI / 2), 0, 0, BOLT / 2 - 0.037),
+    at(box(0.036, 0.002, 0.09, { c: 0x8a7350, vary: 0.05 }), 0, 0, -BOLT / 2 + 0.06),
+  ];
+}
+
+/** As it is held to shoot: its tiller along z about the hand, its bow across at the fore end. */
+function crossbowParts(spanned: boolean): Geo[] {
+  const z0 = -CROSSBOW * (1 - CROSSBOW_FORE), z1 = CROSSBOW * CROSSBOW_FORE, bz = z1 - 0.07;
+  const sweep = spanned ? 0.14 : 0.1;
+  const parts: Geo[] = [
+    at(box(0.05, 0.056, CROSSBOW, oak, 0.01), 0, 0, (z0 + z1) / 2),
+    at(box(0.054, 0.1, 0.13, oak, 0.012), 0, -0.018, z0 + 0.065),
+    at(box(0.07, 0.074, 0.06, leather, 0.008), 0, 0, bz),
+    at(torus(0.045, 0.008, 8, 4, plateD).rotateY(Math.PI / 2), 0, 0, z1 + 0.04),
+  ];
+  for (const s of [-1, 1]) {
+    // An arm of the bow, swept back; and half of the string.
+    const arm = box(0.32, 0.03, 0.022, steel);
+    arm.rotateY(s * Math.atan2(sweep, 0.31));
+    parts.push(at(arm, s * 0.155, 0, bz - sweep / 2));
+    const pull = spanned ? 0.2 : 0;
+    const cord = box(Math.hypot(0.3, pull), 0.008, 0.008, { c: 0xd6caa8, vary: 0 });
+    cord.rotateY(-s * Math.atan2(pull, 0.3));
+    parts.push(at(cord, s * 0.15, 0.02, bz - sweep - pull / 2));
+  }
+  if (spanned) parts.push(...boltParts().map((g) => g.translate(0, 0.042, bz - 0.3 + BOLT / 2 + 0.02)));
+  return parts;
+}
+
+/** A cell of floor: a stump for the suit, a post behind it for the crossbow, a cup and a fork for the halberd. */
+function guardStand(): Geo {
+  const G = GUARD_STAND;
+  const parts: Geo[] = [at(box(0.94, G.plinth, 0.94, stoneD, 0.02), 0, G.plinth / 2, 0)];
+  parts.push(at(cyl(0.085, 0.1, 0.5, 8, rough), 0, G.plinth + 0.25, G.suitZ), at(box(0.4, 0.1, 0.16, rough, 0.02), 0, G.plinth + 0.52, G.suitZ), at(ball(0.1, rough, 6, 5), 0, G.plinth + 0.75, G.suitZ));
+  parts.push(at(box(0.1, 1.8 - G.plinth, 0.1, oakD, 0.012), 0, (1.8 + G.plinth) / 2, G.postZ), at(box(0.56, 0.07, 0.07, oakD, 0.01), -0.03, 1.6, G.postZ));
+  parts.push(at(cyl(0.014, 0.014, 0.12, 6, plateD).rotateX(Math.PI / 2), G.bowX, G.bowY + 0.045, G.postZ + 0.08));
+  parts.push(at(cyl(0.05, 0.055, 0.04, 8, plateD), G.halX, G.plinth + 0.02, G.halZ), at(box(G.halX + 0.02, 0.03, 0.03, plateD), G.halX / 2, 1.22, G.postZ + 0.02));
+  for (const s of [-1, 1]) parts.push(at(box(0.016, 0.05, 0.1, plateD), G.halX + s * 0.04, 1.22, G.halZ + 0.01));
+  return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
+}
+
+/** What stands on it besides the suit: the halberd in its fork, the crossbow hung by its stirrup. */
+function guardGear(): Geo {
+  const G = GUARD_STAND;
+  const hal = model(halberdParts(), false);
+  hal.rotateY(0.6).translate(G.halX, G.plinth + 0.03, G.halZ);
+  const bow = model(crossbowParts(false), false);
+  bow.rotateX(-Math.PI / 2).translate(G.bowX, G.bowY - CROSSBOW * CROSSBOW_FORE - 0.01, G.postZ + 0.1);
+  return model([hal, bow], false);
+}
+
 // ---- what a dwarf carries of them, and how they lie in the stores ------------------------------------------------
 
 /**
@@ -603,6 +687,14 @@ export interface ArmsLib {
   kingRack: Geo;
   kingRackSuit: Geo;
   smithy: Geo;
+  /** A guard's: the halberd on its butt, its blade to +x; the crossbow about the hand, unspanned and spanned with a bolt on it; a bolt about its middle, along z. */
+  halberd: Geo;
+  crossbow: Geo;
+  crossbowSpanned: Geo;
+  bolt: Geo;
+  /** The guard stand, bare; and the halberd and the crossbow as they stand on it. (Its suit is a rack's.) */
+  guardStand: Geo;
+  guardGear: Geo;
 }
 
 let lib: ArmsLib | null = null;
@@ -631,6 +723,12 @@ export function armsLib(): ArmsLib {
     kingRack: m('kingRack', () => kingRack()),
     kingRackSuit: m('kingRackSuit', () => rackSuit(true)),
     smithy: m('smithy', () => smithy()),
+    halberd: m('halberd', () => model(halberdParts(), false)),
+    crossbow: m('crossbow', () => model(crossbowParts(false), false)),
+    crossbowSpanned: m('crossbowSpanned', () => model(crossbowParts(true), false)),
+    bolt: m('bolt', () => model(boltParts(), false)),
+    guardStand: m('guardStand', () => guardStand()),
+    guardGear: m('guardGear', () => guardGear()),
   };
   return lib;
 }

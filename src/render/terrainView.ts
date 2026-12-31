@@ -2,7 +2,7 @@
 // nearest the camera first, so that a great cave-in far below never makes the picture stutter.
 import * as THREE from 'three';
 import {
-  AIR, BUSH, FIRE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SOLID, STAIRS, STONE, TORCH,
+  AIR, BUSH, CRENEL, FIRE, LADDER, LANTERN, LANTERN_OUT, MAGMA, OPAQUE, PASS, PILLAR, SOLID, STAIRS, STONE, TORCH,
   TORCH_OUT, TREE, CUBE, isBigPillar, isFine, isStairs, plain, stairDir,
 } from '../sim/blocks';
 import { CS, CX, CY, CZ, WX, WY, WZ } from '../sim/config';
@@ -213,6 +213,7 @@ export class TerrainView {
         const fine = isFine(b);
         if (plain(b) === PILLAR) return (fine ? lib.pillarFine : lib.pillar)[plain(pb[i - P2]) === PILLAR ? 0 : 1][plain(pb[i + P2]) === PILLAR ? 0 : 1];
         if (isStairs(b)) return (fine ? lib.stairsFine : lib.stairs)[stairDir(b)];
+        if (plain(b) === CRENEL) return fine ? lib.crenelFine : lib.crenel;
         // A quarter of a great pillar: its foot where no quarter of the same lies under it, its head where none lies over it.
         if (isBigPillar(b)) return (fine ? lib.pillarBigFine : lib.pillarBig)[b & 3][plain(pb[i - P2] & 0x7f) === plain(b) ? 0 : 1][plain(pb[i + P2] & 0x7f) === plain(b) ? 0 : 1];
         return null;
