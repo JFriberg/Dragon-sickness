@@ -832,7 +832,7 @@ bench, three racks and the king's rack planned, and four sets ordered), `?demo=a
 standing and hung, and twelve dwarfs called to arms), `?demo=block` and `?demo=wall` (the king
 and his twelve before the way in, shields down and shields up), `?demo=coins` (every look a place of coin has, in
 rows), `?demo=hoard`, `?demo=pile` and `?demo=greathoard` (a hoard that has spread, a chest with the pile begun about it, and one of more than a
-hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
+hundred thousand), `?demo=cover` (a grand hall with a million coins in it, seen as on the page that lists the games), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=watch` (a balcony with battlements over the gate, two guard
 stands and two crossbow stands with the gate kept, a mead barrel, a wooden and a metal gate before a strongroom, and kegs in the
 stores), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and

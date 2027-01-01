@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { loadModels } from './art/models';
 import { propLib } from './art/props';
 import { Sound } from './audio';
-import { demo } from './demo';
+import { COVER, demo } from './demo';
 import { Opening } from './opening';
 import { ActorsView } from './render/actors';
 import { WALLS } from './render/bearing';
@@ -1736,6 +1736,18 @@ function begin(): void {
     link.mode = 'king';
     link.seenInside = true;
     setCut(null);
+  }
+  if (name === 'cover') {
+    // The picture of the game, as it is taken for the page that lists the games: nothing over it, and the camera behind the king.
+    const num = (k: string, v: number): number => Number(params.get(k) ?? v);
+    const at = new THREE.Vector3(num('cx', COVER.at[0]), num('cy', COVER.at[1]), num('cz', COVER.at[2])), to = new THREE.Vector3(num('tx', COVER.to[0]), num('ty', COVER.to[1]), num('tz', COVER.to[2]));
+    const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(at, to, new THREE.Vector3(0, 1, 0)));
+    orbit.pose = (_cut, pos, q): void => {
+      pos.copy(at);
+      q.copy(quat);
+    };
+    document.getElementById('ui')!.style.visibility = 'hidden';
+    link.setSpeed(0);
   }
 }
 
