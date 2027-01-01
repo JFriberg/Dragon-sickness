@@ -114,6 +114,8 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   ladder: RES_ICON[8],
   // a bowl of fire on its foot
   brazier: pic('<path d="M12 2.500c2.400 2.200 3.600 3.900 3.600 5.900a3.600 3.600 0 0 1-7.200 0c0-1.600.800-2.600 1.600-3.400 0 1 .600 1.600 1 1.800 0-1.600.200-2.800 1-4.300z" fill="#e8842a" stroke="#ffd27a" stroke-width="0.800" stroke-linejoin="round"/><path d="M3.500 11h17c0 3.600-3.600 6-8.500 6s-8.500-2.400-8.500-6z" fill="#2b2c31" stroke="#8a8c96" stroke-width="1" stroke-linejoin="round"/><path d="M10.500 17h3l.800 3h-4.600z" fill="#2b2c31" stroke="#8a8c96" stroke-width="1" stroke-linejoin="round"/><path d="M7.500 21h9" fill="none" stroke="#8a8c96" stroke-width="1.600" stroke-linecap="round"/>'),
+  // a lift: a head frame, a rope, and the cage on it
+  hoist: line('<path d="M5 21V4h14v17M3 4h18M12 4v6M8 10h8v7H8z"/>'),
   meet: line('<path d="M5 7h10v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2zM15 10h2a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-2"/>'),
   // clearing
   remove: line('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),

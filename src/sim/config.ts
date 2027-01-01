@@ -136,8 +136,13 @@ export const COST = {
   stairs: 1.15,
   rung: 2.2,
   newRung: 7,
+  /** A new rung that leans on nothing - no wall beside it, no pillar - costs this much more: a ladder is put up against what is there. */
+  freeRung: 3,
   /** Going through a place where somebody stands: a way round that is this much longer is taken instead. */
   crowd: 5,
+  /** Onto a lift - the cage may have to be waited for - and a level up or down in it. */
+  board: 5,
+  ride: 0.6,
 };
 
 // ---- stores and works --------------------------------------------------------------------------------
@@ -556,7 +561,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard' | 'hoist';
 /** A weapon rack: the dwarfs', or the king's own. */
 export const isRack = (k: StructKind): boolean => k === 'rack' || k === 'kingrack';
 /** How many of each kind of arms a rack holds. */
@@ -597,8 +602,18 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   meet: { kind: 'meet', name: 'Mead barrel', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A trestle under a sign, for a keg of mead out of the stores: two hundred cups of it. Every dwarf draws one by day and one by night; and those with nothing to do come here to talk and light a pipe.' },
   guard: { kind: 'guard', name: 'Guard stand', w: 1, d: 1, h: 2, cost: [[R_IRON, 8], [R_WOOD, 4]], work: 6, blurb: 'A stand with a suit of armour, a halberd and a crossbow on it. While the gate is kept (K) a dwarf takes them up and stands guard: the gate stays open day and night, and is shut when an attacker is seen. From a balcony over the gate the guard shoots; with the gate down, the halberd.' },
   brazier: { kind: 'brazier', name: 'Fire bowl', w: 2, d: 2, h: 2, cost: [[R_IRON, 3], [R_COAL, 2]], work: 5, blurb: 'A wide bowl of black iron on a foot, two cells by two, with a fire of coal in it. The brightest light there is: it is seen thirty-six cells off. The dwarfs keep it fed.' },
+  hoist: { kind: 'hoist', name: 'Lift', w: 2, d: 2, h: 3, cost: [[R_WOOD, 10], [R_IRON, 4]], work: 8, blurb: 'A head frame of timber over a hole two cells by two, with a winding drum on it, and a cage on a rope. The cage goes up and down the hole as far as it is dug, and takes four: the dwarfs ride it wherever that is quicker than their legs.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
 };
+
+/**
+ * The lift. `hop`: seconds the cage takes over one level. `dwell`: how long it stands where somebody got
+ * on or off, or where it was called to, before it goes on. `patience`: how long it waits for one who is
+ * kept from getting off, or for one who stands where it would come down, before it goes without them or
+ * they give their way up. `deep`: how far down a shaft it goes. `near`: the king, on his own feet, calls
+ * it by standing this near its shaft; `reach`: and is on its deck when his feet are this near the level of it.
+ */
+export const CAGE = { hop: 0.3, dwell: 0.45, patience: 3, deep: 160, near: 1.3, reach: 0.62 };
 
 /**
  * Those who come out of the woods - bandits by night, the small folk by day or by night - make a camp

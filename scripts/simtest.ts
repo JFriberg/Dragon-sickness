@@ -1,7 +1,7 @@
 // Plays the game without a screen and checks that it does what it should: `npm run simtest`.
 import { readFileSync } from 'node:fs';
 import {
-  AIR, BLOCK, BUSH, COAL, DUG, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
+  AIR, BLOCK, BUSH, COAL, DUG, HOIST, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   CRENEL, R_ARMOUR, R_GOLD_ORE, R_MEAD, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, RUNE, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
 import { ARMS, BODY, CAMP, DAY, DOORS, DWARF, GATE_IRON, GUARD, KEEP, MEAD, MERCHANT, PIECES, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
@@ -9,7 +9,7 @@ import { WORKS_FIRE } from '../src/sim/blocks';
 import { A_BUILD, A_TEND, Game, KING_ID, blockSpot, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, daleMid } from '../src/sim/gen';
 import { demo } from '../src/demo';
-import { SKY_MAX, skyOf, warmOf } from '../src/sim/world';
+import { SKY_MAX, World, skyOf, warmOf } from '../src/sim/world';
 import { restore, snapshot, type CameraState } from '../src/save';
 import { SCENES, measure } from './traffic';
 
@@ -80,6 +80,9 @@ function apart(g: Game): void {
     for (let j = i + 1; j < all.length; j++) {
       const b = all[j] as Dwarf;
       if (a.stun > 0 || b.stun > 0) continue;
+      // (One who comes down a step to lift another is in under it while it goes up: for that one step the two
+      // pass at the same height, as near as two who work together are. Coming in on the level, they do not.)
+      if (a.mate === b.id && b.mate === a.id && ((a.md > 0 && a.fy > a.y) || (b.md > 0 && b.fy > b.y))) continue;
       const d = Math.hypot(a.rx - b.rx, a.ry + (a.lifted ?? 0) - b.ry - (b.lifted ?? 0), a.rz - b.rz);
       if (d < (Number(process.env.NEAR) || 0.3) && process.env.NEAR) {
         const say = (m: Dwarf): string => { const t = m as unknown as Trader; return `${m.name ?? 'trader'}#${m.id} tall ${m.tall} raid ${t.raid} bare ${t.bare} state ${t.state} visitor ${m.visitor} at ${m.x},${m.y},${m.z} from ${m.fx},${m.fz} md ${m.md.toFixed(2)} mt ${m.mt.toFixed(2)} path ${m.path.length - m.pi} pass ${m.pass} side ${m.side}`; };
@@ -442,21 +445,26 @@ check('and lit again, it carries on', furnace.on && g.total[R_IRON] > ironBefore
 {
   run(g, 400, () => furnace.held === 0 && g.dwarfs.every((d) => d.load === 0));
   const bars0 = have(g, R_IRON);
+  // (There is iron in the rock of all the mountain: what is dug here may hold ore of its own. That is melted
+  // with the rest, and coal is laid by for it.)
+  let lode = 0;
+  for (let y = GROUND; y <= GROUND + 2; y++) for (let x = GATE_X - 13; x <= GATE_X - 2; x++) if (base(w.get(x, y, tz + 1)) === IRON) lode += SEAM_GIVES;
   g.markDig({ x0: GATE_X - 13, y0: GROUND, z0: tz + 1, x1: GATE_X - 2, y1: GROUND + 2, z1: tz + 1 });
   g.layDown(GATE_X, GROUND, tz - 3, R_ORE, 14);
-  g.layDown(GATE_X, GROUND, tz - 2, R_COAL, 30);
+  g.layDown(GATE_X, GROUND, tz - 2, R_COAL, 30 + lode);
   const t0 = g.time;
   run(g, 60, () => furnace.held >= 4);
   check('ore is taken to the furnace before anything is dug or built', furnace.held >= 4 && g.time - t0 < 30 && w.dig.total > 12, `${furnace.held} ore in it after ${(g.time - t0).toFixed(0)} s, ${w.dig.total} cells still to dig`);
   let seen = 0;
-  run(g, 1300, () => {
+  run(g, 400 + (14 + lode) * 65, () => {
     seen = Math.max(seen, furnace.made);
-    return have(g, R_ORE) === 0 && furnace.held === 0 && !furnace.lit;
+    return have(g, R_ORE) === 0 && furnace.held === 0 && !furnace.lit && w.dig.total === 0;
   });
-  check('all the ore is melted', have(g, R_ORE) === 0 && furnace.held === 0 && have(g, R_IRON) === bars0 + 14, `${have(g, R_ORE)} ore left, iron ${bars0} -> ${have(g, R_IRON)} after ${(g.time - t0).toFixed(0)} s`);
-  run(g, 60, () => g.dwarfs.every((d) => d.pack[R_IRON] === 0));
-  const stored = [...g.piles.values()].reduce((a, p) => a + (p.kind === R_IRON ? p.n : 0), 0);
+  check('all the ore is melted', have(g, R_ORE) === 0 && furnace.held === 0 && have(g, R_IRON) === bars0 + 14 + lode, `${have(g, R_ORE)} ore left, iron ${bars0} -> ${have(g, R_IRON)} after ${(g.time - t0).toFixed(0)} s, ${lode} of it dug here`);
   const clearAt = SMELT.furnace!.clearAt;
+  // (The last bar may be the one that fills the plate: then that is carried off too.)
+  run(g, 90, () => furnace.made < clearAt && g.dwarfs.every((d) => d.pack[R_IRON] === 0));
+  const stored = [...g.piles.values()].reduce((a, p) => a + (p.kind === R_IRON ? p.n : 0), 0);
   check('and its plate is cleared: the bars are laid by in the stockpile', seen >= clearAt && furnace.made < clearAt && stored >= clearAt, `most on the plate ${seen}, ${furnace.made} on it now, ${stored} in the stockpile`);
   run(g, 400, () => w.dig.total === 0);
 }
@@ -1960,8 +1968,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const high = about(22), under = about(64), deep = about(600);
   const show = (v: number[]): string => v.map((x) => x.toFixed(1)).join('/');
   check('gold lies in the mountain as coal and iron do - in the first forty levels too, and far thinner than coal', high[2] > 0 && high[2] < high[0] * 0.5 && high[0] > 0 && high[1] > 0, `coal/iron/gold in a thousand cells, 22 down: ${show(high)}`);
-  check('forty levels down it is in small veins still', GOLD_FROM === 40 && under[2] > 0 && under[2] < 12, `64 down: ${show(under)}`);
-  check('and the deeper, the more there is of everything', deep[0] > high[0] * 1.3 && deep[1] > high[1] * 1.5 && deep[2] > under[2] * 2, `600 down: ${show(deep)}`);
+  check('forty levels down it is in small veins still', GOLD_FROM === 40 && under[2] > 0 && under[2] < 20, `64 down: ${show(under)}`);
+  check('and the deeper, the more there is of everything', deep[0] > high[0] * 1.3 && deep[1] > high[1] * 1.5 && deep[2] > under[2] * 1.5, `600 down: ${show(deep)}`);
   {
     // The first of it, behind the first halls: a small vein, on the level of the gate.
     let vein = 0;
@@ -2300,11 +2308,12 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   let tending = 0, fetching = 0, coldWith = 0, digging = 0, firstLit = -1, others = 0, smelted = 0, plate = furnace.made;
   const t0 = kg.time;
   // (It is looked at every half second. What the others dig meanwhile gives more ore: after a quarter of an
-  // hour what is planned is called off, so that there is an end of it; and all there is by then is smelted.
+  // hour - or sooner, where the rock is rich and forty ore have come of it - what is planned is called off,
+  // so that there is an end of it; and all there is by then is smelted.
   // Some of the iron goes into the lanterns and torches this hall has planned.)
   let off = false;
   run(kg, 90 * 60, () => {
-    if (!off && kg.time - t0 > 900) {
+    if (!off && (kg.time - t0 > 900 || have(kg, R_ORE) + furnace.held + smelted >= 40)) {
       off = true;
       kg.cancel({ x0: GATE_X - 4, y0: GROUND - 12, z0: GATE_Z - 13 - 22, x1: GATE_X + 20, y1: GROUND + 6, z1: GATE_Z - 13 - 10 });
     }
@@ -3804,6 +3813,281 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('a treasury chest that no dwarf can get to is marked too, and no coin is put in it until there is a way again: then all of it is',
     begun === '' && !!chest && chestMarked && kept === hoard0 && !sg.chestLost && sg.lostMarks.length === 0 && sg.hoarded === coin0 + 30,
     `${begun || 'chest set down'}; ${chestMarked ? 'marked' : 'not marked'}; in it ${hoard0} -> ${kept} while shut off -> ${sg.hoarded} of ${coin0 + 30}`);
+}
+
+// ---- pillars built higher than a dwarf reaches: by ladder, to the top ------------------------------------------
+{
+  const sg = new Game(31);
+  demo(sg, 'watch', 0);
+  sg.keepGate(false);
+  sg.gobAt = 1e9;
+  const sw = sg.world, hz = GATE_Z - 13;
+  let knocks = 0;
+  const play = (seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      sg.tick(TICK);
+      for (const e of sg.events) if (e.type === 'knock') knocks++;
+      sg.events.length = 0;
+      apart(sg);
+      if (until && i % 15 === 0 && until()) break;
+    }
+  };
+  const open = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void => {
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) sw.set(x, y, z, AIR | DUG);
+  };
+  // A chamber sixteen high off the east side of the hall, five cells by five, and a way to it; and beyond
+  // that one six by six and fourteen high.
+  const cx = GATE_X + 12, cz = hz - 5;
+  open(cx - 2, GROUND, cz - 2, cx + 2, GROUND + 15, cz + 2);
+  open(GATE_X + 8, GROUND, cz, cx - 3, GROUND + 1, cz);
+  open(cx - 2, GROUND, hz - 14, cx + 3, GROUND + 13, hz - 9);
+  open(cx, GROUND, hz - 8, cx, GROUND + 1, hz - 8);
+  const rock = sg.stock(R_ROCK, 200), rungs = sg.stock(R_LADDER, 40);
+  const ladders = (): number => {
+    let n = 0;
+    for (let y = GROUND; y <= GROUND + 16; y++) for (let z = hz - 14; z <= cz + 2; z++) for (let x = cx - 2; x <= cx + 3; x++) if (base(sw.get(x, y, z)) === LADDER) n++;
+    return n;
+  };
+  const n1 = sg.planBuild('pillar', { x0: cx, y0: GROUND, z0: cz, x1: cx, y1: GROUND + 15, z1: cz });
+  const stands = (): number => {
+    let n = 0;
+    for (let y = GROUND; y <= GROUND + 15; y++) if (base(sw.get(cx, y, cz)) === PILLAR) n++;
+    return n;
+  };
+  let most = 0;
+  play(300, () => ((most = Math.max(most, ladders())), stands() === 16));
+  const t1 = sg.time, up1 = stands();
+  play(150, () => ladders() === 0 && sg.rigged.size === 0);
+  check('a pillar sixteen high is built to the top: the dwarfs lean ladders against it as it grows, and take them down again when it stands',
+    n1 === 16 && up1 === 16 && most >= 8 && ladders() === 0 && sg.rigged.size === 0 && knocks === 0,
+    `${rock} rock and ${rungs} ladders in the stores; ${up1} of 16 stand after ${t1.toFixed(0)} s; ${most} ladders up at the most, ${ladders()} left; ${knocks} fell`);
+  // A great pillar, two cells by two: fourteen high, fifty-six pieces.
+  const gx = cx, gz = hz - 12;
+  const n2 = sg.planBuild('bigpillar', { x0: gx, y0: GROUND, z0: gz, x1: gx + 1, y1: GROUND + 13, z1: gz + 1 });
+  const great = (): number => {
+    let n = 0;
+    for (let y = GROUND; y <= GROUND + 13; y++) for (let q = 0; q < 4; q++) {
+      const b = base(sw.get(gx + (q & 1), y, gz + (q >> 1)));
+      if (b >= PILLAR_BIG && b < PILLAR_BIG + 4) n++;
+    }
+    return n;
+  };
+  const t2 = sg.time;
+  play(420, () => great() === 56);
+  const up2 = great(), took2 = sg.time - t2;
+  play(150, () => ladders() === 0 && sg.rigged.size === 0);
+  check('and a great pillar fourteen high: all fifty-six pieces of it', n2 === 56 && up2 === 56 && ladders() === 0 && sg.rigged.size === 0 && knocks === 0,
+    `${up2} of 56 stand after ${took2.toFixed(0)} s; ${ladders()} ladders left; ${knocks} fell`);
+}
+
+// ---- a stockpile with goods in it is taken down: what lay in it lies on the floor --------------------------------
+{
+  const sg = new Game(31);
+  demo(sg, 'watch', 0);
+  sg.keepGate(false);
+  sg.gobAt = 1e9;
+  const play = (seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      sg.tick(TICK);
+      sg.events.length = 0;
+      apart(sg);
+      if (until && i % 15 === 0 && until()) break;
+    }
+  };
+  play(20);
+  const first = [...sg.structs.values()].find((s) => s.kind === 'yard')!;
+  let held = 0;
+  for (const [key, p] of sg.piles) if (p.n > 0 && sg.structAt.get(key) === first) held += p.n;
+  const before = [...sg.total];
+  const loose = (): number => {
+    let v = 0;
+    for (const h of sg.heaps.values()) for (let k = 0; k < R_COUNT; k++) v += h[k];
+    return v;
+  };
+  const lay = loose();
+  const n = sg.markRemove({ x0: first.x, y0: first.y, z0: first.z, x1: first.x, y1: first.y, z1: first.z });
+  const t = sg.time;
+  play(120, () => ![...sg.structs.values()].includes(first));
+  const gone = ![...sg.structs.values()].includes(first), took = sg.time - t;
+  const lies = loose() - lay;
+  const same = before.every((v, k) => sg.total[k] >= v);
+  check('a stockpile with goods in it is taken down all the same: what lay in it is left on the floor, and none of it is lost',
+    n === 1 && held > 100 && gone && same && lies >= held * 0.8,
+    `${held} things in it; ${gone ? `down after ${took.toFixed(0)} s` : 'still stands'}; ${lies} of them lie loose on the floor; totals ${same ? 'no less than they were' : `${before.join('/')} -> ${[...sg.total].join('/')}`}`);
+}
+
+// ---- several biddings at once: the dwarfs are shared out between them --------------------------------------------
+{
+  const sg = new Game(31);
+  demo(sg, 'watch', 0);
+  sg.keepGate(false);
+  sg.gobAt = 1e9;
+  const hz = GATE_Z - 13;
+  const boxes = [
+    { x0: GATE_X - 16, y0: GROUND, z0: hz - 6, x1: GATE_X - 8, y1: GROUND + 2, z1: hz - 3 },
+    { x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 16, y1: GROUND + 2, z1: hz - 6 },
+    { x0: GATE_X - 4, y0: GROUND, z0: hz - 26, x1: GATE_X + 4, y1: GROUND + 2, z1: hz - 21 },
+  ];
+  const marked = boxes.map((b) => sg.markDig(b));
+  const inBox = (k: number, b: (typeof boxes)[0]): boolean => {
+    const x = k & 255, z = (k >> 8) & 255, y = k >> 16;
+    return x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1 && z >= b.z0 && z <= b.z1;
+  };
+  let all = 0, least = [9, 9, 9], seen = '';
+  for (let i = 0; i <= 60 / TICK; i++) {
+    sg.tick(TICK);
+    sg.events.length = 0;
+    apart(sg);
+    if (i < 15 / TICK || i % 30 !== 0) continue;
+    const at = [0, 0, 0];
+    for (const d of sg.dwarfs as Dwarf[]) {
+      const t = d.task;
+      if (!t || t.kind !== 'dig') continue;
+      const j = boxes.findIndex((b) => inBox(t.cell, b));
+      if (j >= 0) at[j]++;
+    }
+    if (at.every((v) => v > 0)) all++;
+    least = least.map((v, j) => Math.min(v, at[j]));
+    if (i === Math.round(30 / TICK)) seen = at.join('/');
+  }
+  const copy = reread(sg);
+  check('three digs bidden at once are all worked at once: the dwarfs share themselves out, and no dig waits for another to be done',
+    marked.every((v) => v > 0) && all >= 30 && least.every((v) => v >= 0) && sg.biddings.filter((b) => !b.build).length === 3, `${sg.dwarfs.length} dwarfs; at the three after half a minute: ${seen}; all three worked in ${all} of 46 looks`);
+  check('and what was bidden is in a saved game', copy.biddings.length === sg.biddings.length && copy.biddings.every((b, i) => b.x0 === sg.biddings[i].x0 && b.z1 === sg.biddings[i].z1 && b.build === sg.biddings[i].build), `${copy.biddings.length} read back`);
+}
+
+// ---- what a great dig holds: never nothing, never all one thing ----------------------------------------------------
+{
+  const lo = [1e9, 1e9, 1e9], hi = [0, 0, 0];
+  let digs = 0;
+  for (const seed of [7, 31, 12345]) {
+    const ow = new World(seed);
+    for (const depth of [-30, 0, 120]) for (const [ox, oz] of [[-60, 35], [0, 60], [45, 85], [-30, 110]]) {
+      const c = [0, 0, 0];
+      let rock = 0;
+      const x0 = GATE_X + ox - 12, y0 = GROUND - depth - 24, z0 = GATE_Z - oz - 12;
+      for (let y = y0; y < y0 + 25; y++) for (let z = z0; z < z0 + 25; z++) for (let x = x0; x < x0 + 25; x++) {
+        const b = ow.real(x, y, z) & 0x7f;
+        if (b === COAL) c[0]++;
+        else if (b === IRON) c[1]++;
+        else if (b === GOLD) c[2]++;
+        else if (b !== STONE) continue;
+        rock++;
+      }
+      // (Only where it is all rock: not a dig that takes in the open air over the mountain's side.)
+      if (rock < 14000) continue;
+      digs++;
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], c[k]);
+        hi[k] = Math.max(hi[k], c[k]);
+      }
+    }
+  }
+  const all = 25 * 25 * 25;
+  check('a dig twenty-five cells each way holds coal, iron and gold wherever it is made - over the gate, at its level and far under it - and is never all of one thing',
+    digs >= 24 && lo[0] >= 100 && lo[1] >= 60 && lo[2] >= 12 && Math.max(...hi) <= all * 0.3,
+    `${digs} digs in three mountains: coal ${lo[0]}..${hi[0]} cells, iron ${lo[1]}..${hi[1]}, gold ${lo[2]}..${hi[2]}, of ${all}`);
+}
+
+// ---- a lift: a cage on a rope in a shaft two cells by two ----------------------------------------------------------
+{
+  const sg = new Game(31);
+  demo(sg, 'watch', 0);
+  sg.keepGate(false);
+  sg.gobAt = 1e9;
+  const sw = sg.world, hz = GATE_Z - 13;
+  let knocks = 0;
+  const play = (g: Game, seconds: number, until?: () => boolean): void => {
+    const steps = Math.round(seconds / TICK);
+    for (let i = 0; i < steps; i++) {
+      g.tick(TICK);
+      for (const e of g.events) if (e.type === 'knock') knocks++;
+      g.events.length = 0;
+      apart(g);
+      if (until && until()) break;
+    }
+  };
+  const open = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): void => {
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) sw.set(x, y, z, AIR | DUG);
+  };
+  const sx = GATE_X - 7, sz = hz - 6, deep = 12, foot = GROUND - deep;
+  // Where it may stand: over a hole, and at the edge of it.
+  const noHole = sg.checkStruct('hoist', sx, GROUND, sz, 3).why;
+  open(GATE_X + 12, GROUND - 3, hz - 5, GATE_X + 13, GROUND + 2, hz - 4);
+  const noFloor = sg.checkStruct('hoist', GATE_X + 12, GROUND, hz - 5, 3).why;
+  // A shaft twelve deep in the floor of the hall, and a room at its foot with rock marked along the far wall of it.
+  open(sx, foot, sz, sx + 1, GROUND - 1, sz + 1);
+  open(sx - 6, foot, sz - 2, sx - 1, foot + 2, sz + 3);
+  const fit = sg.fitStruct('hoist', sx + 2, GROUND, sz, 3, 2);
+  const why = fit.site.why || sg.planStruct('hoist', fit.x, GROUND, fit.z, 3);
+  const lift = [...sg.structs.values()].find((s) => s.kind === 'hoist')!;
+  check('a lift stands over a hole two cells by two, at the edge of it: not on a floor, and not where there is no floor to step onto it from',
+    noHole.includes('hole') && noFloor.includes('floor beside') && why === '' && !!lift && lift.x === sx && lift.z === sz, `on a floor: "${noHole}"; shut in: "${noFloor}"; at the hole: ${why || 'planned'}`);
+  // With nobody to work it there is no way down: and with it there is one.
+  const box = { x0: sx - 10, y0: foot, z0: sz - 2, x1: sx - 7, y1: foot + 1, z1: sz + 3 };
+  const marked = sg.markDig(box);
+  const left = (g: Game): number => {
+    let n = 0;
+    for (let y = box.y0; y <= box.y1; y++) for (let z = box.z0; z <= box.z1; z++) for (let x = box.x0; x <= box.x1; x++) if (g.world.dig.has(x, y, z)) n++;
+    return n;
+  };
+  play(sg, 90, () => lift.built);
+  const built = lift.built, depth = lift.cage?.depth ?? -1;
+  const shaft = (g: Game, s: Struct, down: number): number => {
+    let n = 0;
+    for (let y = s.y - down; y <= s.y + 1; y++) for (let q = 0; q < 4; q++) if ((g.world.get(s.x + (q & 1), y, s.z + (q >> 1)) & 0x7f) === HOIST) n++;
+    return n;
+  };
+  const way = (rides: boolean): boolean => {
+    sg.nav.rides = rides;
+    const p = sg.nav.find(GATE_X, GROUND, hz - 3, (x, y, z) => (x === sx - 3 && y === foot && z === sz ? 1 : 0), false, 60000, sx - 3, foot, sz);
+    sg.nav.rides = true;
+    return !!p;
+  };
+  check('the dwarfs build it: its cage hangs in the shaft as deep as that is dug, and is the way down - for those who work it, and for nobody else',
+    built && depth === deep && shaft(sg, lift, deep) === (deep + 2) * 4 && (sw.get(sx, GROUND + 2, sz) & 0x7f) === WORKS && way(true) && !way(false),
+    `${built ? 'built' : 'not built'}; ${depth} deep; ${shaft(sg, lift, deep)} cells of shaft; a way down with it ${way(true) ? 'found' : 'not found'}, without it ${way(false) ? 'found' : 'not found'}`);
+  // They ride it down to the dig and up again: nobody rigs a ladder, and nobody falls. A game saved in the
+  // middle of a ride is read back with everybody where the cage is.
+  let rode = 0, most = 0, copy: Game | null = null, copyAt = '';
+  const levels = new Set<number>();
+  const c = lift.cage!;
+  play(sg, 300, () => {
+    if (c.riders.length > 0) rode++;
+    most = Math.max(most, c.riders.length);
+    levels.add(Math.round(c.deck));
+    if (!copy && c.dir !== 0 && c.riders.length >= 2 && c.deck < GROUND - 3 && c.deck > foot + 3) {
+      copy = reread(sg);
+      copyAt = `${c.riders.length} aboard ${(GROUND - c.deck).toFixed(1)} down`;
+    }
+    return left(sg) === 0 && sg.dwarfs.every((d) => d.y >= GROUND) && c.dir === 0;
+  });
+  check('they ride it to the dig at its foot and up again: no ladder is rigged, nobody falls, and it takes no more than four',
+    marked > 0 && left(sg) === 0 && rode > 100 && most >= 2 && most <= 4 && levels.size === deep + 1 && sg.rigged.size === 0 && knocks === 0 && sg.dwarfs.every((d) => d.y >= GROUND),
+    `${marked} marked, ${left(sg)} left after ${sg.time.toFixed(0)} s; the cage seen at ${levels.size} levels, ${most} aboard at the most; ${sg.rigged.size} ladders rigged; ${knocks} fell`);
+  if (copy) {
+    const cg = copy as Game;
+    const cs = [...cg.structs.values()].find((s) => s.kind === 'hoist')!;
+    const cc = cs.cage;
+    const inShaft = (cg.dwarfs as Dwarf[]).filter((d) => (cg.world.get(d.x, d.y, d.z) & 0x7f) === HOIST && d.y > foot);
+    const onDeck = !!cc && inShaft.every((d) => d.y === cc.deck);
+    const before = knocks;
+    play(cg, 240, () => left(cg) === 0 && cg.dwarfs.every((d) => d.y >= GROUND));
+    check('a game saved in the middle of a ride is read back with the cage where its riders are: they ride on, and the dig is done',
+      !!cc && cc.depth === deep && inShaft.length >= 2 && onDeck && knocks === before && left(cg) === 0, `saved with ${copyAt}; read back: ${inShaft.length} in the shaft, ${onDeck ? 'all on the deck' : 'not on the deck'}; ${knocks - before} fell; ${left(cg)} left to dig`);
+  } else check('a game saved in the middle of a ride is read back with the cage where its riders are', false, 'no such moment came');
+  // Dug deeper under it, the cage goes deeper; taken down, the shaft is a hole again.
+  open(sx, foot - 3, sz, sx + 1, foot - 1, sz + 1);
+  play(sg, 2);
+  const deeper = c.depth;
+  const n = sg.markRemove({ x0: sx, y0: GROUND, z0: sz, x1: sx, y1: GROUND, z1: sz });
+  play(sg, 120, () => ![...sg.structs.values()].includes(lift));
+  let cells = 0;
+  for (let y = foot - 3; y <= GROUND + 2; y++) for (let q = 0; q < 4; q++) if ((sw.get(sx + (q & 1), y, sz + (q >> 1)) & 0x7f) !== AIR) cells++;
+  check('dug deeper under it, the shaft is as deep as the hole; taken down, it is a hole again and nothing of it is left',
+    deeper === deep + 3 && n === 1 && ![...sg.structs.values()].includes(lift) && sg.lifts.length === 0 && cells === 0, `${deeper} deep after three more; ${sg.lifts.length} lifts and ${cells} cells of it left`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

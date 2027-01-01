@@ -982,6 +982,7 @@ function hear(e: GameEvent): void {
         rack: 'Weapon rack built.',
         meet: 'Mead barrel built.',
         brazier: 'Fire bowl lit: the dwarfs keep it in coal.',
+        hoist: 'Lift built: the dwarfs ride it. On its deck yourself, Space takes it up and Ctrl down.',
       };
       if (said[e.kind]) hud.toast(said[e.kind], 'good', 8);
       break;
@@ -1138,6 +1139,7 @@ function hear(e: GameEvent): void {
       else if (e.what === 'rack') hud.toast('Arms want a rack: Arms (4), Weapon rack (2).', '', 10);
       else if (e.what === 'arms') hud.toast("The king's arms are ready: click his rack.", 'good', 10);
       else if (e.what === 'blockway') hud.toast('The block is stopped: send it round.', '', 7);
+      else if (e.what === 'lift') hud.toast('On the lift: Space takes it up, Ctrl takes it down.', '', 8);
       else if (e.what === 'nochest') hud.toast(game.hoards.length === 0 ? 'Gold wants a treasury chest to be kept in: Build (3).' : 'No way on foot leads to the treasury chest: the gold stays where it is.', 'bad', 10);
       else if (e.what === 'furnaces') hud.toast('Rock is burnt in a Stone furnace now: Build (3), 6.', '', 14);
       else if (e.what === 'lowgate') hud.toast(`Traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5, 1).`, 'bad', 12);
@@ -1256,6 +1258,7 @@ function frame(now: number): void {
 
   // The dwarfs greet their king when he is among them: when the one who plays is.
   game.kingIn = !titled && link.mode === 'king';
+  if (!game.kingIn) game.kingRide = 0;
   // Under arms there is no work to mark: whatever tool was in hand is put down.
   if (marker.armed !== game.kingArmed) {
     marker.armed = game.kingArmed;
@@ -1337,8 +1340,15 @@ function frame(now: number): void {
       king.solid = game.solid;
       king.heavy = game.kingArmed;
       king.walled = game.kingArmed && game.wall;
+      // The decks of the lifts, where each is at this moment between two steps of the game.
+      king.decks.length = 0;
+      for (const s of game.lifts) {
+        const c = s.cage;
+        if (c) king.decks.push({ x: s.x, z: s.z, y: c.odeck + (c.deck - c.odeck) * alpha, carry: c.dir === 0 || c.king });
+      }
       king.update(dt, input, w, true, !marker.choosingDepth);
       king.leave(game.king);
+      game.kingRide = king.ride;
       for (let i = 0; i < king.bumps.length; i += 3) game.kingBumps(king.bumps[i], king.bumps[i + 1], king.bumps[i + 2], dt);
       // He has walked to the door: there he stays, and the camera goes on out.
       if (king.atDoor) leaveKing(true);

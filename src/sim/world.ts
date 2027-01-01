@@ -88,9 +88,38 @@ export class MarkSet {
   /**
    * A cell of the set near (x, y, z): the nearest one in the nearest chunk that holds any - or, with `skip`,
    * in the next nearest but `skip`. Its key (x + z * 256 + y * 65536), or -1 if the set is empty.
+   * With `not`, the nearest cell of all that is not one of those: or -1.
    */
-  nearest(x: number, y: number, z: number, skip = 0): number {
+  nearest(x: number, y: number, z: number, skip = 0, not: ReadonlySet<number> | null = null): number {
     if (this.total === 0) return -1;
+    if (not && not.size > 0) {
+      let best = -1, bestD = Infinity;
+      for (let ci = 0; ci < CHUNKS; ci++) {
+        if (!this.count[ci]) continue;
+        const x0 = (ci % CX) << CS_BITS, z0 = (((ci / CX) | 0) % CZ) << CS_BITS, y0 = ((ci / (CX * CZ)) | 0) << CS_BITS;
+        const dx = x < x0 ? x0 - x : x > x0 + CS_MASK ? x - x0 - CS_MASK : 0;
+        const dy = y < y0 ? y0 - y : y > y0 + CS_MASK ? y - y0 - CS_MASK : 0;
+        const dz = z < z0 ? z0 - z : z > z0 + CS_MASK ? z - z0 - CS_MASK : 0;
+        if (dx + dz + dy * 1.5 >= bestD) continue;
+        const m = this.bits[ci]!;
+        for (let b = 0; b < m.length; b++) {
+          const v = m[b];
+          if (!v) continue;
+          for (let k = 0; k < 8; k++) {
+            if (!((v >> k) & 1)) continue;
+            const li = b * 8 + k;
+            const cx = x0 + (li & CS_MASK), cy = y0 + (li >> 10), cz = z0 + ((li >> 5) & CS_MASK);
+            const d = Math.abs(cx - x) + Math.abs(cz - z) + Math.abs(cy - y) * 1.5;
+            if (d >= bestD) continue;
+            const key = cx + (cz << 8) + cy * 65536;
+            if (not.has(key)) continue;
+            bestD = d;
+            best = key;
+          }
+        }
+      }
+      return best;
+    }
     const top = [-1, -1, -1, -1];
     const topD = [Infinity, Infinity, Infinity, Infinity];
     const want = Math.min(3, skip) + 1;
