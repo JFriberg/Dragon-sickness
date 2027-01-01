@@ -281,6 +281,13 @@ export class Sound {
     for (let i = 0; i < 6; i++) this.tone(700 + Math.random() * 900, 0.07, 0.035, 'sawtooth', 0.6, i * 0.08 + Math.random() * 0.05);
   }
 
+  /** A troll, somewhere near: as low as a mill wheel, and rising at the end of it. */
+  growl(): void {
+    for (let i = 0; i < 3; i++) this.tone(46 + i * 11, 1.3, 0.16, 'sawtooth', 1.35, i * 0.05);
+    this.tone(88, 0.9, 0.09, 'square', 0.7, 0.35);
+    this.burst(190, 1.2, 1.2, 0.3);
+  }
+
   /** Plate taken up, or laid by: iron on iron, and the buckles after it. */
   clank(near: number): void {
     if (near <= 0.02) return;

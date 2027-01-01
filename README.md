@@ -367,6 +367,25 @@ goblins on their way (see *Night* and *Goblins* below).
   come for when every coin lies behind shut gates of iron, and do not make up their minds to
   come at all while the entrance is shut with a gate of iron. A band does not come twice in
   twenty-five minutes.
+- **Troll caves.** There are five of them in every mountain, each with a hall some thirty cells
+  long, its floor no more than ten above or below the road, and a door of its own to the open:
+  two cells broad, three high, black, with a stake hung with skulls to either side of it and
+  a heap of bones before it. They lie all round the mountain, and none of them near the gate. **Until
+  somebody has been near one nobody knows of it**: cut the mountain open and there is rock
+  where it is. It is found when the king comes within seven cells of its door, or when a dwarf
+  digs into it or close by. In it sit **a cave troll and ten goblins** round a fire. They want
+  nothing of anybody and do not come out after the gold - but they wake when somebody comes
+  into their hall, and go for him, armed or not. **The cave troll** is two cells broad and
+  three high, slabs of rock grown into its back and its arms, and half a tree with a boulder
+  in the roots of it for a club. It has a hundred points of life and an armour of ninety in
+  the hundred: a spear takes ten. Its own blow takes forty, every two and a half
+  seconds, and armour counts only half against it. **A hole it does not fit into it breaks wider**,
+  a blow to a cell or a few, until it can get to whoever is at the other end. Whoever they fell -
+  the king too - is thrown out on the mountainside before the door, and nothing of his is lost.
+  Dwarfs do no work in a cave, or close before one, that is lived in; once the last
+  of its folk is dead it is a hall like any other, with what ore there is in its walls. To clear one,
+  lead a band at arms there out of doors and **click into the black of its door**: the king goes in, you
+  are him again, and the band comes after in a file.
 - **Arms.** The **armourer's bench** (three cells wide, one deep, two high; 8 rock and 4 iron)
   makes, to order: click it to say how many.
 
@@ -737,7 +756,7 @@ merchants, a merchant on the road before there is one, trade that the dwarfs car
 table and home, day and night, bandits out of the woods, goblins after the gold, the camps
 both pitch three minutes before they come and go back to, guard stands and the guards who
 keep the gate with the halberd, crossbow stands and the crossbow dwarfs who shoot from the
-battlements, mead to buy and to drink - the king's cup among it - digging and building a layer at a time, a red mark on
+battlements, five hidden caves with a troll and ten goblins in each, mead to buy and to drink - the king's cup among it - digging and building a layer at a time, a red mark on
 what cannot be got to, cave-ins, the king
 and the camera outside, the cut, newcomers, saving, and sound.
 
@@ -815,7 +834,7 @@ npm run build       # the game, built into dist/
 | `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the shape of the great pile of gold (`heap.ts`), the numbers (`config.ts`) |
 | `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), the great pile of gold and the shine of it (`gold.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
 | `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`), the land - its trees, what grows low, what lies on the ground, and the tiles the faces of its cells are laid with (`land.py`) - and the kit they are made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
-| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor, the chest, and what lies in the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
+| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), the cave troll and what stands before its door (`troll.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor, the chest, and what lies in the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts`, `src/demo.ts`, `src/info.ts` | Keeping the game in the browser; sound, all of it made in code; the ready-made states below; and the page of numbers |
 | `scripts` | `simtest.ts`; `traffic.ts`, which measures how long thirty dwarfs take through one narrow place, and how often they change places to and fro; and `release.mjs`, which puts together what is published |
@@ -832,10 +851,10 @@ bench, three racks and the king's rack planned, and four sets ordered), `?demo=a
 standing and hung, and twelve dwarfs called to arms), `?demo=block` and `?demo=wall` (the king
 and his twelve before the way in, shields down and shields up), `?demo=coins` (every look a place of coin has, in
 rows), `?demo=hoard`, `?demo=pile` and `?demo=greathoard` (a hoard that has spread, a chest with the pile begun about it, and one of more than a
-hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
+hundred thousand), `?demo=cover` (a grand hall with a million coins in it, seen as on the page that lists the games), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=watch` (a balcony with battlements over the gate, two guard
 stands and two crossbow stands with the gate kept, a mead barrel, a wooden and a metal gate before a strongroom, and kegs in the
-stores), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
+stores), `?demo=den` (the king and his band before the door of a troll cave), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
 standing, with a dozen idle dwarfs), `?demo=bowl` (a fire bowl burning in a hall with no other
 light, and one that is out), `?demo=ladders` (a pit marked in a hall's floor and a
 loft over it, with ladders in the stores), `?demo=lift` (a shaft twelve deep with a lift over

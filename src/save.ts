@@ -4,7 +4,7 @@
 // been dug or built in (run-length packed, which shrinks rock to next to nothing), what is marked, and
 // who is where with what.
 import { R_COUNT, R_ROCK, R_STONE } from './sim/blocks';
-import { CHUNKS, CS, CX, CZ, TRADES, WAR, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
+import { CHUNKS, CS, CS_BITS, CX, CZ, TRADES, WAR, isRack, keyX, keyY, keyZ, type PieceId, type StructKind } from './sim/config';
 import { Game } from './sim/game';
 
 const DB = 'dragon-sickness';
@@ -112,6 +112,8 @@ interface Saved {
   wrecks?: number[][];
   /** What a merchant on the road had been handed and had not paid for: where, what, and how much. It is set down there. */
   owed?: number[][];
+  /** The troll caves: see `Game.densSaved`. (None in a game from before there were any: it gets them in rock that nobody has touched.) */
+  dens?: number[][];
   /** The camps in the woods: see `Game.campsSaved`. */
   camps?: number[][];
   /** Who shut the gate last: 0 the king or nobody, 1 the keeper for the night, 2 a guard. */
@@ -234,6 +236,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
       return owed.length > 0 ? { owed } : {};
     })(),
     ...(game.camps.length > 0 ? { camps: game.campsSaved() } : {}),
+    dens: game.densSaved(),
     ...(game.gateBy ? { gateBy: game.gateBy } : {}),
     raidAt: game.raidDue,
     ...(game.raidDue >= 0 ? { raidFrom: game.raidFrom } : {}),
@@ -255,7 +258,10 @@ export function snapshot(game: Game, camera: CameraState): Saved {
 }
 
 export function restore(s: Saved): Game {
-  const game = new Game(s.seed, false, s.land ?? 1);
+  // Where the troll caves lie: as it was written down - or else, anywhere but where something has been changed.
+  const touched = new Set(s.chunks.map((c) => c.i % (CX * CZ)));
+  const dens = s.dens ? s.dens.map(([x, y, z, dir, floor, seed, cut, size]) => ({ x, y, z, dir, floor, seed, cut, size })) : (x: number, z: number) => touched.has((z >> CS_BITS) * CX + (x >> CS_BITS));
+  const game = new Game(s.seed, false, s.land ?? 1, false, dens);
   const w = game.world;
   for (const c of s.chunks) {
     const ch = w.materialize(c.i);
@@ -357,6 +363,7 @@ export function restore(s: Saved): Game {
   game.gobAt = Math.max(s.gobAt ?? game.gobAt, s.time + 30);
   game.gobDue = s.gobDue ?? -1;
   game.gobFrom = s.gobFrom ?? 0;
+  if (s.dens) game.restoreDens(s.dens);
   for (const c of s.camps ?? []) game.restoreCamp(c[0] === 1, c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8] ?? -1, c[9] ?? 0, c[10] === 1);
   if (s.unit) game.restoreUnit(s.unit[0], s.unit[1], s.unit[2] ?? NaN, s.unit[3] ?? NaN, s.unit[4] ?? NaN, (s.unit[5] ?? 0) >= 1, s.unit[5] === 2);
   // What shows of coal and ore is found again; and what the dwarfs had marked of it themselves is theirs still.

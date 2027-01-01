@@ -5,6 +5,7 @@
 // nobody has dug towards costs nothing.
 import { AIR, BUSH, CAVERN, COAL, CRYSTAL, GOLD, GRASS, IRON, MAGMA, PATH, SNOW, SOIL, STONE, TREE } from './blocks';
 import { CS, CX, CZ, GATE_X, GATE_Z, GROUND, MAGMA_TOP, ROAD_Z, WX, WY, WZ } from './config';
+import { DenShape, IN_X, IN_Z, findDens, type DenSite } from './dens';
 import { clamp, fbm2, fbm3, hash2, hash3, smoothstep } from './rng';
 
 /** What a chunk that has not been worked out is known to be. */
@@ -117,6 +118,9 @@ function reachAt(th: number, arms: readonly (readonly [number, number, number])[
   return r;
 }
 
+/** Where the caves lie in the lands that have been made since the game was started: it takes a while to find out. */
+const KNOWN = new Map<string, readonly DenSite[]>();
+
 export class Gen {
   /** The first open cell of each column: the ground's top lies just under it. */
   readonly height = new Uint16Array(WX * WZ);
@@ -153,8 +157,51 @@ export class Gen {
   private readonly rGold = new Float32Array(LN);
   private readonly rGold2 = new Float32Array(LN);
 
-  constructor(readonly seed: number, readonly land: number = LAND) {
+  /** The troll caves: where they lie, and each cut to shape. */
+  readonly dens: readonly DenSite[];
+  readonly denShapes: readonly DenShape[];
+
+  /**
+   * `dens`: where the troll caves lie, in a game that was written down with them; or a word on where none can, for one that
+   * was written down before there were any - it has them in rock that nobody had touched.
+   */
+  constructor(readonly seed: number, readonly land: number = LAND, dens?: readonly DenSite[] | ((x: number, z: number) => boolean)) {
     this.shape();
+    const known = typeof dens === 'undefined' ? KNOWN.get(`${seed} ${land}`) : undefined;
+    this.dens = Array.isArray(dens) ? dens : known ?? findDens({ height: this.height, mount: this.mount, flora: this.flora, road: this.road, roadZ: (x) => this.roadZ(x), falls: FALLS }, seed, typeof dens === 'function' ? dens : () => false);
+    if (dens === undefined) KNOWN.set(`${seed} ${land}`, this.dens);
+    this.denShapes = this.dens.map((s) => new DenShape(s));
+    for (const s of this.dens) this.cutWay(s);
+    this.survey();
+  }
+
+  /** The way cut into the slope to the mouth of a cave: trodden earth, level with the floor of it. */
+  private cutWay(s: DenSite): void {
+    const ix = IN_X[s.dir], iz = IN_Z[s.dir];
+    for (let i = 1; i <= s.cut; i++) {
+      for (let k = 0; k < 2; k++) {
+        const c = (s.z - iz * i + (ix !== 0 ? k : 0)) * WX + s.x - ix * i + (iz !== 0 ? k : 0);
+        this.height[c] = s.y;
+        this.cover[c] = C_PATH;
+        this.flora[c] = 0;
+      }
+    }
+    // (Nothing grows right before it, either.)
+    for (let i = s.cut + 1; i <= s.cut + 3; i++) for (let k = -1; k <= 2; k++) {
+      this.flora[(s.z - iz * i + (ix !== 0 ? k : 0)) * WX + s.x - ix * i + (iz !== 0 ? k : 0)] = 0;
+    }
+    if (s.cut === 0) return;
+    // The rock about it has open air beside it now: how bare each side is, and how near the air the rock lies under it.
+    const H = this.height, R = 5;
+    for (let z = Math.max(1, s.z - 14); z <= Math.min(WZ - 2, s.z + 14); z++) {
+      for (let x = Math.max(1, s.x - 14); x <= Math.min(WX - 2, s.x + 14); x++) {
+        const c = z * WX + x;
+        this.drop[c] = Math.min(255, H[c] - Math.min(H[c], H[c - 1], H[c + 1], H[c - WX], H[c + WX]));
+        let lo = 65535;
+        for (let qz = Math.max(0, z - R); qz <= Math.min(WZ - 1, z + R); qz++) for (let qx = Math.max(0, x - R); qx <= Math.min(WX - 1, x + R); qx++) lo = Math.min(lo, H[qz * WX + qx]);
+        this.shell[c] = lo;
+      }
+    }
   }
 
   /**
@@ -353,7 +400,10 @@ export class Gen {
       }
     }
     this.plant();
-    // Which chunks hold ground that shows.
+  }
+
+  /** Which chunks hold ground that shows. */
+  private survey(): void {
     for (let cz = 0; cz < CZ; cz++) {
       for (let cx = 0; cx < CX; cx++) {
         let lo = 65535, hi = 0;
@@ -644,6 +694,7 @@ export class Gen {
         }
       }
     }
+    for (const d of this.denShapes) d.cut(x0, y0, z0, out);
   }
 
   /** Keep what lies in each block of a chunk that has just been filled within bounds: see BAND. */

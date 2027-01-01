@@ -1,5 +1,6 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
-import { AIR, BLOCK, CRENEL, DUG, FINE, LADDER, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
+import { IN_X, IN_Z } from './sim/dens';
+import { AIR, BLOCK, CRENEL, DUG, FINE, LADDER, LANTERN, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
 import { GATE_X, GATE_Z, GROUND, HOARD, TICK, cellKey } from './sim/config';
 import { COIN_STEPS } from './art/hoard';
 import type { Game } from './sim/game';
@@ -39,6 +40,116 @@ function market(g: Game, hz: number): void {
   g.planStruct('market', x0, GROUND, z0 + 9, 1);
 }
 
+/** Where the camera stands in the `cover` scene, and what it looks at. */
+export const COVER = { at: [GATE_X, GROUND + 1.9, GATE_Z - 16.2], to: [GATE_X, GROUND + 4.9, GATE_Z - 38] };
+
+/**
+ * The treasury as it might be one day, for the picture of the game: a hall forty cells by fifty and eighteen high, all of
+ * burnt stone, with a colonnade down either side under galleries, arches from pillar to pillar, fire bowls on their
+ * plinths - and in the midst of it the chest, on a million coins.
+ */
+function grandHall(g: Game, back: number): void {
+  const w = g.world, S = FINE | BLOCK, B = BLOCK;
+  open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+  const cx = GATE_X, z1 = back - 10, z0 = z1 - 50, top = GROUND + 17, half = 21;
+  const put = (x: number, y: number, z: number, id: number): void => w.set(x, y, z, id);
+  // Both sides of it alike: `x` is counted from the middle, which lies between two cells.
+  const both = (x: number, y: number, z: number, id: number, other = id): void => {
+    put(cx + x, y, z, id);
+    put(cx - 1 - x, y, z, other);
+  };
+  open(g, cx - 1 - half, GROUND, z0, cx + half, top, z1);
+  // The floor: dark flags with pale stone inlaid between them, and a broad pale way up the middle; the walls dark and rough from
+  // floor to roof, with courses of pale stone in them and a pale pilaster behind every pillar.
+  for (let z = z0; z <= z1; z++) for (let x = 0; x <= half; x++) {
+    const inlaid = x === 7 || x === 12 || x === 15 || (x < 12 && (z1 - z) % 9 === 0) || (x < 7 && Math.abs(Math.abs(x + 0.5) - ((z1 - z) % 9)) < 0.8);
+    both(x, GROUND - 1, z, inlaid ? S : B);
+    both(x, top + 1, z, B);
+  }
+  for (let y = GROUND; y <= top; y++) {
+    const band = y === GROUND || y === GROUND + 7 || y === top;
+    for (let z = z0; z <= z1; z++) both(half + 1, y, z, band || (z1 - z) % 9 === 4 || (z1 - z) % 9 === 5 ? S : B);
+    for (let x = 0; x <= half; x++) {
+      both(x, y, z0 - 1, band || x === 7 || x === 12 ? S : B);
+      if (!(x <= 1 && y <= GROUND + 2)) both(x, y, z1 + 1, band ? S : B);
+    }
+  }
+  const rows = [z1 - 5, z1 - 14, z1 - 23, z1 - 32, z1 - 41];
+  for (let z = z0; z <= z1; z++) {
+    // The galleries over the aisles, with a battlement along the edge, and a ledge under the edge of each.
+    for (let x = 16; x <= half; x++) both(x, GROUND + 8, z, B);
+    both(15, GROUND + 8, z, S);
+    both(15, GROUND + 9, z, FINE | CRENEL);
+  }
+  for (const z of rows) {
+    for (let y = GROUND; y <= top; y++) for (let q = 0; q < 4; q++) {
+      const px = 13 + (q & 1);
+      put(cx + px, y, z + (q >> 1), FINE | (PILLAR_BIG + q));
+      put(cx - 1 - 14 + (q & 1), y, z + (q >> 1), FINE | (PILLAR_BIG + q));
+    }
+    // An arch over the nave from each pillar to the one across from it, and a rib on the roof between.
+    for (const dz of [0, 1]) {
+      for (let x = 0; x <= 12; x++) {
+        const down = x >= 12 ? 6 : x >= 11 ? 4 : x >= 10 ? 3 : x >= 8 ? 2 : 1;
+        for (let y = top - down + 1; y <= top; y++) both(x, y, z + dz, y <= top - down + 2 ? S : B);
+      }
+    }
+  }
+  for (let i = 0; i + 1 < rows.length; i++) {
+    // And from each to the next along the nave, over the gallery.
+    const a = rows[i], b = rows[i + 1] + 1;
+    for (let z = b + 1; z < a; z++) {
+      const from = Math.min(z - b, a - z), down = from <= 1 ? 5 : from === 2 ? 3 : 2;
+      for (let y = top - down + 1; y <= top; y++) for (const x of [13, 14]) both(x, y, z, y === top - down + 1 ? S : B);
+    }
+  }
+  // At the far end a flight of steps the whole width of the nave, up to a great niche in the wall.
+  for (let i = 0; i < 4; i++) for (let x = 0; x <= 11; x++) {
+    for (let y = GROUND; y < GROUND + i; y++) both(x, y, z0 + 5 - i, S);
+    both(x, GROUND + i, z0 + 5 - i, FINE | (STAIRS + 3));
+  }
+  for (let z = z0; z <= z0 + 1; z++) for (let x = 0; x <= 11; x++) for (let y = GROUND; y <= GROUND + 3; y++) both(x, y, z, S);
+  for (let x = 0; x <= 5; x++) {
+    const high = x <= 2 ? 11 : x <= 3 ? 10 : x <= 4 ? 9 : 7;
+    for (let y = GROUND + 4; y <= GROUND + 4 + high; y++) for (let d = 1; d <= 3; d++) {
+      both(x, y, z0 - d, AIR | DUG);
+      both(x, y, z0 - 4, x <= 1 || y % 4 === 0 ? S : B);
+    }
+  }
+  g.unlocked = true;
+  g.reach = 70;
+  // Fire bowls: on plinths between the pillars, before the steps, and one in the niche.
+  const bowl = (x: number, y: number, z: number): void => {
+    for (let dx = 0; dx <= 1; dx++) for (let dz = 0; dz <= 1; dz++) for (let yy = GROUND; yy < y; yy++) put(x + dx, yy, z + dz, yy === y - 1 ? S : B);
+    if (g.planStruct('brazier', x, y, z + 1, 2)) return;
+    for (const s of g.structs.values()) if (!s.built && s.kind === 'brazier') g.raise(s);
+  };
+  for (const z of [z1 - 9, z1 - 18, z1 - 27, z1 - 36]) for (const x of [13, -15]) bowl(cx + x, GROUND + 1, z);
+  for (const x of [8, -10]) bowl(cx + x, GROUND + 4, z0);
+  for (const x of [9, -11]) bowl(cx + x, GROUND + 1, z1 - 15);
+  bowl(cx - 1, GROUND + 4, z0 - 2);
+  const hang = (x: number, y: number, z: number): void => {
+    w.set(x, y, z, LANTERN | DUG);
+    g.lights.set(cellKey(x, y, z), { kind: LANTERN, fuel: 1e6, burn: 1e6, lit: true });
+  };
+  for (const z of [z1 - 14, z1 - 32]) for (const x of [half, -1 - half]) hang(cx + x, GROUND + 3, z);
+  // The gold: a million coins, and the chest on them.
+  const gz = z1 - 25;
+  g.restoreHoard(cx - 1, GROUND, gz, [[cellKey(cx - 1, GROUND, gz), 500000], [cellKey(cx, GROUND, gz), 500000]]);
+  // The king before it in his armour, and his guard about him with their backs to the gold.
+  g.dwarfs.length = 0;
+  for (const [x, z] of [[-5, -11], [4, -11], [-7, -12], [6, -12]]) {
+    const d = g.addDwarf(cx + x, GROUND, z1 + z);
+    d.armed = true;
+    d.called = true;
+  }
+  g.kingArmed = true;
+  g.king.x = cx;
+  g.king.y = GROUND;
+  g.king.z = z1 - 9.2;
+  g.king.face = 0;
+}
+
 /**
  * `gate`: which gate stands, 0 to 3. Left out, the scenes of a mountain that has been lived in a while
  * have the great gate, and the others are as a new game is: a hole in the rock.
@@ -58,6 +169,17 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     run(g, 2);
     if (name === 'wall') g.setWall(true);
     run(g, seconds);
+    return;
+  }
+  if (name === 'den') {
+    // The king and his band at arms before the nearest troll cave, which they have just come upon.
+    demo(g, 'block', 0, gate);
+    const s = g.dens[0]?.site;
+    if (!s) return;
+    const x = s.x - IN_X[s.dir] * (s.cut + 5), z = s.z - IN_Z[s.dir] * (s.cut + 5);
+    g.kingGo(x, g.world.gen.heightAt(x, z), z, Math.atan2(IN_X[s.dir], IN_Z[s.dir]));
+    for (let i = 0; i < 200 && g.kingWalking; i++) run(g, 1);
+    run(g, 4 + seconds);
     return;
   }
   const w = g.world;
@@ -259,6 +381,8 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       }
       g.restoreHoard(cx, GROUND, cz, cells);
     }
+  } else if (name === 'cover') {
+    grandHall(g, back);
   } else if (name === 'doors' || name === 'vault') {
     // A hall, and behind it a vault with a hoard in it: an inner gate in the way between the two, and a
     // door to a strongroom off the hall's west side. In `doors` they are planned, with the wood and iron

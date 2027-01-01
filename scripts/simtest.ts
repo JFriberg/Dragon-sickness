@@ -1,14 +1,15 @@
 // Plays the game without a screen and checks that it does what it should: `npm run simtest`.
 import { readFileSync } from 'node:fs';
 import {
-  AIR, BLOCK, BUSH, COAL, DUG, HOIST, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
+  AIR, BLOCK, BUSH, CAVERN, COAL, DUG, HOIST, FINE, FIRE, GATEWORK, GATE_SHUT, GOLD, IRON, LADDER, LANTERN, PATH, PASS, PILLAR, PILLAR_BIG, RUBBLE, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_ORE, R_ROCK,
   CRENEL, R_ARMOUR, R_GOLD_ORE, R_MEAD, R_NUGGET, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STONE, TORCH, TORCH_OUT, TREE, WORKS, base, isFine, isStairs, isVoid,
 } from '../src/sim/blocks';
-import { ARMS, BODY, CAGE, CAMP, DAY, DOORS, DWARF, GATE, GATE_IRON, GUARD, KEEP, MEAD, MERCHANT, PIECES, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, JOIN, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
+import { ARMS, BODY, CAGE, CAMP, DAY, DOORS, DWARF, GATE, GATE_IRON, GUARD, KEEP, DEN, MEAD, MERCHANT, PIECES, RECIPES, SEAMS, rackHolds, GATES, GOBLIN, HOARD, JOIN, MEET, PEDLAR, WAR, TRADES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, PILE, RAID, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, TICK, TREE_CFG, WX, WZ, cellKey, isDoor, keyX, keyY, keyZ, type StructKind } from '../src/sim/config';
 import { WORKS_FIRE } from '../src/sim/blocks';
-import { A_BUILD, A_SIT, A_TEND, Game, KING_ID, blockSpot, joinsOn, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
+import { A_BUILD, A_SIT, A_TEND, Game, KING_ID, blockSpot, joinsOn, raidPlan, type Dwarf, type GameEvent, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, STARTERS, daleMid } from '../src/sim/gen';
 import { HEAP } from '../src/sim/heap';
+import { IN_X, IN_Z } from '../src/sim/dens';
 import { demo } from '../src/demo';
 import { SKY_MAX, World, skyOf, warmOf } from '../src/sim/world';
 import { restore, snapshot, type CameraState } from '../src/save';
@@ -4038,7 +4039,8 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
 
 {
   // ---- a full pack, and where it goes: the stockpile at hand is full and one far off is not; and what nobody can get to ----
-  const sg = new Game(31);
+  // (A mountain with no troll caves: one of them lies where the far room is to be.)
+  const sg = new Game(31, true, undefined, false, []);
   demo(sg, 'watch', 0);
   sg.keepGate(false);
   sg.gobAt = 1e9;
@@ -5027,6 +5029,148 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   on(10);
   const at = hg.traders.filter((t) => t.gob && t.y === Y && t.z >= GATE_Z && Math.abs(t.x - X) <= 3).length;
   check('and the small folk beat on it where it is', sent && at >= 2 && hg.gateLife.hp < hg.gateLife.full && hg.way.y === Y, `${at} of them before it, ${hg.gateLife.hp} of ${hg.gateLife.full} left`);
+}
+
+// ---- troll caves -------------------------------------------------------------------------------------
+{
+  // Five in every mountain, each with its door to the open and its hall within ten of the road.
+  const bad: string[] = [];
+  let halls = 0, long = 0;
+  for (const seed of [1, 7, 19, 31, 52]) {
+    const gen = new Gen(seed);
+    if (gen.dens.length !== DEN.n) bad.push(`${seed}: ${gen.dens.length} caves`);
+    gen.denShapes.forEach((d, i) => {
+      const s = gen.dens[i], ix = IN_X[s.dir], iz = IN_Z[s.dir], ax = iz !== 0 ? 1 : 0, az = ix !== 0 ? 1 : 0;
+      if (Math.abs(s.floor - GROUND) > 10) bad.push(`${seed}/${i}: floor at ${s.floor - GROUND}`);
+      // The door: two cells broad and three high, hollow, with rock to both sides of it - and the sky before it.
+      let hollow = 0, rock = 0;
+      const o = DEN.porch + 1;
+      for (let y = 0; y < 3; y++) {
+        for (let k = 0; k < 2; k++) if (d.get(s.x + ix * o + ax * k, s.y + y, s.z + iz * o + az * k)) hollow++;
+        for (const k of [-1, 2]) if (!d.get(s.x + ix * o + ax * k, s.y + y, s.z + iz * o + az * k)) rock++;
+      }
+      if (hollow !== 6 || rock !== 6) bad.push(`${seed}/${i}: door ${hollow} hollow, ${rock} rock`);
+      if (!gen.outdoors(s.x - ix * (s.cut + 1), s.y, s.z - iz * (s.cut + 1))) bad.push(`${seed}/${i}: no sky before the door`);
+      // (The hall begins where the passage ends, and is as long as there is a hollow more than four cells broad.)
+      let far = 0;
+      for (let n = d.long; n < d.long + 60; n++) {
+        let broad = 0;
+        for (let k = -24; k <= 24; k++) if (d.get(s.x + ix * n + ax * k, s.floor + 1, s.z + iz * n + az * k)) broad++;
+        if (broad > 4) far++;
+      }
+      halls++;
+      long += far;
+      if (far < 16 || far > 40) bad.push(`${seed}/${i}: hall ${far} long`);
+      if (Math.hypot(s.x - GATE_X, s.z - GATE_Z) < DEN.far * 0.8) bad.push(`${seed}/${i}: ${Math.hypot(s.x - GATE_X, s.z - GATE_Z).toFixed(0)} from the gate`);
+    });
+  }
+  check('every mountain has five troll caves: a door two cells broad and three high, and a hall of some thirty cells within ten of the height of the road', bad.length === 0 && long / halls > 24, `${halls} caves, halls ${(long / halls).toFixed(0)} long in the middle; ${bad.slice(0, 4).join('; ') || 'all well'}`);
+}
+// ---- the folk of a troll cave ------------------------------------------------------------------------
+{
+  let dg = new Game(7), heard: GameEvent[] = [];
+  const play = (sec: number, until?: () => boolean): boolean => {
+    for (let i = 0; i < sec * 30; i++) {
+      dg.tick(1 / 30);
+      heard.push(...dg.events);
+      dg.events.length = 0;
+      if (until?.()) return true;
+    }
+    return !until;
+  };
+  const d = dg.dens[0], s = d.site, [mx, my, mz] = d.shape.mid;
+  const folk = (): Trader[] => dg.traders.filter((t) => t.den === 0 && t.dead <= 0);
+  const hidden = (g: Game): boolean => (g.world.real(mx, my, mz) & 0x7f) === CAVERN && (g.world.real(mx, my + 1, mz) & 0x7f) === CAVERN;
+  play(3);
+  check('nobody knows of a cave before somebody has been near it: it is rock to the one who looks into the mountain, and empty', !d.found && hidden(dg) && folk().length === 0, `${folk().length} in it`);
+  // The king before the door, in nothing but his coat.
+  const stand = (x: number, y: number, z: number): void => {
+    dg.king.x = x + 0.5;
+    dg.king.y = y;
+    dg.king.z = z + 0.5;
+  };
+  stand(s.x - IN_X[s.dir] * (s.cut + 3), s.y, s.z - IN_Z[s.dir] * (s.cut + 3));
+  play(12, () => folk().length > 0);
+  const trolls = folk().filter((t) => t.troll), gobs = folk().filter((t) => t.gob);
+  check('come near it and it is found: the hollow opens, and there they sit, one cave troll and ten goblins', d.found && !hidden(dg) && trolls.length === 1 && gobs.length === 10 && heard.some((e) => e.type === 'den' && e.what === 'found'), `${trolls.length} troll, ${gobs.length} goblins`);
+  const troll = trolls[0];
+  let room = 0;
+  for (let y = 0; y < 3; y++) for (let z = 0; z < 2; z++) for (let x = 0; x < 2; x++) room += PASS[dg.world.get(troll.x + x, troll.y + y, troll.z + z)];
+  check('the troll stands in two cells by two, three high', room === 12, `${room} of 12 cells free about it`);
+  play(20);
+  check('they stay at home while nobody comes in, and nobody is in alarm over them', folk().every((t) => t.state === 14) && dg.foes === 0, `${folk().filter((t) => t.state === 14).length} at home, ${dg.foes} foes`);
+  // A hundred to live, and ninety parts of a hundred of every blow lost on its hide.
+  const before = troll.hp;
+  (dg as unknown as { wound(t: Trader, n: number, by: number): void }).wound(troll, 100, KING_ID);
+  check('a cave troll has a hundred to live and an armour of ninety in the hundred: a blow of a hundred takes ten', before === 100 && Math.abs(troll.hp - 90) < 1e-6, `${before} -> ${troll.hp}`);
+  // No dwarf takes up work in a cave that is lived in.
+  const dig = dg.markDig({ x0: mx - 1, y0: my - 1, z0: mz - 1, x1: mx + 1, y1: my - 1, z1: mz + 1 });
+  play(40);
+  check('no dwarf goes to work in a cave that is lived in', dig > 0 && dg.dwarfs.every((w) => Math.hypot(w.x - mx, w.z - mz) > 12), `${dig} marked there; the nearest dwarf ${Math.min(...dg.dwarfs.map((w) => Math.hypot(w.x - mx, w.z - mz))).toFixed(0)} off`);
+  // Put away and taken out: who is left in it, how the troll does, and the caves nobody knows of.
+  gobs[0].hp = 0;
+  gobs[0].dead = 1;
+  play(0.2);
+  dg = reread(dg);
+  play(8, () => folk().length > 0);
+  const back = folk().find((t) => t.troll);
+  check('a cave that was found is kept with the game, with who was left in it; and the others are as hidden as they were', dg.dens.length === DEN.n && dg.dens[0].found && folk().filter((t) => t.gob).length === 9 && !!back && Math.abs(back.hp - 90) < 1e-6 && dg.dens.filter((o) => o.found).length === 1, `${folk().filter((t) => t.gob).length} goblins, the troll at ${back?.hp}`);
+  // In goes the king, as he is: they wake, and he is thrown out of the door - and is none the worse.
+  const gold = dg.total[R_GOLD];
+  heard = [];
+  stand(mx - IN_X[s.dir] * 3, my, mz - IN_Z[s.dir] * 3);
+  const woke = play(6, () => folk().some((t) => t.state === 15));
+  const thrown = play(60, () => heard.some((e) => e.type === 'thrown'));
+  const off = Math.hypot(dg.king.x - s.x, dg.king.z - s.z);
+  check('the king, unarmed in their hall, is struck down and thrown out before the door, with his gold as it was', woke && thrown && dg.world.gen.outdoors(Math.floor(dg.king.x), Math.floor(dg.king.y), Math.floor(dg.king.z)) && off < 24 && dg.total[R_GOLD] === gold, `${woke ? 'they woke' : 'they slept'}, ${thrown ? `he lies ${off.toFixed(0)} from the door` : 'not thrown out'}`);
+  play(40, () => folk().every((t) => t.state === 14));
+  check('and they go back to their fire', folk().every((t) => t.state === 14), `${folk().filter((t) => t.state === 14).length} of ${folk().length} at home`);
+  // When the last of them is dead it is a hollow like any other: what was marked in it is dug.
+  for (const t of folk()) {
+    t.hp = 0;
+    t.dead = 1;
+  }
+  heard = [];
+  play(4, () => dg.dens[0].done);
+  check('the last of them dead, the cave is cleared', dg.dens[0].done && heard.some((e) => e.type === 'den' && e.what === 'cleared'), dg.dens[0].done ? 'cleared' : 'not cleared');
+  dg = reread(dg);
+  play(5);
+  check('and stays so', dg.dens[0].done && folk().length === 0, `${folk().length} in it`);
+}
+// ---- a cave troll and the rock -----------------------------------------------------------------------
+{
+  // The troll and the rock: the king at the end of a tunnel one cell broad and two high, that breaks into the hall.
+  const tg = new Game(7), w = tg.world, d = tg.dens[0], s = d.site, [mx, my, mz] = d.shape.mid;
+  const sx = Math.abs(IN_Z[s.dir]), sz = Math.abs(IN_X[s.dir]);
+  let out = 0;
+  while (d.shape.get(mx + sx * out, my, mz + sz * out)) out++;
+  for (let i = 0; i < 9; i++) for (let y = 0; y < 2; y++) w.set(mx + sx * (out + i), my + y, mz + sz * (out + i), AIR | DUG);
+  for (let i = 0; i < 90; i++) tg.tick(1 / 30);
+  tg.findDen(d);
+  for (let i = 0; i < 30 * 8 && !tg.traders.some((t) => t.troll); i++) tg.tick(1 / 30);
+  const kx = mx + sx * (out + 8), kz = mz + sz * (out + 8);
+  tg.king.x = kx + 0.5;
+  tg.king.y = my;
+  tg.king.z = kz + 0.5;
+  for (const t of tg.traders) if (t.den === 0 && t.gob) {
+    t.hp = 0;
+    t.dead = 1;
+  }
+  const troll = tg.traders.find((t) => t.troll)!;
+  troll.state = 15;
+  troll.foe = KING_ID;
+  let smashed = 0, struck = 0;
+  for (let i = 0; i < 30 * 60 && struck === 0; i++) {
+    tg.tick(1 / 30);
+    for (const e of tg.events) {
+      if (e.type === 'smash') smashed++;
+      if (e.type === 'hit' && e.who === 'king') struck++;
+    }
+    tg.events.length = 0;
+  }
+  let wide = 0;
+  for (let i = 0; i < 4; i++) for (let y = 0; y < 3; y++) for (const q of [-1, 0, 1]) wide += PASS[w.get(mx + sx * (out + i) + sz * q, my + y, mz + sz * (out + i) + sx * q)];
+  check('a troll that does not fit into a tunnel breaks the rock with its club until it does, and gets to whoever is at the end of it', smashed > 2 && struck > 0 && wide >= 20, `${smashed} blows at the rock, ${wide} of 36 cells open where 8 were; ${struck ? 'the king is hit' : 'the king is not got at'}`);
 }
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);

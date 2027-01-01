@@ -83,6 +83,13 @@ The goblins (`goblin.py`) are modelled at the size they are drawn, two metres an
 hooked blade) about one set of joints (`J`, the same numbers as `JOINT_G` in `src/art/goblin.ts`), and one
 `arm`, `leg` and `sack`; the game puts one of each together for every goblin.
 
+The cave troll (`troll.py`) is of the same brood, at the size it is drawn, two metres broad and not quite three
+high: `body`, `head`, `jaw`, `arm`, a fore-arm for either side (`foreR` has the club in its fist, `foreL` a broken
+chain), `thigh`, `shin` and `club`, about the joints in `J` - the same numbers as `JOINT_T` in `src/art/troll.ts`.
+`figure()` puts them together as `drawTroll` in `src/render/actors.ts` does; what is changed in the one is changed
+in the other. The plates of rock are laid on by rays against the hide (`Hull`, `lay`), so they follow it when
+that is made fatter. What stands before the door of a troll cave is `den.py`: two stakes and a midden.
+
 Nothing built carries a glowing rune mark any more: the turquoise signs are out of `fittings.py`, `works.py`
 and `valley.py`. (The gold runes on the gate of the king are gold, and stay.)
 

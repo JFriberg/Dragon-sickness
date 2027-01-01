@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { loadModels } from './art/models';
 import { propLib } from './art/props';
 import { Sound } from './audio';
-import { demo } from './demo';
+import { COVER, demo } from './demo';
 import { Opening } from './opening';
 import { ActorsView } from './render/actors';
 import { WALLS } from './render/bearing';
@@ -13,9 +13,9 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME, R_GOLD, R_MEAD } from './sim/blocks';
-import { GATE, GATES, GATE_IRON, GATE_X, GATE_Z, GROUND, MEAD, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
+import { DEN, GATE, GATES, GATE_IRON, GATE_X, GATE_Z, GROUND, MEAD, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
-import { A_FELL, DOOR_X, DOOR_Z, Game, doorHp, type Body, type GameEvent } from './sim/game';
+import { A_FELL, DOOR_X, DOOR_Z, Game, doorHp, type Body, type GameEvent, type Trader } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink, type Saying } from './ui/hud';
 import { Input } from './ui/input';
@@ -579,8 +579,9 @@ function enterKing(atDoor: boolean, walked = false): void {
 /**
  * Leave the king where he stands. `byDoor`: he has walked to the gate, and the camera goes on out.
  * `byMouth`: he has walked to the end of some other way that runs out under the sky, and it goes on out of that.
+ * `flung`: he has been thrown out on to the mountainside, and lies there under the open sky.
  */
-function leaveKing(byDoor: boolean, byMouth = false): void {
+function leaveKing(byDoor: boolean, byMouth = false, flung = false): void {
   if (link.mode !== 'king' || blend) return;
   const w = game.world, k = game.king;
   king.leave(k);
@@ -588,7 +589,17 @@ function leaveKing(byDoor: boolean, byMouth = false): void {
   marker.cancel();
   hud.closePanel();
   link.mode = 'orbit';
-  if (byMouth) {
+  if (flung) {
+    const at = orbit.nearest(w, k.x, k.z) ?? { x: doorBy(k.x).x, z: GATE_Z + 8 };
+    throughDark(() => {
+      // (From over him, back at the hole he came flying out of.)
+      const from = game.dens.reduce((a, b) => (Math.hypot(b.site.x - k.x, b.site.z - k.z) < Math.hypot(a.site.x - k.x, a.site.z - k.z) ? b : a)).site;
+      orbit.face(Math.atan2(k.x - from.x - 0.5, k.z - from.z - 0.5), 0.7);
+      orbit.jump(at.x, GROUND, at.z, 20);
+      orbit.settle(w, null);
+      setCut(null);
+    });
+  } else if (byMouth) {
     // On out the way he was going, to the nearest ground the camera may be over; from there it looks
     // back at the mountain, and at him standing in the mouth of his tunnel.
     const fx = -Math.sin(king.yaw), fz = -Math.cos(king.yaw);
@@ -693,10 +704,14 @@ function toggleKeep(): void {
 // ---- keys and the mouse ------------------------------------------------------------------------------
 /** The blows that have landed of late: a number for each, which rises from whoever had it, for so long. */
 const BLOW_MS = 1100;
+/** The king has been thrown out of a cave, and the camera has yet to be told. */
+let flung = false;
 let blowId = 1;
 const blows: { id: number; x: number; y: number; z: number; text: string; who: string; at: number; side: number }[] = [];
 const hitList: { id: number; x: number; y: number; text: string; who: string; age: number }[] = [];
 /** So much, in words: a whole number - or, of a blow the shield took nearly all of, the part of one that came through. */
+/** How much life one of them had to begin with. */
+const fullOf = (t: Trader): number => (t.troll ? WAR.troll.hp : t.gob ? WAR.goblin.hp : WAR.raider.hp);
 const hitText = (n: number): string => (n >= 1 ? String(Math.round(n)) : n > 0 ? n.toFixed(1) : '0');
 
 /** A panel is opened: the mouse is let go, so that it can be used in it. */
@@ -1142,11 +1157,38 @@ function hear(e: GameEvent): void {
       // He has walked in under the mountain: the one who plays is him again.
       walkedIn = true;
       break;
+    case 'den':
+      if (e.what === 'found') {
+        sound.warn();
+        sound.growl();
+        hud.toast(`A troll cave! A cave troll sits in it with ${DEN.goblins} goblins about its fire. They stay at home unless somebody comes near, and no dwarf works close to it: go in with the king and a band at arms.`, 'bad', 16);
+      } else {
+        sound.chime();
+        hud.toast('The troll cave is cleared. Nothing keeps the dwarfs out of it now.', 'good', 10);
+      }
+      break;
+    case 'thrown':
+      hud.toast(e.king ? 'The king was thrown out of the cave. Nothing of his is lost: come back with a band at arms.' : `${e.name} was thrown out of the cave.`, 'bad', e.king ? 10 : 6);
+      if (e.king && link.mode === 'king') {
+        // (Where he lies now is the game's word, and not the camera's.)
+        king.pos.set(game.king.x, game.king.y, game.king.z);
+        flung = true;
+      }
+      break;
+    case 'smash':
+      sound.crash(Math.max(0.2, nearness(e.x, e.y, e.z)));
+      break;
     case 'fell':
       sound.thud(Math.max(0.3, nearness(e.x, e.y, e.z)));
       if (e.who === 0) hud.toast(e.king ? 'The king is down!' : 'A dwarf is down.', 'bad', 6);
+      else if (e.who === 3) {
+        sound.growl();
+        hud.toast('The cave troll is down!', 'good', 7);
+      } else if (e.den) {
+        // One of a cave's own: nothing is said of each of them.
+      }
       // (Counted here: the game counts them at the start of a tick, and this one fell in the middle of it.)
-      else if (!game.traders.some((t) => t.raid && t.dead <= 0)) hud.toast(e.who === 2 ? 'The goblins are beaten.' : 'The bandits are beaten.', 'good', 6);
+      else if (!game.traders.some((t) => t.raid && t.den === undefined && t.dead <= 0)) hud.toast(e.who === 2 ? 'The goblins are beaten.' : 'The bandits are beaten.', 'good', 6);
       break;
     case 'goblins':
       if (e.what === 'come') {
@@ -1410,7 +1452,13 @@ function frame(now: number): void {
       game.kingRide = king.ride;
       for (let i = 0; i < king.bumps.length; i += 3) game.kingBumps(king.bumps[i], king.bumps[i + 1], king.bumps[i + 2], dt);
       // He has walked to the door: there he stays, and the camera goes on out.
-      if (king.atDoor) leaveKing(true);
+      if (flung) {
+        // (Once whatever the camera was about is over.)
+        if (!blend) {
+          flung = false;
+          leaveKing(false, false, true);
+        }
+      } else if (king.atDoor) leaveKing(true);
       // Or to the end of any other way out that has been dug: the same.
       else if (king.atMouth) leaveKing(false, true);
     }
@@ -1568,7 +1616,7 @@ function speak(titled: boolean, alpha: number): void {
     // The tall folk say their piece over their own heads: those who were robbed, and those who did it.
     for (const t of game.traders) {
       if (t.sayT <= 0 || !t.say) continue;
-      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 2.3 : 2.3), t.oz + (t.rz - t.oz) * alpha);
+      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.troll ? 3.6 : 2.3), t.oz + (t.rz - t.oz) * alpha);
       if (vSay.distanceToSquared(cam.position) > 70 * 70) continue;
       vSay.project(cam);
       if (vSay.z > 1 || vSay.z < -1) continue;
@@ -1612,7 +1660,7 @@ function speak(titled: boolean, alpha: number): void {
   const bars: { id: number; x: number; y: number; part: number; kind?: string; text?: string }[] = [];
   // (The gate, and any door within, that has been beaten on.)
   const beaten = !titled && (game.gates.some((g) => game.struckNow(g)) || [...game.structs.values()].some((s) => isDoor(s.kind) && s.built && (s.hurt > 0 || game.time - s.hurtAt <= GATE.settle)));
-  const fight = beaten || game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
+  const fight = beaten || game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < fullOf(t));
   // (A piece on the armourer's bench: how far it has got.)
   const smithing = game.smithing;
   if (!titled && game.kingDigAt >= 0) {
@@ -1666,9 +1714,9 @@ function speak(titled: boolean, alpha: number): void {
       if (game.kingHp < WAR.hp && link.mode !== 'king') put(-2999999, game.king.x, game.king.y + 1.9, game.king.z, game.kingHp / WAR.hp, 'hp');
       for (const t of game.traders) {
         if (!t.raid || t.dead > 0) continue;
-        const full = t.gob ? WAR.goblin.hp : WAR.raider.hp;
+        const full = fullOf(t);
         if (t.hp >= full) continue;
-        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 2.2 : 2.15), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
+        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.troll ? 3.35 : t.gob ? 2.2 : 2.15), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
       }
     }
     for (const [key, done] of game.fells) {
@@ -1736,6 +1784,18 @@ function begin(): void {
     link.mode = 'king';
     link.seenInside = true;
     setCut(null);
+  }
+  if (name === 'cover') {
+    // The picture of the game, as it is taken for the page that lists the games: nothing over it, and the camera behind the king.
+    const num = (k: string, v: number): number => Number(params.get(k) ?? v);
+    const at = new THREE.Vector3(num('cx', COVER.at[0]), num('cy', COVER.at[1]), num('cz', COVER.at[2])), to = new THREE.Vector3(num('tx', COVER.to[0]), num('ty', COVER.to[1]), num('tz', COVER.to[2]));
+    const quat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(at, to, new THREE.Vector3(0, 1, 0)));
+    orbit.pose = (_cut, pos, q): void => {
+      pos.copy(at);
+      q.copy(quat);
+    };
+    document.getElementById('ui')!.style.visibility = 'hidden';
+    link.setSpeed(0);
   }
 }
 
