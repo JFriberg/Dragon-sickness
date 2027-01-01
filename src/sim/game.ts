@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, FIRE, CRENEL, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -304,6 +304,8 @@ export interface Dwarf extends Mover {
   /** The guard stand or the crossbow stand it is posted at, by number, or -1. */
   stand: number;
   shotT: number;
+  /** It has no arms, and has gone out of the way of those who come to rob: when it looks about for them next. */
+  shyAt: number;
   perch: number;
   mark: number;
   markT: number;
@@ -324,6 +326,8 @@ export interface Trader extends Mover {
   state: number;
   /** It has come by night to rob the market, with no barrow and nothing to sell. */
   raid: boolean;
+  /** Until then it looks for nobody to fight: there was no getting at the last one it went for. */
+  calmT: number;
   /** Its time was up, and it found the gate shut: back at its table, it goes as soon as that is opened. */
   late: boolean;
   /** It has been robbed, and its barrow broken up: it goes home on its own two feet. */
@@ -545,15 +549,20 @@ export interface Cage {
   hopT: number;
   /** Which way it went last. */
   went: number;
-  /** The levels somebody waits for it at. */
-  calls: Set<number>;
+  /** The levels somebody waits for it at: since when, and when that was last heard. */
+  calls: Map<number, [number, number]>;
   /** Whom it is taking with it, this level; and whether the king is one of them. */
   riders: Mover[];
   king: boolean;
-  /** How long it has stood; how long it is to stand before it goes on; how long it has been kept from going. */
+  /** How long it has stood; when somebody last got on; how long it has been kept from going; and how long it has hung at a level with no floor by it. */
   stood: number;
-  stay: number;
+  joinT: number;
   kept: number;
+  lost: number;
+  /** The level the king has called it to, or waits for it at, and until when it is his: a place on it is kept for him. `kingFirst`: it was called, and comes to him before it goes anywhere else. */
+  kingAt: number;
+  kingTill: number;
+  kingFirst: boolean;
   /** Until its shaft is sounded again. */
   scan: number;
 }
@@ -587,6 +596,15 @@ export interface Pile {
   gold?: boolean;
   /** No more is put here; it goes when it is empty. */
   closing: boolean;
+}
+
+/** The treasury: where its chest was set down, how many coins are in it, and the places it lies on. */
+export interface Hoard {
+  x: number;
+  y: number;
+  z: number;
+  n: number;
+  cells: number[];
 }
 
 export type GameEvent =
@@ -626,6 +644,8 @@ export type GameEvent =
   | { type: 'dawn'; robbed: boolean }
   | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' | 'forced' }
   | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' | 'shield' }
+  /** Somebody is hit, and how hard: `who` has it - one of those who came to rob, one of the band, or the king. `after`: seconds until it lands (a bolt is a while on its way). */
+  | { type: 'hit'; x: number; y: number; z: number; n: number; who: 'foe' | 'band' | 'king'; after: number }
   /** The king is sent somewhere, with those who follow him; a spear goes home; and somebody is struck down: one of the band (0), one who came to rob (1), one of the small folk of the woods (2). */
   | { type: 'order'; x: number; y: number; z: number; px: number; pz: number; ang: number }
   | { type: 'wall'; on: boolean; line: boolean }
@@ -1235,6 +1255,11 @@ export class Game {
       this.gateSpared++;
       return false;
     };
+    let kept = -1;
+    this.nav.note = {
+      keep: () => void (kept = this.hit),
+      back: () => void (this.hit = kept),
+    };
     this.goalJob = (x, y, z) => this.jobAt(x, y, z);
     this.goalSource = (x, y, z) => this.sourceAt(x, y, z);
     this.goalDrop = (x, y, z) => this.dropAt(x, y, z);
@@ -1753,7 +1778,7 @@ export class Game {
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
       up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, highFail: -1000, fairFail: -1000, bidFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, rubbleFail: -1000, armed: false, rackFail: -1000, benchFail: -1000,
       rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
-      tradeFail: -1000, thirstAt: Infinity, cupSpan: -1, drinkFail: -1000, dry: false, guard: false, bow: false, stand: -1, shotT: 0, perch: -1, mark: -1, markT: -1000, perchAt: -1000,
+      tradeFail: -1000, thirstAt: Infinity, cupSpan: -1, drinkFail: -1000, dry: false, shyAt: 0, guard: false, bow: false, stand: -1, shotT: 0, perch: -1, mark: -1, markT: -1000, perchAt: -1000,
       hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false, free: false, off: 0, lagT: 0, heldT: 0,
     };
   }
@@ -2162,7 +2187,14 @@ export class Game {
   // ---- stores ------------------------------------------------------------------------------------------
 
   avail(kind: number): number {
+    // (Coin is in the treasury when a dwarf has carried it there, and not before: what lies at the mint or on the floor is not to be spent yet.)
+    if (kind === R_GOLD && this.hoards.length > 0) return (this.chestLost ? 0 : this.hoarded) - this.reserved[kind];
     return this.total[kind] - this.reserved[kind];
+  }
+
+  /** The coins there are to spend, as they are counted for whoever plays: those in the treasury - or, while there is none, those that lie about. */
+  get coins(): number {
+    return this.hoards.length > 0 ? this.hoarded : this.total[R_GOLD];
   }
 
   /**
@@ -2201,10 +2233,11 @@ export class Game {
 
   /** How much more of a kind the stockpiles would take. */
   roomFor(kind: number): number {
+    if (kind === R_GOLD) return this.hoards.length > 0 ? 1e9 : 0;
     let n = 0, bare = 0, cells = 0;
     for (const p of this.piles.values()) {
       // Coins go to a hoard, and nothing else does.
-      if (p.closing || !!p.gold !== (kind === R_GOLD)) continue;
+      if (p.closing || p.gold) continue;
       cells++;
       if (p.n === 0) bare++;
       else if (p.kind === kind) n += this.pileCap(kind) - p.n;
@@ -2239,23 +2272,27 @@ export class Game {
   /** Put things straight into the stockpiles. Says how many found room. */
   stock(kind: number, n: number): number {
     let left = n;
-    const gold = kind === R_GOLD;
+    if (kind === R_GOLD) {
+      const h = this.hoards[0];
+      if (!h || n <= 0) return 0;
+      this.heapCoins(h, h.n + n);
+      this.total[R_GOLD] += n;
+      return n;
+    }
     for (const p of this.piles.values()) {
       if (left <= 0) break;
-      if (p.closing || p.n === 0 || p.kind !== kind || !!p.gold !== gold || p.n >= this.pileCap(kind)) continue;
+      if (p.closing || p.n === 0 || p.kind !== kind || p.gold || p.n >= this.pileCap(kind)) continue;
       const k = Math.min(left, this.pileCap(kind) - p.n);
       p.n += k;
       left -= k;
     }
     if (left > 0) {
-      if (!gold) this.countBare();
+      this.countBare();
       for (const p of this.piles.values()) {
         if (left <= 0) break;
-        if (p.closing || p.n > 0 || !!p.gold !== gold) continue;
-        if (!gold) {
-          if (kind === R_ROCK && this.bareCells <= this.bareKeep) break;
-          this.bareCells--;
-        }
+        if (p.closing || p.n > 0 || p.gold) continue;
+        if (kind === R_ROCK && this.bareCells <= this.bareKeep) break;
+        this.bareCells--;
         p.kind = kind;
         p.n = Math.min(left, this.pileCap(kind));
         left -= p.n;
@@ -2432,10 +2469,7 @@ export class Game {
     if (put < n) this.layDown(x, y, z, kind, n - put);
   }
 
-  /**
-   * Coins paid out: those lying about first, then those in the mint's chest, and of a hoard the places
-   * opened last - its edge, not its heart.
-   */
+  /** Coins paid out: those lying about first, then those in the mint's chest, and then off the outside of the treasury's pile. */
   private spend(n: number): number {
     let left = n;
     const gone: number[] = [];
@@ -2458,14 +2492,9 @@ export class Game {
       this.structVersion++;
     }
     for (let i = this.hoards.length - 1; i >= 0 && left > 0; i--) {
-      const cells = this.hoards[i].cells;
-      for (let j = cells.length - 1; j >= 0 && left > 0; j--) {
-        const p = this.piles.get(cells[j]);
-        if (!p || p.n <= 0) continue;
-        const k = Math.min(left, p.n);
-        p.n -= k;
-        left -= k;
-      }
+      const h = this.hoards[i], k = Math.min(left, h.n);
+      this.heapCoins(h, h.n - k);
+      left -= k;
     }
     const took = n - left;
     if (took > 0) {
@@ -2550,7 +2579,7 @@ export class Game {
     let n = 0;
     const hit = new Set<Struct>();
     let market = false;
-    const gone = new Set<{ x: number; y: number; z: number; cells: number[] }>();
+    const gone = new Set<Hoard>();
     this.eachCell(b, (x, y, z) => {
       const id = this.world.get(x, y, z);
       const key = cellKey(x, y, z);
@@ -2960,7 +2989,7 @@ export class Game {
     const sh = o.shells!, w = this.world, dig = w.dig;
     let at = sh.length, row = o.build ? Infinity : -Infinity;
     for (let i = o.from; i < sh.length; i++) {
-      let any = false, free = false;
+      let any = false, free = false, stuck = 0, high = -Infinity;
       for (const k of sh[i]) {
         const x = keyX(k), y = keyY(k), z = keyZ(k);
         if (o.build) {
@@ -2974,7 +3003,13 @@ export class Game {
           if (!dig.has(x, y, z)) continue;
           any = true;
           // (Nor is rock that is left alone for now - a step somebody climbs out by, until a ladder stands in its stead - or that something stands on.)
-          if (this.kept(k) || this.isStep(k) || this.structAt.has(k + 65536)) continue;
+          if (this.structAt.has(k + 65536)) continue;
+          const step = this.isStep(k);
+          if (step || this.kept(k)) {
+            stuck++;
+            if (!step && y > high) high = y;
+            continue;
+          }
           // (Nor what no pick can be got at yet: rock with rock on every side of it.)
           let open = false;
           for (let j = 0; j < 18 && !open; j += 3) open = PASS[w.get(x + NB[j], y + NB[j + 1], z + NB[j + 2])] === 1;
@@ -2984,11 +3019,18 @@ export class Game {
         free = true;
       }
       if (!any && i === o.from) o.from++;
+      if (!free && stuck > LAYER.steps) {
+        // (A whole lot of it, left alone for the moment only: that is no step but the layer itself. It is waited for.)
+        free = true;
+      }
       if (free) {
+        // (So is what is left for a moment in its top rows: the rows beneath are what it is got at from.)
+        if (o.band > 0 && high > row) row = high;
         at = i;
         break;
       }
     }
+    if (at !== o.at && o.slack > 0) this.heldMemo.clear();
     o.at = at;
     if (at > o.far) {
       // The work has moved on, further than it had got before: what was let go of the order is taken back, a step at a time.
@@ -3032,6 +3074,7 @@ export class Game {
       if (o.gatedT !== this.time || this.time - o.doneT < wait || this.time - o.slackT < LAYER.wait) continue;
       o.slack++;
       o.slackT = this.time;
+      this.heldMemo.clear();
       any = true;
     }
     return any;
@@ -3549,7 +3592,7 @@ export class Game {
       w.set(cx, s.y + 2, cz, WORKS | (w.get(cx, s.y + 2, cz) & DUG));
     });
     const at = s.y - Math.max(0, Math.round(s.t));
-    s.cage = { depth: 0, deck: at, odeck: at, from: at, dir: 0, hopT: 0, went: 0, calls: new Set(), riders: [], king: false, stood: 0, stay: 0, kept: 0, scan: 0.5 };
+    s.cage = { depth: 0, deck: at, odeck: at, from: at, dir: 0, hopT: 0, went: 0, calls: new Map(), riders: [], king: false, stood: 0, joinT: -1e9, kept: 0, lost: 0, kingAt: -1, kingTill: 0, kingFirst: false, scan: 0.5 };
     if (!this.hoists.includes(s)) this.hoists.push(s);
     this.plumb(s);
     this.workVersion++;
@@ -3568,7 +3611,95 @@ export class Game {
     }
     s.cage = null;
     s.t = 0;
+    this.gateLifts();
     this.workVersion++;
+  }
+
+  /**
+   * Where one gets on a lift and where one gets off it, at every level with floor beside the shaft: on one side
+   * of it, two cells wide, on; and on another - the one over against it, if it can be - off. Where there is floor
+   * on one side only, one of its two cells is for the one and one for the other; and where there is but one
+   * cell, both go by that. What lies apart - a room on either side of the shaft, with no way round
+   * between them - has each its own.
+   */
+  private gateLifts(): void {
+    const nav = this.nav;
+    nav.liftIn.clear();
+    nav.liftOut.clear();
+    nav.apart.clear();
+    for (const s of this.hoists) {
+      const c = s.cage;
+      if (!c) continue;
+      const foot = s.y - c.depth;
+      if (SOLID[this.world.get(s.x, foot - 1, s.z)] === 1) this.eachBase(s, (x, z) => void nav.apart.add(cellKey(x, foot, z)));
+      for (let y = foot; y <= s.y; y++) {
+        // The cells beside it, a side at a time: east, south, west, north.
+        const by = this.liftBy;
+        by.length = 0;
+        for (let i = 0; i < 2; i++) by.push(s.x + 2, s.z + i);
+        for (let i = 0; i < 2; i++) by.push(s.x + i, s.z + 2);
+        for (let i = 0; i < 2; i++) by.push(s.x - 1, s.z + i);
+        for (let i = 0; i < 2; i++) by.push(s.x + i, s.z - 1);
+        const left: number[] = [];
+        for (let i = 0; i < 8; i++) if (nav.stands(by[2 * i], y, by[2 * i + 1])) left.push(i);
+        while (left.length > 0) {
+          // Those that can be walked between, near the shaft and not through it.
+          const near = this.walkedFrom(s, by[2 * left[0]], y, by[2 * left[0] + 1]);
+          const mine = left.filter((i) => near.has(cellKey(by[2 * i], y, by[2 * i + 1])));
+          for (const i of mine) left.splice(left.indexOf(i), 1);
+          if (mine.length === 0) {
+            left.shift();
+            continue;
+          }
+          const key = (i: number): number => cellKey(by[2 * i], y, by[2 * i + 1]);
+          for (const i of mine) nav.apart.add(key(i));
+          if (mine.length === 1) continue;
+          const side = [0, 1, 2, 3].map((k) => mine.filter((i) => i >> 1 === k));
+          let a = -1, b = -1, best = 0;
+          for (let i = 0; i < 4; i++) {
+            for (let j = i + 1; j < 4; j++) {
+              const v = Math.min(side[i].length, side[j].length) * 4 + (side[i].length + side[j].length) * (Math.min(side[i].length, side[j].length) > 0 ? 1 : 0) + (j === i + 2 ? 1 : 0);
+              if (side[i].length > 0 && side[j].length > 0 && v > best) {
+                best = v;
+                a = i;
+                b = j;
+              }
+            }
+          }
+          const on = a >= 0 ? side[a] : [mine[0]], off = a >= 0 ? side[b] : [mine[1]];
+          for (const i of mine) {
+            // (By the sides that are neither, nobody goes on or off: and there one may stand.)
+            const k = key(i);
+            if (!on.includes(i)) nav.liftOut.add(k);
+            if (!off.includes(i)) nav.liftIn.add(k);
+            if (!on.includes(i) && !off.includes(i)) nav.apart.delete(k);
+          }
+        }
+      }
+    }
+  }
+
+  private readonly liftBy: number[] = [];
+
+  /** What can be walked to from a place by the shaft of a lift, close about it, without going through it. */
+  private walkedFrom(s: Struct, x0: number, y0: number, z0: number): Set<number> {
+    const nav = this.nav, w = this.world;
+    const seen = new Set<number>([cellKey(x0, y0, z0)]);
+    const todo = [x0, y0, z0];
+    nav.oneWay = false;
+    for (let i = 0; i < todo.length && i < 1200; i += 3) {
+      const n = nav.steps(todo[i], todo[i + 1], todo[i + 2], false);
+      for (let j = 0; j < n; j++) {
+        const x = nav.nx[j], y = nav.ny[j], z = nav.nz[j];
+        if (x < s.x - 5 || x > s.x + 6 || z < s.z - 5 || z > s.z + 6 || Math.abs(y - y0) > 2) continue;
+        const k = cellKey(x, y, z);
+        if (seen.has(k) || (w.get(x, y, z) & 0x7f) === HOIST) continue;
+        seen.add(k);
+        todo.push(x, y, z);
+      }
+    }
+    nav.oneWay = true;
+    return seen;
   }
 
   /**
@@ -3606,6 +3737,7 @@ export class Game {
       s.t = depth;
     }
     if (changed) this.workVersion++;
+    this.gateLifts();
   }
 
   /** One of those who climb the rope of a lift, and are not carried by its cage: a goblin. */
@@ -3645,19 +3777,43 @@ export class Game {
     if (m.x >= s.x && m.x < s.x + 2 && m.z >= s.z && m.z < s.z + 2) return false;
     // (One who is getting off here is waited for, or changed places with, as anywhere.)
     if (this.wishOf(o) === 2 || !this.movable(o)) return false;
+    return this.shift(s, o, m.x, m.z);
+  }
+
+  /** One who is aboard moves over to a free place on the deck beside it - the one further from (fx, fz) - and goes on its way from there. Says whether it did. */
+  private shift(s: Struct, o: Mover, fx: number, fz: number): boolean {
+    if (o.md > 0) return false;
     let best = -1, far = -1;
     for (let i = 0; i < 2; i++) {
       const x = i === 0 ? 2 * s.x + 1 - o.x : o.x, z = i === 0 ? o.z : 2 * s.z + 1 - o.z;
-      const k = cellKey(x, ty, z);
-      if (this.occ.has(k) || this.taken(x, ty, z, o)) continue;
-      const d = Math.abs(x - m.x) + Math.abs(z - m.z);
+      const k = cellKey(x, o.y, z);
+      if (this.occ.has(k) || this.taken(x, o.y, z, o)) continue;
+      const d = Math.abs(x + 0.5 - fx) + Math.abs(z + 0.5 - fz);
       if (d > far) {
         far = d;
         best = k;
       }
     }
     if (best < 0) return false;
-    this.go(o as Dwarf, [best]);
+    // Its way, from its new place: straight up or down there as far as it went up or down here, and across then.
+    const from = o.path, at = o.pi, ox = o.x, oz = o.z, nx = keyX(best), nz = keyZ(best);
+    const way = [best];
+    let i = at, y = o.y;
+    if (i < from.length && from[i] === best) i++;
+    else {
+      while (i < from.length && keyX(from[i]) === ox && keyZ(from[i]) === oz) {
+        y = keyY(from[i++]);
+        way.push(cellKey(nx, y, nz));
+      }
+      if (i < from.length && from[i] !== cellKey(nx, y, nz)) way.push(cellKey(ox, y, oz));
+      else if (i < from.length) i++;
+    }
+    for (; i < from.length; i++) way.push(from[i]);
+    o.path = way;
+    o.pi = 0;
+    o.via = null;
+    o.viaOf = null;
+    o.bumpAt = -1;
     return true;
   }
 
@@ -3670,12 +3826,150 @@ export class Game {
     return false;
   }
 
-  /** What one aboard a lift wants of it next: up (1), down (-1), off it or across its deck (2) - or nothing (0). */
+  /** What one aboard a lift wants of it next: up (1), down (-1), off it (2) - or nothing (0). (Across its deck it goes for the sake of the one or the other.) */
   private wishOf(m: Mover): number {
-    if (m.pi >= m.path.length) return 0;
+    return this.wishFrom(m, m.pi, m.y);
+  }
+
+  /** The same, of what is left of its way from step `i` on, with its feet at a level of the shaft. */
+  private wishFrom(m: Mover, i: number, y: number): number {
+    for (; i < m.path.length; i++) {
+      const k = m.path[i], ky = keyY(k);
+      if ((this.world.get(keyX(k), ky, keyZ(k)) & 0x7f) !== HOIST) return 2;
+      if (ky !== y) return ky > y ? 1 : -1;
+    }
+    return 0;
+  }
+
+  /** Which way those go who are aboard a lift: up (1), down (-1), or nobody wants either (0). */
+  private wayOf(s: Struct): number {
+    const c = s.cage!;
+    let up = 0, down = 0;
+    for (let i = 0; i < 4; i++) {
+      const m = this.occ.get(cellKey(s.x + (i & 1), c.deck, s.z + (i >> 1)));
+      if (!m || m.tall || m === this.kingM || this.ropeHand(m)) continue;
+      const v = this.wishOf(m);
+      if (v === 1) up++;
+      else if (v === -1) down++;
+    }
+    return up > 0 && down > 0 ? (c.went !== 0 ? c.went : 1) : up > 0 ? 1 : down > 0 ? -1 : 0;
+  }
+
+  /** How many places there are free on the deck of a lift, where it stands - but for the one that is kept for the king. */
+  private roomOn(s: Struct): number {
+    const c = s.cage!;
+    let n = CAGE.holds;
+    for (let i = 0; i < 4; i++) if (this.occ.has(cellKey(s.x + (i & 1), c.deck, s.z + (i >> 1)))) n--;
+    return c.kingAt >= 0 && !this.kingOn(s) ? n - 1 : n;
+  }
+
+  /** Is the king on the deck of a lift, on his own feet or not? */
+  private kingOn(s: Struct): boolean {
+    const k = this.king;
+    return k.x >= s.x && k.x < s.x + 2 && k.z >= s.z && k.z < s.z + 2 && Math.abs(k.y - s.cage!.deck) < CAGE.reach;
+  }
+
+  /** How many are about to get on a lift where it stands, and want to go the way it goes (0: either way). */
+  private lining(s: Struct, L: number, way: number): number {
+    let n = 0;
+    for (const d of this.dwarfs) {
+      if (d.free || d.stun > 0 || Math.abs(d.y - L) > 1 || d.pi >= d.path.length) continue;
+      if (d.x < s.x - 4 || d.x > s.x + 5 || d.z < s.z - 4 || d.z > s.z + 5) continue;
+      if (d.x >= s.x && d.x < s.x + 2 && d.z >= s.z && d.z < s.z + 2) continue;
+      for (let i = d.pi; i < d.path.length && i < d.pi + 3; i++) {
+        const k = d.path[i], x = keyX(k), z = keyZ(k);
+        if (x < s.x || x > s.x + 1 || z < s.z || z > s.z + 1) continue;
+        if (keyY(k) !== L) break;
+        const v = this.wishFrom(d, i + 1, L);
+        if (way === 0 || v === way || v === 2) n++;
+        break;
+      }
+    }
+    return n;
+  }
+
+  /** Does one stand by the shaft of a lift, and wait to get on? */
+  private waitsLift(m: Mover): boolean {
+    if (m.md > 0 || m.pi >= m.path.length) return false;
     const k = m.path[m.pi];
-    if (keyX(k) !== m.x || keyZ(k) !== m.z) return 2;
-    return keyY(k) > m.y ? 1 : keyY(k) < m.y ? -1 : 0;
+    return (keyX(k) !== m.x || keyZ(k) !== m.z) && (this.world.get(keyX(k), keyY(k), keyZ(k)) & 0x7f) === HOIST && (this.world.get(m.x, m.y, m.z) & 0x7f) !== HOIST;
+  }
+
+  /** How many steps on along its way one gets on a lift, if it is within so many: else -1. */
+  private boardsIn(m: Mover, most: number): number {
+    if ((this.world.get(m.x, m.y, m.z) & 0x7f) === HOIST) return -1;
+    for (let i = m.pi; i < m.path.length && i < m.pi + most; i++) {
+      const k = m.path[i];
+      if ((this.world.get(keyX(k), keyY(k), keyZ(k)) & 0x7f) === HOIST) return i - m.pi;
+    }
+    return -1;
+  }
+
+  /**
+   * One on its way to a lift finds another in its way who waits for the same. It does not push: it takes the
+   * other of the two places one gets on from, if that is free - so that they stand two and two - and else
+   * it waits behind. True if it has been seen to.
+   */
+  private lineUp(d: Dwarf, o: Mover): boolean {
+    const nav = this.nav, n = this.boardsIn(d, 5);
+    if (n < 1 || o.tall || o === this.kingM) return false;
+    if (n === 1 && this.waitsLift(o)) {
+      const door = d.path[d.pi], deck = d.path[d.pi + 1], y = keyY(door), s = this.hoistOf(keyX(deck), keyY(deck), keyZ(deck));
+      const ox = keyX(door), oz = keyZ(door), dx = keyX(deck), dz = keyZ(deck);
+      for (let q = -1; q <= 1 && s && keyY(deck) === y; q += 2) {
+        // (Along the side of the shaft.)
+        const ax = dx === ox ? q : 0, az = dz === oz ? q : 0;
+        const ex = ox + ax, ez = oz + az, tx = dx + ax, tz = dz + az;
+        if (tx < s.x || tx > s.x + 1 || tz < s.z || tz > s.z + 1) continue;
+        const k = cellKey(ex, y, ez);
+        if (nav.liftOut.has(k) || this.occ.has(k) || this.taken(ex, y, ez, d) || this.inWay(d, ex, y, ez) || !this.canGo(d, d.x, d.y, d.z, ex, y, ez)) continue;
+        const way = [k, cellKey(tx, y, tz)];
+        let i = d.pi + 2, yy = y;
+        while (i < d.path.length && keyX(d.path[i]) === dx && keyZ(d.path[i]) === dz) {
+          yy = keyY(d.path[i++]);
+          way.push(cellKey(tx, yy, tz));
+        }
+        if (i < d.path.length && d.path[i] === cellKey(tx, yy, tz)) i++;
+        else if (i < d.path.length) way.push(cellKey(dx, yy, dz));
+        for (; i < d.path.length; i++) way.push(d.path[i]);
+        d.path = way;
+        d.pi = 0;
+        d.via = null;
+        d.viaOf = null;
+        d.bumpAt = -1;
+        return true;
+      }
+    }
+    if (!this.waitsLift(o) && !(o.md <= 0 && this.boardsIn(o, 5) >= 0)) return false;
+    if (d.barT < 0) d.barT = this.time;
+    // (Not for ever: if the cage never comes, it thinks again.)
+    if (this.time - d.barT > 25) return false;
+    d.act = A_IDLE;
+    return true;
+  }
+
+  /**
+   * The king calls a lift to him, wherever it is and whoever is on it: it comes to his level before it goes
+   * anywhere else, and there is a place on it for him. Gives why not, or nothing.
+   */
+  callLift(s: Struct): string {
+    const c = s.cage;
+    if (!c || s.remove) return 'The lift is being taken down';
+    if (this.kingOn(s)) return 'You are on it: Space takes it up, Ctrl down';
+    const lv = Math.round(this.king.y);
+    let best = -1, far = Infinity;
+    for (let y = s.y - c.depth; y <= s.y; y++) {
+      const off = Math.abs(y - lv);
+      if (off < far && this.landing(s, y)) {
+        far = off;
+        best = y;
+      }
+    }
+    if (best < 0) return 'There is no floor beside its shaft to get on from';
+    c.kingAt = best;
+    c.kingFirst = true;
+    c.kingTill = this.time + 120;
+    return '';
   }
 
   /**
@@ -3692,10 +3986,15 @@ export class Game {
     const s = (to ? this.hoistOf(tx, ty, tz) : null) ?? (from ? this.hoistOf(m.x, m.y, m.z) : null);
     if (!s) return false;
     const c = s.cage!;
+    const call = (lv: number): void => {
+      const a = c.calls.get(lv);
+      if (a) a[1] = this.time;
+      else c.calls.set(lv, [this.time, this.time]);
+    };
     if (tx === m.x && tz === m.z) {
       // Up or down: the cage does that. It is called to where one waits for it.
       if (!to || !from) return false;
-      if (c.dir === 0 && c.deck !== m.y) c.calls.add(m.y);
+      if (c.dir === 0 && c.deck !== m.y) call(m.y);
       return true;
     }
     if (to) {
@@ -3703,8 +4002,21 @@ export class Game {
       // From beside it one steps in only where the cage stands, as higher up: nobody waits under a cage.
       if (from && SOLID[w.get(tx, ty - 1, tz)] === 1) return false;
       // (Onto one that is to be taken down nobody gets any more.)
-      if (c.dir !== 0 || c.deck !== ty || (!from && s.remove)) {
-        if (!s.remove) c.calls.add(ty);
+      if (!from && s.remove) return true;
+      if (c.dir !== 0 || c.deck !== ty) {
+        if (!s.remove) call(ty);
+        return true;
+      }
+      // Across the deck one goes only to get off: for the rest of the ride it stays where it is.
+      if (from) return Math.abs(this.wishOf(m)) === 1;
+      // On it, when whoever gets off here has got off; when there is room; and when it goes the right way.
+      for (let i = 0; i < 4; i++) {
+        const o = this.occ.get(cellKey(s.x + (i & 1), ty, s.z + (i >> 1)));
+        if (o && !o.tall && o !== this.kingM && this.wishOf(o) === 2 && o.pi < o.path.length && c.kept < 1.5) return true;
+      }
+      const way = this.wayOf(s), mine = this.wishFrom(m, m.pi + 1, ty);
+      if (this.roomOn(s) <= 0 || (way !== 0 && Math.abs(mine) === 1 && mine !== way)) {
+        call(ty);
         return true;
       }
       return false;
@@ -3713,10 +4025,73 @@ export class Game {
     return c.dir !== 0 && c.riders.includes(m);
   }
 
+  /** Which way the nearest level is with floor beside the shaft - down, if there is one as near either way. */
+  private toLanding(s: Struct, L: number): number {
+    const top = s.y, foot = s.y - s.cage!.depth;
+    for (let r = 1; r <= top - foot; r++) {
+      if (L - r >= foot && this.landing(s, L - r)) return -1;
+      if (L + r <= top && this.landing(s, L + r)) return 1;
+    }
+    return 0;
+  }
+
+  /**
+   * One who stands at the foot of a shaft is to be gone from there: the cage comes down, or goes up over it.
+   * It drops what it is at and walks off; with `now`, it is set down beside the shaft at once.
+   */
+  private seeOff(s: Struct, d: Dwarf, now: boolean): void {
+    if (d.md > 0 && !now) return;
+    const out = (k: number): boolean => keyX(k) < s.x || keyX(k) > s.x + 1 || keyZ(k) < s.z || keyZ(k) > s.z + 1;
+    if (now && d.md <= 0) {
+      // (Out by the floor, on whichever side there is room: not up the shaft.)
+      const nav = this.nav;
+      nav.rides = nav.oneWay = false;
+      const f = nav.find(d.x, d.y, d.z, (x, y, z) => (out(cellKey(x, y, z)) && !this.taken(x, y, z, d) && !this.inWay(d, x, y, z) ? 1 : 0), false, 400);
+      nav.rides = nav.oneWay = true;
+      if (f && f.path.length > 0) {
+        const to = f.path[f.path.length - 1];
+        if (d.task) this.dropTask(d);
+        d.work = 0;
+        this.ground(d, [keyX(to), keyY(to), keyZ(to)]);
+        this.claimPlace(d, to);
+        return;
+      }
+    }
+    // (It is on its way out.)
+    if (d.pi < d.path.length && this.wishOf(d) === 2) return;
+    if (!this.movable(d) || this.time - d.offAt < 0.5) return;
+    if (d.task) this.dropTask(d);
+    d.work = 0;
+    d.shoved = -1;
+    this.clearOff(d);
+  }
+
+  /** The king waits by a lift where it stands: the place on its deck that is nearest to him is made free. True while somebody is moving for it. */
+  private roomForKing(s: Struct): boolean {
+    const c = s.cage!, k = this.king;
+    let best = -1, near = Infinity, free = 0;
+    for (let i = 0; i < 4; i++) {
+      const x = s.x + (i & 1), z = s.z + (i >> 1), d = Math.hypot(x + 0.5 - k.x, z + 0.5 - k.z);
+      if (!this.occ.has(cellKey(x, c.deck, z))) free++;
+      if (d < near) {
+        near = d;
+        best = cellKey(x, c.deck, z);
+      }
+    }
+    const o = this.occ.get(best);
+    if (!o || o === this.kingM || o.tall || near > 4) return false;
+    if (o.md > 0) return true;
+    if (free > 0) return this.shift(s, o, k.x, k.z);
+    // Full: one of them gets off, and waits for the next.
+    if (!this.movable(o) || this.time - (o as Dwarf).offAt < 1) return false;
+    return this.clearOff(o as Dwarf);
+  }
+
   /**
    * The lifts go. Each takes whoever is aboard where they want to go, a level at a time - on the way it
    * was going, where they want both ways - and with nobody aboard who wants anything, it goes where it is
-   * called. It waits for whoever is getting on or off.
+   * called. It waits for whoever is getting on or off, and a moment for more to come; and it stops on its
+   * way only where somebody gets off, or waits to go the same way. Where the king calls it, it goes first.
    */
   private tickCages(dt: number): void {
     const occ = this.occ, k = this.king, km = this.kingM;
@@ -3752,38 +4127,56 @@ export class Game {
         c.king = false;
         c.stood = 0;
         c.kept = 0;
-        // Where it was called to it stands a moment, for whoever waits there to get on.
-        c.stay = c.calls.delete(c.deck) ? CAGE.dwell : 0;
         s.t = top - c.deck;
       } else c.stood += dt;
-      const L = c.deck, floorless = L > foot;
+      const L = c.deck, floorless = L > foot, now = this.time;
       c.calls.delete(L);
+      // (A call that nobody makes any longer is none: nor is one to a level with no floor beside the shaft any more.)
+      for (const [lv, a] of c.calls) if (now - a[1] > CAGE.call || lv < foot || lv > top) c.calls.delete(lv);
       // The king, on his own feet: on its deck - or by its shaft, which calls it to him.
-      const kingOn = k.x >= s.x && k.x < s.x + 2 && k.z >= s.z && k.z < s.z + 2 && Math.abs(k.y - L) < CAGE.reach;
+      const kingOn = this.kingOn(s);
       if (this.kingIn && !kingOn) {
         const lv = Math.round(k.y);
         const dx = Math.max(s.x - k.x, 0, k.x - s.x - 2), dz = Math.max(s.z - k.z, 0, k.z - s.z - 2);
-        if (lv >= foot && lv <= top && lv !== L && Math.abs(k.y - lv) < 0.2 && Math.hypot(dx, dz) < CAGE.near) c.calls.add(lv);
+        if (lv >= foot && lv <= top && Math.abs(k.y - lv) < 0.2 && Math.hypot(dx, dz) < CAGE.near) {
+          if (lv !== L) {
+            const a = c.calls.get(lv);
+            if (a) a[1] = now;
+            else c.calls.set(lv, [now, now]);
+          }
+          if (!c.kingFirst) {
+            c.kingAt = lv;
+            c.kingTill = now + 1;
+          }
+        }
+      }
+      if (c.kingAt >= 0 && (kingOn || now > c.kingTill || c.kingAt < foot || c.kingAt > top)) {
+        c.kingAt = -1;
+        c.kingFirst = false;
       }
       // Who is aboard: whoever is in one of its four cells, at its level. At the foot of the shaft, where
-      // there is a floor under it, only one who wants to go up.
+      // there is a floor under it, only one who wants to go up rides: whoever else stands there is to go.
       const on = this.cageOn;
       on.length = 0;
-      let moving = false, up = 0, down = 0, off = 0, idle = 0;
+      let moving = false, up = 0, down = 0, off = 0, idle = 0, at = 0;
       for (let i = 0; i < 4; i++) {
         const cx = s.x + (i & 1), cz = s.z + (i >> 1);
         const m = occ.get(cellKey(cx, L, cz));
         if (!m || m === km || m.x !== cx || m.z !== cz || m.y !== L) continue;
         if (m.md > 0) {
           moving = true;
+          // (One has just got on: it waits a little, for the next.)
+          if (Math.floor(m.fx) < s.x || Math.floor(m.fx) > s.x + 1 || Math.floor(m.fz) < s.z || Math.floor(m.fz) > s.z + 1) c.joinT = now;
           continue;
         }
         if (m.tall || this.ropeHand(m)) continue;
         const wish = this.wishOf(m);
-        if (!floorless) {
-          if (wish !== 1) continue;
-        } else if (wish === 2) off++;
-        else if (wish === 0) idle++;
+        if (wish === 2) off++;
+        else if (!floorless && wish !== 1) {
+          // At work there, or taking something up.
+          at++;
+          continue;
+        } else if (wish === 0) idle++;
         on.push(m);
         if (wish === 1) up++;
         else if (wish === -1) down++;
@@ -3793,8 +4186,6 @@ export class Game {
         this.liftSaid = true;
         this.events.push({ type: 'hint', what: 'lift' });
       }
-      if (kingWish > 0) up++;
-      else if (kingWish < 0) down++;
       if (s.remove && on.length === 0 && !moving && !(kingOn && floorless)) {
         // To be taken down, and nobody in it: its shaft is a hole again.
         this.unhang(s);
@@ -3802,81 +4193,95 @@ export class Game {
       }
       // It waits for whoever is stepping on, or off, or across it: and a while for one who is kept from getting off.
       if (moving) continue;
-      if (off > 0 && c.kept < CAGE.patience) {
+      if (off > 0 || at > 0) {
         c.kept += dt;
-        continue;
-      }
-      if (c.stood < c.stay) continue;
-      let dir = up > 0 && down > 0 ? (c.went !== 0 ? c.went : 1) : up > 0 ? 1 : down > 0 ? -1 : 0;
-      if (dir === 0) {
-        // Nobody aboard wants anything of it: it goes where it is called - to the nearest who waits.
-        let best = 0, far = Infinity;
-        for (const lv of c.calls) {
-          if (lv < foot || lv > top) {
-            c.calls.delete(lv);
-            continue;
+        if (c.kept < CAGE.patience) continue;
+        // It has waited long enough. Nobody is left standing under it when it goes: they are seen off.
+        if (!floorless && c.kept < 3 * CAGE.patience) {
+          for (let i = 0; i < 4; i++) {
+            const m = occ.get(cellKey(s.x + (i & 1), L, s.z + (i >> 1)));
+            if (m && m !== km && !m.tall && !this.ropeHand(m) && m.md <= 0 && this.wishOf(m) !== 1) this.seeOff(s, m as Dwarf, c.kept > 2 * CAGE.patience);
           }
-          const d = Math.abs(lv - L);
-          if (d < far) {
-            far = d;
+          continue;
+        }
+      }
+      if (c.kingAt === L) {
+        // The king has called it here, or stands by: a place is free for him - the nearest to him - and it waits for him a while.
+        if (c.kingFirst && c.kingTill > now + CAGE.king) c.kingTill = now + CAGE.king;
+        if (this.roomForKing(s) || c.kingFirst) continue;
+      }
+      // Which way: the king's, if he is aboard and says so; then to where he has called it; then that of those aboard.
+      const call = c.kingFirst && c.kingAt !== L ? Math.sign(c.kingAt - L) : 0;
+      let dir = kingWish !== 0 ? kingWish : call !== 0 ? call : up > 0 && down > 0 ? (c.went !== 0 ? c.went : 1) : up > 0 ? 1 : down > 0 ? -1 : 0;
+      const riding = kingWish === 0 && call === 0;
+      if (riding && !s.remove && this.roomOn(s) > 0) {
+        // There is room on it yet. One who has just got on, it gives the next a moment to come; and it waits for those who are on their way to it.
+        if (dir !== 0 && now - c.joinT < CAGE.join) continue;
+        if (c.stood < CAGE.most && this.lining(s, L, dir) > 0) continue;
+      }
+      if (dir === 0) {
+        // Nobody aboard wants anything of it: it goes where it is called - to the nearest who waits, and to one
+        // who has waited long before one who is nearer.
+        let best = 0, least = Infinity;
+        for (const [lv, a] of c.calls) {
+          const v = Math.abs(lv - L) - (now - a[0]) * 0.6;
+          if (v < least) {
+            least = v;
             best = lv;
           }
         }
-        if (far < Infinity) dir = best > L ? 1 : -1;
+        if (least < Infinity) dir = best > L ? 1 : -1;
         else if (idle > 0) {
           // Somebody stands in it who is going nowhere. Off it gets, where there is floor beside the shaft;
           // and where there is none, the cage takes it to where there is.
           c.kept += dt;
-          if (c.kept > 1.2) {
+          if (c.kept > 0.6) {
             c.kept = 0;
             if (this.landing(s, L)) {
-              for (const m of on) if (this.wishOf(m) === 0 && this.movable(m)) this.stepAside(m as Dwarf, true, null, false);
-            } else {
-              for (let r = 1; r <= c.depth && dir === 0; r++) {
-                if (L + r <= top && this.landing(s, L + r)) dir = 1;
-                else if (L - r >= foot && (L - r === foot || this.landing(s, L - r))) dir = -1;
-              }
-            }
+              for (const m of on) if (this.wishOf(m) === 0 && this.movable(m)) this.clearOff(m as Dwarf);
+            } else dir = this.toLanding(s, L);
           }
+        } else if (!kingOn && !this.landing(s, L)) {
+          // Empty, and where it hangs the floor has been dug away: it goes to where one can get on.
+          c.lost += dt;
+          if (c.lost > CAGE.idle) dir = this.toLanding(s, L);
         }
         if (dir === 0) continue;
       }
+      c.lost = 0;
       if (dir > 0 ? L >= top : L <= foot) {
         // No further that way: whoever wanted it thinks again.
         for (const m of on) if (this.wishOf(m) === dir) this.giveUp(m);
         continue;
       }
-      // At the foot of the shaft somebody may stand where one aboard would come down: asked to move, and
-      // waited for a while.
-      if (dir < 0 && L - 1 === foot && c.kept < CAGE.patience) {
+      // At the foot of the shaft somebody may stand where it comes down. They are to go: it waits for that, a
+      // level above. One who cannot get away in time is put out beside the shaft: it never hangs there for good.
+      if (dir < 0 && L - 1 === foot) {
         let barred = false;
+        for (let i = 0; i < 4; i++) {
+          const ck = cellKey(s.x + (i & 1), foot, s.z + (i >> 1)), o = occ.get(ck);
+          if (!o || o === km || this.ropeHand(o)) continue;
+          const over = on.some((m) => m.x === keyX(ck) && m.z === keyZ(ck)) || (kingOn && Math.floor(k.x) === keyX(ck) && Math.floor(k.z) === keyZ(ck));
+          if (!o.tall) this.seeOff(s, o as Dwarf, c.kept > CAGE.patience);
+          if (over && occ.get(ck) === o) barred = true;
+        }
+        // (And until whoever goes from there has gone: it does not come down on their heels.)
+        for (const d of this.dwarfs) {
+          if (d.md > 0 && d.fy === foot && Math.floor(d.fx) >= s.x && Math.floor(d.fx) <= s.x + 1 && Math.floor(d.fz) >= s.z && Math.floor(d.fz) <= s.z + 1) barred = true;
+        }
+        // (The king himself: whoever would come down on him moves over on the deck.)
         for (const m of on) {
-          const o = occ.get(cellKey(m.x, L - 1, m.z));
-          if (!o || o === m) continue;
+          if (occ.get(cellKey(m.x, foot, m.z)) !== km) continue;
           barred = true;
-          if (!o.tall && this.movable(o)) this.stepAside(o as Dwarf, false, m);
+          this.shift(s, m, k.x, k.z);
         }
         if (barred) {
           c.kept += dt;
           continue;
         }
       }
-      if (dir < 0 && L - 1 === foot) {
-        // Whoever stands there has not moved: it does not come down on anybody. Those who wanted down think again.
-        let under = false;
-        for (const m of on) {
-          const o = occ.get(cellKey(m.x, L - 1, m.z));
-          if (o && o !== m) under = true;
-        }
-        if (under) {
-          for (const m of on) if (this.wishOf(m) === -1) this.giveUp(m);
-          c.kept = 0;
-          continue;
-        }
-      }
       // It goes: and whoever is aboard goes with it - one whose way went the other way comes back by it.
       c.kept = 0;
-      c.stay = 0;
       c.dir = dir;
       c.from = L;
       c.hopT = 0;
@@ -4107,7 +4512,7 @@ export class Game {
   private glowCells(s: Struct): [number, number, number][] {
     if (s.sx <= 2 && s.sz <= 2) return [[s.x, s.y + 1, s.z]];
     const out: [number, number, number][] = [];
-    for (const m of [1, 2]) {
+    for (let m = 1; m < (s.dir < 2 ? s.sz : s.sx) - 1; m++) {
       if (s.dir === 0) out.push([s.x + s.sx - 1, s.y + 1, s.z + m]);
       else if (s.dir === 1) out.push([s.x, s.y + 1, s.z + m]);
       else if (s.dir === 2) out.push([s.x + m, s.y + 1, s.z + s.sz - 1]);
@@ -4144,7 +4549,7 @@ export class Game {
   /** Might it want a dwarf: it runs low of what goes in it or of coal, or its plate wants clearing? (A furnace has its keeper for that.) */
   private furnaceCalls(s: Struct, def: SmeltDef): boolean {
     if (!s.on || def.perCoal > 0) return false;
-    return s.held <= Math.min(FURNACE_CFG.feedAt, def.hold - 1) || (def.perCoal > 0 && s.coal <= FURNACE_CFG.feedAt) || s.made >= def.clearAt;
+    return s.held <= Math.min(FURNACE_CFG.feedAt, def.hold - 1) || s.made >= def.clearAt;
   }
 
   /**
@@ -4159,12 +4564,15 @@ export class Game {
     let any = false;
     // It is fed when either side runs low - but only if there is, or will be, both to burn; and not while its plate is full.
     if (s.made < def.plate && s.held + have > 0 && (def.perCoal === 0 || s.coal + s.heat + coal > 0)) {
-      if (s.held <= Math.min(FURNACE_CFG.feedAt, def.hold - 1) && have > 0) {
-        need[def.in] = Math.min(def.bring, def.hold - s.held, have, DWARF.pack);
+      const hopper = def.hopper ?? FURNACE_CFG.hopper, wantsCoal = def.perCoal > 0 && s.coal <= (def.coalLow ?? FURNACE_CFG.feedAt) && coal > 0;
+      if (s.held <= (def.low ?? Math.min(FURNACE_CFG.feedAt, def.hold - 1)) && have > 0) {
+        // (Where a load of what goes in it would fill the pack every time, room is left in it for the coal it wants.)
+        const room = DWARF.pack - (def.batch && wantsCoal ? Math.min(FURNACE_CFG.bring, hopper - s.coal, coal) : 0);
+        need[def.in] = Math.min(def.bring, def.hold - s.held, have, room);
         any = true;
       }
-      if (def.perCoal > 0 && s.coal <= FURNACE_CFG.feedAt && coal > 0) {
-        need[R_COAL] = Math.max(0, Math.min(FURNACE_CFG.bring, FURNACE_CFG.hopper - s.coal, coal, DWARF.pack - need[def.in]));
+      if (wantsCoal) {
+        need[R_COAL] = Math.max(0, Math.min(FURNACE_CFG.bring, hopper - s.coal, coal, DWARF.pack - need[def.in]));
         any = any || need[R_COAL] > 0;
       }
     }
@@ -5648,13 +6056,15 @@ export class Game {
     }
     // The treasury chest is not walked through either: it stops the king, and the dwarfs go round it
     // wherever there is a way round (they fill it from beside it).
-    const ch = this.chest;
-    if (ch) {
-      const a = cellKey(ch.x, ch.y, ch.z), b = cellKey(ch.x2, ch.y, ch.z2);
-      solid.add(a);
-      solid.add(b);
-      busy.add(a);
-      busy.add(b);
+    // (And so it is with the gold that is heaped about it, where that lies higher than one steps over - but
+    // not where the king stands already: he is let out of it.)
+    for (const c of this.nav.gold) {
+      const x = keyX(c), z = keyZ(c);
+      if (!this.inChest(c)) {
+        if (this.goldHigh(c) < HOARD.wade) continue;
+        if (Math.abs(this.king.x - x - 0.5) < 0.82 && Math.abs(this.king.z - z - 0.5) < 0.82) continue;
+      }
+      solid.add(c);
     }
     // The king stands where he stands: nobody stops there, and whoever comes by goes round him.
     const k = this.king, km = this.kingM;
@@ -5995,6 +6405,11 @@ export class Game {
     // (Whoever is in those cells themselves, that is: not one whose barrow is.)
     if (a && a !== m && a.md > 0 && a.x === tx && a.z === m.z && a.fx === m.x && a.fz === tz && !this.passing(a, m)) return a;
     if (b && b !== m && b.md > 0 && b.x === m.x && b.z === tz && b.fx === tx && b.fz === m.z && !this.passing(b, m)) return b;
+    // (Of two who are about to lift one another only one is found by the cell they are both in.)
+    for (const d of this.dwarfs) {
+      if (d.mate < 0 || d === m || d.md <= 0 || Math.abs(d.y - m.y) > 1 || this.passing(d, m)) continue;
+      if ((d.x === tx && d.z === m.z && d.fx === m.x && d.fz === tz) || (d.x === m.x && d.z === tz && d.fx === tx && d.fz === m.z)) return d;
+    }
     return null;
   }
 
@@ -6136,6 +6551,8 @@ export class Game {
   /** Has somebody else laid claim to a cell, to stop in - or to the one just over or under it? */
   private taken(x: number, y: number, z: number, m: Mover): boolean {
     const k = cellKey(x, y, z), spots = this.spots;
+    // (Nobody stops on the gold: what is brought to it, or taken of it, is from beside it.)
+    if (this.nav.gold.size > 0 && this.nav.gold.has(k)) return true;
     let s = spots.get(k);
     if (s !== undefined && s !== m.id) return true;
     s = spots.get(k + 65536);
@@ -6449,6 +6866,32 @@ export class Game {
     }
     if (squeeze) m.md *= DWARF.squeeze;
     if (!vertical) m.face = off && flat > 0.2 ? Math.atan2(gx, gz) : Math.atan2(tx - m.fx, tz - m.fz);
+  }
+
+  /** Two on the deck of a lift change places, the one to get off it and the other to ride on: each takes up its own way from there. */
+  private passOn(a: Dwarf, b: Mover): boolean {
+    const s = this.hoistOf(a.x, a.y, a.z);
+    if (!s || this.hoistOf(b.x, b.y, b.z) !== s || a.y !== b.y || a.md > 0 || b.md > 0 || !this.movable(b) || this.shares(a) || this.shares(b)) return false;
+    const ax = a.x, az = a.z, bx = b.x, bz = b.z, y = a.y;
+    const ka = cellKey(ax, y, az), kb = cellKey(bx, y, bz);
+    // (The one that stays goes up or down from its new place, and comes across again at the end.)
+    const way: number[] = [];
+    let i = b.pi, yy = y;
+    while (i < b.path.length && keyX(b.path[i]) === bx && keyZ(b.path[i]) === bz) way.push(cellKey(ax, (yy = keyY(b.path[i++])), az));
+    if (i < b.path.length && b.path[i] !== cellKey(ax, yy, az)) way.push(cellKey(bx, yy, bz));
+    else if (i < b.path.length) i++;
+    for (; i < b.path.length; i++) way.push(b.path[i]);
+    a.pi++;
+    b.path = way;
+    b.pi = 0;
+    b.via = null;
+    b.viaOf = null;
+    b.bumpAt = -1;
+    this.beginStep(a, bx, y, bz, true);
+    this.beginStep(b, ax, y, az, true);
+    this.occ.set(kb, a);
+    this.occ.set(ka, b);
+    return true;
   }
 
   /**
@@ -6916,6 +7359,11 @@ export class Game {
    */
   private bump(m: Mover, o: Mover, key: number): void {
     const now = this.time;
+    // (Back by its fire, with one who sits there already in its way: it sits down where it has got to.)
+    if (m.tall && o.tall && (m as Trader).state === 9 && (o as Trader).state === 12 && (o as Trader).camp === (m as Trader).camp && this.backAtCamp(m as Trader)) {
+      this.go(m as Trader, [], false);
+      return;
+    }
     if (m.bumpAt !== key) {
       m.bumpAt = key;
       m.bumpT = now;
@@ -6937,6 +7385,19 @@ export class Game {
     const long = (m.tall || o.tall || king) && !(this.ropeHand(m) && this.ropeHand(o));
     // How long it stands before it thinks again: not all of a line at the same moment.
     const patience = DWARF.patience + (m.id % 5);
+    if (!long && going && this.hoists.length > 0 && this.waitsLift(o) && this.boardsIn(m, 4) < 0) {
+      // One who stands and waits for a lift is no line to wait in, for one who is not going by it: that one goes round, or past.
+      const round = (m.bumpN & 4) === 0 ? this.wayRound(m, o, DWARF.roundStill) : null;
+      m.bumpN |= 4;
+      if (round) {
+        this.turnOff(m, round);
+        return;
+      }
+      if (this.exchange(m, o)) {
+        this.traffic.swap++;
+        return;
+      }
+    }
     if (!long && going) {
       const next = o.path[o.pi];
       // (On a ladder the two are a rung apart when they meet, and each wants the rung between them.)
@@ -7095,6 +7556,21 @@ export class Game {
   }
 
   /**
+   * Are there ladders to be had at all: on somebody's back, standing where the dwarfs rigged them - or in the
+   * stores, and nobody has gone for them lately and found no way there?
+   */
+  private rungsAbout(): boolean {
+    if (this.rungsAt !== this.time) {
+      this.rungsAt = this.time;
+      this.rungsAre = this.rigged.size > 0 || this.dwarfs.some((d) => d.pack[R_LADDER] > 0) ||
+        (this.avail(R_LADDER) > 0 && this.dwarfs.every((d) => this.time - d.ladderFail > 300));
+    }
+    return this.rungsAre;
+  }
+  private rungsAt = -1;
+  private rungsAre = false;
+
+  /**
    * Is this cell wanted to stand on? It is, while marked rock stands three or more levels above it, in
    * its own column or the eight round it: whoever digs that will need something under their feet. So a
    * dig begins with its top layer, and the blocks the dwarfs climbed by are the last to go.
@@ -7103,10 +7579,15 @@ export class Game {
     const key = cellKey(x, y, z);
     // (Where the king's bidding is taken a layer at a time, that order is the rule: the rock over a layer's
     // foot is of the layers behind it, and is got at from ladders when their turn comes. Only where the
-    // order has been let go - there are no ladders to be had - is rock kept to climb by, as of old.)
+    // order has been let go is rock kept to climb by, as of old: for the sake of all that is marked, where
+    // there are no ladders to be had - and else of the layers only that may be dug as things are.)
+    let order: Bidding | null = null;
     if (LAYER.on && this.biddings.length > 0) {
       const o = this.bidOf(key, false);
-      if (o && o.shells && o.slack === 0 && o.depth!.has(key)) return false;
+      if (o && o.shells && o.depth!.has(key)) {
+        if (o.slack === 0) return false;
+        if (this.rungsAbout()) order = o;
+      }
     }
     const known = this.heldMemo.get(key);
     if (known !== undefined) return known;
@@ -7118,6 +7599,7 @@ export class Game {
         for (let dz = -1; dz <= 1; dz++) {
           for (let dx = -1; dx <= 1; dx++) {
             if (dig.has(x + dx, yy, z + dz) && SOLID[w.get(x + dx, yy, z + dz)]) {
+              if (order && (order.depth!.get(cellKey(x + dx, yy, z + dz)) ?? 0) > order.at + order.slack - 1) continue;
               is = true;
               break scan;
             }
@@ -8107,7 +8589,7 @@ export class Game {
       // Coins out of the treasury - while there is a way to it.
       const hp = this.piles.get(key);
       if (hp && hp.gold) {
-        if (hp.n > 0 && need[R_GOLD] > d.pack[R_GOLD] && !this.chestLost) {
+        if (need[R_GOLD] > d.pack[R_GOLD] && !this.chestLost && this.hoarded > 0) {
           this.hit = key;
           return 1;
         }
@@ -8144,10 +8626,10 @@ export class Game {
     let seen: Struct | null = null;
     for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       if (!this.yardCells.has(x + dx, y + dy, z + dz)) continue;
-      // A place of the hoard: coins, and room for them.
+      // Any place of the treasury - the chest, or the pile about it - takes coins, as many as are brought.
       const hk = cellKey(x + dx, y + dy, z + dz), hp = this.piles.get(hk);
       if (hp && hp.gold) {
-        if (!hp.closing && hp.n < HOARD.cell && d.pack[R_GOLD] > 0) {
+        if (d.pack[R_GOLD] > 0) {
           this.hit = hk;
           return 1;
         }
@@ -8625,8 +9107,17 @@ export class Game {
   private clearOff(d: Dwarf): boolean {
     d.offAt = this.time;
     if (this.searchNodes >= SEARCH_BUDGET) return false;
-    const f = this.nav.find(d.x, d.y, d.z, (x, y, z) => (!this.inPlan(x, y, z) && !this.taken(x, y, z, d) && !this.world.dig.has(x, y - 1, z) ? 1 : 0), false, 800);
-    this.searchNodes += this.nav.lastNodes;
+    const nav = this.nav, rides = nav.rides;
+    const goal: GoalFn = (x, y, z) => (!this.inPlan(x, y, z) && !this.taken(x, y, z, d) && !this.world.dig.has(x, y - 1, z) ? 1 : 0);
+    // (By no lift, if there is any other way: one who is to be gone from under the cage would stand there, and wait for it.)
+    nav.rides = false;
+    let f = nav.find(d.x, d.y, d.z, goal, false, 800);
+    nav.rides = rides;
+    this.searchNodes += nav.lastNodes;
+    if (rides && (!f || f.path.length === 0)) {
+      f = nav.find(d.x, d.y, d.z, goal, false, 800);
+      this.searchNodes += nav.lastNodes;
+    }
     if (!f || f.path.length === 0) return false;
     this.go(d, f.path);
     return true;
@@ -8714,6 +9205,11 @@ export class Game {
   private stepAside(d: Dwarf, must: boolean, from: Mover | null = null, drop = must): boolean {
     if (d.md > 0) return false;
     const nav = this.nav;
+    if (this.hoists.length > 0 && nav.afloat(d.x, d.y, d.z)) {
+      // (Aboard a lift, it moves over on the deck.)
+      const s = this.hoistOf(d.x, d.y, d.z);
+      if (s && this.shift(s, d, from ? from.x + 0.5 : d.x + 0.5, from ? from.z + 0.5 : d.z + 0.5)) return true;
+    }
     const n = nav.steps(d.x, d.y, d.z, false);
     let pick = -1, seenFree = 0, spare = -1, seenSpare = 0;
     for (let i = 0; i < n; i++) {
@@ -8723,7 +9219,7 @@ export class Game {
       // Out of the way of whoever it makes room for: not on along the way that one is going - unless there is nowhere else.
       let on = false;
       if (from) for (let j = from.pi; j < from.path.length && j < from.pi + 4 && !on; j++) on = from.path[j] === k;
-      if (on || this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k) || this.holdsGate(x, y, z)) {
+      if (on || nav.apart.has(k) || this.builds.has(k) || this.builds.has(k + 65536) || this.world.dig.has(x, y - 1, z) || this.structAt.has(k) || this.holdsGate(x, y, z)) {
         if (this.rng.int(++seenSpare) === 0) spare = i;
         continue;
       }
@@ -9311,8 +9807,11 @@ export class Game {
       let want = need[k] - d.pack[k];
       if (want <= 0) return;
       if (k === R_ROCK || k === R_STONE) want += Math.max(0, Math.min(extra, DWARF.pack - d.load - want, this.avail(k)));
-      const n = Math.min(want, p.n, this.roomIn(d, k));
-      p.n -= n;
+      const h = p.gold ? this.hoardAt(key) : null;
+      const n = Math.min(want, h ? h.n : p.n, this.roomIn(d, k));
+      // (Off the treasury's pile coins are taken wherever one comes to it: it sinks by that much.)
+      if (h) this.heapCoins(h, h.n - n);
+      else p.n -= n;
       this.total[k] -= n;
       this.give(d, k, n);
       const r = Math.min(d.res[k], n);
@@ -9661,7 +10160,7 @@ export class Game {
         this.workVersion++;
       } else if (f && def) {
         const put = Math.max(0, Math.min(d.pack[def.in], need[def.in], def.hold - f.held));
-        const coal = def.perCoal ? Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], FURNACE_CFG.hopper - f.coal)) : 0;
+        const coal = def.perCoal ? Math.max(0, Math.min(d.pack[R_COAL], need[R_COAL], (def.hopper ?? FURNACE_CFG.hopper) - f.coal)) : 0;
         f.held += put;
         f.coal += coal;
         d.pack[def.in] -= put;
@@ -9784,8 +10283,10 @@ export class Game {
         this.bareCells--;
         p.kind = k;
       }
-      const n = Math.min(d.pack[k], this.pileCap(k) - p.n);
-      p.n += n;
+      const h = p.gold ? this.hoardAt(this.hit) : null;
+      const n = h ? d.pack[k] : Math.min(d.pack[k], this.pileCap(k) - p.n);
+      if (h) this.heapCoins(h, h.n + n);
+      else p.n += n;
       this.total[k] += n;
       d.pack[k] -= n;
       this.weigh(d);
@@ -9855,7 +10356,7 @@ export class Game {
     for (const [key, p] of this.piles) {
       if (p.closing) continue;
       if (p.gold) {
-        if (this.chestLost || p.n >= HOARD.cell || d.pack[R_GOLD] <= 0) continue;
+        if (this.chestLost || d.pack[R_GOLD] <= 0) continue;
       } else {
         if (p.n > 0 ? p.kind === R_GOLD || p.n >= this.pileCap(p.kind) || d.pack[p.kind] <= 0 : !bare) continue;
         if (this.structAt.get(key)?.lost) continue;
@@ -10255,11 +10756,19 @@ export class Game {
       d.act = A_IDLE;
       return;
     }
+    // One on its way in under another, to lift it, is down off somebody's shoulders itself first: they would be at one height.
+    if (d.lifted > 0.15 && d.task && d.task.kind === 'lift' && d.pi + 1 >= d.path.length) {
+      d.act = A_IDLE;
+      return;
+    }
     // Somebody is there: it does not walk into them.
     const o = this.barred(d, tx, ty, tz);
     if (o) {
       // (On the deck of a lift, one who is going with it moves down the car to let the next one on.)
       if (this.moveDown(d, o, tx, ty, tz)) d.act = A_IDLE;
+      // (And one who gets off changes places with one who stays on.)
+      else if (this.hoists.length > 0 && o.md <= 0 && !o.tall && (this.world.get(d.x, d.y, d.z) & 0x7f) === HOIST && (this.world.get(tx, ty, tz) & 0x7f) === HOIST && this.wishOf(o) !== 2 && this.passOn(d, o)) d.act = A_IDLE;
+      else if (this.hoists.length > 0 && this.lineUp(d, o)) return;
       else this.bump(d, o, key);
       return;
     }
@@ -10364,6 +10873,7 @@ export class Game {
       this.freeMove(d, dt);
       return;
     }
+    if (this.foes > 0 && this.time >= d.shyAt && this.shy(d)) return;
     if (d.crowded) {
       // It has ended up in a place that is somebody else's - it fell there, or was let down there. Off it
       // gets, whatever it was about.
@@ -10442,8 +10952,8 @@ export class Game {
     if (d.rest > 0) this.resting(d, dt);
     // Standing idle in a place that another is on the way to - or that the king has walked into: it gets out of it.
     if ((d.place < 0 || cellKey(d.x, d.y, d.z) === this.kingKey) && this.stepAside(d, true)) return;
-    // And out of the way of whatever is to be built where it stands.
-    if (this.time - d.offAt > 1.5 && this.inPlan(d.x, d.y, d.z) && this.clearOff(d)) return;
+    // And out of the way of whatever is to be built where it stands - and of those who get on and off a lift.
+    if (this.time - d.offAt > 1.5 && (this.inPlan(d.x, d.y, d.z) || this.nav.apart.has(cellKey(d.x, d.y, d.z))) && this.clearOff(d)) return;
     d.wait -= dt;
     if (d.wait > 0) return;
     // Nothing has changed since it last looked in vain: no use looking again, yet. (One who keeps a work looks to it all the same.)
@@ -10457,6 +10967,101 @@ export class Game {
     }
     this.findWork(d);
     if (!d.task && d.pi >= d.path.length && d.seen === this.workVersion && this.time - d.clearAt > 1.5) this.standClear(d);
+  }
+
+  /** The cells that can be walked to from one of those who have come to rob, in a few steps: where nobody without arms stays. */
+  private readonly dread = new Set<number>();
+  private dreadAt = -1000;
+
+  private seeDread(): void {
+    if (this.time - this.dreadAt < 0.3) return;
+    this.dreadAt = this.time;
+    const out = this.dread, nav = this.nav;
+    out.clear();
+    for (const t of this.traders) {
+      if (!t.raid || t.dead > 0) continue;
+      let ring = [cellKey(t.x, t.y, t.z)];
+      const seen = new Set<number>(ring);
+      out.add(ring[0]);
+      // (A door that is shut is shut to them: what is behind it is safe as long as it holds.)
+      nav.doors = false;
+      for (let i = 0; i < WAR.shySteps && ring.length > 0; i++) {
+        const next: number[] = [];
+        for (const k of ring) {
+          const n = nav.steps(keyX(k), keyY(k), keyZ(k), false);
+          for (let j = 0; j < n; j++) {
+            const q = cellKey(nav.nx[j], nav.ny[j], nav.nz[j]);
+            if (seen.has(q)) continue;
+            seen.add(q);
+            out.add(q);
+            next.push(q);
+          }
+        }
+        ring = next;
+      }
+      nav.doors = true;
+    }
+  }
+
+  /**
+   * One without arms, and somebody near who has come to rob: whatever it is about it leaves, and walks off
+   * to where none of them is near. True if it is on its way - and false if nobody is near, or there is no
+   * way out past them: then it goes on with what it was at. (One on its way to its arms, or to the gate to
+   * shut it, goes there all the same.)
+   */
+  private shy(d: Dwarf): boolean {
+    d.shyAt = this.time + 0.3;
+    if (d.armed || d.guard || d.visitor || d.up !== 0 || d.lifted > 0.02) return false;
+    const kind = d.task ? d.task.kind : '';
+    if (kind === 'arm' || kind === 'guard' || kind === 'gate') return false;
+    if (this.nav.afloat(d.x, d.y, d.z)) return false;
+    let near = false;
+    for (const t of this.traders) {
+      if (!t.raid || t.dead > 0) continue;
+      const dx = t.rx - d.rx, dy = t.ry - d.ry, dz = t.rz - d.rz;
+      if (dx * dx + dy * dy + dz * dz >= WAR.shy * WAR.shy) continue;
+      this.seeDread();
+      if (this.dread.has(cellKey(d.x, d.y, d.z)) || this.sightLine(d.rx, d.ry + 1, d.rz, t.rx, t.ry + 1, t.rz)) {
+        near = true;
+        break;
+      }
+    }
+    if (!near) return false;
+    if (this.searchNodes >= SEARCH_BUDGET) return false;
+    // How far it is from a place to the nearest of them.
+    const off = (x: number, y: number, z: number): number => {
+      let best = Infinity;
+      for (const t of this.traders) {
+        if (!t.raid || t.dead > 0) continue;
+        best = Math.min(best, Math.hypot(t.rx - x - 0.5, t.ry - y, t.rz - z - 0.5));
+      }
+      return best;
+    };
+    // Not by where they stand, nor right past them.
+    const shut = new Set<number>();
+    for (const t of this.traders) {
+      if (!t.raid || t.dead > 0) continue;
+      for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) shut.add(cellKey(t.x + dx, t.y + dy, t.z + dz));
+    }
+    const nav = this.nav, here = off(d.x, d.y, d.z);
+    let f: Found | null = null;
+    for (const far of [WAR.shyTo, Math.min(WAR.shyTo - 1, here + 2.5)]) {
+      nav.barred = shut;
+      f = nav.find(d.x, d.y, d.z, (x, y, z) => (off(x, y, z) >= far && !this.dread.has(cellKey(x, y, z)) && !this.taken(x, y, z, d) ? 1 : 0), false, 2500);
+      nav.barred = null;
+      this.searchNodes += nav.lastNodes;
+      if (f && f.path.length > 0) break;
+    }
+    if (!f || f.path.length === 0) return false;
+    if (d.task) this.dropTask(d);
+    d.work = 0;
+    d.meetGo = false;
+    d.rest = 0;
+    d.seen = -1;
+    d.wait = WAR.shyWait;
+    d.shyAt = this.time + 1;
+    this.go(d, f.path);
+    return true;
   }
 
   // ---- the gathering place ------------------------------------------------------------------------------
@@ -11694,7 +12299,7 @@ export class Game {
       const d = Math.hypot(t.rx - x, t.rz - z);
       // (Given a way that is faced: only what is before it, or beside it - not what is behind.)
       if ((fx !== 0 || fz !== 0) && d > 0.5 && ((t.rx - x) * fx + (t.rz - z) * fz) / d < WAR.arc) continue;
-      if (d <= bestD) {
+      if (d <= bestD && this.canStrike(x, y, z, t.rx, t.ry, t.rz)) {
         bestD = d;
         best = t;
       }
@@ -11702,11 +12307,47 @@ export class Game {
     return best;
   }
 
+  /**
+   * Can one who stands there strike one who stands here - with a cudgel, a spear, a halberd? Not through rock
+   * or a wall, nor through a gate or a door that is shut, nor over a battlement: the way between the two, as
+   * high as the chest, is to be open all along - and not only by the crack between two walls that meet at a corner.
+   */
+  private canStrike(x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): boolean {
+    const w = this.world;
+    const open = (x: number, y: number, z: number): boolean => {
+      const id = w.get(x, y, z);
+      return SOLID[id] !== 1 && (id & 0x7f) !== GATE_SHUT;
+    };
+    const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+    const n = Math.max(1, Math.ceil(Math.hypot(dx, dy, dz) / 0.15));
+    let cx = Math.floor(x0), cz = Math.floor(z0);
+    for (let i = 1; i <= n; i++) {
+      const f = i / n;
+      const x = Math.floor(x0 + dx * f), y = Math.floor(y0 + 0.95 + dy * f), z = Math.floor(z0 + dz * f);
+      if (i < n && !open(x, y, z)) return false;
+      if (x !== cx && z !== cz && !open(x, y, cz) && !open(cx, y, z)) return false;
+      cx = x;
+      cz = z;
+    }
+    return true;
+  }
+
+  /** The way to where one can strike another from: a place beside it, with no wall and no shut gate between. An empty way: it stands there. Null: there is none. */
+  private wayAt(a: Mover, b: Mover, most: number): { path: number[] } | null {
+    const goal: GoalFn = (x, y, z) =>
+      Math.abs(x - b.x) <= 1 && Math.abs(z - b.z) <= 1 && Math.abs(y - b.y) <= 1 && !(x === b.x && z === b.z) &&
+      this.canStrike(x + 0.5, y, z + 0.5, b.x + 0.5, b.y, b.z + 0.5) ? 1 : 0;
+    return this.nav.find(a.x, a.y, a.z, goal, false, most, b.x, b.y, b.z);
+  }
+
   /** A thrust goes home. They wear no armour: it takes what it takes. */
   private wound(t: Trader, dmg: number, by: number, far = false): void {
     if (t.dead > 0) return;
     t.hp -= dmg;
     t.hurtT = this.time;
+    // (A bolt is a moment in the air: what it did is told when it is there.)
+    const from = far ? this.byId(by) : null;
+    this.events.push({ type: 'hit', x: t.rx, y: t.ry, z: t.rz, n: dmg, who: 'foe', after: from ? Math.hypot(t.rx - from.rx, t.ry - from.ry, t.rz - from.rz) / GUARD.flies : 0 });
     if (t.hp > 0) {
       // It knows who did that. (A bolt from above is not somebody to go for.)
       if (t.foe === -1 && !far) t.foe = by;
@@ -11750,6 +12391,7 @@ export class Game {
     // Behind a shield that is up, from in front; else what the armour keeps out by itself.
     const armour = this.wall && (dx * fx + dz * fz) / l >= WAR.frontCos ? WAR.front : WAR.side;
     const got = dmg * (1 - armour / 100);
+    this.events.push({ type: 'hit', x: m.rx, y: m.ry, z: m.rz, n: got, who: king ? 'king' : 'band', after: 0 });
     if (king) {
       this.kingHp -= got;
       this.kingHurt = this.time;
@@ -11787,6 +12429,8 @@ export class Game {
       if (!this.fights(m) || Math.abs(m.ry - t.ry) > 3) return;
       const d = Math.hypot(m.rx - t.rx, m.rz - t.rz);
       if (d > bestD) return;
+      // (With the gate shut between them there is no getting at each other.)
+      if (this.gateShut && m.z < GATE_Z !== t.z < GATE_Z) return;
       if (toGate && Math.hypot(m.rx - gx, m.rz - gz) > mine + 1.5) return;
       if (c && Math.hypot(m.rx - c.x - 0.5, m.rz - c.z - 0.5) > CAMP.near) return;
       bestD = d;
@@ -11836,7 +12480,7 @@ export class Game {
     }
     let m = t.foe !== -1 ? this.moverOf(t.foe) : null;
     if (m && (!this.fights(m) || Math.hypot(m.rx - t.rx, m.rz - t.rz) > WAR.see * 1.6)) m = null;
-    if (!m) m = this.blocker(t);
+    if (!m && this.time >= t.calmT) m = this.blocker(t);
     if (!m) {
       if (t.foe === -1) return false;
       t.foe = -1;
@@ -11845,7 +12489,7 @@ export class Game {
     }
     t.foe = m === this.kingM ? KING_ID : m.id;
     const dist = Math.hypot(m.rx - t.rx, m.rz - t.rz);
-    if (dist <= WAR.foeReach && Math.abs(m.ry - t.ry) < 1.6) {
+    if (dist <= WAR.foeReach && Math.abs(m.ry - t.ry) < 1.6 && this.canStrike(t.rx, t.ry, t.rz, m.rx, m.ry, m.rz)) {
       if (t.pi < t.path.length) this.go(t, [], false);
       t.face = Math.atan2(m.rx - t.rx, m.rz - t.rz);
       t.job = 7;
@@ -11864,12 +12508,13 @@ export class Game {
     if (t.pi >= t.path.length || this.time - t.frayT > 0.8) {
       t.frayT = this.time;
       this.fit(t);
-      const f = this.nav.pathTo(t.x, t.y, t.z, m.x, m.y, m.z, true, 6000);
+      const f = this.wayAt(t, m, 6000);
       this.unfit();
       if (!f || f.path.length === 0) {
-        // No way to it: it lets it be.
+        // No way to it - there is a wall between them: it lets it be, and does not ask again at once.
         if (!f) {
           t.foe = -1;
+          t.calmT = this.time + 2;
           this.resume(t);
           return false;
         }
@@ -11893,14 +12538,19 @@ export class Game {
 
   // ---- the hoard -------------------------------------------------------------------------------------------
   //
-  // Coins are not kept in a stockpile. They lie on the floor where they were struck or paid, until a hoard
-  // is begun somewhere under the mountain: then the dwarfs carry them there and heap them up, five hundred
-  // to a place - and when every place of it is full, it takes the floor beside it too, and so it grows.
+  // Coins are not kept in a stockpile. They lie on the floor where they were struck or paid, until a chest is
+  // set down somewhere under the mountain: then the dwarfs carry them there. What the chest has no room for
+  // is heaped about it, in one pile that grows out and up, and lifts the chest with it. Chest and pile are
+  // one: coins are brought to it, and taken from it, at whatever place of it one comes to first.
 
   /** Coins found in stockpiles when a game was read back, and laid beside them. */
   coinsMoved = 0;
-  /** The hoards: where each was begun, and the places of it so far, in the order they were opened. */
-  hoards: { x: number; y: number; z: number; cells: number[] }[] = [];
+  /** The hoards: where each was begun, how many coins are in it, and the places it lies on - the chest's two first, and then the nearest to it first. */
+  hoards: Hoard[] = [];
+  /** The places a pile may grow on, and so many coins' worth of height of each, in the order they are filled: see `heapOrder`. */
+  private heapList: Int32Array = new Int32Array(0);
+  private heapListAt = -1000;
+  private heapListOf: Hoard | null = null;
 
   /** Why a hoard cannot be begun here - or nothing, if it can. */
   hoardWhy(x: number, y: number, z: number): string {
@@ -11939,7 +12589,7 @@ export class Game {
     if (second < 0) return 'The chest is two places long: it wants a floor of two side by side.';
     const moved = this.hoards.length > 0;
     for (const old of this.hoards.slice()) this.removeHoard(old, true);
-    const h = { x, y, z, cells: [] as number[] };
+    const h: Hoard = { x, y, z, n: 0, cells: [] };
     this.hoards.push(h);
     this.openHoard(h, cellKey(x, y, z));
     this.openHoard(h, second);
@@ -11948,8 +12598,9 @@ export class Game {
     return '';
   }
 
-  private openHoard(h: { cells: number[] }, k: number): void {
+  private openHoard(h: Hoard, k: number): void {
     this.piles.set(k, { kind: R_GOLD, n: 0, closing: false, gold: true });
+    this.nav.gold.add(k);
     this.yardCells.set(keyX(k), keyY(k), keyZ(k), true);
     this.stores.set(keyX(k), keyY(k), keyZ(k), true);
     h.cells.push(k);
@@ -11957,24 +12608,157 @@ export class Game {
     this.workVersion++;
   }
 
+  private closeHoard(k: number): void {
+    const x = keyX(k), y = keyY(k), z = keyZ(k);
+    this.piles.delete(k);
+    this.nav.gold.delete(k);
+    this.yardCells.set(x, y, z, false);
+    this.stores.set(x, y, z, this.heaps.has(k));
+  }
+
   /** The hoard with a place at this cell, if there is one. */
-  hoardAt(k: number): { x: number; y: number; z: number; cells: number[] } | null {
+  hoardAt(k: number): Hoard | null {
+    if (!this.nav.gold.has(k)) return null;
+    return this.hoards.length === 1 ? this.hoards[0] : this.hoards.find((h) => h.cells.includes(k)) ?? null;
+  }
+
+  /** Is this one of the two places the treasury chest stands on? */
+  inChest(k: number): boolean {
+    const h = this.hoards[0];
+    return h !== undefined && (k === h.cells[0] || (h.cells.length > 1 && k === h.cells[1]));
+  }
+
+  /** How high the gold lies at a place of the treasury: of the two the chest stands on, how high it lies under the chest. */
+  goldHigh(k: number): number {
     const p = this.piles.get(k);
-    if (!p || !p.gold) return null;
-    return this.hoards.find((h) => h.cells.includes(k)) ?? null;
+    if (!p || !p.gold || p.n <= 0) return 0;
+    return (Math.max(0, p.n - (this.inChest(k) ? HOARD.cell : 0)) / HOARD.cell) * HOARD.up;
+  }
+
+  /** How high the chest has been lifted by the gold under it: as high as it lies under the lower of its two places. */
+  get chestLift(): number {
+    const h = this.hoards[0];
+    if (!h || h.cells.length < 2) return 0;
+    return Math.min(this.goldHigh(h.cells[0]), this.goldHigh(h.cells[1]));
+  }
+
+  /**
+   * In what order the gold is heaped up about a chest: place by place, and height by height. The floor
+   * nearest the chest comes first - by the way one walks, not through a wall - and a second layer on that
+   * before the floor far off. Places beside the works, and in a way one or two cells wide, are kept clear as
+   * long as there is anywhere else. Each entry is the place of a cell in `cells`, filled by `HOARD.cell` coins.
+   */
+  private heapOrder(h: Hoard): Int32Array {
+    if (this.heapListOf === h && this.time - this.heapListAt < 2 && this.time >= this.heapListAt) return this.heapList;
+    const nav = this.nav, w = this.world, y = h.y;
+    const own = new Set(h.cells);
+    const dist = new Map<number, number>();
+    const queue: number[] = [];
+    for (const k of h.cells.slice(0, 2)) {
+      dist.set(k, 0);
+      queue.push(k);
+    }
+    const may = (x: number, z: number): boolean => {
+      const k = cellKey(x, y, z);
+      if (own.has(k)) return nav.stands(x, y, z) && !this.structAt.has(k) && !this.inPlan(x, y, z);
+      return !this.hoardWhy(x, y, z) && !this.inGate(x, y, z);
+    };
+    for (let i = 0; i < queue.length; i++) {
+      // (Near enough in order of how far they are, for so small a floor: a shorter way found later is put right.)
+      const k = queue[i], x = keyX(k), z = keyZ(k), at = dist.get(k)!;
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dz) continue;
+        const d = at + (dx && dz ? 1.41 : 1), q = cellKey(x + dx, y, z + dz);
+        if (d > HOARD.wide || d >= (dist.get(q) ?? Infinity) - 1e-6 || !may(x + dx, z + dz)) continue;
+        // (Not through a wall: round a corner of rock there is no reaching across.)
+        if (dx && dz && !nav.fits(x + dx, y, z) && !nav.fits(x, y, z + dz)) continue;
+        dist.set(q, d);
+        queue.push(q);
+      }
+    }
+    const open = (x: number, z: number): boolean => nav.fits(x, y, z);
+    const keys: number[] = [];
+    for (const [k, d] of dist) {
+      const x = keyX(k), z = keyZ(k);
+      const chest = this.inChest(k);
+      let late = 0;
+      if (!chest) {
+        // How wide the way is here, either way.
+        let wx = 1, wz = 1;
+        for (const s of [-1, 1]) {
+          for (let i = 1; i < 3 && open(x + s * i, z); i++) wx++;
+          for (let i = 1; i < 3 && open(x, z + s * i); i++) wz++;
+        }
+        if (Math.min(wx, wz) <= 2) late = 40;
+        for (let dz = -1; dz <= 1 && !late; dz++) for (let dx = -1; dx <= 1 && !late; dx++) {
+          const s = this.structAt.get(cellKey(x + dx, y, z + dz));
+          if (s || w.get(x + dx, y, z + dz) === GATE_SHUT) late = 20;
+        }
+      }
+      let high = 1;
+      while (high < 9 && !SOLID[w.get(x, y + high, z)]) high++;
+      // (Under the chest, no higher than leaves the chest room under the roof.)
+      const most = Math.max(1, Math.floor((high - (chest ? 1.2 : 0.3)) / HOARD.up));
+      for (let i = 0; i < most; i++) {
+        // The chest first, both its places; what is heaped under it after that goes with the ring about it.
+        const at = chest ? (i === 0 ? 0 : 1 + i * HOARD.steep) : d + i * HOARD.steep + late;
+        keys.push(Math.round(at * 1000) * 65536 + (x + (z << 8)));
+      }
+    }
+    const order = Float64Array.from(keys).sort();
+    const list = new Int32Array(order.length);
+    for (let i = 0; i < order.length; i++) list[i] = (order[i] % 65536) + y * 65536;
+    // (The place the hoard was begun on is the first to be filled, whichever way the chest lies.)
+    if (list.length > 1 && list[0] !== h.cells[0]) {
+      const j = list.indexOf(h.cells[0]);
+      list[j] = list[0];
+      list[0] = h.cells[0];
+    }
+    this.heapList = list;
+    this.heapListAt = this.time;
+    this.heapListOf = h;
+    return list;
+  }
+
+  /** So many coins are in the treasury now: they are laid in the chest, and heaped about it, as so many lie. */
+  private heapCoins(h: Hoard, total: number): void {
+    h.n = Math.max(0, total);
+    const list = this.heapOrder(h);
+    const on = new Map<number, number>();
+    for (const k of h.cells.slice(0, 2)) on.set(k, 0);
+    let left = h.n, last = h.cells[0];
+    const k = this.king;
+    for (let i = 0; i < list.length && left > 0; i++) {
+      const c = list[i];
+      if (!on.has(c) && !this.piles.has(c)) {
+        // (Not over anybody's feet: where one stands it is heaped when he has gone.)
+        if (this.spots.has(c) || this.occ.has(c)) continue;
+        if (Math.abs(k.y - h.y) < 2 && Math.abs(k.x - keyX(c) - 0.5) < 0.95 && Math.abs(k.z - keyZ(c) - 0.5) < 0.95) continue;
+      }
+      const n = Math.min(left, HOARD.cell);
+      on.set(c, (on.get(c) ?? 0) + n);
+      left -= n;
+      last = c;
+    }
+    // (No room anywhere for the rest: it lies on top.)
+    if (left > 0) on.set(last, (on.get(last) ?? 0) + left);
+    for (const c of h.cells) if (!on.has(c)) this.closeHoard(c);
+    for (const c of on.keys()) if (!this.nav.gold.has(c)) this.openHoard(h, c);
+    h.cells = [...on.keys()];
+    for (const [c, n] of on) this.piles.get(c)!.n = n;
+    this.storeVersion++;
+    this.workVersion++;
   }
 
   /** Do away with a hoard: what lay in it lies there still, loose on the floor. */
-  removeHoard(h: { x: number; y: number; z: number; cells: number[] }, quiet = false): void {
+  removeHoard(h: Hoard, quiet = false): void {
     const i = this.hoards.indexOf(h);
     if (i < 0) return;
     this.hoards.splice(i, 1);
     for (const k of h.cells) {
       const p = this.piles.get(k);
       const x = keyX(k), y = keyY(k), z = keyZ(k);
-      this.piles.delete(k);
-      this.yardCells.set(x, y, z, false);
-      this.stores.set(x, y, z, false);
+      this.closeHoard(k);
       if (p && p.n > 0) {
         this.total[R_GOLD] -= p.n;
         this.layDown(x, y, z, R_GOLD, p.n);
@@ -12030,14 +12814,24 @@ export class Game {
 
   /** For reading a game back: a hoard, with what lies in each place of it. */
   restoreHoard(x: number, y: number, z: number, cells: number[][]): void {
-    const h = { x, y, z, cells: [] as number[] };
+    const h: Hoard = { x, y, z, n: 0, cells: [] };
     this.hoards.push(h);
-    for (const [k, n] of cells) {
+    let n = 0;
+    for (const [k, m] of cells) {
+      n += Math.max(0, m);
+      if (k === cellKey(x, y, z) || Math.abs(keyX(k) - x) + Math.abs(keyZ(k) - z) !== 1 || h.cells.length > 1) continue;
+      // The chest's second place: the first of those written down that lies beside the one it was begun on.
+      if (h.cells.length === 0) this.openHoard(h, cellKey(x, y, z));
       this.openHoard(h, k);
-      const p = this.piles.get(k)!;
-      p.n = Math.max(0, Math.min(HOARD.cell, n));
-      this.total[R_GOLD] += p.n;
     }
+    if (h.cells.length === 0) {
+      // (A hoard of a game saved before there was a chest may have no second place: it is given one, if it has the room.)
+      this.openHoard(h, cellKey(x, y, z));
+      const second = this.chestSite(x, y, z, 0);
+      if (second >= 0) this.openHoard(h, second);
+    }
+    this.total[R_GOLD] += n;
+    this.heapCoins(h, n);
   }
 
   /** How many coins lie open to be carried off: on the floor and in the hoards (not what is in the mint's chest). */
@@ -12051,36 +12845,22 @@ export class Game {
   /** How many coins lie in the hoards, all told. */
   get hoarded(): number {
     let n = 0;
-    for (const p of this.piles.values()) if (p.gold) n += p.n;
+    for (const h of this.hoards) n += h.n;
     return n;
   }
 
-  /** A hoard that is full to its last place grows: the floor nearest where it began, beside what there is of it. */
+  /** The pile about the chest is heaped anew now and then: the floor about it may have changed, or somebody has gone who stood in its way. */
   private tendHoards(): void {
     for (const h of this.hoards) {
-      let full = true;
-      for (const k of h.cells) {
-        const p = this.piles.get(k);
-        if (p && p.n < HOARD.cell) {
-          full = false;
-          break;
-        }
+      if (h.n <= HOARD.cell * CHEST.cells || this.time - this.heapListAt < 3) continue;
+      const was = h.cells.map((k) => this.piles.get(k)?.n ?? 0), at = h.cells;
+      const v = this.storeVersion, wv = this.workVersion;
+      this.heapCoins(h, h.n);
+      // (Where it lies as it lay, nobody need look again for work.)
+      if (at.length === h.cells.length && at.every((k, i) => h.cells[i] === k && this.piles.get(k)!.n === was[i])) {
+        this.storeVersion = v;
+        this.workVersion = wv;
       }
-      if (!full) continue;
-      let best = -1, bestD = Infinity;
-      for (const k of h.cells) {
-        const x = keyX(k), z = keyZ(k);
-        for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-          if (!dx && !dz) continue;
-          const d = (x + dx - h.x) * (x + dx - h.x) + (z + dz - h.z) * (z + dz - h.z);
-          if (d >= bestD || this.hoardWhy(x + dx, h.y, z + dz)) continue;
-          // (Not through a wall: round a corner of rock there is no reaching across.)
-          if (dx && dz && !this.nav.fits(x + dx, h.y, z) && !this.nav.fits(x, h.y, z + dz)) continue;
-          bestD = d;
-          best = cellKey(x + dx, h.y, z + dz);
-        }
-      }
-      if (best >= 0) this.openHoard(h, best);
     }
   }
 
@@ -12263,7 +13043,7 @@ export class Game {
     const gob = c.gob;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home: cellKey(p[0], p[1], p[2]), hp: gob ? WAR.goblin.hp : WAR.raider.hp, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob, loot: 0, dead: 0,
+      look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home: cellKey(p[0], p[1], p[2]), hp: gob ? WAR.goblin.hp : WAR.raider.hp, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob, loot: 0, dead: 0,
       state: 11, raid: true, late: false, bare: gob, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: c.id, door: -1,
       wx: p[0] + 0.5, wy: p[1], wz: p[2] + 0.5, owx: p[0] + 0.5, owy: p[1], owz: p[2] + 0.5,
       x: p[0], y: p[1], z: p[2], fx: p[0], fy: p[1], fz: p[2], mt: 0, md: 0,
@@ -12807,12 +13587,11 @@ export class Game {
   }
 
   /** A guard walks somewhere, looking for its way no oftener than it need. True when it is there. */
-  private guardTo(d: Dwarf, x: number, y: number, z: number, near = false): boolean {
+  private guardTo(d: Dwarf, x: number, y: number, z: number): boolean {
     if (d.x === x && d.y === y && d.z === z) return true;
-    if (near && Math.abs(d.y - y) <= 1 && Math.max(Math.abs(d.x - x), Math.abs(d.z - z)) <= 1) return true;
     if (this.time - d.markT < 0.8) return false;
     d.markT = this.time;
-    const f = this.nav.pathTo(d.x, d.y, d.z, x, y, z, near, 20000);
+    const f = this.nav.pathTo(d.x, d.y, d.z, x, y, z, false, 20000);
     this.searchNodes += this.nav.lastNodes;
     if (f && f.path.length > 0) this.go(d, f.path);
     return false;
@@ -12948,7 +13727,12 @@ export class Game {
     }
     if (inn) {
       d.mark = inn.id;
-      this.guardTo(d, inn.x, inn.y, inn.z, true);
+      if (this.time - d.markT >= 0.8) {
+        d.markT = this.time;
+        const f = this.wayAt(d, inn, 20000);
+        this.searchNodes += this.nav.lastNodes;
+        if (f && f.path.length > 0) this.go(d, f.path);
+      }
       return;
     }
     // Else behind the gate, to hold it.
@@ -13175,9 +13959,11 @@ export class Game {
     for (let dz = -1; dz <= 1 && want > 0; dz++) for (let dx = -1; dx <= 1 && want > 0; dx++) for (let dy = -1; dy <= 1 && want > 0; dy++) {
       const k = cellKey(t.x + dx, t.y + dy, t.z + dz);
       const p = this.piles.get(k);
-      if (p && p.kind === R_GOLD && p.n > 0) {
-        const n = Math.min(want, p.n);
-        p.n -= n;
+      const h = p && p.gold ? this.hoardAt(k) : null;
+      if (p && p.kind === R_GOLD && (h ? h.n : p.n) > 0) {
+        const n = Math.min(want, h ? h.n : p.n);
+        if (h) this.heapCoins(h, h.n - n);
+        else p.n -= n;
         if (p.n === 0 && !p.gold) p.kind = -1;
         this.total[R_GOLD] -= n;
         want -= n;
@@ -13517,7 +14303,7 @@ export class Game {
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look, spot, deal, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
+      look, spot, deal, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
@@ -13593,7 +14379,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
+      look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -13677,7 +14463,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot: -1, deal: this.day % 4, lone: true, away: 1 - side, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
+      look: this.rng.int(1 << 30), spot: -1, deal: this.day % 4, lone: true, away: 1 - side, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -14345,8 +15131,8 @@ export class Game {
     for (const p of this.piles.values()) {
       if (p.closing) continue;
       if (p.gold) {
-        // A place of the hoard: coins, and nothing else.
-        if (p.n < HOARD.cell) hoard = true;
+        // The treasury: coins, and nothing else - and of those, all there are.
+        hoard = true;
         continue;
       }
       cells++;
@@ -14570,10 +15356,11 @@ export class Game {
       const def = SMELT[s.kind];
       if (def) {
         if (this.burning(s, def)) {
-          // The fire is fed as it wants it: a coal pays for so many.
-          if (def.perCoal > 0 && s.heat <= 0) {
+          // The fire is fed as it wants it: a coal pays for so many. (With more than one burning, there is to be enough for all of them.)
+          const side = Math.min(def.batch ?? 1, s.held, def.plate - s.made);
+          while (def.perCoal > 0 && s.coal > 0 && s.heat < side) {
             s.coal--;
-            s.heat = def.perCoal;
+            s.heat += def.perCoal;
           }
           s.t += 1;
           let made = 0;
@@ -14584,9 +15371,10 @@ export class Game {
           }
           if (s.t >= def.time) {
             s.t = 0;
-            s.held--;
-            if (def.perCoal > 0) s.heat--;
-            if (def.gives === 1) made = 1;
+            const n = def.perCoal > 0 ? Math.min(side, s.heat) : 1;
+            s.held -= n;
+            if (def.perCoal > 0) s.heat -= n;
+            if (def.gives === 1) made = n;
             this.events.push({ type: 'smelt', kind: s.kind });
           }
           if (made > 0) {

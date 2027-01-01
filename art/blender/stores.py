@@ -704,39 +704,51 @@ def sea():
     return mound(0.8, 0.2, 30, 3, seg=12, coin_seg=6, size=1.25, proud=6, more=1.7)
 
 
-SKIRT_AS = 0.27  # the height the game makes the slope, about: the coins on it are modelled to lie right at that
+COURSE = 0.34  # how high five hundred coins lie on one place of the pile: as `HOARD.up` in src/sim/config.ts
 
 
-def skirt():
+def bank():
     """
-    What a place heaped higher stands on: the slope of gold that runs down from it on all sides. A cell across at its
-    top, two at its foot, one high - the game makes it as high as a step of the hoard, and the coin on it is laid
-    so that it lies flat to the slope then.
+    One course of the great pile, as it is heaped about the chest: what five hundred coins more raise a place by. The
+    game lays as many of them on one another as the place is high, each turned its own way, and a crest on the last.
+    Its side runs up steeply from a foot that stands a little out over the place, and is all coin: laid on the slope
+    in rows, each half over the next, with one here and there that stands up out of it or has slid down to the foot.
     """
-    s0 = SKIRT_AS
-    prof = [(1.32, 0), (1.12, 0.42), (0.86, 0.8), (0.6, 1)]
-    body = lathe([(r, y * s0) for r, y in prof], 9, deep).outward()
+    prof = [(0.78, 0), (0.745, 0.07), (0.66, 0.2), (0.53, COURSE)]
+    seg = 13
+    body = lathe(prof, seg, deep, 0.3, lambda a, y: 1 + 0.035 * math.sin(a * 3 + 1) + 0.03 * math.sin(a * 5 + y * 9)).outward()
     tree = BVHTree.FromPolygons(body.v.tolist(), body.f)
-    ps = [body]
-    for k in range(14):
-        t, a = 0.12 + (k % 4) * 0.22 + rh(k, 12) * 0.08, k * 2.399963
-        j = 0 if t < 0.42 else 1 if t < 0.8 else 2
-        (r0, y0), (r1, y1) = prof[j], prof[j + 1]
-        out = (r0 + (r1 - r0) * (t - y0) / (y1 - y0)) * 0.955
-        slope = math.atan2((y1 - y0) * s0, r0 - r1)
-        x, z = math.cos(a) * out, math.sin(a) * out
-        hit = tree.ray_cast(Vector((x, 5, z)), Vector((0, -1, 0)))
-        y = (hit[0].y if hit[0] is not None else t * s0) + 0.004
-        tilt = slope + (rh(k, 8) - 0.4) * 0.3
-        c = coin(k, 6, k % 2 == 0, COIN_R * 1.3, COIN_H, rh(k, 14) * 6)
-        each(c, lambda q: q.at(0, -COIN_H / 2, 0).rot('z', -tilt).rot('y', -a).at(x, y + COIN_H / 2 + COIN_R * 0.6 * abs(math.sin(tilt - slope)), z))
-        low = min(q.v[:, 1].min() for q in c)
-        if low < 0.001:
-            each(c, lambda q: q.at(0, 0.001 - low, 0))
-        ps += c
-    for p in ps:
-        p.v[:, 1] /= s0
+    ps = [body.tone(0.8)]
+    R = COIN_R * 1.22
+    i = 0
+    for row, (y0, n) in enumerate(((0.03, 21), (0.11, 20), (0.19, 18), (0.265, 16), (0.325, 13))):
+        for k in range(n):
+            a = (k + 0.5 * (row % 2) + (rh(i, 4) - 0.5) * 0.5) / n * TAU
+            y = y0 + (rh(i, 5) - 0.5) * 0.035
+            dx, dz = math.cos(a), math.sin(a)
+            hit = tree.ray_cast(Vector((dx * 2, max(0.004, y), dz * 2)), Vector((-dx, 0, -dz)))
+            i += 1
+            if hit[0] is None:
+                continue
+            nx = Vector((hit[1].x, 0, hit[1].z)).length
+            slope = math.atan2(nx, hit[1].y)
+            up = i % 6 == 2
+            # Flat to the slope, or cocked up a little from it; and one in six stands out of it, on its edge.
+            tilt = slope - 0.75 - rh(i, 12) * 0.35 if up else slope - 0.12 - rh(i, 8) * 0.38
+            c = coin(i, 6, up or i % 5 == 0, R, COIN_H, rh(i, 14) * 6)
+            off = R * (0.42 if up else 0.5 * abs(math.sin(slope - tilt))) + 0.004
+            p = hit[0] + hit[1] * off
+            each(c, lambda q: q.at(0, -COIN_H / 2, 0).rot('z', -tilt).rot('y', -a).at(p.x, p.y, p.z))
+            low = min(q.v[:, 1].min() for q in c)
+            if low < 0.001:
+                each(c, lambda q: q.at(0, 0.001 - low, 0))
+            ps += c
     return ps
+
+
+def crest():
+    """The top of a place of the pile with lower places beside it: a round crown of coin that closes the last course of it."""
+    return mound(0.74, 0.13, 30, 11, seg=11, coin_seg=6, size=1.2, proud=6, wob=0.05, more=1.7)
 
 
 def gold_pile(s):
@@ -1105,7 +1117,8 @@ def parts():
         else:
             d['coins%d' % n] = (lambda n=n: heap(n), dict(ao=(0.14, 0.5), edge=0.4))
     d['sea'] = (sea, dict(ao=(0.14, 0.35), edge=0.4))
-    d['skirt'] = (skirt, dict(ao=None, edge=0.3, ground=None))
+    d['bank'] = (bank, dict(ao=(0.12, 0.4), edge=0.4, ground=None))
+    d['crest'] = (crest, dict(ao=(0.14, 0.35), edge=0.4, ground=None))
     d['goblet'] = (goblet, dict(ao=(0.06, 0.4), edge=0.4, ground=None, all_round=True))
     d['crown'] = (crown, dict(ao=(0.05, 0.4), edge=0.4, ground=None))
     d['gem'] = (gem, dict(ao=None, edge=0, ground=None, cut=False))
@@ -1159,9 +1172,36 @@ def lineup():
         put('coins%d' % n, (i % 10) * 1.15, -2.0 - (i // 10) * 1.15)
     for i, name in enumerate(RICHES + ('gem', 'glint')):
         put(name, i * 1.15, -6.0)
-    # A hill of gold as the game builds it: the slope, and the sea on it.
-    put('skirt', 11.5, -4.5, 0.0, False, (1, 0.216, 1))
-    put('sea', 11.5, -4.5, 0.2, False)
+    # A hill of gold as the game builds it: course on course, and a crest on the last.
+    hill(11.5, -4.5)
+
+
+def hill(x0=0.0, z0=0.0, chest=True):
+    """For looking at: the chest in its pile, some twenty-six thousand coins, as the game stands it. Gives the names of what it put up."""
+    names = []
+    up = {}
+    for x in range(-3, 5):
+        for z in range(-3, 4):
+            d = math.hypot(max(0, -x, x - 1), z)
+            n = 2 if d == 0 else max(0, int((3.3 - d) / 0.45 + rr(x * 7 + z, 3) * 0.9))
+            if n:
+                up[x, z] = n
+
+    def stand(name, i, x, y, z, turn):
+        names.append(dskit.stand('stores.pre.hill.%s%d' % (name, i), 'stores.' + name, (x0 + x, y, z0 + z), turn=(0, turn, 0), group=PRE).name)
+
+    i = 0
+    for (x, z), n in up.items():
+        by = [up.get((x + a, z + b), 0) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+        for c in range(min(by + [n - 1]), n):
+            stand('bank', i, x, c * COURSE, z, rr(i, 5) * TAU)
+            i += 1
+        if (x, z) not in ((0, 0), (1, 0)):
+            stand('crest' if min(by) < n else 'sea', i, x + (rr(i, 7) - 0.5) * 0.2, n * COURSE - 0.05 + rr(i, 8) * 0.05, z + (rr(i, 9) - 0.5) * 0.2, rr(i, 6) * TAU)
+            i += 1
+    if chest:
+        names += chest_with(1000, (x0 + 0.5, 2 * COURSE, z0), 'hill')
+    return names
 
 
 def look(prefixes, path, view=(0.3, 0.75, 1.0), size=1000, zoom=1.0):

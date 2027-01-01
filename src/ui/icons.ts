@@ -12,6 +12,20 @@ const DOTS = (c: string): string => `<circle cx="9" cy="11" r="1.6" fill="${c}"/
 const SHIELD = 'M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z';
 const LOCK = '<rect x="5" y="11" width="14" height="9" rx="2"/>';
 
+/**
+ * A nugget: a knobbly lump of metal, cut in facets - in five tones, from the lit side to the dark. `gleam` is
+ * the point of light on it.
+ */
+const nugget = (lit: string, light: string, mid: string, dark: string, deep: string, edge: string, gleam: string): string =>
+  pic(
+    `<path d="M2.500 14.500L4.300 9.300 8.200 7.400 10.400 4.300 15 4.700 17 7.800 20.700 9.200 21.800 14 18.900 18.600 13.800 18 10.900 20.300 5.500 18.900z" fill="${mid}"/>` +
+      `<path d="M8.200 7.400L10.400 4.300 15 4.700 13.300 8.900z" fill="${lit}"/><path d="M4.300 9.300L8.200 7.400 13.300 8.900 9 12.800z" fill="${light}"/><path d="M15 4.700L17 7.800 20.700 9.200 16.400 12.400 13.300 8.900z" fill="${light}"/>` +
+      `<path d="M2.500 14.500L4.300 9.300 9 12.800 5.500 18.900z" fill="${mid}"/><path d="M20.700 9.200L21.800 14 18.900 18.600 16.400 12.400z" fill="${dark}"/><path d="M9 12.800L13.300 8.900 16.400 12.400 13.800 18z" fill="${mid}"/>` +
+      `<path d="M16.400 12.400L18.900 18.600 13.800 18z" fill="${deep}"/><path d="M5.500 18.900L9 12.800 13.800 18 10.900 20.300z" fill="${dark}"/>` +
+      `<path d="M2.500 14.500L4.300 9.300 8.200 7.400 10.400 4.300 15 4.700 17 7.800 20.700 9.200 21.800 14 18.900 18.600 13.800 18 10.900 20.300 5.500 18.900z" fill="none" stroke="${edge}" stroke-width="1" stroke-linejoin="round"/>` +
+      `<path d="M8 8.300l.600 1.500 1.500.600-1.500.600L8 12.500l-.600-1.500L5.900 10.400l1.500-.600z" fill="${gleam}"/>`,
+  );
+
 /** What is in the stores, by its number there (see `RES_NAME`). */
 export const RES_ICON: readonly string[] = [
   // rock
@@ -21,7 +35,7 @@ export const RES_ICON: readonly string[] = [
   // iron ore
   pic(`<path d="${LUMP}" fill="#6f6e6c" ${EDGE}/>${DOTS('#d06a3a')}`),
   // iron
-  pic(`<path d="M7 8h10l4 9H3z" fill="#8d96a3" ${EDGE}/><path d="M7 8h10l-1.5 3h-7z" fill="#c3cad3"/>`),
+  nugget('#dfe5ec', '#b4bdc8', '#87919e', '#626b78', '#454d58', '#d3dae2', '#ffffff'),
   // coins
   pic(`<ellipse cx="12" cy="16" rx="8" ry="4" fill="#b57f0a"/><ellipse cx="12" cy="13" rx="8" ry="4" fill="#d99a12"/><ellipse cx="12" cy="10" rx="8" ry="4" fill="#f6b21a" stroke="#ffe08a" stroke-width="1"/>`),
   // wood
@@ -37,7 +51,7 @@ export const RES_ICON: readonly string[] = [
   // gold ore
   pic(`<path d="${LUMP}" fill="#6f6e6c" ${EDGE}/>${DOTS('#ffd95a')}`),
   // nugget
-  pic(`<path d="M5 14c0-4 3-7 7.5-7S19 9 19 12.5 16 18 11.5 18 5 17 5 14z" fill="#ffd95a" stroke="#b8860b" stroke-width="1"/><path d="M9 11c1-1.5 3-2 5-1.5" fill="none" stroke="#fff3b0" stroke-width="1.2" stroke-linecap="round"/>`),
+  nugget('#fff0a0', '#ffd449', '#eeb120', '#bd800f', '#8a5a08', '#ffe391', '#fffbe0'),
   // armour
   pic(`<path d="M5 14a7 7 0 0 1 14 0v4h-4v-4h-2v6h-2v-6H9v4H5z" fill="#8f9aa6" ${EDGE}/>`),
   // shield
@@ -106,6 +120,8 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   yard: line('<rect x="3" y="12" width="8" height="8"/><rect x="13" y="12" width="8" height="8"/><rect x="8" y="4" width="8" height="8"/>'),
   gate: line('<path d="M4 21V11a8 8 0 0 1 16 0v10M12 3v18M3 21h18"/>'),
   kiln: line('<path d="M4 21v-7a8 8 0 0 1 16 0v7zM9 21v-4h6v4"/>'),
+  // the stone furnace drawn out to three mouths, with the great chimney over the middle one
+  bigkiln: line('<path d="M1.500 21v-6.500a5 5 0 0 1 5-5H9V4h6v5.500h2.500a5 5 0 0 1 5 5V21zM8 4h8M4.500 21v-3h3v3M10 21v-4.500h4V21M16.500 21v-3h3v3"/>'),
   goldforge: line('<path d="M6 9h12l-2 11H8zM4 9h16M10 3c0 1.5 1 1.5 1 3M14 3c0 1.5-1 1.5-1 3"/>'),
   mint: line('<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/>'),
   // what is placed

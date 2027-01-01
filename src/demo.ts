@@ -176,6 +176,8 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     g.planStruct('mint', GATE_X - 7, GROUND, hz - 9, 0);
     g.planStruct('kiln', GATE_X + 7, GROUND, hz - 6, 1);
     g.planStruct('furnace', GATE_X + 7, GROUND, hz - 10, 1);
+    // The large stone furnace, in `works`, stands against the front wall, beside the way in.
+    if (name === 'works') g.planStruct('bigkiln', GATE_X + 5, GROUND, hz - 1, 3);
     if (name === 'works') for (const s of g.structs.values()) if (!s.built) g.raise(s);
   } else if (name === 'arms' || name === 'armoury') {
     // An armoury: a hall with the armourer's bench and the king's rack against its west wall, and three
@@ -222,7 +224,7 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       g.markDig({ x0: GATE_X + 8, y0: GROUND, z0: hz - 9, x1: GATE_X + 12, y1: GROUND + 2, z1: hz - 7 });
       g.setMuster(true);
     }
-  } else if (name === 'coins' || name === 'hoard' || name === 'greathoard') {
+  } else if (name === 'coins' || name === 'hoard' || name === 'greathoard' || name === 'pile') {
     // A vault off the way in. In `coins`, every look a place of coins has lies on its floor in rows, from
     // one coin to five hundred; in `hoard` a hoard has spread over the middle of it; in `greathoard` it
     // is a great one, of more than a hundred thousand.
@@ -243,7 +245,7 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     } else {
       // Filled as the dwarfs fill it: the place it was begun on, and then the floor round that, nearest first.
       const cx = GATE_X, cz = hz - 11;
-      const total = name === 'greathoard' ? 132000 : 26300;
+      const total = name === 'greathoard' ? 132000 : name === 'pile' ? 6200 : 26300;
       const floor: [number, number, number][] = [];
       for (let z = hz - 21; z <= hz - 1; z++) for (let x = GATE_X - 10; x <= GATE_X + 10; x++) if (g.nav.stands(x, GROUND, z)) floor.push([x, z, (x - cx) * (x - cx) + (z - cz) * (z - cz) * 1.3]);
       floor.sort((a, b) => a[2] - b[2]);

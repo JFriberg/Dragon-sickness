@@ -677,6 +677,14 @@ function toggleKeep(): void {
 }
 
 // ---- keys and the mouse ------------------------------------------------------------------------------
+/** The blows that have landed of late: a number for each, which rises from whoever had it, for so long. */
+const BLOW_MS = 1100;
+let blowId = 1;
+const blows: { id: number; x: number; y: number; z: number; text: string; who: string; at: number; side: number }[] = [];
+const hitList: { id: number; x: number; y: number; text: string; who: string; age: number }[] = [];
+/** So much, in words: a whole number - or, of a blow the shield took nearly all of, the part of one that came through. */
+const hitText = (n: number): string => (n >= 1 ? String(Math.round(n)) : n > 0 ? n.toFixed(1) : '0');
+
 /** A panel is opened: the mouse is let go, so that it can be used in it. */
 function freeMouse(): void {
   input.lock(false);
@@ -718,6 +726,12 @@ function useThing(): boolean {
     const why = game.kingSip(s);
     if (why) hud.toast(`${why}.`, 'bad', 5);
     else sound.click();
+    return true;
+  } else if (s.kind === 'hoist') {
+    // The lift comes to the king, whoever is on it: no panel, and the mouse stays as it is.
+    const why = game.callLift(s);
+    hud.toast(why ? `${why}.` : s.cage && s.cage.kingAt === s.cage.deck ? 'The lift is here: there is room for you.' : 'The lift is coming to you.', why ? 'bad' : '', 4);
+    sound.click();
     return true;
   } else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
   else if (s.kind === 'rack' || s.kind === 'kingrack') hud.openRack(s);
@@ -982,6 +996,7 @@ function hear(e: GameEvent): void {
         bench: 'Workbench built: click it to order.',
         furnace: 'Iron furnace built.',
         kiln: 'Stone furnace built.',
+        bigkiln: 'Large stone furnace built.',
         goldforge: 'Gold furnace built.',
         mint: 'Mint built.',
         smithy: "Armourer's bench built: click it to order.",
@@ -1016,6 +1031,10 @@ function hear(e: GameEvent): void {
       } else if (e.n > 0) hud.toast(`The ${who} break camp and leave.`, '', 7);
       break;
     }
+    case 'hit':
+      blows.push({ id: blowId++, x: e.x, y: e.y, z: e.z, text: hitText(e.n), who: e.who, at: performance.now() + (e.after * 1000) / Math.max(1, link.speed), side: ((blowId * 37) % 9) - 4 });
+      if (blows.length > 60) blows.shift();
+      break;
     case 'bolt':
       sound.bolt(Math.max(0.25, nearness(e.x, e.y, e.z)));
       actors.shoot(e.x, e.y, e.z, e.tx, e.ty, e.tz);
@@ -1430,6 +1449,7 @@ function frame(now: number): void {
     while (performance.now() - t0 < LAND_MS && (w.dirty.size > 0 || view.fineLeft > 0));
   } else view.update(cam.position.x, cam.position.y, cam.position.z, d.meshMs);
   actors.eye.copy(cam.position);
+  actors.sight.copy(cam.matrixWorld);
   actors.update(game, alpha, now / 1000, dt);
   stage.render();
   if (loading.up && !reading) landDrawn();
@@ -1531,13 +1551,32 @@ function speak(titled: boolean, alpha: number): void {
   const chest = game.chest;
   if (!titled && chest && performance.now() < coinsShown) {
     const cam = stage.camera;
-    vSay.set((chest.x + chest.x2) / 2 + 0.5, chest.y + 1.45, (chest.z + chest.z2) / 2 + 0.5).project(cam);
+    vSay.set((chest.x + chest.x2) / 2 + 0.5, chest.y + game.chestLift + 1.45, (chest.z + chest.z2) / 2 + 0.5).project(cam);
     if (vSay.z < 1 && vSay.z > -1) {
       const x = (vSay.x * 0.5 + 0.5) * canvas.clientWidth, y = (-vSay.y * 0.5 + 0.5) * canvas.clientHeight;
       list.push({ id: -5000000, text: game.hoarded.toLocaleString('en-US'), x: Math.max(50, Math.min(canvas.clientWidth - 50, x)), y: Math.max(60, Math.min(canvas.clientHeight - 30, y)), kind: 'coins' });
     }
   }
   hud.sayings(list);
+
+  // What the blows did: each number rises from whoever had it, over its head. (The king's own, seen with his eyes, stand before him.)
+  if (blows.length > 0 || hitList.length > 0) {
+    const now = performance.now(), cam = stage.camera;
+    hitList.length = 0;
+    for (let i = blows.length - 1; i >= 0; i--) if (titled || now - blows[i].at > BLOW_MS) blows.splice(i, 1);
+    for (const b of blows) {
+      const age = (now - b.at) / BLOW_MS;
+      if (age < 0) continue;
+      if (b.who === 'king' && link.mode === 'king') {
+        hitList.push({ id: b.id, x: canvas.clientWidth / 2 + b.side * 9, y: canvas.clientHeight * (0.66 - 0.08 * age), text: b.text, who: b.who, age });
+        continue;
+      }
+      vSay.set(b.x, b.y + 1.75 + age * 0.9, b.z).project(cam);
+      if (vSay.z > 1 || vSay.z < -1) continue;
+      hitList.push({ id: b.id, x: (vSay.x * 0.5 + 0.5) * canvas.clientWidth + b.side * 3, y: (-vSay.y * 0.5 + 0.5) * canvas.clientHeight, text: b.text, who: b.who, age });
+    }
+    hud.hits(hitList);
+  }
 
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
   const bars: { id: number; x: number; y: number; part: number; kind?: string }[] = [];

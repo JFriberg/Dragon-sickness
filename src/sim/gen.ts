@@ -143,6 +143,7 @@ export class Gen {
   private readonly fCoal = new Float32Array(LN * LN * LN);
   private readonly fIron = new Float32Array(LN * LN * LN);
   private readonly fGold = new Float32Array(LN * LN * LN);
+  private readonly fGold2 = new Float32Array(LN * LN * LN);
   /** For every cell of a chunk being filled: nothing, where it is not plain rock or a seam inside the mountain; -1 for the rock; and for a seam, how far over its measure the rock ran there. */
   private readonly ex = new Float32Array(CS * CS * CS);
   private readonly exSort = new Float32Array(BAND.size * BAND.size * BAND.size);
@@ -150,6 +151,7 @@ export class Gen {
   private readonly rCoal = new Float32Array(LN);
   private readonly rIron = new Float32Array(LN);
   private readonly rGold = new Float32Array(LN);
+  private readonly rGold2 = new Float32Array(LN);
 
   constructor(readonly seed: number, readonly land: number = LAND) {
     this.shape();
@@ -480,8 +482,8 @@ export class Gen {
     const wantCave = y0 < GROUND - 40 && top >= MAGMA_TOP + 4;
     const ex = this.ex;
     ex.fill(NaN);
-    const cave = this.fCave, coal = this.fCoal, iron = this.fIron, gold = this.fGold;
-    const W = SEAM.wide;
+    const cave = this.fCave, coal = this.fCoal, iron = this.fIron, gold = this.fGold, gold2 = this.fGold2;
+    const C = SEAM.coalWide, V = SEAM.ironWide, G = VEIN.wide;
     for (let lz = 0, i = 0; lz < LN; lz++) {
       const gz = z0 + lz * LAT;
       for (let ly = 0; ly < LN; ly++) {
@@ -491,15 +493,17 @@ export class Gen {
           if (wantCave) cave[i] = fbm3(gx / 34, gy / 19, gz / 34, s + 101, 2);
           // Each seam lies wider than the measure of its noise alone would make it (see SEAM) - and here
           // and there, where the lode runs rich, wider still.
-          coal[i] = fbm3(gx / (11 * W), gy / (7 * W), gz / (11 * W), s + 201, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 211);
-          iron[i] = fbm3(gx / (13 * W), gy / (9 * W), gz / (13 * W), s + 301, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 311);
-          gold[i] = fbm3(gx / (10 * W), gy / (8 * W), gz / (10 * W), s + 401, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 411);
+          coal[i] = fbm3(gx / (11 * C), gy / (7 * C), gz / (11 * C), s + 201, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 211);
+          iron[i] = fbm3(gx / (13 * V), gy / (9 * V), gz / (13 * V), s + 301, 2) + SEAM.more + SEAM.rich * lode(gx, gy, gz, s + 311);
+          // (Gold is a vein: it runs where two slow fields both pass through their middle - along a line, that is.)
+          gold[i] = fbm3(gx / G, gy / (G * VEIN.flat), gz / G, s + 401, 1);
+          gold2[i] = fbm3(gx / G, gy / (G * VEIN.flat), gz / G, s + 421, 1);
         }
       }
     }
     // A field along one row of cells: worked out at the nine lattice places the row passes between, and
     // drawn straight from one to the next.
-    const rCave = this.rCave, rCoal = this.rCoal, rIron = this.rIron, rGold = this.rGold;
+    const rCave = this.rCave, rCoal = this.rCoal, rIron = this.rIron, rGold = this.rGold, rGold2 = this.rGold2;
     const row = (f: Float32Array, out: Float32Array, ay: number, az: number, fy: number, fz: number): void => {
       let i = (az * LN + ay) * LN;
       for (let ax = 0; ax < LN; ax++, i++) {
@@ -518,12 +522,13 @@ export class Gen {
       // The further down, the richer: every seam is found oftener, and runs wider, the deeper it lies.
       // (Quickly at first - forty levels down is already better ground than the first hall - and then more slowly.)
       const rich = depth <= 0 ? 0 : 1 - Math.exp(-depth / 180);
-      const coalT = COAL_T - 0.042 * rich;
+      const coalT = COAL_T - 0.055 * rich;
       // (Iron lies in all the mountain now: over the gate too, where there was none.)
       const ironT = IRON_T - 0.06 * rich;
-      // Gold lies in the mountain as coal and iron do, but far thinner: in veins a hand wide, wherever one
-      // digs - and from forty levels down ever more of it, until far below it runs in seams.
-      const goldT = GOLD_T - 0.078 * (1 - Math.exp(-Math.max(0, depth - GOLD_FROM) / 250));
+      // Gold runs through all the mountain in long veins, a cell or two thick - and the deeper, the thicker.
+      const goldV = VEIN.gold + VEIN.goldDeep * rich;
+      // And iron, besides its beds, in veins of its own.
+      const ironV = VEIN.iron + VEIN.ironDeep * rich;
       const nearGate = depth < 90;
       for (let lz = 0; lz < CS; lz++) {
         const z = z0 + lz;
@@ -532,6 +537,7 @@ export class Gen {
         row(coal, rCoal, ay, az, fy, fz);
         row(iron, rIron, ay, az, fy, fz);
         row(gold, rGold, ay, az, fy, fz);
+        row(gold2, rGold2, ay, az, fy, fz);
         let i = (ly * CS + lz) * CS;
         for (let lx = 0; lx < CS; lx++, i++) {
           const x = x0 + lx;
@@ -586,17 +592,21 @@ export class Gen {
             }
           }
           let id = STONE, over = -1;
-          const vg = rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx - goldT;
+          const g1 = rGold[ax] + (rGold[ax + 1] - rGold[ax]) * fx - 0.5, g2 = rGold2[ax] + (rGold2[ax + 1] - rGold2[ax]) * fx - 0.5;
+          const vg = goldV - Math.sqrt(g1 * g1 + g2 * g2);
           if (vg > 0) {
             id = GOLD;
             over = vg;
           } else {
-            const vi = rIron[ax] + (rIron[ax + 1] - rIron[ax]) * fx - ironT;
+            const ni = rIron[ax] + (rIron[ax + 1] - rIron[ax]) * fx, nc = rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx;
+            // (The veins of iron run along where the measure of its beds and that of the coal are both at their middle.)
+            const a = ni - 0.5, b = nc - 0.5;
+            const vi = Math.max(ni - ironT, ironV - Math.sqrt(a * a + b * b));
             if (vi > 0) {
               id = IRON;
               over = vi;
             } else {
-              const vc = rCoal[ax] + (rCoal[ax + 1] - rCoal[ax]) * fx - coalT;
+              const vc = nc - coalT;
               if (vc > 0) {
                 id = COAL;
                 over = vc;
@@ -611,6 +621,15 @@ export class Gen {
     this.band(x0, y0, z0, out);
     // Three seams the first tunnels are sure to find - coal, iron, and a small vein of gold - and, under the first halls, more of the gold.
     for (const [sx, sy, sz, id, size] of STARTERS) {
+      if (id === GOLD) {
+        if (sy + 12 < y0 || sy - 12 >= y0 + CS) continue;
+        strand(sx, sy, sz, sx * 1.7 + sz, 0.22, size, s * 0 + sx + sz, (x, y, z) => {
+          if (x < x0 || y < y0 || z < z0 || x >= x0 + CS || y >= y0 + CS || z >= z0 + CS) return;
+          const i = ((y - y0) * CS + (z - z0)) * CS + (x - x0);
+          if (out[i] === STONE || out[i] === COAL || out[i] === IRON) out[i] = GOLD;
+        });
+        continue;
+      }
       if (sy + 4 < y0 || sy - 4 >= y0 + CS) continue;
       for (let dy = -3; dy <= 3; dy++) {
         for (let dz = -5; dz <= 5; dz++) {
@@ -619,7 +638,8 @@ export class Gen {
             if (x < x0 || y < y0 || z < z0 || x >= x0 + CS || y >= y0 + CS || z >= z0 + CS) continue;
             if (dx * dx + dy * dy * 2 + dz * dz > size) continue;
             const i = ((y - y0) * CS + (z - z0)) * CS + (x - x0);
-            if (out[i] === STONE) out[i] = id;
+            // (Whatever else runs through there: what the first tunnels are sure to find is all of it there.)
+            if (out[i] === STONE || out[i] === COAL || out[i] === IRON || out[i] === GOLD) out[i] = id;
           }
         }
       }
@@ -667,8 +687,20 @@ export class Gen {
         const lo = Math.floor(n * BAND.lo[k]);
         if (c[k] >= lo) continue;
         // Too poor: a pocket of it, somewhere in the block where the rock is plain - an egg that lies flat,
-        // ragged at the rim, and never less than half of what a block is to hold.
+        // ragged at the rim, and never less than half of what a block is to hold. (Of gold, a strand of a vein.)
         const want = Math.max(lo - c[k], lo >> 1);
+        if (k === 2) {
+          const q = s + 560;
+          const h = (n: number): number => hash3(x0 + bx, y0 + by, z0 + bz, q + n);
+          strand(bx + 5 + h(0) * 6, by + 5 + h(1) * 6, bz + 5 + h(2) * 6, h(3) * 6.283, (h(4) - 0.5) * 1.1, want / 4, s + x0 + y0 * 7 + z0 * 13 + bx + by + bz, (lx, ly, lz) => {
+            if (lx < 0 || ly < 0 || lz < 0 || lx >= CS || ly >= CS || lz >= CS) return;
+            const i = (ly * CS + lz) * CS + lx;
+            if (ex[i] !== -1) return;
+            out[i] = id;
+            ex[i] = 0;
+          });
+          continue;
+        }
         const r = Math.cbrt(want / 2.96), rr = Math.ceil(r + 0.6);
         for (let t = 0; t < 6; t++) {
           const q = s + 520 + k * 32 + t * 3;
@@ -699,39 +731,69 @@ export class Gen {
  * one, a pocket of it is put there. And `hi` is the most: a lode that runs richer is narrowed to that, from
  * its edges in. A block with fewer than `least` such cells - one that is mostly open air - is left alone.
  */
-export const BAND = { size: 16, least: 800, lo: [0.02, 0.015, 0.005], hi: [0.2, 0.2, 0.07] };
+export const BAND = { size: 16, least: 800, lo: [0.04, 0.045, 0.02], hi: [0.3, 0.38, 0.24] };
 const BAND_IDS = [COAL, IRON, GOLD];
 
 /** How rich the rock has to run for there to be coal in it, and iron, at the level of the gate and over it. */
-const COAL_T = 0.712;
-const IRON_T = 0.727;
-/** How many levels below the gate the gold begins to lie thicker: above that it is in small veins only, far between. */
+const COAL_T = 0.68;
+const IRON_T = 0.696;
+/** So many levels below the gate, and a little more, three veins of gold lie sure (see STARTERS). */
 export const GOLD_FROM = 40;
-/** How rich the rock has to run for there to be gold in it, down to there: a fifth as often as coal, or so. */
-const GOLD_T = 0.784;
 
 /**
- * How big the seams lie. Each is twice the find it would be by the measure of its noise alone: the noise
- * is drawn out `wide` times each way - which makes every seam the same shape and twice as much - and
- * `more` is added to it, so that a tunnel comes on one about as often as it would have. Here and there,
+ * How big the seams lie: the noise each is the measure of is drawn out `coalWide` or `ironWide` times each
+ * way - which makes every seam the same shape and so much greater - and `more` is added to it. Here and there,
  * in a tenth of the rock or so, the lode runs rich: there `rich` is added besides, and a seam is four
  * times the find, or more.
  */
-export const SEAM = { wide: 1.26, more: 0.006, rich: 0.05, lodeAt: 0.72 };
+export const SEAM = { coalWide: 1.05, ironWide: 1.8, more: 0.006, rich: 0.05, lodeAt: 0.72 };
+
+/**
+ * The veins: gold is found in nothing else, and iron in these besides its beds. A vein runs along the line where
+ * two slow fields of noise, `wide` cells from swell to swell, both are at their middle; how far off that it
+ * reaches is its thickness - `gold` at the level of the gate, and up to `goldDeep` more far below; and the same for iron.
+ */
+export const VEIN = { wide: 11, flat: 0.8, gold: 0.066, goldDeep: 0.045, iron: 0.048, ironDeep: 0.02 };
 
 /** How rich the lode runs at a place, 0..1: nought nearly everywhere, and one in a tenth of the rock or so. */
 export function lode(x: number, y: number, z: number, seed: number): number {
   return smoothstep(SEAM.lodeAt, SEAM.lodeAt + 0.03, fbm3(x / 52, y / 36, z / 52, seed, 1));
 }
 
-/** Seams that are sure to be there: where the middle of each is, what it is of, and how big it is. */
-const STARTERS: readonly (readonly [number, number, number, number, number])[] = [
+/**
+ * A strand of a vein: a crooked line `long` cells from end to end, with its middle at (x, y, z), that sets out
+ * one way round (`turn`) and somewhat up or down (`rise`), and is two cells thick by two: `set` is called for each.
+ */
+function strand(x: number, y: number, z: number, turn: number, rise: number, long: number, seed: number, set: (x: number, y: number, z: number) => void): void {
+  const n = Math.max(3, Math.round(long));
+  for (const way of [1, -1]) {
+    let px = x, py = y, pz = z, a = turn, b = rise * way;
+    for (let i = 0; i < (n >> 1); i++) {
+      const X = Math.floor(px), Y = Math.floor(py), Z = Math.floor(pz);
+      for (let q = 0; q < 8; q++) {
+        // (Two by two across the way it runs, and not all of it everywhere.)
+        if (q >= 4 && Math.abs(b) < 0.5) continue;
+        const dx = q & 1, dy = (q >> 1) & 1, dz = (q >> 2) & 1 ? 1 : Math.abs(Math.cos(a)) > 0.7 ? dx : 0;
+        if (i > 0 && q > 0 && hash3(X + dx, Y + dy, Z + dz, seed) < 0.12) continue;
+        set(X + (Math.abs(Math.cos(a)) > 0.7 ? 0 : dx), Y + dy, Z + dz);
+      }
+      px += Math.cos(a) * Math.cos(b) * way;
+      pz += Math.sin(a) * Math.cos(b) * way;
+      py += Math.sin(b);
+      a += (hash3(i, way, 3, seed + 5) - 0.5) * 0.7;
+      b = Math.max(-0.7, Math.min(0.7, b + (hash3(i, way, 9, seed + 6) - 0.5) * 0.5));
+    }
+  }
+}
+
+/** Seams that are sure to be there: where the middle of each is, what it is of, and how big it is - a vein of gold, how long. */
+export const STARTERS: readonly (readonly [number, number, number, number, number])[] = [
   [GATE_X - 8, GROUND + 2, GATE_Z - 16, COAL, 16.7],
   [GATE_X + 9, GROUND + 1, GATE_Z - 24, IRON, 16.7],
-  [GATE_X - 3, GROUND + 1, GATE_Z - 36, GOLD, 2.1],
-  [GATE_X + 5, GROUND - GOLD_FROM - 5, GATE_Z - 30, GOLD, 4.1],
-  [GATE_X - 11, GROUND - GOLD_FROM - 9, GATE_Z - 44, GOLD, 4.1],
-  [GATE_X + 18, GROUND - GOLD_FROM - 14, GATE_Z - 22, GOLD, 5.1],
+  [GATE_X - 3, GROUND + 1, GATE_Z - 36, GOLD, 24],
+  [GATE_X + 5, GROUND - GOLD_FROM - 5, GATE_Z - 30, GOLD, 34],
+  [GATE_X - 11, GROUND - GOLD_FROM - 9, GATE_Z - 44, GOLD, 34],
+  [GATE_X + 18, GROUND - GOLD_FROM - 14, GATE_Z - 22, GOLD, 40],
 ];
 
 /** Depths, below the gate, at which the great caverns lie. */

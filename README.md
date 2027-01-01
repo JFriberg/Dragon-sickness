@@ -110,11 +110,11 @@ keys. `Esc` again, or a click beside it, puts it away.
 |---|---|
 | `1` **Dig** | Flat, Up stairs, Down stairs |
 | `2` **Blocks** | Block, Pillar, Great pillar, Stairs, Battlement - of rock or of stone |
-| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Iron furnace, Gold furnace), Market, Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel, Lift |
+| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Large stone furnace, Iron furnace, Gold furnace), Market, Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel, Lift |
 | `4` **Arms** | Armourer's bench, Weapon rack, King's rack, Guard stand, Crossbow stand |
 
-At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, wood,
-**gold** - the coin - and kegs of mead, and gold ore and nuggets once there are any. Torches, lanterns, ladders
+At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, gold ore,
+gold nuggets, wood, **gold** - the coin - and kegs of mead once there are any. Torches, lanterns, ladders
 and arms are not counted there. A thing that a plan is waiting for is marked with a red ground.
 Nothing is said of the block that is pointed at: what a tool will do is seen in what it marks.
 
@@ -172,8 +172,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   and take it away again.
 - With **no menu open**, a click works things, and nothing else: on a furnace or the mint it
   lights it or banks it, on a workbench or the armourer's bench it says what is to be made
-  there, on a weapon rack whether the dwarfs go armed, on the treasury chest it counts the
-  coins in it, on a merchant it shows what can be bought and sold, on a gate under the
+  there, on a weapon rack whether the dwarfs go armed, on the treasury chest or the pile about
+  it it counts the coins, on a lift it calls the cage to the king, on a merchant it shows what can be bought and sold, on a gate under the
   mountain it opens or shuts it, and out of doors a click
   on the ground sends the king there. It cancels nothing and takes nothing down.
 - **To take something back, open the menu it came from.** With a group open and no tool taken
@@ -218,13 +218,18 @@ goblins on their way (see *Night* and *Goblins* below).
 - **The lift** (*Build*; 10 wood and 4 iron) is for a deep mine. Dig a hole two cells by two,
   as deep as it is to go, and click the floor at its edge: a head frame of timber is set over
   the hole, with a winding drum on it, and a **cage** hangs in the shaft on a rope. The cage
-  goes as deep as the hole is dug - dig the hole deeper and it goes deeper - and stops at
-  every level that has floor beside the shaft. The dwarfs ride it wherever that is quicker
-  than their legs and their ladders: one who waits by the shaft calls it, **four** go at a
-  time, and one who is aboard moves over on the deck to let the next on. Nobody stands under
-  it: at the foot of the shaft, too, they wait beside it until it is down. As the king you walk
+  goes as deep as the hole is dug - dig the hole deeper and it goes deeper - and stops where
+  somebody gets on or off: a level whose floor has been dug away is none any more, and it does
+  not hang there. The dwarfs ride it wherever that is quicker than their legs and their
+  ladders: one who waits by the shaft calls it, **four** go at a time, and after one has got
+  on it waits **a second**, in case there are more. They get **on by one side of the shaft and
+  off by another**, each two cells wide where there is floor for it, and nobody stands about in
+  either. **Nobody stands under it**: whoever picks something up at the foot of the shaft goes
+  from there at once, and one who is there when the cage comes down is sent off by the floor -
+  the cage waits a level above until he is out. As the king you walk
   onto the deck: **Space** takes it up and **Ctrl** down, and it comes to you when you stand by
-  the shaft. Nobody else works it - not a trader, a bandit or a goblin - so for the tall folk
+  the shaft. **Click it, and it comes to you from wherever it is**, whoever is aboard: it turns
+  about, one place on it is kept for you, and it waits a quarter of a minute for you to get on. Nobody else works it - not a trader, a bandit or a goblin - so for the tall folk
   a shaft with no other way down is a way they cannot take. **Goblins can**: the cage does
   not carry them, but they go down the shaft hand over hand, whether the cage is up or down,
   and up again with their sacks - a lift keeps no goblin from the gold. Lamps and ladders in the shaft are left where
@@ -260,11 +265,13 @@ goblins on their way (see *Night* and *Goblins* below).
 - **The workbench** (two cells wide, one deep, two high; 6 rock). Torches are made there of
   1 iron, lanterns of 2 iron, ladders of 2 wood. The dwarfs make what the plans call for by
   themselves; click the bench to ask for more.
-- **The furnaces** are three, each for one thing, and each holds ten coal:
+- **The furnaces** are four, each for one thing; each holds ten coal, and the large one
+  twenty-four:
 
   | | wide × deep × high | costs | holds | makes |
   |---|---|---|---|---|
   | **Stone furnace** | 2 × 2 × 2 | 6 rock | 20 rock | a stone from a rock in twenty seconds, four to a coal |
+  | **Large stone furnace** | 6 × 2 × 3 | 40 stone, 10 iron | 60 rock | three stones from three rocks in twenty seconds, four to a coal: as much as three small ones, with one keeper |
   | **Iron furnace** | 2 × 2 × 4 | 8 rock | 10 ore | a bar of iron from an ore and a coal in a minute |
   | **Gold furnace** | 4 × 4 × 8 | 40 rock, 6 iron | 10 gold ore | a nugget from a gold ore and a coal in a minute |
 
@@ -285,8 +292,10 @@ goblins on their way (see *Night* and *Goblins* below).
   leaves it in the rock.
 - **Gold** is dug as **ore**, melted into **nuggets** in the gold furnace, and struck into
   **coin** at the **mint** (six cells wide, two deep, two high; 12 rock and 4 iron). The mint
-  holds six nuggets, burns nothing, and strikes one coin a second: four hundred from a nugget,
-  in four hundred seconds. A coin counts from the moment it is struck. Coin is what the market
+  takes **one nugget at a time**, burns nothing, and strikes one coin a second: four hundred
+  from a nugget, in four hundred seconds. Its chest holds **four hundred coins**: full, it
+  stands still until a dwarf has carried them off. A coin counts from the moment it is struck,
+  and is in the treasury when a dwarf has picked it up and carried it there. Coin is what the market
   counts in, and is carried fifty to the place of one of anything else.
 - **The hoard.** Coin is not kept in a stockpile: it is kept in the **treasury chest**. *Build*,
   then *Treasury chest*, on a floor under the mountain, says where; until then it lies loose
@@ -295,11 +304,12 @@ goblins on their way (see *Night* and *Goblins* below).
   of them as high as the coins left over, layer on layer until it is full to the brim. Nobody
   walks through it: the king is stopped by it, and the dwarfs go round. All the gold there is
   is counted at the top of the screen, beside the wood; **click the chest**, and what is in it
-  stands over it for a while. When the chest is full the dwarfs heap the coin on the nearest floor beside it, and
-  the heap grows. A place on the floor holds five hundred coins, and shows how many it has -
-  every coin to be counted up to ten, stacks of ten up to a hundred, a poured heap that fills
-  its place from two hundred on. Where the heap has spread it lies as one sea of gold,
-  higher towards the middle. At **a hundred thousand** it is a great hoard: steeper, with
+  stands over it for a while. What the chest has no room for is heaped about it, and **chest and
+  pile are one**: a dwarf lays down its coin wherever it comes to the edge of the gold, and a
+  goblin fills its sack there. The pile grows **out and up together**, over the height of a
+  dwarf if there is enough of it, and lifts the chest with it; it goes round the works, and
+  keeps out of narrow ways for as long as there is other floor. Five hundred coins more on a
+  place raise it by a third of a cell. At **a hundred thousand** it is a great hoard, with
   cups, crowns, bars, dishes, chests, old swords and cut stones lying in it, and lights that
   come and go on the gold. What is paid for is taken from loose coin first, then from the
   mint, then from the edge of the hoard. `Shift`-click takes the chest up, and its coin lies loose.
@@ -426,7 +436,9 @@ goblins on their way (see *Night* and *Goblins* below).
 - **Fighting.** Everybody has a hundred points of life - a goblin and a bandit too. Armour
   takes a part of every blow: fifty in a hundred, wherever it comes from - and with the
   shields up, ninety-nine in a hundred of one that comes from in front. A spear does a hundred
-  and reaches three cells, a bandit's cudgel ten, a goblin's knife five. Shields down, each
+  and reaches three cells, a bandit's cudgel ten, a goblin's knife five. **What a blow took
+  is shown** over whoever it struck. **Nobody strikes through what stands between**: not through
+  rock, a wall, a battlement or a shut gate, from either side of it. Shields down, each
   strikes of itself at whoever comes within reach. **Shields up, the spears wait for your
   word: `Space` is a thrust**, as the king and looking on from above alike. In the wall the
   front rank's spears go out, and come back; at the next the rear rank's; and so on, turn
@@ -442,6 +454,9 @@ goblins on their way (see *Night* and *Goblins* below).
   yours, or the king, is down for nine seconds and gets up with half. With nobody about to
   fight, the block mends. **The shield wall and the shield line are for the open**: where the
   king goes in under the mountain again, the shields come down of themselves.
+- **Without arms** a dwarf keeps out of their way: when a bandit or a goblin is nearer than
+  **five cells** it leaves what it is at and walks off, and comes back to it a little after
+  they have gone. One on its way to its arms, or to shut the gate, goes there all the same.
 - **The start.** There is no camp and no stockpile. What the dwarfs brought - coal, iron, wood,
   a few torches and ladders - lies in heaps beside the road, and counts as yours where it lies.
   What is dug is carried until a dwarf has eight of it, and is then set down in a heap
@@ -629,16 +644,17 @@ goblins on their way (see *Night* and *Goblins* below).
   it has gone.
 - **What is in the rock** is not seen until it has been dug to: coal, iron ore and gold in
   seams, crystal that gives a cold light, great caverns in the deep, and fire under the bottom.
-  The rock holds more the deeper it is dug: coal and iron grow richer with depth, and
-  gold lies in the mountain as they do, from the first levels on - in small veins, far
-  thinner than coal - and richer below forty levels. One vein lies sure a little way behind
-  the first halls. A cell of coal or of iron ore gives two. **Iron** lies everywhere in the
-  mountain now, over the gate as well as under it. And there is **never nothing, and never
-  all of one thing**: of every piece of the mountain sixteen cells each way, at least a
-  fiftieth is coal, three in two hundred iron and one in two hundred gold - a pocket is put
-  where the seams leave it short - and at most a fifth coal, a fifth iron and seven in a
-  hundred gold. A dig twenty-five cells each way holds some 160 cells of coal, 100 of iron
-  and 20 of gold at the very least, wherever it is made.
+  Of a hundred cells of rock some eight are coal at the level of the gate, thirteen iron and
+  seven gold, and **the deeper, the more**: six hundred levels down it is twelve, nineteen and
+  sixteen. **Coal** lies in clusters. **Iron** lies in clusters and in veins, over the gate as well as
+  under it. **Gold** lies in veins and nothing else: long ones, a cell or a few thick, that wind
+  through the rock for as far as one follows them. One lies sure a little way behind the first
+  halls. A cell of coal or of iron ore gives two. And there is **never nothing, and never
+  all of one thing**: of every piece of the mountain sixteen cells each way, at least four
+  in a hundred are coal, four or five iron and two gold - some is put where the seams leave it
+  short - and at most thirty coal, thirty-eight iron and twenty-four gold. A dig twenty-five
+  cells each way holds some 600 cells of coal, 700 of iron and 300 of gold at the very least,
+  wherever it is made.
 - **Newcomers.** One who comes up the road waits two and a half minutes for an answer, and
   goes away again without one. There is room for thirty dwarfs. **From ten dwarfs on, nobody
   new comes to a hold with no mead**: see *Mead*.
@@ -658,8 +674,9 @@ goblins on their way (see *Night* and *Goblins* below).
   seconds also walks to the nearest barrel and stands about there with the others: they
   talk, light a pipe, and now and then one of them says something. Work takes them away at
   once. **The king takes a cup too**: standing by a barrel with mead in it, and not under
-  arms, click the barrel with no menu open. He drinks for thirty seconds, a bar over the
-  barrel showing how long he has - walking off puts the cup down - and every dwarf within
+  arms, click the barrel with no menu open. He drinks for thirty seconds - you see
+  the cup in your hand, come up to just under your eyes at each draught, and the mead sink in
+  it - with a bar over the barrel showing how long he has - walking off puts the cup down - and every dwarf within
   nine cells who has not had its cup this day or night comes and has it with him. Several barrels may stand. It is taken down like any of the works: in *Build*, a
   click on it.
 - **The valley.** The way in lies at the head of a green valley. A level floor of meadow runs
@@ -677,7 +694,7 @@ stairs by dwarfs who reach one cell, lift each other, set ladders of their own f
 and the high places and take them down again, and keep out of each other's way, a king who
 can dig for himself, heaps on the ground and fenced stockpiles, felling trees, building with
 blocks, pillars and great pillars and built stairs, of rock or of stone, the workbench,
-furnaces for stone, for iron and for gold, a mint that strikes coin, a hoard that is heaped
+furnaces for stone - small and large - for iron and for gold, a mint that strikes coin, a hoard that is heaped
 on the floor and grows, gates of wood and of iron to shut on it, rock that is richer the deeper
 it lies, a keeper for every furnace and an armourer for the bench, racks of stone for armour,
 shields and spears, the king's own rack and the call to arms that is given there, dwarfs that
@@ -772,12 +789,12 @@ work), `?demo=town&run=500` (that, and a market in a hall of its own, built and 
 `?demo=heaps&run=150` (the first tunnel being cut, with nowhere to put the stone),
 `?demo=fell` (trees marked by the gate), `?demo=mouth` (a second tunnel that comes out of the
 mountain's side), `?demo=stone` (every piece, of rock and of stone, side by side),
-`?demo=throng` (thirty dwarfs and one shaft), `?demo=works` (the three furnaces and the mint,
+`?demo=throng` (thirty dwarfs and one shaft), `?demo=works` (the four furnaces and the mint,
 at work), `?demo=gold` (the same, with gold ore in the stores), `?demo=arms` (an armourer's
 bench, three racks and the king's rack planned, and four sets ordered), `?demo=armoury` (those
 standing and hung, and twelve dwarfs called to arms), `?demo=block` and `?demo=wall` (the king
 and his twelve before the way in, shields down and shields up), `?demo=coins` (every look a place of coin has, in
-rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of more than a
+rows), `?demo=hoard`, `?demo=pile` and `?demo=greathoard` (a hoard that has spread, a chest with the pile begun about it, and one of more than a
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=watch` (a balcony with battlements over the gate, two guard
 stands and two crossbow stands with the gate kept, a mead barrel, a wooden and a metal gate before a strongroom, and kegs in the

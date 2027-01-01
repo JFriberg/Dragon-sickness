@@ -140,9 +140,14 @@ export const COST = {
   freeRung: 3,
   /** Going through a place where somebody stands: a way round that is this much longer is taken instead. */
   crowd: 5,
+  /** Over the gold of the treasury: gone round, where there is any way round. */
+  wade: 30,
   /** Onto a lift - the cage may have to be waited for - and a level up or down in it. */
   board: 5,
   ride: 0.6,
+  /** To stop at the way on or off a lift, or under its cage, where there is another place to stop: and to walk over it. */
+  apart: 14,
+  by: 3,
 };
 
 // ---- stores and works --------------------------------------------------------------------------------
@@ -260,9 +265,10 @@ export const SEAMS = { batch: 6, every: 1.5, far: 60, on: true };
  * in unset. (Under a roof, the top row goes with the one beneath it: nobody can stand in it.)
  * Where nothing of the layer in hand can be got at - nobody saw anyone at it, and nothing has been done
  * at the bidding for `wait` seconds (`fetch`, while somebody is gone for ladders) - the order is let go a
- * step at a time, until the work moves on.
+ * step at a time, until the work moves on. What is left standing for a while - a step somebody climbs out
+ * by - does not keep the next layer from being begun, if it is no more than `steps` cells of its own.
  */
-export const LAYER = { on: true, band: 2, wait: 4, fetch: 30 };
+export const LAYER = { on: true, band: 2, wait: 4, fetch: 30, steps: 3 };
 
 /** The king's band, and those it fights. */
 export const WAR = {
@@ -282,6 +288,15 @@ export const WAR = {
   raider: { hp: 100, hit: 10, every: 1 },
   goblin: { hp: 100, hit: 5, every: 0.8 },
   foeReach: 1.55,
+  /**
+   * One without arms goes out of the way of them: it does when one of them is nearer than `shy` cells - in
+   * sight of it, or so few steps off - and goes until it is `shyTo` cells from all of them, where it waits
+   * `shyWait` seconds before it goes back to work.
+   */
+  shy: 5,
+  shySteps: 7,
+  shyTo: 9,
+  shyWait: 4,
   /** They go for one of the band who is this near, and between them and the gate. */
   see: 7,
   /** Seconds one of the band lies where it was struck down; and one of the others, before it is gone. */
@@ -336,10 +351,13 @@ export const WAR = {
   arc: -0.2,
 };
 /**
- * The hoard: coins are heaped on the floor, so many to a place; when every place of a hoard is full it
- * takes the floor beside it too. From so many coins on, it is a great hoard.
+ * The hoard. The treasury chest takes the first of the coins, `cell` to each of its two places; what it has
+ * no room for is heaped about it, in one great pile: `cell` coins raise one place of that by `up`, and the
+ * pile grows out and up together - so steep that a place takes `steep` of a cell further out for each `cell`
+ * coins more that lie on it - as far as `wide` cells from the chest, and up to the roof. From `great` coins
+ * on, it is a great hoard. A place as high as `wade` or more is not walked over.
  */
-export const HOARD = { cell: 500, great: 100000 };
+export const HOARD = { cell: 500, great: 100000, up: 0.34, steep: 0.35, wide: 12, wade: 0.3 };
 /** The treasury chest the hoard is begun in: two places of it, side by side. There is one. */
 export const CHEST = { cells: 2 };
 /** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
@@ -581,7 +599,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard' | 'xbow' | 'hoist';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'bigkiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard' | 'xbow' | 'hoist';
 /** A weapon rack: the dwarfs', or the king's own. */
 export const isRack = (k: StructKind): boolean => k === 'rack' || k === 'kingrack';
 /** How many of each kind of arms a rack holds. */
@@ -611,6 +629,7 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   bench: { kind: 'bench', name: 'Workbench', w: 2, d: 1, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Torches, lanterns and ladders are made here.' },
   furnace: { kind: 'furnace', name: 'Iron furnace', w: 2, d: 2, h: 4, cost: [[R_ROCK, 8]], work: 6, blurb: 'Smelts iron ore: a bar of iron of one ore and one coal, in a minute.' },
   kiln: { kind: 'kiln', name: 'Stone furnace', w: 2, d: 2, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Burns rock into pale stone: one in twenty seconds, four to a coal.' },
+  bigkiln: { kind: 'bigkiln', name: 'Large stone furnace', w: 6, d: 2, h: 3, cost: [[R_STONE, 40], [R_IRON, 10]], work: 14, blurb: 'Six wide, two deep and three high. It burns rock into stone as fast as three stone furnaces, and one dwarf keeps it.' },
   goldforge: { kind: 'goldforge', name: 'Gold furnace', w: 4, d: 4, h: 8, cost: [[R_ROCK, 40], [R_IRON, 6]], work: 12, blurb: 'Four by four, and eight high. Melts gold ore into nuggets: one of one ore and one coal, in a minute.' },
   mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second.' },
   smithy: { kind: 'smithy', name: "Armourer's bench", w: 3, d: 1, h: 2, cost: [[R_ROCK, 8], [R_IRON, 4]], work: 6, blurb: 'Three wide. An armourer works here for as long as there is iron, something asked for, and a rack to fill: a spear in a minute, a shield in two, a suit of armour in five.' },
@@ -628,13 +647,16 @@ export const STRUCTS: Record<StructKind, StructDef> = {
 };
 
 /**
- * The lift. `hop`: seconds the cage takes over one level. `dwell`: how long it stands where somebody got
- * on or off, or where it was called to, before it goes on. `patience`: how long it waits for one who is
- * kept from getting off, or for one who stands where it would come down, before it goes without them or
- * they give their way up. `deep`: how far down a shaft it goes. `near`: the king, on his own feet, calls
- * it by standing this near its shaft; `reach`: and is on its deck when his feet are this near the level of it.
+ * The lift. `hop`: seconds the cage takes over one level. `holds`: how many it takes. `join`: how long it
+ * stands after one has got on, in case more are coming; and `most`: how long at the most, for those who
+ * are on their way to it. `patience`: how long it waits for one who is kept from getting off, or for one
+ * who stands where it would come down, before that one is made to go. `idle`: how long the empty cage hangs
+ * at a level with no floor beside it any more, before it goes to one that has. `call`: how long a call stands
+ * that nobody makes any longer. `king`: how long it waits for the king where he has called it to. `deep`:
+ * how far down a shaft it goes. `near`: the king, on his own feet, calls it by standing this near its
+ * shaft; `reach`: and is on its deck when his feet are this near the level of it.
  */
-export const CAGE = { hop: 0.3, dwell: 0.45, patience: 3, deep: 160, near: 1.3, reach: 0.62 };
+export const CAGE = { hop: 0.3, holds: 4, join: 1, most: 4, patience: 3, idle: 0.8, call: 0.5, king: 15, deep: 160, near: 1.3, reach: 0.62 };
 
 /**
  * Those who come out of the woods - bandits by night, the small folk by day or by night - make a camp
@@ -654,7 +676,7 @@ export const CAMP = { near: 9, ring: 2, least: 150, far: 50 };
  * shoots at whoever is within `range` cells and one more for every cell it stands above the ground, up
  * to `rise` more: a bolt does `bolt`, one for every `reload` thrusts of a spear.
  */
-export const GUARD = { see: 45, calm: 6, range: 20, rise: 20, bolt: 50, reload: 4, halberd: 50, reach: 2.4, perch: 9, wallOut: 24, wallUp: 26 };
+export const GUARD = { see: 45, calm: 6, range: 20, rise: 20, bolt: 50, reload: 4, halberd: 50, reach: 2.4, flies: 38, perch: 9, wallOut: 24, wallUp: 26 };
 
 /** Where those with nothing to do gather. */
 export const MEET = {
@@ -678,6 +700,12 @@ export interface SmeltDef {
   /** Seconds one takes, and how many come of one. Where many come of one, they come one at a time, evenly. */
   time: number;
   gives: number;
+  /** How many it burns side by side, each for `time`: one, if this is not said. */
+  batch?: number;
+  /** It is fed when what goes in it falls to this, and its coal to that, and it holds so much coal: as `FURNACE_CFG`, if this is not said. */
+  low?: number;
+  coalLow?: number;
+  hopper?: number;
   /** How much of what goes in it holds, and how much is brought at a time. */
   hold: number;
   bring: number;
@@ -691,9 +719,11 @@ export interface SmeltDef {
 }
 export const SMELT: Partial<Record<StructKind, SmeltDef>> = {
   kiln: { in: R_ROCK, out: R_STONE, time: 20, gives: 1, hold: 20, bring: 8, perCoal: 4, plate: 20, clearAt: 8, verb: 'Burning' },
+  // Three fires, and one dwarf to them: it holds enough that its keeper always has a whole load to fetch, and is never late with it.
+  bigkiln: { in: R_ROCK, out: R_STONE, time: 20, gives: 1, batch: 3, hold: 60, bring: 8, low: 48, coalLow: 12, hopper: 24, perCoal: 4, plate: 48, clearAt: 8, verb: 'Burning' },
   furnace: { in: R_ORE, out: R_IRON, time: 60, gives: 1, hold: 10, bring: 4, perCoal: 1, plate: 20, clearAt: 8, verb: 'Smelting' },
   goldforge: { in: R_GOLD_ORE, out: R_NUGGET, time: 60, gives: 1, hold: 10, bring: 4, perCoal: 1, plate: 12, clearAt: 4, verb: 'Melting' },
-  mint: { in: R_NUGGET, out: R_GOLD, time: 400, gives: 400, hold: 6, bring: 4, perCoal: 0, plate: 4000, clearAt: 400, verb: 'Striking' },
+  mint: { in: R_NUGGET, out: R_GOLD, time: 400, gives: 400, hold: 1, bring: 1, perCoal: 0, plate: 400, clearAt: 400, verb: 'Striking' },
 };
 
 /** The most cells one stroke of the marker takes. */

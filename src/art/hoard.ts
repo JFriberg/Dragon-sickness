@@ -135,15 +135,16 @@ export interface HoardLib {
   coins: Geo[];
   /**
    * A place in the middle of a hoard that has spread: coin from edge to edge and over it, so that with
-   * its neighbours it is one sea of gold. It is stood on a `skirt` where the hoard is heaped higher.
+   * its neighbours it is one sea of gold.
    */
   sea: Geo;
   /**
-   * What a place heaped higher stands on: the slope of gold that runs down from it on all sides to the
-   * places beside it. A cell across at its top, two at its foot, and one high - to be made as high as one
-   * step of the hoard is.
+   * One course of a place heaped higher: what five hundred coins more raise it by (`HOARD.up`). They are laid on
+   * one another from the lowest place beside it up to its top.
    */
-  skirt: Geo;
+  bank: Geo;
+  /** The top of a place with lower ones beside it: a round crown of coin that closes its last course. */
+  crest: Geo;
   // What lies on a great hoard besides its coin.
   goblet: Geo;
   crown: Geo;
@@ -205,15 +206,16 @@ export function hoardLib(): HoardLib {
 
   // The sea: a low swell that runs out past the edges of its place, so that place joins place.
   const sea = made('stores', 'sea', () => model(mound(0.8, 0.2, 30, 3, 11, 6, 1.25), { dist: 0.14, strength: 0.35, ground: 0 }));
-  // The slope: gold, and coin lying on it - which is made a step high, so that the coin on it lies flat.
-  // (Round, and of few sides: where slope runs into slope the faces of them make no straight line.)
-  const skirtParts: Geo[] = [lathe([[1.32, 0], [1.12, 0.42], [0.86, 0.8], [0.6, 1]], 9, deep, 'none')];
-  for (let k = 0; k < 14; k++) {
-    const t = 0.12 + (k % 4) * 0.22 + r(k, 12) * 0.08, a = k * 2.399963, out = 1.3 - t * 0.68;
-    const g = coin(k, 6).scale(1.3, 3, 1.3).rotateY(r(k, 14) * 6);
-    skirtParts.push(at(g, Math.cos(a) * out, t + 0.03, Math.sin(a) * out));
-  }
-  const skirt = made('stores', 'skirt', () => model(skirtParts, false));
+  // A course of the pile: gold, and coin laid on the steep side of it.
+  const bank = made('stores', 'bank', () => {
+    const parts: Geo[] = [lathe([[0.78, 0], [0.745, 0.07], [0.66, 0.2], [0.53, 0.34]], 13, deep, 'none')];
+    for (let k = 0; k < 40; k++) {
+      const t = (k % 4) * 0.08 + 0.04 + r(k, 12) * 0.03, a = k * 2.399963, out = 0.79 - t * 0.72;
+      parts.push(at(coin(k, 6).scale(1.2, 1, 1.2).rotateZ(-1).rotateY(-a), Math.cos(a) * out, t, Math.sin(a) * out));
+    }
+    return model(parts, false);
+  });
+  const crest = made('stores', 'crest', () => model(mound(0.74, 0.13, 40, 11, 11, 6, 1.2), { dist: 0.14, strength: 0.35, ground: 0 }));
 
   const gold: Skin = { c: 0xf4bd3a, metal: 0.95, rough: 0.24, glow: 0.22 };
   const goldD: Skin = { c: 0xb8801a, metal: 0.9, rough: 0.38, glow: 0.1 };
@@ -296,7 +298,8 @@ export function hoardLib(): HoardLib {
   return {
     coins,
     sea,
-    skirt,
+    bank,
+    crest,
     goblet: made('stores', 'goblet', goblet),
     crown,
     gem: made('stores', 'gem', gem),

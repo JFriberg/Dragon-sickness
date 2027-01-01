@@ -43,6 +43,8 @@ export class Nav {
    * there is one that is not much longer. The game keeps it up to date.
    */
   readonly busy = new Set<number>();
+  /** The places the gold of the treasury lies on, and its chest stands on: gone round, if there is any way round. The game keeps it. */
+  readonly gold = new Set<number>();
   /**
    * How many cells high whoever is walking is, with its headroom: two for a dwarf. Set to three, ways
    * are found for the tall folk of the valley, who climb no ladders and push a barrow.
@@ -106,6 +108,20 @@ export class Nav {
    * over hand by its rope. Set to true while one of them looks for its way, and set back.
    */
   ropes = false;
+
+  /**
+   * The ways on and off the lifts. Beside a shaft there are places one gets on from and no others get off to
+   * (`liftIn`), and places one gets off to and nobody gets on from (`liftOut`): so those who come and those
+   * who go do not stand in each other's way. `apart`: all of these, and the floor under the cage - where
+   * nobody stops who can stop anywhere else.
+   */
+  readonly liftIn = new Set<number>();
+  readonly liftOut = new Set<number>();
+  readonly apart = new Set<number>();
+  /** Whoever asks may keep by what it found at a place that will do only if there is no other - and have that back when it comes to it. */
+  note: { keep(): void; back(): void } | null = null;
+  /** Set to false for one search, and set back: on and off a lift by any side of it. */
+  oneWay = true;
 
   /** In the shaft of a lift, with nothing underfoot but the cage: a place to pass through, and never one to stop in. */
   afloat(x: number, y: number, z: number): boolean {
@@ -246,8 +262,10 @@ export class Nav {
         const e = (d + 1) & 3;
         if (!(open & (1 << d)) || !(open & (1 << e))) continue;
         const mx = x + DX[d] + DX[e], mz = z + DZ[d] + DZ[e];
-        const under = w.get(mx, y - 1, mz);
-        if (PASS[w.get(mx, y, mz)] && PASS[w.get(mx, y + 1, mz)] && (SOLID[under] || CLIMB[under])) {
+        const under = w.get(mx, y - 1, mz), there = w.get(mx, y, mz);
+        // (Onto the cage of a lift, and off it, one steps straight.)
+        if (((there & 0x7f) === HOIST) !== ((here & 0x7f) === HOIST)) continue;
+        if (PASS[there] && PASS[w.get(mx, y + 1, mz)] && (SOLID[under] || CLIMB[under])) {
           this.nx[n] = mx; this.ny[n] = y; this.nz[n] = mz; this.nc[n++] = COST.diag;
         }
       }
@@ -288,9 +306,26 @@ export class Nav {
         this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = this.rungCost(x, y - 1, z);
       }
     }
+    if (this.oneWay && !this.ropes && this.liftIn.size > 0) n = this.byGates(x, y, z, n);
     if (!this.doors) n = this.shutOut(n);
     else if (this.barred) n = this.barOut(n, this.barred);
     return this.head > 2 ? this.tallOnly(x, y, z, n) : n;
+  }
+
+  /** Of the steps just worked out, those that go onto a lift where one gets on, and off it where one gets off. */
+  private byGates(x: number, y: number, z: number, n: number): number {
+    const w = this.w, in_ = (w.get(x, y, z) & 0x7f) === HOIST;
+    if (!in_ && !this.liftOut.has(x + (z << 8) + y * 65536)) return n;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const mx = this.nx[i], my = this.ny[i], mz = this.nz[i];
+      if (in_ ? this.liftIn.has(mx + (mz << 8) + my * 65536) : (w.get(mx, my, mz) & 0x7f) === HOIST) continue;
+      this.nx[m] = mx;
+      this.ny[m] = my;
+      this.nz[m] = mz;
+      this.nc[m++] = this.nc[i];
+    }
+    return m;
   }
 
   /** Of the steps just worked out, those that go into no cell that is barred - with the feet, or with the head. */
@@ -453,21 +488,42 @@ export class Nav {
     this.push(h0, s0);
     let nodes = 0, used = 1;
     const busy = this.busy, crowd = busy.size > 0;
+    const gold = this.gold, rich = gold.size > 0;
+    const apart = this.apart, lifts = apart.size > 0 && !this.ropes;
+    // A place that will do, but where nobody stops who can stop elsewhere: taken when there is none other within so many steps.
+    let spare = -1, spareF = Infinity, spareTok = 0;
+    const found = (s: number, token: number): Found => {
+      const path: number[] = [];
+      for (let p = s; this.parent[p] >= 0; p = this.parent[p]) path.push(this.keys[p]);
+      path.reverse();
+      this.lastNodes = nodes;
+      this.totalNodes += nodes;
+      return { path, token, cost: this.g[s] };
+    };
+    const settle = (): Found => {
+      const key = this.keys[spare];
+      // (Asked again, so that whoever asks has it from the place that is taken.)
+      goal(key & 255, key >> 16, (key >> 8) & 255);
+      if (this.note) this.note.back();
+      return found(spare, spareTok);
+    };
     while (this.heapN > 0) {
       const s = this.pop();
       if (this.closed[s]) continue;
       this.closed[s] = 1;
       const key = this.keys[s];
       const x = key & 255, z = (key >> 8) & 255, y = key >> 16;
+      if (spare >= 0 && this.g[s] + hOf(x, y, z) > spareF) return settle();
       // (Nobody's way ends in the shaft of a lift, with nothing underfoot but the cage.)
       const token = this.afloat(x, y, z) ? 0 : goal(x, y, z);
       if (token !== 0) {
-        const path: number[] = [];
-        for (let p = s; this.parent[p] >= 0; p = this.parent[p]) path.push(this.keys[p]);
-        path.reverse();
-        this.lastNodes = nodes;
-        this.totalNodes += nodes;
-        return { path, token, cost: this.g[s] };
+        if (!lifts || !apart.has(key)) return found(s, token);
+        if (spare < 0) {
+          spare = s;
+          spareTok = token;
+          if (this.note) this.note.keep();
+          spareF = this.g[s] + hOf(x, y, z) + COST.apart;
+        }
       }
       if (++nodes > maxNodes) break;
       const gs = this.g[s];
@@ -475,7 +531,7 @@ export class Nav {
       for (let i = 0; i < n; i++) {
         if (this.shun && this.gone(this.nx[i], this.ny[i], this.nz[i])) continue;
         const k = this.nx[i] + (this.nz[i] << 8) + this.ny[i] * 65536;
-        const ng = gs + this.nc[i] + (crowd && busy.has(k) ? COST.crowd : 0);
+        const ng = gs + this.nc[i] + (crowd && busy.has(k) ? COST.crowd : 0) + (rich && gold.has(k) ? COST.wade : 0) + (lifts && apart.has(k) ? COST.by : 0);
         const f = ng + hOf(this.nx[i], this.ny[i], this.nz[i]);
         if (f > maxF) continue;
         const t = this.slot(k);
@@ -492,6 +548,7 @@ export class Nav {
         if (!this.push(f, t)) break;
       }
     }
+    if (spare >= 0) return settle();
     this.lastNodes = nodes;
     this.totalNodes += nodes;
     return null;
