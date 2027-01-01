@@ -1,7 +1,7 @@
 // The page of numbers, at `info/` beside the game: the life, the blows and the armour of everybody and of all that
 // is built. It is written out of the same numbers the game goes by, each time the game is built (see
 // `vite.config.ts`), so that it cannot say anything else than they do. It is one file, with nothing to fetch.
-import { DOORS, GATE, GATES, GOBLIN, GUARD, RAID, STRUCTS, WAR, isDoor, type StructKind } from './sim/config';
+import { DEN, DOORS, GATE, GATES, GOBLIN, GUARD, RAID, STRUCTS, WAR, isDoor, type StructKind } from './sim/config';
 
 interface Row {
   name: string;
@@ -34,7 +34,7 @@ export function unitRows(): { title: string; rows: Row[] }[] {
           name: 'Crossbow dwarf', note: 'Posted at a crossbow stand, in ring mail.', hp: String(WAR.hp), dmg: String(GUARD.bolt),
           pace: `bolt, every ${s(WAR.every * GUARD.reload)}, flies ${GUARD.range} cells and 1 more for each cell of height, up to ${GUARD.range + GUARD.rise}`, armour: `${WAR.side}%`,
         },
-        { name: 'King, without armour', note: 'Enemies do not go for him.', hp: String(WAR.hp), dmg: NONE, pace: '', armour: '0%' },
+        { name: 'King, without armour', note: 'Thieves do not go for him; the folk of a troll cave do.', hp: String(WAR.hp), dmg: NONE, pace: '', armour: '0%' },
         { name: 'Dwarf at work', note: `Walks away from enemies nearer than ${WAR.shy} cells.`, hp: String(WAR.hp), dmg: NONE, pace: '', armour: '0%' },
       ],
     },
@@ -43,6 +43,7 @@ export function unitRows(): { title: string; rows: Row[] }[] {
       rows: [
         { name: 'Bandit', note: 'Comes by night to rob the market, three together.', hp: String(WAR.raider.hp), dmg: String(WAR.raider.hit), pace: `cudgel, every ${s(WAR.raider.every)}`, armour: '0%' },
         { name: 'Goblin', note: `Comes for the gold, ${GOBLIN.n} together.`, hp: String(WAR.goblin.hp), dmg: String(WAR.goblin.hit), pace: `blade or club, every ${s(WAR.goblin.every)}`, armour: '0%' },
+        { name: 'Cave troll', note: `One in each of the ${DEN.n} troll caves, with ${DEN.goblins} goblins. Breaks rock that is in its way.`, hp: String(WAR.troll.hp), dmg: String(WAR.troll.hit), pace: `club, every ${s(WAR.troll.every)}, reaches ${WAR.troll.reach} cells, and armour counts half against it`, armour: `${WAR.troll.armour}%` },
       ],
     },
   ];

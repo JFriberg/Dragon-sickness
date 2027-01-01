@@ -237,8 +237,8 @@ export class World {
   private rq = new Int32Array(1 << 14);
   private rqN = 0;
 
-  constructor(readonly seed: number, land: number = LAND) {
-    this.gen = new Gen(seed, land);
+  constructor(readonly seed: number, land: number = LAND, dens?: ConstructorParameters<typeof Gen>[2]) {
+    this.gen = new Gen(seed, land, dens);
     for (let cy = 0; cy < CY; cy++) {
       for (let cz = 0; cz < CZ; cz++) {
         for (let cx = 0; cx < CX; cx++) {

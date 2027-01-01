@@ -1,4 +1,5 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
+import { IN_X, IN_Z } from './sim/dens';
 import { AIR, BLOCK, CRENEL, DUG, FINE, LADDER, LANTERN, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
 import { GATE_X, GATE_Z, GROUND, HOARD, TICK, cellKey } from './sim/config';
 import { COIN_STEPS } from './art/hoard';
@@ -168,6 +169,17 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     run(g, 2);
     if (name === 'wall') g.setWall(true);
     run(g, seconds);
+    return;
+  }
+  if (name === 'den') {
+    // The king and his band at arms before the nearest troll cave, which they have just come upon.
+    demo(g, 'block', 0, gate);
+    const s = g.dens[0]?.site;
+    if (!s) return;
+    const x = s.x - IN_X[s.dir] * (s.cut + 5), z = s.z - IN_Z[s.dir] * (s.cut + 5);
+    g.kingGo(x, g.world.gen.heightAt(x, z), z, Math.atan2(IN_X[s.dir], IN_Z[s.dir]));
+    for (let i = 0; i < 200 && g.kingWalking; i++) run(g, 1);
+    run(g, 4 + seconds);
     return;
   }
   const w = g.world;

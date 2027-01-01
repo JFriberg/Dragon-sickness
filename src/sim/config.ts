@@ -189,7 +189,7 @@ export const KING_DIG = { slow: 1.3, blowEvery: 0.48, reach: 2, up: 4, down: -2 
  * of the way, and before - if it has nowhere to go - it flattens itself against the wall to let him by,
  * and for how long it does; and how often one says it is sorry.
  */
-export const BODY = { dwarf: 0.3, tall: 0.36, raider: 0.52, lean: 0.24, room: 0.45, thin: 1.1, thinFor: 1.6, sorryEvery: 5 };
+export const BODY = { dwarf: 0.3, tall: 0.36, raider: 0.52, troll: 0.95, lean: 0.24, room: 0.45, thin: 1.1, thinFor: 1.6, sorryEvery: 5 };
 
 export const TREE_CFG = {
   time: 60,
@@ -293,6 +293,13 @@ export const WAR = {
   /** Those who come to rob: a blow of a cudgel, and how far it reaches. */
   raider: { hp: 100, hit: 10, every: 1 },
   goblin: { hp: 100, hit: 5, every: 0.8 },
+  /**
+   * A cave troll. Its hide and the stone grown over it keep out `armour` parts in a hundred of every blow. Its club
+   * comes down on everybody within `reach` cells of the middle of it, before it or to the side (`arc`: the cosine of how far
+   * round), and so heavily that armour and shields keep out only the part `pierce` of what they else do. `smash`: seconds it
+   * takes it to break the rock out of its way, one step of it; `rock`: how many cells it will go round sooner than do that, for every cell of rock.
+   */
+  troll: { hp: 100, armour: 90, hit: 40, every: 2.4, reach: 2.9, arc: 0.3, pierce: 0.5, walk: 2.4, smash: 1.5, rock: 1.5, lie: 20 },
   foeReach: 1.55,
   /**
    * One without arms goes out of the way of them: it does when one of them is nearer than `shy` cells - in
@@ -676,6 +683,20 @@ export const CAGE = { hop: 0.3, holds: 4, join: 1, most: 4, patience: 3, idle: 0
  * `far`: no fire is lit nearer the way in than this.
  */
 export const CAMP = { near: 9, ring: 2, least: 150, far: 50 };
+
+/**
+ * The troll caves in the foot of the mountain (see `dens.ts`): `n` of them, each a hall `long` cells from end to
+ * end, about `broad` across and `high` under its roof, its floor anywhere from `down` cells below the level of the gate
+ * to `up` above it. None opens within `far` cells of the gate, nor under the first halls - `clear` to either side of
+ * it. Where the slope is gentle a way is cut into it to the mouth, `cut` cells at most. The first `porch` cells of the mouth are open to see; the rest is not known to be there until somebody comes
+ * within `near` cells of the mouth, or digs into it.
+ *
+ * In each are a troll and `goblins` goblins. They wake when somebody is within `see` cells of one of them, in sight -
+ * or `hear`, in sight or not - and go for whoever it is, as far as `leash` cells from their cave; and when they
+ * have had nobody to go for in `calm` seconds, they go back to it. Whoever is struck down there and has nobody left to
+ * stand by them is thrown out, `out` cells from the mouth, and let be for `spare` seconds.
+ */
+export const DEN = { n: 5, long: 30, broad: 18, high: 7, up: 10, down: 10, far: 55, clear: 46, cut: 6, porch: 2, near: 7, goblins: 10, see: 13, hear: 4, leash: 34, calm: 5, out: 17, spare: 10 };
 
 /**
  * The watch, while the gate is kept. A guard - posted at a guard stand, in plate, with a halberd - shuts

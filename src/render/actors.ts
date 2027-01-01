@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { ARMS_CARRY, BOW_STAND, CROSSBOW, CROSSBOW_FORE, HALBERD_GRIP, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
 import { GOBLIN_KINDS, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
+import { JOINT_T, denParts, trollParts, type TrollParts } from '../art/troll';
+import { IN_X, IN_Z } from '../sim/dens';
 import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, stilts, timberFrame, timberLeaf } from '../art/gate';
@@ -16,7 +18,7 @@ import { FOLK_GEAR, flatOf, flatten, propLib, type PropGeo } from '../art/props'
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PASS, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { CHEST, FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, MEAD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { CHEST, DEN, FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, MEAD, PILE, RAID, SMELT, TICK, WAR, WX, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_DRINK, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_SIT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -409,6 +411,16 @@ export class ActorsView {
   private readonly gLeg: Batch;
   private readonly gWeapon: Batch[];
   private readonly gSack: Batch;
+  // The trolls of the caves, and what stands before the mouths of those.
+  private readonly troll: Record<keyof TrollParts, Batch>;
+  private readonly denStakes: Batch[];
+  private readonly denBones: Batch;
+  private readonly denBlack: Batch;
+  /** Where those stand, for each cave: looked for once. */
+  private denSpots: { x: number; y: number; z: number; turn: number }[][] | null = null;
+  /** How each troll holds itself, eased: what its joints are turned by. */
+  private readonly trollPose = new Map<number, number[]>();
+  private readonly stood = { x: 0, z: 0 };
   private readonly awnings: Batch;
   private readonly barrows: Batch;
   // The same after a robbery, and the stars over whoever was knocked down in it.
@@ -556,12 +568,18 @@ export class ActorsView {
     this.rCudgel = new Batch(v.cudgel, 4, mat, g);
     this.rSack = new Batch(v.sack, 4, mat, g);
     const gp = goblinParts();
-    this.gBody = gp.bodies.map((b) => new Batch(b, 12, mat, g));
-    this.gHead = gp.heads.map((b) => new Batch(b, 12, mat, g));
-    this.gArm = new Batch(gp.arm, 24, mat, g);
-    this.gLeg = new Batch(gp.leg, 24, mat, g);
-    this.gWeapon = gp.weapons.map((b) => new Batch(b, 12, mat, g));
+    this.gBody = gp.bodies.map((b) => new Batch(b, 24, mat, g));
+    this.gHead = gp.heads.map((b) => new Batch(b, 24, mat, g));
+    this.gArm = new Batch(gp.arm, 128, mat, g);
+    this.gLeg = new Batch(gp.leg, 128, mat, g);
+    this.gWeapon = gp.weapons.map((b) => new Batch(b, 24, mat, g));
     this.gSack = new Batch(gp.sack, 12, mat, g);
+    const tp = trollParts();
+    this.troll = Object.fromEntries((Object.keys(tp) as (keyof TrollParts)[]).map((k) => [k, new Batch(tp[k], k === 'arm' || k === 'thigh' || k === 'shin' ? 10 : 5, mat, g)])) as Record<keyof TrollParts, Batch>;
+    const dp = denParts();
+    this.denStakes = dp.stakes.map((s) => new Batch(s, 5, mat, g));
+    this.denBones = new Batch(dp.bones, 5, mat, g);
+    this.denBlack = new Batch(dp.black, 50, mat, g);
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
     this.rocks = new Batch(rock, 170, mat, g);
@@ -576,6 +594,7 @@ export class ActorsView {
     this.folk = [
       this.vBody, this.vTrim, this.vHead, ...this.vOvers, ...this.vHairs, ...this.vFaces, ...this.vHats, this.vArm, this.vHand, this.vLeg, this.vBoot,
       this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, ...this.gBody, ...this.gHead, this.gArm, this.gLeg, ...this.gWeapon, this.gSack,
+      ...Object.values(this.troll), ...this.denStakes, this.denBones, this.denBlack,
       this.barrows, ...this.tables, this.awnings,
       this.tableWrecks, this.awningWrecks, this.barrowWrecks, this.stars,
     ];
@@ -1355,7 +1374,26 @@ export class ActorsView {
    * One of the valley folk: on the road behind a barrow, or standing at a table with the barrow set down
    * beside it - or flat on its back behind it, or on its way home without it. And those who come by night.
    */
+  /**
+   * Seen with the king's own eyes, one who fights him is drawn a step off from them: a goblin that thrusts its head at
+   * him from the next cell would have him look out through the back of its skull. Where it is to be drawn goes into `stood`.
+   */
+  private stand(t: Trader, x: number, y: number, z: number, room: number): void {
+    const s = this.stood, e = this.eye;
+    s.x = x;
+    s.z = z;
+    if (!this.hideKing || !t.raid || t.dead > 0 || Math.abs(e.y - y - 1.2) > 2) return;
+    const dx = x - e.x, dz = z - e.z, d = Math.hypot(dx, dz);
+    if (d >= room || d < 1e-3) return;
+    s.x = e.x + (dx / d) * room;
+    s.z = e.z + (dz / d) * room;
+  }
+
   private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
+    if (t.troll) {
+      this.drawTroll(t, alpha, time, dt);
+      return;
+    }
     if (t.gob) {
       // Hand over hand on the rope of a lift, or on a ladder: it is going straight up or down, or hangs in a shaft.
       const climbs = t.dead <= 0 && ((t.md > 0 && t.fx === t.x && t.fz === t.z && t.fy !== t.y) || game.nav.afloat(t.x, t.y, t.z));
@@ -1378,7 +1416,9 @@ export class ActorsView {
     const lunge = was + (reach - was) * Math.min(1, dt * 5);
     if (lunge > 0.001 || reach > 0) this.lunge.set(t.id, lunge);
     else if (was > 0) this.lunge.delete(t.id);
-    const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha - lunge, fy = t.oy + (t.ry - t.oy) * alpha, py = fy + this.goldPile.over(px, fy, pz) * 0.85;
+    const fy = t.oy + (t.ry - t.oy) * alpha;
+    this.stand(t, t.ox + (t.rx - t.ox) * alpha, fy, t.oz + (t.rz - t.oz) * alpha - lunge, 1.3);
+    const px = this.stood.x, pz = this.stood.z, py = fy + this.goldPile.over(px, fy, pz) * 0.85;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const raid = t.raid;
     const L = villagerLook(t.look, raid);
@@ -1601,8 +1641,9 @@ export class ActorsView {
    * flat on its back - or off with a sack.
    */
   private drawGoblin(t: Trader, alpha: number, time: number, dt: number, climbs = false, ropeX = NaN, ropeZ = NaN): void {
-    let px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha;
     let py = t.oy + (t.ry - t.oy) * alpha;
+    this.stand(t, t.ox + (t.rx - t.ox) * alpha, py, t.oz + (t.rz - t.oz) * alpha, 1.75);
+    let px = this.stood.x, pz = this.stood.z;
     py += this.goldPile.over(px, py, pz) * 0.85;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     // It takes hold, and lets go, in a moment - not all at once.
@@ -1659,7 +1700,7 @@ export class ActorsView {
       lean = 0.38 + Math.abs(s) * 0.14;
       py += Math.max(0, s) * 0.07;
       headPitch = -0.3;
-    } else if (t.state === 11 || t.state === 12) {
+    } else if (t.state === 11 || t.state === 12 || (t.state === 14 && t.spot < 6)) {
       // By their fire: squatting on their heels round it, long hands to the flames, heads never still.
       py -= 0.24;
       legA = 0.5;
@@ -1713,6 +1754,147 @@ export class ActorsView {
     this.part(this.gLeg, J.hipX, J.hipY, 0, -legA - lean * 0.6 * (1 - lie), tint);
     if (t.dead <= 0 && t.state !== 8) this.part(this.gWeapon[kw], J.shoulderX, J.shoulderY, 0, armR);
     if (t.loot > 0 && t.dead <= 0) this.part(this.gSack, 0, 0, 0, -0.1);
+  }
+
+  /**
+   * A cave troll: standing over its fire with its weight on one foot, the club on the floor; on its way, heavily, from side to side;
+   * the club over its shoulder and down - on somebody, or on the rock in its way; flat on its back.
+   */
+  private drawTroll(t: Trader, alpha: number, time: number, dt: number): void {
+    const J = JOINT_T, T = WAR.troll, P = this.troll;
+    const py = t.oy + (t.ry - t.oy) * alpha;
+    this.stand(t, t.ox + (t.rx - t.ox) * alpha, py, t.oz + (t.rz - t.oz) * alpha, 2.5);
+    const px = this.stood.x, pz = this.stood.z;
+    this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
+    const yaw = this.turned(t.id, t.face, dt * 0.55);
+    const stride = this.gait.get(t.id) ?? 0;
+    const pace = stride + ((t.md > 0 && t.dead <= 0 ? 1 : 0) - stride) * Math.min(1, dt * 6);
+    this.gait.set(t.id, pace);
+    const ph = time * 4.4 + t.id, w = time * 0.8 + t.id * 1.7;
+    // What the joints are turned by: the trunk, the jaw, each arm and fore-arm, the wrist with the club, each thigh and shin, and the head to the side.
+    const sway = Math.sin(w), step = Math.sin(ph) * pace;
+    let lean = 0.1 + 0.03 * Math.sin(w * 2) + 0.08 * pace, jaw = 0.2 + 0.1 * Math.sin(w * 2.3), headYaw = sway * 0.5 * (1 - pace), headPitch = 0.08;
+    let aL = -0.1 + 0.05 * sway - step * 0.35, bL = -0.35, aR = -0.3 + step * 0.35, bR = -0.75 + 0.35 * pace, wrist = 1.05, roll = 0.02 * sway + 0.07 * step;
+    let uL = step * 0.42, vL = Math.max(0, -Math.cos(ph)) * 0.55 * pace, uR = -step * 0.42, vR = Math.max(0, Math.cos(ph)) * 0.55 * pace;
+    let lie = 0, quick = 7;
+    if (t.dead > 0) {
+      const a = Math.min(1, Math.max(0, T.lie - t.dead) / 0.8);
+      lie = a * a;
+      // (One arm at its side, the other flung up past its head with the club at the end of it; one knee drawn up.)
+      lean = 0;
+      aL = 0.32 * lie;
+      bL = -0.12;
+      aR = -3.42 * lie;
+      bR = -0.1;
+      wrist = 1.05 + 0.9 * lie;
+      uL = -0.5 * lie;
+      vL = 1.0 * lie;
+      uR = 0.3 * lie;
+      vR = 0.05;
+      jaw = 0.6;
+      headPitch = -0.35 * lie;
+      quick = 12;
+    } else if (t.job === 7 || t.job === 5) {
+      // Up over its shoulder goes the club, and hangs there a moment; and down it comes with the whole of it behind it.
+      const f = Math.max(0, Math.min(1, t.job === 7 ? t.strikeT / T.every : t.hit / T.smash));
+      const up = f > 0.16 ? Math.min(1, (1 - f) / 0.45) : f / 0.16;
+      const e = up * up * (3 - 2 * up);
+      lean = 0.5 - 0.62 * e;
+      aR = -0.95 - 1.2 * e;
+      bR = -0.15 - 1.0 * e;
+      wrist = 0.95 - 0.35 * e;
+      aL = -0.55 - 0.75 * e;
+      bL = -0.5 - 0.4 * e;
+      uL = -0.3 + 0.1 * e;
+      vL = 0.3;
+      uR = 0.25;
+      vR = 0.1;
+      jaw = 0.25 + 0.4 * e;
+      headYaw = 0;
+      headPitch = -0.1 + 0.15 * e;
+      quick = f <= 0.16 || f > 0.93 ? 40 : 10;
+    } else if (t.state === 15) {
+      // Awake, and after somebody: its jaw open, its head thrust out.
+      jaw = 0.5 + 0.08 * Math.sin(time * 5);
+      headYaw *= 0.5;
+      lean += 0.06;
+    }
+    const want = [lean, jaw, headYaw, headPitch, aL, bL, aR, bR, wrist, uL, vL, uR, vR, roll];
+    let p = this.trollPose.get(t.id);
+    if (!p) this.trollPose.set(t.id, (p = [...want]));
+    const k = Math.min(1, dt * quick);
+    for (let i = 0; i < want.length; i++) p[i] += (want[i] - p[i]) * k;
+    [lean, jaw, headYaw, headPitch, aL, bL, aR, bR, wrist, uL, vL, uR, vR, roll] = p;
+    const sy = Math.sin(yaw), cy = Math.cos(yaw);
+    // (On its back it lies as far behind where it stood as it is long, by half: the middle of it stays where it was.)
+    mB.makeRotationFromEuler(eT.set(-lie * 1.52, yaw, roll * (1 - lie), 'YXZ'));
+    const bob = Math.abs(Math.cos(ph)) * 0.05 * pace;
+    mB.setPosition(px + sy * lie * 1.2, py + bob + lie * 0.62, pz + cy * lie * 1.2);
+    const sl = Math.sin(lean), cl = Math.cos(lean);
+    // A place on the trunk, when that is bent over from the hips.
+    const onY = (y: number, z: number): number => J.hipY + (y - J.hipY) * cl - z * sl;
+    const onZ = (y: number, z: number): number => (y - J.hipY) * sl + z * cl;
+    this.part(P.body, 0, onY(0, 0), onZ(0, 0), lean);
+    const ny = onY(J.neckY, J.neckZ), nz = onZ(J.neckY, J.neckZ);
+    this.part(P.head, 0, ny, nz, headPitch, WHITE, 1, headYaw);
+    // (The jaw hangs from the head, and turns with it.)
+    const jy = J.jawY * Math.cos(headPitch) - J.jawZ * Math.sin(headPitch), jz = J.jawY * Math.sin(headPitch) + J.jawZ * Math.cos(headPitch);
+    this.part(P.jaw, Math.sin(headYaw) * jz, ny + jy, nz + Math.cos(headYaw) * jz, headPitch + jaw, WHITE, 1, headYaw);
+    for (const side of [-1, 1]) {
+      const a = lean + (side < 0 ? aL : aR), b = a + (side < 0 ? bL : bR);
+      const ay = onY(J.shoulderY, J.shoulderZ), az = onZ(J.shoulderY, J.shoulderZ);
+      this.part(P.arm, side * J.shoulderX, ay, az, a);
+      const ey = ay + J.elbow * Math.cos(a), ez = az + J.elbow * Math.sin(a);
+      this.part(side < 0 ? P.foreL : P.foreR, side * J.shoulderX, ey, ez, b);
+      if (side > 0) {
+        const h = J.hand - 0.1;
+        this.part(P.club, side * J.shoulderX, ey + h * Math.cos(b) - 0.03 * Math.sin(b), ez + h * Math.sin(b) + 0.03 * Math.cos(b), b + wrist);
+      }
+      const u = side < 0 ? uL : uR, v = u + (side < 0 ? vL : vR);
+      this.part(P.thigh, side * J.hipX, J.hipY, 0, u);
+      this.part(P.shin, side * J.hipX, J.hipY + J.knee * Math.cos(u), J.knee * Math.sin(u), v);
+    }
+  }
+
+  /** What stands before the troll caves: a stake to either side of each mouth, a midden before it - and the black of it, while nobody has looked in. */
+  private drawDens(game: Game): void {
+    const gen = game.world.gen;
+    if (!this.denSpots) {
+      this.denSpots = game.dens.map(({ site: s }) => {
+        const ix = IN_X[s.dir], iz = IN_Z[s.dir], ax = iz !== 0 ? 1 : 0, az = ix !== 0 ? 1 : 0;
+        const turn = Math.atan2(-ix, -iz);
+        // The best of the places within so many cells of the mouth and so far to one side: level ground that nothing grows on, and that nobody walks by.
+        const near = (o0: number, o1: number, sides: number[]): { x: number; y: number; z: number; turn: number } => {
+          let best = { x: s.x, y: s.y, z: s.z, turn }, least = Infinity;
+          for (let o = o0; o <= o1; o++) for (const q of sides) {
+            const x = s.x - ix * o + ax * q, z = s.z - iz * o + az * q, c = z * WX + x, y = gen.heightAt(x, z);
+            const cost = Math.abs(y - s.y) * 1.5 + (o - o0) * 0.4 + Math.abs(q - sides[0]) * 0.3 + (gen.flora[c] ? 6 : 0);
+            if (cost >= least) continue;
+            least = cost;
+            best = { x: x + 0.5, y, z: z + 0.5, turn };
+          }
+          return best;
+        };
+        // (Seen from outside, the left of the mouth is to one side or the other, as it faces.)
+        return [near(s.cut + 1, s.cut + 3, [-1, -2]), near(s.cut + 1, s.cut + 3, [2, 3]), near(s.cut + 2, s.cut + 6, [4, 3, -3, -4])];
+      });
+    }
+    game.dens.forEach((d, i) => {
+      this.denSpots![i].forEach((p, k) => {
+        this.lightAt(Math.floor(p.x), p.y, Math.floor(p.z));
+        mB.makeRotationY(p.turn + (k === 0 ? 0.2 : k === 1 ? -0.2 : 0.3)).setPosition(p.x, p.y, p.z);
+        this.part(k < 2 ? this.denStakes[k] : this.denBones, 0, 0, 0, 0);
+      });
+      if (d.found) return;
+      const s = d.site, ix = IN_X[s.dir], iz = IN_Z[s.dir], o = DEN.porch;
+      this.lit.fill(0);
+      for (let k = 0; k < 2; k++) for (let y = s.y; y < s.y + 5; y++) {
+        const x = s.x + ix * (o - 1) + (iz !== 0 ? k : 0), z = s.z + iz * (o - 1) + (ix !== 0 ? k : 0);
+        if (d.shape.get(x, y, z) !== 2) continue;
+        mB.makeRotationY(Math.atan2(-ix, -iz)).setPosition(x + 0.5 + ix * 0.48, y, z + 0.5 + iz * 0.48);
+        this.part(this.denBlack, 0, 0, 0, 0);
+      }
+    });
   }
 
   /** How hard the stall of one who lies struck down is being hit this moment: 0 when nobody is at it, and a jump that dies away after each blow. */
@@ -2388,6 +2570,7 @@ export class ActorsView {
     for (const b of this.folk) b.begin();
     for (const t of game.traders) this.drawTrader(game, t, alpha, time, dt);
     this.drawWrecks(game);
+    this.drawDens(game);
     for (const b of this.folk) b.end();
     this.drawGates(game, dt);
     this.drawBolts(dt);

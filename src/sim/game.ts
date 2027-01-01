@@ -6,9 +6,10 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, FIRE, CRENEL, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, JOIN, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, CAGE, CAMP, DAY, DEN, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, JOIN, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
+import { IN_X, IN_Z, trollWay, type DenShape, type DenSite } from './dens';
 import { FACE_HALF } from './gen';
 import { GoldHeap, HEAP, heapFloor } from './heap';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -355,6 +356,9 @@ export interface Trader extends Mover {
   /** Of one who has come to rob: what it can still take, whom it has gone for (an id, or -1), and its blows at it. */
   hp: number;
   foe: number;
+  /** One who lives in a troll cave: in which; and it is the troll. Then `state` is 14 at home, 15 after somebody - or looking about for them - and 16 on the way back. */
+  den?: number;
+  troll?: boolean;
   strikeT: number;
   frayT: number;
   hurtT: number;
@@ -463,6 +467,24 @@ export interface Camp {
   state: number;
   /** It has been said that they are back by it. */
   said: boolean;
+}
+
+/** A troll cave, and how things stand with it. */
+export interface Den {
+  n: number;
+  site: DenSite;
+  shape: DenShape;
+  /** It has been come upon: since when (and once nobody is left in it, since when that is). */
+  found: boolean;
+  at: number;
+  /** Those who live there are about; and nobody is left of them. */
+  manned: boolean;
+  done: boolean;
+  /** How many goblins are left, and how much life the troll has: as it was written down. */
+  goblins: number;
+  troll: number;
+  /** The place before it, out of their sight, where those who are thrown out of it find themselves: a cell, or -1 while it has not been looked for. */
+  out: number;
 }
 
 /**
@@ -638,6 +660,11 @@ export type GameEvent =
   | { type: 'fall'; x: number; y: number; z: number; first: boolean }
   | { type: 'land'; x: number; y: number; z: number }
   | { type: 'cavern'; x: number; y: number; z: number }
+  /** A troll cave: somebody has come upon it, or nobody is left in it. And somebody is thrown out of one: the king, or a dwarf. */
+  | { type: 'den'; what: 'found' | 'cleared'; x: number; y: number; z: number }
+  | { type: 'thrown'; king: boolean; name: string; x: number; y: number; z: number }
+  /** The troll's club has broken rock out of its way. */
+  | { type: 'smash'; x: number; y: number; z: number }
   | { type: 'knock' }
   | { type: 'join'; name: string; n: number }
   | { type: 'left'; name: string }
@@ -670,7 +697,7 @@ export type GameEvent =
   | { type: 'hoard'; x: number; y: number; z: number; on: boolean; moved?: boolean }
   /** The small folk of the woods: they come, find the way shut, are in, have made off with so much, or have gone with nothing. */
   | { type: 'goblins'; what: 'come' | 'shut' | 'in' | 'stole' | 'gone'; n: number }
-  | { type: 'fell'; who: number; king: boolean; x: number; y: number; z: number }
+  | { type: 'fell'; who: number; king: boolean; x: number; y: number; z: number; den?: boolean }
   | { type: 'smelt'; kind: StructKind }
   /** The mint has struck a coin, there. */
   | { type: 'coin'; x: number; y: number; z: number }
@@ -1345,9 +1372,10 @@ export class Game {
    * `sealed`: the game begins with its opening, in which the dwarfs come to the mountain and cut the cleft
    * themselves - so the foot of the cliff is whole rock still (see `openCleft`).
    */
-  constructor(readonly seed: number, fresh = true, land?: number, sealed = false) {
+  constructor(readonly seed: number, fresh = true, land?: number, sealed = false, dens?: ConstructorParameters<typeof World>[2]) {
     this.sealed = fresh && sealed;
-    this.world = new World(seed, land);
+    this.world = new World(seed, land, dens);
+    this.dens = this.world.gen.dens.map((site, n) => ({ n, site, shape: this.world.gen.denShapes[n], found: false, at: 0, manned: false, done: false, goblins: DEN.goblins, troll: WAR.troll.hp, out: -1 }));
     this.nav = new Nav(this.world);
     this.probe = new Nav(this.world);
     this.rng = new RNG(seed ^ 0x5bd1e995);
@@ -1368,11 +1396,12 @@ export class Game {
       keep: () => void (kept = this.hit),
       back: () => void (this.hit = kept),
     };
-    this.goalJob = (x, y, z) => this.jobAt(x, y, z);
-    this.goalSource = (x, y, z) => this.sourceAt(x, y, z);
-    this.goalDrop = (x, y, z) => this.dropAt(x, y, z);
-    this.goalLitter = (x, y, z) => this.litterAt(x, y, z);
+    this.goalJob = (x, y, z) => (this.wary(x, y, z) ? 0 : this.jobAt(x, y, z));
+    this.goalSource = (x, y, z) => (this.wary(x, y, z) ? 0 : this.sourceAt(x, y, z));
+    this.goalDrop = (x, y, z) => (this.wary(x, y, z) ? 0 : this.dropAt(x, y, z));
+    this.goalLitter = (x, y, z) => (this.wary(x, y, z) ? 0 : this.litterAt(x, y, z));
     this.goalCut = (x, y, z) => {
+      if (this.wary(x, y, z)) return 0;
       for (let i = 0; i < this.cutN; i++) {
         if (!this.cutGot[i] && this.cutX[i] === x && this.cutY[i] === y && this.cutZ[i] === z) {
           this.cutGot[i] = 1;
@@ -1997,7 +2026,7 @@ export class Game {
       }
       // (A gate that is down for the next to be built is not mended: the new one is hung whole.)
       if (this.wayDown(g) || g.remove) continue;
-      if (this.traders.some((t) => (t.raid || t.gob) && t.dead <= 0)) return;
+      if (this.traders.some((t) => (t.raid || t.gob) && t.dead <= 0 && t.den === undefined)) return;
       const wood = this.mendCost(g);
       if (this.spare(R_WOOD) < wood) continue;
       this.takeOut(R_WOOD, wood);
@@ -2434,7 +2463,9 @@ export class Game {
   }
 
   private openCavern(x: number, y: number, z: number): void {
-    if (this.revealHead >= this.revealQ.length) this.events.push({ type: 'cavern', x, y, z });
+    const den = this.denAt(x, y, z);
+    if (den) this.findDen(den);
+    else if (this.revealHead >= this.revealQ.length) this.events.push({ type: 'cavern', x, y, z });
     this.revealQ.push(cellKey(x, y, z));
   }
 
@@ -6544,7 +6575,14 @@ export class Game {
     const body = cellKey(t.x, t.y, t.z);
     for (const b of [t.b1, t.b2, t.b3, t.b4, t.b5]) if (b >= 0 && b !== body && occ.get(b) === t) occ.delete(b);
     let b1 = -1, b2 = -1, b3 = -1, b4 = -1, b5 = -1;
-    if (t.raid || t.bare) {
+    if (t.troll) {
+      // It is two cells broad, and two deep.
+      if (t.dead <= 0) {
+        b1 = cellKey(t.x + 1, t.y, t.z);
+        b3 = cellKey(t.x, t.y, t.z + 1);
+        b4 = cellKey(t.x + 1, t.y, t.z + 1);
+      }
+    } else if (t.raid || t.bare) {
       // Nothing goes before it, and nothing stands by it.
     } else if (t.lone && t.state === 1) {
       // Its barrow is set down before it, where it stopped.
@@ -6642,7 +6680,7 @@ export class Game {
       if (!near(t)) continue;
       // One who lies on the floor is stepped over.
       if (t.state === 3 || t.dead > 0) continue;
-      out.push({ id: t.id, x: t.rx, y: t.ry, z: t.rz, r: t.raid ? BODY.raider : BODY.tall, kind: t.raid ? 2 : now < t.thinT ? 1 : 0 });
+      out.push({ id: t.id, x: t.rx, y: t.ry, z: t.rz, r: t.troll ? BODY.troll : t.raid ? BODY.raider : BODY.tall, kind: t.raid ? 2 : now < t.thinT ? 1 : 0 });
     }
     return out;
   }
@@ -6728,8 +6766,8 @@ export class Game {
       if (!t.raid) continue;
       const dx = k.x - t.rx, dz = k.z - t.rz;
       const d = Math.hypot(dx, dz);
-      const r = BODY.raider + 0.27;
-      if (d >= r || Math.abs(t.ry - k.y) > 1.3) continue;
+      const r = (t.troll ? BODY.troll : BODY.raider) + 0.27;
+      if (t.dead > 0 || d >= r || Math.abs(t.ry - k.y) > 1.3) continue;
       // Out along the line between them; and where that is rock, to one side of the way it is going or the other.
       const fx = Math.sin(t.face), fz = Math.cos(t.face);
       const tries: [number, number][] = d > 0.02 ? [[dx / d, dz / d], [fz, -fx], [-fz, fx]] : [[fz, -fx], [-fz, fx]];
@@ -7624,7 +7662,8 @@ export class Game {
     m.bumpAt = -1;
     if (m.tall) {
       const t = m as Trader;
-      if (!t.raid) this.reroute(t);
+      if (t.den !== undefined) this.go(t, [], false);
+      else if (!t.raid) this.reroute(t);
       else if (t.state === 7) {
         // Kept from its way in by its fellows, who are at a door that is shut in it: it waits behind them until the door gives.
         if (this.traders.some((o) => o !== t && o.raid && o.camp === t.camp && o.job === 5 && o.door >= 0 && o.dead <= 0 && Math.abs(o.x - t.x) + Math.abs(o.z - t.z) <= 8 && Math.abs(o.y - t.y) <= 2)) {
@@ -11299,7 +11338,10 @@ export class Game {
     if (d.sayT > 0) d.sayT -= dt;
     if (d.stun > 0) {
       d.stun -= dt;
-      if (d.stun <= 0) d.act = A_IDLE;
+      if (d.stun <= 0) {
+        d.act = A_IDLE;
+        this.thrownOut(d);
+      }
       return;
     }
     // One of the block, out of doors: it keeps its place by the king.
@@ -11337,7 +11379,7 @@ export class Game {
       return;
     }
     // Out under the sky, where the block stands: from here on it is one of it.
-    if (this.formed && d.armed && d.called && !d.visitor && d.z >= GATE_Z && this.world.gen.outdoors(d.x, d.y, d.z)) {
+    if (this.formed && d.armed && d.called && !d.visitor && this.world.gen.outdoors(d.x, d.y, d.z)) {
       this.setFree(d);
       this.ranks();
       this.freeMove(d, dt);
@@ -11444,13 +11486,18 @@ export class Game {
   private readonly dread = new Set<number>();
   private dreadAt = -1000;
 
+  /** One who has come to rob, and is on its feet - and, of those who live in a troll cave, has been woken. */
+  private awake(t: Trader): boolean {
+    return t.raid && t.dead <= 0 && t.state !== 14;
+  }
+
   private seeDread(): void {
     if (this.time - this.dreadAt < 0.3) return;
     this.dreadAt = this.time;
     const out = this.dread, nav = this.nav;
     out.clear();
     for (const t of this.traders) {
-      if (!t.raid || t.dead > 0) continue;
+      if (!this.awake(t)) continue;
       let ring = [cellKey(t.x, t.y, t.z)];
       const seen = new Set<number>(ring);
       out.add(ring[0]);
@@ -11488,7 +11535,7 @@ export class Game {
     if (this.nav.afloat(d.x, d.y, d.z)) return false;
     let near = false;
     for (const t of this.traders) {
-      if (!t.raid || t.dead > 0) continue;
+      if (!this.awake(t)) continue;
       const dx = t.rx - d.rx, dy = t.ry - d.ry, dz = t.rz - d.rz;
       if (dx * dx + dy * dy + dz * dz >= WAR.shy * WAR.shy) continue;
       this.seeDread();
@@ -11503,7 +11550,7 @@ export class Game {
     const off = (x: number, y: number, z: number): number => {
       let best = Infinity;
       for (const t of this.traders) {
-        if (!t.raid || t.dead > 0) continue;
+        if (!this.awake(t)) continue;
         best = Math.min(best, Math.hypot(t.rx - x - 0.5, t.ry - y, t.rz - z - 0.5));
       }
       return best;
@@ -11511,7 +11558,7 @@ export class Game {
     // Not by where they stand, nor right past them.
     const shut = new Set<number>();
     for (const t of this.traders) {
-      if (!t.raid || t.dead > 0) continue;
+      if (!this.awake(t)) continue;
       for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) shut.add(cellKey(t.x + dx, t.y + dy, t.z + dz));
     }
     const nav = this.nav, here = off(d.x, d.y, d.z);
@@ -11751,6 +11798,8 @@ export class Game {
   private kingCame = false;
   private kingWi = 0;
   private kingStuck = 0;
+  /** For how long he has stood waiting for those who cannot get to their places. */
+  private kingHeld = 0;
   /** Where he has stood of late, newest first. */
   private trail: number[] = [];
   /**
@@ -11785,10 +11834,15 @@ export class Game {
   /** How many there are about who have come to rob, and are on their feet. */
   foes = 0;
 
+  /** Is a place in one of the troll caves, or in the rock about one? */
+  nearDen(x: number, y: number, z: number): boolean {
+    return this.dens.some(({ shape: s }) => x >= s.x0 - 1 && x <= s.x0 + s.w && y >= s.y0 - 1 && y <= s.y0 + s.h && z >= s.z0 - 1 && z <= s.z0 + s.d);
+  }
+
   /** Is the king out under the sky, away from his door? */
   get kingAbroad(): boolean {
     const km = this.kingM;
-    return km.z >= GATE_Z && this.world.gen.outdoors(km.x, km.y, km.z);
+    return this.world.gen.outdoors(km.x, km.y, km.z);
   }
 
   /** Is he on his way somewhere he was sent? */
@@ -12177,7 +12231,10 @@ export class Game {
       this.kingDown -= dt;
       this.kingWay.length = 0;
       k.pace = 0;
-      if (this.kingDown <= 0) this.kingHp = WAR.hp * 0.5;
+      if (this.kingDown <= 0) {
+        this.kingHp = WAR.hp * 0.5;
+        this.thrownOut(km);
+      }
       return;
     }
     const walled = this.formed && this.wall;
@@ -12287,7 +12344,14 @@ export class Game {
         this.placeOf(d, at);
         lag = Math.max(lag, Math.hypot(at.x - d.rx, at.z - d.rz));
       }
-      if (lag > WAR.lag) pace *= Math.max(0, 1 - (lag - WAR.lag) / WAR.lagMore);
+      // (But a few steps from where he goes in under the rock he waits for nobody: there is no place for a block before
+      // the mouth of a cave, and the half of them would have to stand in the mountain. They go in after him, in a file.)
+      const ahead = this.kingWay[Math.min(this.kingWay.length - 1, i + 5)];
+      // (And nowhere for ever: where the block does not fit between the rocks, there are some who never get to
+      // their places. After a moment he goes on, slower, and they come after as they can.)
+      this.kingHeld = lag > WAR.lag ? this.kingHeld + (lag > WAR.lag + WAR.lagMore * 0.6 || this.kingHeld > 1.5 ? dt : 0) : 0;
+      if (this.kingHeld > 1.5) pace *= 0.6;
+      else if (lag > WAR.lag && this.world.gen.outdoors(keyX(ahead), keyY(ahead), keyZ(ahead))) pace *= Math.max(0, 1 - (lag - WAR.lag) / WAR.lagMore);
       turn(walled ? this.unitAng + Math.PI : Math.atan2(-dx, -dz), 9);
     } else if (l > 1e-4) turn(Math.atan2(-dx, -dz), 9);
     const step = pace * dt;
@@ -12317,9 +12381,12 @@ export class Game {
     k.stride += step;
     k.pace += ((pace > 0 ? 1 : 0) - k.pace) * Math.min(1, dt * 8);
     // In under the mountain, from out of doors: there the one who plays is him again, and he goes no further of himself.
-    if (there && this.kingCame && cz < GATE_Z && !this.world.gen.outdoors(cx, cy, cz)) {
+    if (there && this.kingCame && !this.world.gen.outdoors(cx, cy, cz)) {
       this.kingCame = false;
       this.kingWay.length = 0;
+      // (In the mouth of a cave he looks the way it goes in, however he came round to it.)
+      const den = this.dens.find(({ site: s }) => Math.hypot(cx - s.x, cz - s.z) < 5 && Math.abs(cy - s.y) < 4);
+      if (den) k.face = Math.atan2(-IN_X[den.site.dir], -IN_Z[den.site.dir]);
       this.events.push({ type: 'kingin' });
       return;
     }
@@ -12788,7 +12855,8 @@ export class Game {
     let best: Trader | null = null, bestD = r;
     for (const t of this.traders) {
       if (!t.raid || t.dead > 0 || Math.abs(t.ry - y) > 1.6) continue;
-      const d = Math.hypot(t.rx - x, t.rz - z);
+      // (The troll is as broad as two: one is at it sooner.)
+      const d = Math.hypot(t.rx - x, t.rz - z) - (t.troll ? 0.6 : 0);
       // (Given a way that is faced: only what is before it, or beside it - not what is behind.)
       if ((fx !== 0 || fz !== 0) && d > 0.5 && ((t.rx - x) * fx + (t.rz - z) * fz) / d < WAR.arc) continue;
       if (d <= bestD && this.canStrike(x, y, z, t.rx, t.ry, t.rz)) {
@@ -12832,10 +12900,13 @@ export class Game {
     return this.nav.find(a.x, a.y, a.z, goal, false, most, b.x, b.y, b.z);
   }
 
-  /** A thrust goes home. They wear no armour: it takes what it takes. */
+  /** A thrust goes home. They wear no armour: it takes what it takes - but for a troll, whose hide keeps out most of it. */
   private wound(t: Trader, dmg: number, by: number, far = false): void {
     if (t.dead > 0) return;
+    if (t.troll) dmg = (dmg * (100 - WAR.troll.armour)) / 100;
     t.hp -= dmg;
+    // (Less than a thousandth of a life is none.)
+    if (t.hp < 1e-6) t.hp = 0;
     t.hurtT = this.time;
     // (A bolt is a moment in the air: what it did is told when it is there.)
     const from = far ? this.byId(by) : null;
@@ -12846,7 +12917,7 @@ export class Game {
       return;
     }
     t.hp = 0;
-    t.dead = WAR.lie;
+    t.dead = t.troll ? WAR.troll.lie : WAR.lie;
     // It lies where it fell, in nobody's way: whoever comes by steps over it.
     t.md = 0;
     t.mt = 0;
@@ -12856,6 +12927,7 @@ export class Game {
     this.unclaim(t);
     const at = cellKey(t.x, t.y, t.z);
     if (this.occ.get(at) === t) this.occ.delete(at);
+    if (t.troll) this.reserve(t, false);
     t.foe = -1;
     t.say = '';
     t.sayT = 0;
@@ -12863,7 +12935,7 @@ export class Game {
       this.layDown(t.x, t.y, t.z, R_GOLD, t.loot);
       t.loot = 0;
     }
-    this.events.push({ type: 'fell', who: t.gob ? 2 : 1, king: false, x: t.x, y: t.y, z: t.z });
+    this.events.push({ type: 'fell', who: t.troll ? 3 : t.gob ? 2 : 1, king: false, x: t.x, y: t.y, z: t.z, ...(t.den !== undefined ? { den: true } : {}) });
     this.structVersion++;
   }
 
@@ -12875,13 +12947,18 @@ export class Game {
     return !m.tall && (d.armed === true || d.guard === true) && d.stun <= 0;
   }
 
-  /** A blow lands on one of the band: its armour takes most of it from in front, and half from the side or behind. */
-  private hurt(m: Mover, dmg: number, ax: number, az: number): void {
+  /**
+   * A blow lands on one of the band: its armour takes most of it from in front, and half from the side or behind. Of one
+   * who has no armour on - only the folk of the troll caves strike at those - it takes nothing. `by`: who struck it, if it is one of them.
+   */
+  private hurt(m: Mover, dmg: number, ax: number, az: number, by: Trader | null = null): void {
     const king = m === this.kingM;
+    const clad = king ? this.kingArmed : (m as Dwarf).armed || (m as Dwarf).guard || (m as Dwarf).bow;
+    if (by && by.den !== undefined) this.felledBy.set(m.id, by.den);
     const fx = king ? -Math.sin(this.king.face) : Math.sin(m.face), fz = king ? -Math.cos(this.king.face) : Math.cos(m.face);
     const dx = ax - m.rx, dz = az - m.rz, l = Math.hypot(dx, dz) || 1;
     // Behind a shield that is up, from in front; else what the armour keeps out by itself.
-    const armour = this.wall && (dx * fx + dz * fz) / l >= WAR.frontCos ? WAR.front : WAR.side;
+    const armour = !clad ? 0 : (this.wall && (dx * fx + dz * fz) / l >= WAR.frontCos ? WAR.front : WAR.side) * (by?.troll ? WAR.troll.pierce : 1);
     const got = dmg * (1 - armour / 100);
     this.events.push({ type: 'hit', x: m.rx, y: m.ry, z: m.rz, n: got, who: king ? 'king' : 'band', after: 0 });
     if (king) {
@@ -12935,6 +13012,10 @@ export class Game {
 
   /** After a fight, on with what it came for. */
   private resume(t: Trader): void {
+    if (t.den !== undefined) {
+      this.go(t, [], false);
+      return;
+    }
     t.job = t.state === 6 ? 6 : 0;
     t.aim = -1;
     if (t.state === 5) {
@@ -12980,6 +13061,11 @@ export class Game {
       return false;
     }
     t.foe = m === this.kingM ? KING_ID : m.id;
+    return this.goAt(t, m, dt);
+  }
+
+  /** At somebody: up to them, and a blow at them when they are near enough. False when there is no getting at them. */
+  private goAt(t: Trader, m: Mover, dt: number): boolean {
     const dist = Math.hypot(m.rx - t.rx, m.rz - t.rz);
     if (dist <= WAR.foeReach && Math.abs(m.ry - t.ry) < 1.6 && this.canStrike(t.rx, t.ry, t.rz, m.rx, m.ry, m.rz)) {
       if (t.pi < t.path.length) this.go(t, [], false);
@@ -12990,7 +13076,7 @@ export class Game {
         const c = t.gob ? WAR.goblin : WAR.raider;
         t.strikeT = c.every * (0.85 + this.rng.next() * 0.3);
         t.hit = 0;
-        this.hurt(m, c.hit, t.rx, t.rz);
+        this.hurt(m, c.hit, t.rx, t.rz, t);
         this.events.push({ type: 'blow', x: m.x, y: m.y + 1, z: m.z, what: 'shield' });
       } else t.hit += dt;
       return true;
@@ -13428,7 +13514,7 @@ export class Game {
    * they are here, whatever has been shut against them by then. Says whether they are coming.
    */
   gobPlan(after: number = GOBLIN.after): boolean {
-    if (this.gobDue >= 0 || this.campOf(true) || this.time < this.gobAt || this.traders.some((t) => t.gob)) return false;
+    if (this.gobDue >= 0 || this.campOf(true) || this.time < this.gobAt || this.traders.some((t) => t.gob && t.den === undefined)) return false;
     if (this.coinsOpen <= GOBLIN.gold || !(this.wayOpen || this.gateLevel <= GOBLIN.breaks)) return false;
     // There is no way to any of it, even through doors: there is nothing here for them.
     if (!this.coinsInReach()) return false;
@@ -13450,7 +13536,7 @@ export class Game {
     // (Those who wait by their fire are not here yet: until they set out, it is the wait that is shown.)
     let r = 0, g = 0, rOut = 0, gOut = 0;
     for (const t of this.traders) {
-      if (!t.raid || t.dead > 0) continue;
+      if (!t.raid || t.dead > 0 || t.den !== undefined) continue;
       const out1 = t.state !== 12 && t.state !== 13 ? 1 : 0;
       if (t.gob) {
         g++;
@@ -13536,6 +13622,7 @@ export class Game {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
         const x = cx + dx, z = cz + dz, y = gen.heightAt(x, z);
         if (Math.hypot(x - GATE_X, z - GATE_Z) < CAMP.far) continue;
+        if (this.dens.some((d) => Math.hypot(x - d.site.x, z - d.site.z) < 14)) continue;
         if (this.firePlace(x, y, z)) spot = [x, y, z];
       }
     }
@@ -13576,19 +13663,24 @@ export class Game {
 
   /** One of the band of a camp, at its place by the fire. */
   private campFolk(c: Camp, i: number, p: [number, number, number]): void {
-    const gob = c.gob;
+    this.rogue(c.gob, c.id, i, p, Math.atan2(c.x - p[0], c.z - p[2]));
+  }
+
+  /** Somebody who means no good, at a place, facing a way: one of the small folk of the woods, or not. */
+  private rogue(gob: boolean, camp: number, i: number, p: [number, number, number], face: number): Trader {
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home: cellKey(p[0], p[1], p[2]), hp: gob ? WAR.goblin.hp : WAR.raider.hp, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob, loot: 0, dead: 0,
-      state: 11, raid: true, late: false, bare: gob, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: c.id, door: -1,
+      state: 11, raid: true, late: false, bare: gob, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp, door: -1,
       wx: p[0] + 0.5, wy: p[1], wz: p[2] + 0.5, owx: p[0] + 0.5, owy: p[1], owz: p[2] + 0.5,
       x: p[0], y: p[1], z: p[2], fx: p[0], fy: p[1], fz: p[2], mt: 0, md: 0,
       rx: p[0] + 0.5, ry: p[1], rz: p[2] + 0.5, ox: p[0] + 0.5, oy: p[1], oz: p[2] + 0.5,
-      face: Math.atan2(c.x - p[0], c.z - p[2]), path: [], pi: 0,
+      face, path: [], pi: 0,
     };
     this.traders.push(t);
     this.go(t, []);
     this.occ.set(cellKey(t.x, t.y, t.z), t);
+    return t;
   }
 
   /** From a save: a camp that stood. Its band is by its fire again - and, if they were out, they set out again at once. */
@@ -13678,7 +13770,7 @@ export class Game {
 
   /** One who has left is gone: what it carried with it is lost, and of the last of its band it is said. */
   private left(t: Trader): void {
-    const last = !this.traders.some((o) => o !== t && o.raid && o.gob === t.gob && o.dead <= 0);
+    const last = !this.traders.some((o) => o !== t && o.raid && o.gob === t.gob && o.dead <= 0 && o.den === undefined);
     if (t.gob) {
       this.gobStole += t.loot;
       t.loot = 0;
@@ -13837,6 +13929,461 @@ export class Game {
     this.events.push({ type: 'doorBroken', x: s.x, y: s.y, z: s.z, kind: s.kind, by: t.gob ? 'goblins' : 'raiders' });
   }
 
+  // ---- troll caves ------------------------------------------------------------------------------------------
+  //
+  // Five hollows in the foot of the mountain (`dens.ts`), each with a way in from outside. Nobody knows of one until the
+  // king comes near its mouth, or a dwarf does, or somebody digs into it: then it opens, and those who live in
+  // it are there - a troll and a pack of goblins, about a fire in the hall. They want no gold: they are at home. They wake
+  // when somebody comes near, and go for whoever it is, armed or not, a good way out of doors too; and when
+  // there is nobody more to go for, they go home. Where rock is in the troll's way, and the way round is long, it
+  // breaks the rock out with its club. Whoever they strike down with nobody left to stand by them is thrown out.
+  // The dwarfs do no work in a cave, or before the mouth of it, while any of those are left.
+
+  readonly dens: Den[];
+  /** In which cave somebody was last struck: so that they are thrown out of that, if they go down. By number. */
+  private readonly felledBy = new Map<number, number>();
+  /** Those who have just been thrown out, and until when they are let be. */
+  private readonly spared = new Map<number, number>();
+
+  /** The troll cave a cell of hollow rock belongs to, if it is one of theirs. */
+  denAt(x: number, y: number, z: number): Den | null {
+    for (const d of this.dens) if (d.shape.get(x, y, z)) return d;
+    return null;
+  }
+
+  /** Is a place in a cave where some of them are left, or right before its mouth? There no dwarf goes to work. */
+  private wary(x: number, y: number, z: number): boolean {
+    for (const d of this.dens) {
+      if (!d.found || d.done) continue;
+      const s = d.shape;
+      if (x >= s.x0 && x < s.x0 + s.w && z >= s.z0 && z < s.z0 + s.d && y >= s.y0 - 2 && y < s.y0 + s.h + 2) return true;
+      if (Math.abs(y - d.site.y) <= 6 && Math.hypot(x - d.site.x, z - d.site.z) <= 10) return true;
+    }
+    return false;
+  }
+
+  /** Somebody has come upon a cave: it opens to the eye, and to whoever goes in. */
+  findDen(d: Den): void {
+    if (d.found) return;
+    d.found = true;
+    d.at = this.time;
+    const { x, y, z, dir } = d.site, w = this.world;
+    for (let k = 0; k < 2; k++) for (let dy = 0; dy < 4; dy++) {
+      const cx = x + IN_X[dir] * DEN.porch + (IN_Z[dir] !== 0 ? k : 0), cz = z + IN_Z[dir] * DEN.porch + (IN_X[dir] !== 0 ? k : 0);
+      if ((w.real(cx, y + dy, cz) & 0x7f) === CAVERN) this.revealQ.push(cellKey(cx, y + dy, cz));
+    }
+    this.events.push({ type: 'den', what: 'found', x, y, z });
+    this.structVersion++;
+  }
+
+  /** Once a second: who has come near a cave nobody knew of; and who is left in the others. */
+  private tendDens(): void {
+    for (const d of this.dens) {
+      const { x, y, z } = d.site;
+      if (!d.found) {
+        const near = (m: Mover, r: number): boolean => Math.abs(m.ry - y) <= 4 && Math.hypot(m.rx - x - 0.5, m.rz - z - 0.5) <= r;
+        if (near(this.kingM, DEN.near) || this.dwarfs.some((w) => !w.visitor && near(w, w.armed ? DEN.near : DEN.near / 2))) this.findDen(d);
+        continue;
+      }
+      if (d.done) {
+        // (Their fire burns down when nobody is left to feed it.)
+        const [mx, my, mz] = d.shape.mid;
+        if (this.time - d.at > 90 && (this.world.get(mx, my, mz) & 0x7f) === FIRE) this.world.set(mx, my, mz, AIR);
+        continue;
+      }
+      if (!d.manned) {
+        // (When the hollow has opened out, and not before.)
+        if (this.revealHead >= this.revealQ.length && this.time - d.at > 0.4) this.manDen(d);
+        continue;
+      }
+      if (this.traders.some((t) => t.den === d.n && t.dead <= 0)) continue;
+      d.done = true;
+      d.at = this.time;
+      this.workVersion++;
+      this.structVersion++;
+      this.events.push({ type: 'den', what: 'cleared', x, y, z });
+    }
+  }
+
+  /** Those who live in a cave, each at its place: the goblins about the fire and here and there in the hall, the troll beyond it. */
+  private manDen(d: Den): void {
+    d.manned = true;
+    const [mx, my, mz] = d.shape.mid, w = this.world, nav = this.nav;
+    if (d.goblins <= 0 && d.troll <= 0) return;
+    if ((w.get(mx, my, mz) & 0x7f) === AIR && SOLID[w.get(mx, my - 1, mz)]) w.set(mx, my, mz, FIRE);
+    const ix = IN_X[d.site.dir], iz = IN_Z[d.site.dir];
+    if (d.troll > 0) {
+      // (The nearest place to one a few steps beyond the fire where it has room.)
+      let best: [number, number, number] | null = null, bestD = Infinity;
+      const ax = mx + ix * 5, az = mz + iz * 5;
+      for (let dz = -9; dz <= 9; dz++) for (let dx = -9; dx <= 9; dx++) for (const dy of [0, 1, -1]) {
+        const px = ax + dx, pz = az + dz, dd = dx * dx + dz * dz + dy * dy;
+        if (dd >= bestD || Math.hypot(px + 0.5 - mx, pz + 0.5 - mz) < 3) continue;
+        let room = 0;
+        for (let i = 0; i < 12; i++) if (this.trollCell(px + (i & 1), my + dy + (i >> 2), pz + ((i >> 1) & 1)) === 0) room++;
+        for (let i = 0; i < 4; i++) if (SOLID[w.get(px + (i & 1), my + dy - 1, pz + (i >> 1))]) room++;
+        if (room < 16) continue;
+        bestD = dd;
+        best = [px, my + dy, pz];
+      }
+      if (best) {
+        const t = this.rogue(false, -1, 0, best, Math.atan2(mx - best[0] - 0.5, mz - best[2] - 0.5));
+        t.troll = true;
+        t.den = d.n;
+        t.state = 14;
+        t.hp = d.troll;
+        t.rx = t.ox = best[0] + 1;
+        t.rz = t.oz = best[2] + 1;
+        this.reserve(t);
+      }
+    }
+    for (let i = 0; i < d.goblins; i++) {
+      // Six of them about the fire; the others further off.
+      const a = (i / 6) * Math.PI * 2 + (i >= 6 ? 0.8 : 0.2), r = i < 6 ? 2 : 5.5;
+      const px = Math.round(mx + Math.sin(a) * r), pz = Math.round(mz + Math.cos(a) * r);
+      let p: [number, number, number] | null = null;
+      for (let q = 0; q <= 5 && !p; q++) for (let dz = -q; dz <= q && !p; dz++) for (let dx = -q; dx <= q && !p; dx++) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== q || (px + dx === mx && pz + dz === mz)) continue;
+        for (const dy of [0, 1, -1]) {
+          if (!nav.stands(px + dx, my + dy, pz + dz) || this.occ.has(cellKey(px + dx, my + dy, pz + dz)) || !d.shape.get(px + dx, my + dy, pz + dz)) continue;
+          p = [px + dx, my + dy, pz + dz];
+          break;
+        }
+      }
+      if (!p) continue;
+      const t = this.rogue(true, -1, i, p, Math.atan2(mx - p[0], mz - p[2]));
+      t.den = d.n;
+      t.state = 14;
+    }
+  }
+
+  /** How far a place is from a cave: from its mouth, or the middle of its hall. */
+  private denFar(d: Den, x: number, z: number): number {
+    return Math.min(Math.hypot(x - d.site.x - 0.5, z - d.site.z - 0.5), Math.hypot(x - d.shape.mid[0] - 0.5, z - d.shape.mid[2] - 0.5));
+  }
+
+  /** Is this somebody they go for: the king, or a dwarf of the hold, armed or not - on their feet, and not too far from the cave? */
+  private preyOf(d: Den, m: Mover): boolean {
+    if (m === this.kingM ? this.kingDown > 0 : m.tall || (m as Dwarf).visitor || (m as Dwarf).stun > 0) return false;
+    if ((this.spared.get(m.id) ?? -1) > this.time) return false;
+    return Math.abs(m.ry - d.site.y) <= 24 && this.denFar(d, m.rx, m.rz) <= DEN.leash;
+  }
+
+  /** The nearest of those whom one of them sees, or hears. */
+  private prey(t: Trader, d: Den): Mover | null {
+    let best: Mover | null = null, bestD = DEN.see * (t.state === 14 ? 1 : 1.5);
+    const eyes = t.ry + (t.troll ? 2.3 : 1.5);
+    const look = (m: Mover): void => {
+      const far = Math.hypot(m.rx - t.rx, m.ry - t.ry, m.rz - t.rz);
+      if (far > bestD || !this.preyOf(d, m)) return;
+      if (far > DEN.hear && !this.sightLine(t.rx, eyes, t.rz, m.rx, m.ry + 1, m.rz)) return;
+      bestD = far;
+      best = m;
+    };
+    look(this.kingM);
+    for (const w of this.dwarfs) look(w);
+    return best;
+  }
+
+  /** One of those who live in a troll cave. */
+  private updateDenFolk(t: Trader, dt: number): boolean {
+    const d = this.dens[t.den!];
+    let m = t.foe !== -1 ? this.moverOf(t.foe) : null;
+    if (m && (!this.preyOf(d, m) || Math.hypot(m.rx - t.rx, m.rz - t.rz) > DEN.see * 2)) m = null;
+    if (!m) t.foe = -1;
+    if (!m && this.time >= t.calmT) {
+      t.calmT = this.time + 0.3 + this.rng.next() * 0.3;
+      m = this.prey(t, d);
+    }
+    if (m) {
+      // One is awake, and all of them are.
+      if (t.state === 14 || t.foe === -1) {
+        for (const o of this.traders) {
+          if (o.den !== t.den || o.dead > 0 || o.foe !== -1) continue;
+          o.state = 15;
+          o.foe = m.id;
+          o.t = DEN.calm;
+        }
+      }
+      t.state = 15;
+      t.foe = m.id;
+      t.t = DEN.calm;
+      if (t.troll) this.trollAt(t, m, dt);
+      else this.goAt(t, m, dt);
+      return true;
+    }
+    if (t.state === 15) {
+      // Nobody to go for: it looks about it for a while, and goes home.
+      if (t.job !== 0 || t.pi < t.path.length) {
+        t.job = 0;
+        this.go(t, [], false);
+      }
+      t.t -= dt;
+      if (t.t > 0) return true;
+      t.state = 16;
+      t.hit = 0;
+      t.frayT = -1000;
+    }
+    if (t.state !== 16) return true;
+    const hx = keyX(t.home), hy = keyY(t.home), hz = keyZ(t.home);
+    if (t.x === hx && t.z === hz && Math.abs(t.y - hy) <= 1) {
+      t.state = 14;
+      t.job = 0;
+      t.path = [];
+      t.pi = 0;
+      const [mx, , mz] = d.shape.mid;
+      t.face = Math.atan2(mx + 0.5 - t.rx, mz + 0.5 - t.rz);
+      return true;
+    }
+    if (t.troll) {
+      this.trollGo(t, (x, y, z) => x === hx && z === hz && Math.abs(y - hy) <= 1, hx + 1, hz + 1, dt, 30);
+      return true;
+    }
+    if (t.pi >= t.path.length) {
+      if (this.time - t.frayT < 2.5) return true;
+      t.frayT = this.time;
+      this.fit(t);
+      const f = this.nav.pathTo(t.x, t.y, t.z, hx, hy, hz, true, 20000);
+      this.unfit();
+      // (No way home, or one that leads nowhere time and again: it stays where it is, and that is home.)
+      if (!f || ++t.hit > 8) t.home = cellKey(t.x, t.y, t.z);
+      else if (f.path.length > 0) this.go(t, f.path);
+      return true;
+    }
+    const key = t.path[t.pi], tx = keyX(key), ty = keyY(key), tz = keyZ(key);
+    if (!this.canGo(t, t.x, t.y, t.z, tx, ty, tz) || this.shutAt(tx, ty, tz)) {
+      this.go(t, [], false);
+      return true;
+    }
+    const o = this.barred(t, tx, ty, tz);
+    if (o) {
+      this.bump(t, o, key);
+      return true;
+    }
+    t.pi++;
+    this.beginStep(t, tx, ty, tz, false);
+    return true;
+  }
+
+  // (The troll. Its cell is that of its feet with the least x and z, of the four it stands in; it goes its own ways, which
+  // are two cells wide, and a step at a time from four cells to the four beside them.)
+
+  /** What a cell is to the troll: open, rock it can break, or neither. */
+  private trollCell(x: number, y: number, z: number): number {
+    const id = this.world.get(x, y, z);
+    if (PASS[id] && (id & 0x7f) !== GATE_SHUT) return 0;
+    return ((NATURAL[id] && DIGGABLE[id]) || id === RUBBLE || (id & 0x7f) === CAVERN) && !this.gateRock(x, y, z) ? 1 : 2;
+  }
+
+  /** On with the step it is taking. True while it takes it. */
+  private trollStep(t: Trader, dt: number): boolean {
+    if (t.md <= 0) return false;
+    t.mt += dt;
+    const f = Math.min(1, t.mt / t.md);
+    t.rx = t.fx + 1 + (t.x - t.fx) * f;
+    t.rz = t.fz + 1 + (t.z - t.fz) * f;
+    t.ry = t.fy + (t.y - t.fy) * f;
+    if (f < 1) return true;
+    t.md = 0;
+    return false;
+  }
+
+  /** The troll at somebody: up to them, through the rock if it must, and its club down on whoever is there. */
+  private trollAt(t: Trader, m: Mover, dt: number): void {
+    const T = WAR.troll;
+    const reach = (x: number, y: number, z: number, most: number): boolean =>
+      Math.hypot(m.rx - x, m.rz - z) <= most && Math.abs(m.ry - y) <= 2.2 && this.canStrike(x, y, z, m.rx, m.ry, m.rz);
+    if (t.job === 7 || (t.job !== 5 && reach(t.rx, t.ry, t.rz, T.reach - 0.2))) {
+      if (t.job !== 7) {
+        // Up goes the club.
+        t.job = 7;
+        t.strikeT = Math.max(t.strikeT, T.every * 0.5);
+        t.path = [];
+        t.pi = 0;
+      }
+      // (It turns with them while the club goes up; once it comes down, it comes down where it was aimed.)
+      if (t.strikeT > T.every * 0.2) t.face = Math.atan2(m.rx - t.rx, m.rz - t.rz);
+      t.strikeT -= dt;
+      if (t.strikeT > 0) return;
+      t.strikeT = T.every * (0.9 + this.rng.next() * 0.2);
+      this.trollBlow(t);
+      if (!reach(t.rx, t.ry, t.rz, T.reach - 0.2)) t.job = 0;
+      return;
+    }
+    if (t.strikeT > 0) t.strikeT -= dt;
+    this.trollGo(t, (x, y, z) => reach(x + 1, y, z + 1, T.reach - 0.5), m.rx, m.rz, dt, 1.2);
+  }
+
+  /** The club comes down on everybody before it, as far as it reaches. */
+  private trollBlow(t: Trader): void {
+    const T = WAR.troll, fx = Math.sin(t.face), fz = Math.cos(t.face);
+    this.events.push({ type: 'smash', x: t.rx + fx * 2, y: t.ry, z: t.rz + fz * 2 });
+    this.events.push({ type: 'blow', x: t.rx + fx * 2, y: t.ry + 0.5, z: t.rz + fz * 2, what: 'crash' });
+    const on = (m: Mover): void => {
+      const dx = m.rx - t.rx, dz = m.rz - t.rz, l = Math.hypot(dx, dz) || 1;
+      if (l > T.reach || Math.abs(m.ry - t.ry) > 2.4 || (dx * fx + dz * fz) / l < T.arc || !this.canStrike(t.rx, t.ry, t.rz, m.rx, m.ry, m.rz)) return;
+      this.hurt(m, T.hit, t.rx, t.rz, t);
+    };
+    if (this.kingDown <= 0) on(this.kingM);
+    for (const d of [...this.dwarfs]) if (!d.visitor && d.stun <= 0) on(d);
+  }
+
+  /** The troll on its way to a place: the next step of it - or a blow at the rock that is there. Looks for the way again every `again` seconds. */
+  private trollGo(t: Trader, goal: (x: number, y: number, z: number) => boolean, ax: number, az: number, dt: number, again: number): void {
+    const T = WAR.troll, w = this.world;
+    if (t.job === 7) t.job = 0;
+    if (t.job === 5) {
+      t.hit -= dt;
+      if (t.hit > 0) return;
+      t.job = 0;
+      const k = t.path[t.pi];
+      if (t.pi < t.path.length) this.trollBreaks(t, keyX(k), keyY(k), keyZ(k));
+    }
+    if (t.pi >= t.path.length || this.time - t.frayT > again) {
+      if (this.time - t.frayT < 0.5) return;
+      t.frayT = this.time;
+      const f = trollWay((x, y, z) => this.trollCell(x, y, z), (x, y, z) => SOLID[w.get(x, y, z)] === 1, t.x, t.y, t.z, goal, ax, az, T.rock, 5000);
+      if (!f) {
+        // No way at all: it lets it be for a while. (And where it cannot get home, home is here.)
+        t.path = [];
+        t.pi = 0;
+        t.foe = -1;
+        t.calmT = this.time + 3;
+        if (t.state === 16) t.home = cellKey(t.x, t.y, t.z);
+        return;
+      }
+      t.path = f;
+      t.pi = 0;
+    }
+    if (t.pi >= t.path.length) return;
+    const k = t.path[t.pi], nx = keyX(k), ny = keyY(k), nz = keyZ(k);
+    let rock = 0;
+    for (let i = 0; i < 12; i++) {
+      const c = this.trollCell(nx + (i & 1), ny + (i >> 2), nz + ((i >> 1) & 1));
+      if (c === 2) {
+        t.path = [];
+        return;
+      }
+      rock += c;
+    }
+    t.face = Math.atan2(nx - t.x, nz - t.z);
+    if (rock > 0) {
+      t.job = 5;
+      t.hit = T.smash;
+      return;
+    }
+    // Somebody of its own in the way: it gives them a moment to get out of it, and walks on.
+    for (let i = 0; i < 4; i++) {
+      const o = this.occ.get(cellKey(nx + (i & 1), ny, nz + (i >> 1)));
+      if (!o || o === t) continue;
+      if (t.barT < 0) t.barT = this.time;
+      if (this.time - t.barT < 0.7) return;
+    }
+    t.barT = -1;
+    t.pi++;
+    const at = cellKey(t.x, t.y, t.z);
+    if (this.occ.get(at) === t) this.occ.delete(at);
+    t.fx = t.x;
+    t.fy = t.y;
+    t.fz = t.z;
+    t.x = nx;
+    t.y = ny;
+    t.z = nz;
+    t.mt = 0;
+    t.md = (1 + Math.abs(t.y - t.fy) * 0.4) / T.walk;
+    this.occ.set(k, t);
+    this.reserve(t);
+  }
+
+  /** The club goes through the rock where it is about to step: all of it that is in its way there. */
+  private trollBreaks(t: Trader, nx: number, ny: number, nz: number): void {
+    const w = this.world;
+    for (let i = 0; i < 12; i++) {
+      const x = nx + (i & 1), y = ny + (i >> 2), z = nz + ((i >> 1) & 1);
+      if (this.trollCell(x, y, z) !== 1) continue;
+      const id = w.real(x, y, z);
+      w.dig.set(x, y, z, false);
+      if ((id & 0x7f) === CAVERN) {
+        this.openCavern(x, y, z);
+        continue;
+      }
+      // (Most of it goes to dust; what there was in it of coal or ore lies there. And the hollow it leaves is as one the mountain made.)
+      const kind = YIELD[id];
+      w.set(x, y, z, AIR);
+      if (kind >= 0 && (isSeam(id) || this.rng.next() < 0.2)) this.layDown(t.x, t.y, t.z, kind, isSeam(id) ? SEAM_GIVES : 1);
+    }
+    this.events.push({ type: 'smash', x: nx + 1, y: ny + 1, z: nz + 1 });
+    this.events.push({ type: 'blow', x: nx + 1, y: ny + 1, z: nz + 1, what: 'crash' });
+  }
+
+  /**
+   * One who was struck down by the folk of a troll cave comes round. If one of the band is still on its feet near by, it
+   * gets up where it is; else they have thrown it out: it is some way from the mouth, and let be for a little.
+   */
+  private thrownOut(m: Mover): void {
+    const n = this.felledBy.get(m.id);
+    if (n === undefined) return;
+    this.felledBy.delete(m.id);
+    const d = this.dens[n], king = m === this.kingM;
+    if (!this.traders.some((t) => t.den === n && t.dead <= 0) || this.denFar(d, m.rx, m.rz) > DEN.leash) return;
+    for (const o of [this.kingM, ...this.dwarfs]) if (o !== m && this.fights(o) && Math.hypot(o.rx - m.rx, o.rz - m.rz) <= DEN.see) return;
+    const at = this.denOut(d, m);
+    if (!at) return;
+    this.spared.set(m.id, this.time + DEN.spare);
+    if (king) {
+      this.king.x = at[0] + 0.5;
+      this.king.y = at[1];
+      this.king.z = at[2] + 0.5;
+      this.kingWay.length = 0;
+      this.kingWi = 0;
+    } else {
+      const w = m as Dwarf;
+      this.dropTask(w);
+      this.putAt(w, at[0], at[1], at[2]);
+      w.rx = w.ox = at[0] + 0.5;
+      w.ry = w.oy = at[1];
+      w.rz = w.oz = at[2] + 0.5;
+      w.md = 0;
+      w.free = false;
+      this.go(w, []);
+    }
+    this.events.push({ type: 'thrown', king, name: king ? this.king.name : (m as Dwarf).name, x: at[0], y: at[1], z: at[2] });
+  }
+
+  /** A free place out of their sight before the mouth of a cave. */
+  private denOut(d: Den, m: Mover): [number, number, number] | null {
+    const { x, y, z, dir } = d.site, gen = this.world.gen;
+    if (d.out < 0) {
+      const f = this.nav.find(x - IN_X[dir], y, z - IN_Z[dir], (px, py, pz) => (gen.outdoors(px, py, pz) && Math.hypot(px - x, pz - z) >= DEN.out ? 1 : 0), false, 20000);
+      if (f && f.path.length > 0) d.out = f.path[f.path.length - 1];
+    }
+    return d.out < 0 ? null : this.freeNear(keyX(d.out), keyY(d.out), keyZ(d.out), m, 6);
+  }
+
+  /** For writing a game down: where each cave lies, whether it has been found, and who is left in it. */
+  densSaved(): number[][] {
+    return this.dens.map((d) => {
+      const s = d.site;
+      const folk = this.traders.filter((t) => t.den === d.n && t.dead <= 0), troll = folk.find((t) => t.troll);
+      const goblins = d.manned ? folk.length - (troll ? 1 : 0) : d.goblins, hp = d.manned ? (troll ? troll.hp : 0) : d.troll;
+      return [s.x, s.y, s.z, s.dir, s.floor, s.seed, s.cut, s.size, d.found ? 1 : 0, goblins, Math.round(hp * 10) / 10, d.done ? 1 : 0];
+    });
+  }
+
+  /** From a save: what had become of each of them. Those who are left are at home again, as soon as time goes on. */
+  restoreDens(rows: number[][]): void {
+    rows.forEach((r, i) => {
+      const d = this.dens[i];
+      if (!d) return;
+      d.found = r[8] === 1;
+      d.goblins = r[9];
+      d.troll = r[10];
+      d.done = r[11] === 1;
+      d.manned = d.done;
+      d.at = this.time;
+    });
+  }
+
   // ---- guards ----------------------------------------------------------------------------------------------
   //
   // While the dwarfs keep the gate, a dwarf is posted at every guard stand - it takes the armour and the
@@ -13864,11 +14411,14 @@ export class Game {
   /** Is this one of a band somebody for the guards: out from its fire, and not on its way off the land under the sky? */
   private hostile(t: Trader): boolean {
     if (!t.raid || t.dead > 0 || t.state === 11 || t.state === 12) return false;
+    // (Those of the troll caves only when they are after somebody, and that near the way in.)
+    if (t.den !== undefined) return t.state === 15 && Math.hypot(t.rx - this.doorX, t.rz - GATE_Z) <= GUARD.see;
     return t.state !== 13 || t.z < GATE_Z;
   }
 
   /** Is this one of a band under the mountain: past the gate? */
   private within(t: Trader): boolean {
+    if (t.den !== undefined) return !this.world.gen.outdoors(t.x, t.y, t.z);
     return t.z < GATE_Z - 1 || (t.z === GATE_Z - 1 && !this.world.gen.outdoors(t.x, t.y + 3, t.z));
   }
 
@@ -15145,7 +15695,7 @@ export class Game {
 
   /** Are any of them about? */
   get raiding(): boolean {
-    return this.traders.some((t) => t.raid);
+    return this.traders.some((t) => t.raid && t.den === undefined);
   }
 
   /** In at the open gate, and to the market. False if there is no way there by the gate. */
@@ -15243,7 +15793,7 @@ export class Game {
 
   /** Are any of those who rob still under the mountain - or still to come? */
   private raidersIn(): boolean {
-    return this.traders.some((r) => r.raid && r.z < GATE_Z - 1);
+    return this.traders.some((r) => r.raid && r.z < GATE_Z - 1 && r.den === undefined);
   }
 
   /**
@@ -15413,10 +15963,11 @@ export class Game {
       t.dead -= dt;
       return t.dead > 0;
     }
-    if (this.stepping(t, dt)) return true;
+    if (t.troll ? this.trollStep(t, dt) : this.stepping(t, dt)) return true;
     t.wx = t.owx = t.rx;
     t.wy = t.owy = t.ry;
     t.wz = t.owz = t.rz;
+    if (t.den !== undefined) return this.updateDenFolk(t, dt);
     if (this.fray(t, dt)) return true;
     if (t.state === 11 || t.state === 12) return this.atCamp(t, dt);
     if (t.state === 13) return this.offLand(t, dt);
@@ -15896,6 +16447,7 @@ export class Game {
     this.countTrades();
     // The small folk of the woods, of whom word came: now they are here, whatever has been shut against them since.
     this.tendCamps();
+    this.tendDens();
     this.mendDoors();
     this.tendGuards();
     if (this.gobDue >= 0 && this.time >= this.gobDue) {
@@ -16154,7 +16706,7 @@ export class Game {
     if (this.kingDigAt >= 0) this.kingDigs(dt);
     if (this.kingCup > 0) this.kingCups(dt);
     this.foes = 0;
-    for (const t of this.traders) if (t.raid && t.dead <= 0) this.foes++;
+    for (const t of this.traders) if (t.raid && t.dead <= 0 && t.state !== 14) this.foes++;
     this.kingWalk(dt);
     // The gate swings: open when it is not shut, and for any dwarf of the hold who comes up to it on its
     // way somewhere - or stands in the very doorway. One who only stands about near it does not hold it open.

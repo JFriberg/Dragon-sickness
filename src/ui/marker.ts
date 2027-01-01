@@ -482,7 +482,7 @@ export class Marker {
   private footOf(hit: Hit): Hit | null {
     const w = this.game.world;
     const x = hit.x + hit.nx, z = hit.z + hit.nz;
-    let y = hit.y;
+    let y = hit.y + hit.ny;
     while (y > hit.y - 8 && y > 2 && !SOLID[w.get(x, y - 1, z)]) y--;
     if (!SOLID[w.get(x, y - 1, z)]) return null;
     return { x, y: y - 1, z, nx: 0, ny: 1, nz: 0, t: hit.t, id: w.get(x, y - 1, z) };
@@ -996,7 +996,8 @@ export class Marker {
         gz = this.origin.z + this.dir.z * hit.t;
       }
       // (On a slope the side of a step is pressed on as often as the top of one: the ground at its foot is meant.)
-      if (hit && hit.ny === 0 && this.game.world.gen.outdoors(hit.x + hit.nx, hit.y, hit.z + hit.nz)) hit = this.footOf(hit);
+      // (And into the mouth of a cave it is its walls and its roof that are seen, and hardly its floor: that is meant, where they are pointed at.)
+      if (hit && (hit.ny === 0 ? this.game.world.gen.outdoors(hit.x + hit.nx, hit.y, hit.z + hit.nz) || this.game.nearDen(hit.x, hit.y, hit.z) : hit.ny < 0 && this.game.nearDen(hit.x, hit.y, hit.z))) hit = this.footOf(hit);
       if (!hit || hit.ny !== 1 || !this.game.nav.stands(hit.x, hit.y + 1, hit.z)) return;
       if (!(Math.floor(gx) === hit.x && Math.floor(gz) === hit.z)) {
         gx = hit.x + 0.5;
