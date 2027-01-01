@@ -15,7 +15,7 @@ import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } f
 import { RES_NAME, R_GOLD, R_MEAD } from './sim/blocks';
 import { GATE, GATES, GATE_IRON, GATE_X, GATE_Z, GROUND, MEAD, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
-import { A_FELL, DOOR_X, DOOR_Z, Game, type Body, type GameEvent } from './sim/game';
+import { A_FELL, DOOR_X, DOOR_Z, Game, doorHp, type Body, type GameEvent } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink, type Saying } from './ui/hud';
 import { Input } from './ui/input';
@@ -900,7 +900,7 @@ function hear(e: GameEvent): void {
       break;
     case 'join':
       sound.chime();
-      hud.toast(`${e.name} joined.`, 'good');
+      hud.toast(e.n > 1 ? `${e.n} dwarfs joined: ${e.name}.` : `${e.name} joined.`, 'good');
       break;
     case 'left':
       hud.toast(`${e.name} left.`);
@@ -1582,8 +1582,10 @@ function speak(titled: boolean, alpha: number): void {
   }
 
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
-  const bars: { id: number; x: number; y: number; part: number; kind?: string }[] = [];
-  const fight = game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
+  const bars: { id: number; x: number; y: number; part: number; kind?: string; text?: string }[] = [];
+  // (The gate, and any door within, that has been beaten on.)
+  const beaten = !titled && (game.gateStruckNow || [...game.structs.values()].some((s) => isDoor(s.kind) && s.built && (s.hurt > 0 || game.time - s.hurtAt <= GATE.settle)));
+  const fight = beaten || game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
   // (A piece on the armourer's bench: how far it has got.)
   const smithing = game.smithing;
   if (!titled && game.kingDigAt >= 0) {
@@ -1603,7 +1605,7 @@ function speak(titled: boolean, alpha: number): void {
   if (!titled && (game.fells.size > 0 || game.gatePlan || fight || smithing.length > 0 || game.lostMarks.length > 0)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
-    const put = (id: number, x: number, y: number, z: number, part: number, kind?: string): void => {
+    const put = (id: number, x: number, y: number, z: number, part: number, kind?: string, text?: string): void => {
       vSay.set(x, y, z);
       const far = vSay.distanceTo(c);
       if (far > 90 || far < 0.5) return;
@@ -1613,9 +1615,21 @@ function speak(titled: boolean, alpha: number): void {
       if (vSay.z > 1 || vSay.z < -1) return;
       const sx = (vSay.x * 0.5 + 0.5) * wd, sy = (-vSay.y * 0.5 + 0.5) * ht;
       if (sx < 30 || sx > wd - 30 || sy < 40 || sy > ht - 20) return;
-      bars.push({ id, x: sx, y: sy, part, kind });
+      bars.push({ id, x: sx, y: sy, part, kind, text });
     };
     if (fight) {
+      // A gate, or a door, that is beaten on: its life, whether the blows do anything to it or not.
+      if (game.gateStruckNow) {
+        const { hp, full } = game.gateLife, h = GATES[game.gateLevel].h;
+        put(-5000000, game.doorX, GROUND + h + 0.55, GATE_Z + 0.35, hp / full, 'gate', `${Math.ceil(hp)} / ${full}`);
+      }
+      for (const s of game.structs.values()) {
+        if (!isDoor(s.kind) || !s.built || (s.hurt <= 0 && game.time - s.hurtAt > GATE.settle)) continue;
+        const full = doorHp(s.kind), hp = s.broken ? 0 : Math.max(0, full - s.hurt), c = stage.camera.position;
+        // (On the side of it one looks from: it hangs in a wall.)
+        const ox = s.sx < s.sz ? Math.sign(c.x - s.x - 0.5) * 0.75 : 0, oz = s.sx < s.sz ? 0 : Math.sign(c.z - s.z - 0.5) * 0.75;
+        put(-5000001 - s.id, s.x + s.sx / 2 + ox, s.y + s.h - 0.35, s.z + s.sz / 2 + oz, hp / full, 'gate', `${Math.ceil(hp)} / ${full}`);
+      }
       // Whoever has been hurt: how much is left in it.
       for (const d of game.dwarfs) {
         if (!d.armed || d.hp >= WAR.hp) continue;

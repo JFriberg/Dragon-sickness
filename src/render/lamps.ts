@@ -208,8 +208,7 @@ export class Lamps {
     const t0 = performance.now();
     this.lv.fill(0);
     for (const d of game.dwarfs) this.seed(d.ox + (d.rx - d.ox) * alpha, d.oy + (d.ry - d.oy) * alpha + HANG, d.oz + (d.rz - d.oz) * alpha, CARRIED);
-    const v = game.visitor;
-    if (v) this.seed(v.ox + (v.rx - v.ox) * alpha, v.oy + (v.ry - v.oy) * alpha + HANG, v.oz + (v.rz - v.oz) * alpha, CARRIED);
+    for (const v of game.visitors) this.seed(v.ox + (v.rx - v.ox) * alpha, v.oy + (v.ry - v.oy) * alpha + HANG, v.oz + (v.rz - v.oz) * alpha, CARRIED);
     if (!own) this.seed(game.king.x, game.king.y + HANG, game.king.z, CARRIED);
     this.flood();
     this.cost += (performance.now() - t0 - this.cost) * 0.2;

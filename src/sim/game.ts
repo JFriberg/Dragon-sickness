@@ -6,7 +6,7 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, FIRE, CRENEL, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, JOIN, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { GoldHeap, HEAP, heapFloor } from './heap';
@@ -522,8 +522,9 @@ export interface Struct {
   open: boolean;
   /** A door: how far its leaves stand open as they are drawn, 0 shut to 1 open. */
   swing: number;
-  /** A door: how long it has been beaten on; and it has been beaten down, and hangs open until it is mended. */
+  /** A door: how much of its life it has lost, and when it was last beaten on; and it has been beaten down, and hangs open until it is mended. */
   hurt: number;
+  hurtAt: number;
   broken: boolean;
   used: number;
   /** A weapon rack: how many suits of armour, shields and spears stand on it. They are not in the stores: they are counted here. */
@@ -637,7 +638,7 @@ export type GameEvent =
   | { type: 'land'; x: number; y: number; z: number }
   | { type: 'cavern'; x: number; y: number; z: number }
   | { type: 'knock' }
-  | { type: 'join'; name: string }
+  | { type: 'join'; name: string; n: number }
   | { type: 'left'; name: string }
   | { type: 'unlock' }
   | { type: 'gate'; shut: boolean; by: string }
@@ -650,7 +651,7 @@ export type GameEvent =
   | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' | 'forced' }
   | { type: 'blow'; x: number; y: number; z: number; what: 'gate' | 'head' | 'wood' | 'crash' | 'shield' }
   /** Somebody is hit, and how hard: `who` has it - one of those who came to rob, one of the band, or the king. `after`: seconds until it lands (a bolt is a while on its way). */
-  | { type: 'hit'; x: number; y: number; z: number; n: number; who: 'foe' | 'band' | 'king'; after: number }
+  | { type: 'hit'; x: number; y: number; z: number; n: number; who: 'foe' | 'band' | 'king' | 'gate'; after: number }
   /** The king is sent somewhere, with those who follow him; a spear goes home; and somebody is struck down: one of the band (0), one who came to rob (1), one of the small folk of the woods (2). */
   | { type: 'order'; x: number; y: number; z: number; px: number; pz: number; ang: number }
   | { type: 'wall'; on: boolean; line: boolean }
@@ -692,8 +693,27 @@ export type GameEvent =
 const NAMES = [
   'Borrik', 'Dagna', 'Hroth', 'Kelda', 'Ulfa', 'Torvald', 'Brynja', 'Eikin', 'Grettir', 'Halla', 'Ingmar', 'Jorunn', 'Ketil', 'Lofn', 'Mundi',
   'Nanna', 'Orm', 'Ragna', 'Skadi', 'Tova', 'Ulrik', 'Vigdis', 'Yngvar', 'Asta', 'Bodil', 'Dyri', 'Embla', 'Gudrun', 'Hakon', 'Idunn', 'Sindri',
-  'Thrand', 'Runa', 'Svala', 'Geir', 'Alfhild', 'Brand', 'Eydis', 'Frodi', 'Gisla',
+  'Thrand', 'Runa', 'Svala', 'Geir', 'Alfhild', 'Brand', 'Eydis', 'Frodi', 'Gisla', 'Aslaug', 'Bersi', 'Dotta', 'Eirik', 'Finna', 'Gorm',
+  'Helga', 'Ivar', 'Jarl', 'Kari', 'Liv', 'Modi', 'Njal', 'Oddny', 'Rolf', 'Signy', 'Steinar', 'Thora', 'Ubbe', 'Vidar', 'Yrsa', 'Arni', 'Birla', 'Snorri',
 ];
+
+/** Names in a row, as one says them. */
+export const sayAll = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+
+/** The whole life of a door, or a gate within. */
+export const doorHp = (k: StructKind): number => (k === 'door' ? DOORS.hp.door : k === 'irongate' ? DOORS.hp.irongate : DOORS.hp.ingate);
+
+/**
+ * How many come to join on a day, the first being 1: as the first two weeks have it, and after that so many a
+ * week, each on a day of it that falls as it will - none on some days, and it may be all on one.
+ */
+export function joinsOn(seed: number, day: number): number {
+  if (day <= JOIN.days.length) return JOIN.days[day - 1] ?? 0;
+  const week = Math.floor((day - 1) / 7), rng = new RNG((seed ^ Math.imul(week + 1, 0x9e3779b1)) >>> 0);
+  let n = 0;
+  for (let i = 0; i < JOIN.week; i++) if (rng.int(7) === (day - 1) % 7) n++;
+  return n;
+}
 
 // What the valley folk say when they come round after a robbery: that they have been robbed, and whose fault it is.
 const ROBBED = [
@@ -943,11 +963,16 @@ export class Game {
   readonly rng: RNG;
   readonly dwarfs: Dwarf[] = [];
   /** Someone at the gate, asking to come in - or on the way there, or going away again. */
-  visitor: Dwarf | null = null;
-  /** True while the visitor stands at the gate waiting for an answer. */
+  visitors: Dwarf[] = [];
+  /** True while they stand at the gate waiting for an answer, all of them. */
   knocking = false;
   private knockLeft = 0;
-  nextKnock: number = DWARF.knockEvery;
+  /** How many are to come yet, of those whose day it has been; the last day whose newcomers were counted in; how many of them are to set out now, which way they come from, and when that is looked at again. */
+  joinOwed = 0;
+  joinDay = 1;
+  private joinSend = 0;
+  private joinSide = 0;
+  private joinNext = 0;
   time = 0;
 
   // What has been asked for.
@@ -1050,9 +1075,9 @@ export class Game {
   gatePlan: GatePlan | null = null;
   /** The gate has been beaten down: its leaves hang open, and it cannot be shut until it is mended. */
   gateBroken = false;
-  /** How much beating the shut gate has stood from those who can break it, in seconds of one of them at it; and when it was last beaten so. */
+  /** How much of its life the gate has lost to those who beat on it; and when a blow last fell on it, whether it did anything or not. */
   gateHurt = 0;
-  private gateHurtAt = -1000;
+  gateHurtAt = -1000;
   /** When it was last said that the tall folk cannot get in at so low a gate. */
   private lowSaid = -1000;
   /** The gate is shut: the dwarfs push through it, daylight and the king do not. */
@@ -1593,22 +1618,31 @@ export class Game {
     return Math.ceil(wood * GATE.mend);
   }
 
-  /** How far the shut gate is from giving under the blows of those who can break it: 0 whole, 1 down. */
-  get gateGiving(): number {
-    const holds = GATES[this.gateLevel].holds;
-    return holds > 0 && this.time - this.gateHurtAt <= GATE.settle ? Math.min(1, this.gateHurt / holds) : 0;
+  /** What is left of the life of the gate, and the whole of it. */
+  get gateLife(): { hp: number; full: number } {
+    const full = GATES[this.gateLevel].hp;
+    return { hp: this.gateBroken ? 0 : Math.max(0, full - this.gateHurt), full };
+  }
+
+  /** Is the life of the gate something to show: has it lost any, or has a blow fallen on it just now? */
+  get gateStruckNow(): boolean {
+    return this.gateLevel > 0 && (this.gateHurt > 0 || this.time - this.gateHurtAt <= GATE.settle);
   }
 
   /**
-   * One who is strong enough for this gate beats on it, for a moment of time. When it has stood all it
-   * can it gives: the leaves hang open, and it is not shut again until it has been mended. Says whether it gave.
+   * A blow on the shut gate. From one who is strong enough for it, it takes what it takes, and from another
+   * nothing: either is told. When it has no life left it gives: the leaves hang open, and it is not
+   * shut again until it has been mended. Says whether it gave.
    */
-  private batter(dt: number, by: 'raiders' | 'goblins'): boolean {
+  private batter(t: Trader): boolean {
     if (!this.gateShut || this.gateLevel < 1) return false;
-    if (this.time - this.gateHurtAt > GATE.settle) this.gateHurt = 0;
+    const by = t.gob ? 'goblins' : 'raiders';
+    const n = this.gateLevel <= (t.gob ? GOBLIN.breaks : RAID.breaks) ? (t.gob ? WAR.goblin : WAR.raider).hit : 0;
+    const { x0, x1 } = this.gateSpan();
+    this.events.push({ type: 'hit', x: Math.max(x0 + 0.3, Math.min(x1 + 0.7, t.rx)), y: GROUND - 0.6 + this.rng.next() * 0.9, z: GATE_Z + 0.15, n, who: 'gate', after: 0 });
     this.gateHurtAt = this.time;
-    this.gateHurt += dt;
-    if (this.gateHurt < GATES[this.gateLevel].holds - 1e-6) return false;
+    this.gateHurt += n;
+    if (this.gateHurt < GATES[this.gateLevel].hp - 1e-6) return false;
     this.gateHurt = 0;
     this.gateWant = -1;
     this.setGate(false, by);
@@ -1622,7 +1656,9 @@ export class Game {
    * A gate that was beaten down is hung again once those who did it are gone, of wood out of the stores:
    * a quarter of what it was built of. Until there is that much to spare it hangs open.
    */
-  private mendGate(): void {
+  private mendGate(dt: number): void {
+    // (Left alone, it comes back to itself.)
+    if (this.gateHurt > 0 && this.time - this.gateHurtAt > GATE.settle) this.gateHurt = Math.max(0, this.gateHurt - GATES[this.gateLevel].hp * GATE.regain * dt);
     if (!this.gateBroken) return;
     if (this.gateLevel < 1) {
       this.gateBroken = false;
@@ -3501,7 +3537,7 @@ export class Game {
     const across = dir >= 2;
     const s: Struct = {
       id: this.nextId++, kind, x, y, z, sx: across ? def.w : def.d, sz: across ? def.d : def.w, h: def.h, dir, key: cellKey(x, y, z),
-      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, swing: 0, hurt: 0, broken: false, used: -1000, arms: [0, 0, 0], cage: null, keeper: -1, keptAt: -1000, lost: false,
+      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, swing: 0, hurt: 0, hurtAt: -1000, broken: false, used: -1000, arms: [0, 0, 0], cage: null, keeper: -1, keptAt: -1000, lost: false,
     };
     this.structs.set(s.id, s);
     if (kind === 'market') this.market = s;
@@ -6041,8 +6077,7 @@ export class Game {
     for (const t of this.traders) if (t.x === x && t.z === z && y >= t.y && y <= t.y + 2) return true;
     const km = this.kingM;
     if (km.x === x && km.z === z && this.kingKey >= 0 && (km.y === y || km.y + 1 === y)) return true;
-    const v = this.visitor;
-    return !!v && v.x === x && v.z === z && (v.y === y || v.y + 1 === y);
+    return this.visitors.some((v) => v.x === x && v.z === z && (v.y === y || v.y + 1 === y));
   }
 
   /** Is anybody standing where something is about to be raised? */
@@ -6050,7 +6085,7 @@ export class Game {
     const inside = (m: Mover): boolean => m.x >= s.x && m.x < s.x + s.sx && m.z >= s.z && m.z < s.z + s.sz && m.y + 1 >= s.y && m.y < s.y + s.h;
     for (const d of this.dwarfs) if (inside(d)) return true;
     for (const t of this.traders) if (inside(t)) return true;
-    return !!this.visitor && inside(this.visitor);
+    return this.visitors.some(inside);
   }
 
   // ---- keeping out of each other's way -------------------------------------------------------------------
@@ -6082,7 +6117,7 @@ export class Game {
       if (m.md <= 0 && m.pi >= m.path.length) busy.add(k);
     };
     for (const d of this.dwarfs) put(d);
-    if (this.visitor) put(this.visitor);
+    for (const v of this.visitors) put(v);
     // (One of a band that was struck down lies on the floor: it is stepped over.)
     for (const t of this.traders) if (t.dead <= 0) put(t);
     // What goes before one of the tall folk, or stands beside it at its table, is in the way as it is itself.
@@ -6252,8 +6287,7 @@ export class Game {
     const k = this.king, now = this.time;
     const near = (m: Mover): boolean => Math.abs(m.rx - k.x) < 3 && Math.abs(m.rz - k.z) < 3 && m.ry - k.y < 1.3 && k.y - m.ry < (m.tall ? 2.4 : 1.3);
     for (const d of this.dwarfs) if (near(d)) out.push({ id: d.id, x: d.rx, y: d.ry, z: d.rz, r: BODY.dwarf, kind: now < d.thinT ? 1 : 0 });
-    const v = this.visitor;
-    if (v && near(v)) out.push({ id: v.id, x: v.rx, y: v.ry, z: v.rz, r: BODY.dwarf, kind: now < v.thinT ? 1 : 0 });
+    for (const v of this.visitors) if (near(v)) out.push({ id: v.id, x: v.rx, y: v.ry, z: v.rz, r: BODY.dwarf, kind: now < v.thinT ? 1 : 0 });
     for (const t of this.traders) {
       if (!near(t)) continue;
       // One who lies on the floor is stepped over.
@@ -6377,7 +6411,7 @@ export class Game {
     if (id === KING_ID) return this.kingM;
     for (const d of this.dwarfs) if (d.id === id) return d;
     for (const t of this.traders) if (t.id === id) return t;
-    return this.visitor && this.visitor.id === id ? this.visitor : null;
+    return this.visitors.find((v) => v.id === id) ?? null;
   }
 
   /** One is slipping past the other: neither is in the other's way until they are clear. */
@@ -6479,8 +6513,7 @@ export class Game {
         (e.side === 1 && e.x !== e.fx && e.z !== e.fz && e.x === tx && e.fz === tz && Math.abs(e.y - ty) <= 1));
     for (const d of this.dwarfs) if (test(d)) return d;
     for (const t of this.traders) if (test(t)) return t;
-    const v = this.visitor;
-    return v && test(v) ? v : null;
+    return this.visitors.find(test) ?? null;
   }
 
   /** Is somebody still on the way out of a cell, at one of two levels? */
@@ -6488,8 +6521,7 @@ export class Game {
     const test = (e: Mover): boolean => e.md > 0 && e.fx === x && e.fz === z && (e.fy === y0 || e.fy === y1) && e.mt < e.md * 0.75;
     for (const d of this.dwarfs) if (test(d)) return true;
     for (const t of this.traders) if (test(t)) return true;
-    const v = this.visitor;
-    return !!v && test(v);
+    return this.visitors.some(test);
   }
 
   /** Who keeps a mover from stepping into a cell just now, if anybody. */
@@ -9374,7 +9406,7 @@ export class Game {
       return false;
     };
     for (const d of this.dwarfs) if (d !== but && on(d)) return true;
-    if (this.visitor && on(this.visitor)) return true;
+    if (this.visitors.some(on)) return true;
     const k = this.king;
     return Math.floor(k.x) === x && Math.floor(k.z) === z && k.y >= y0 - 0.5 && k.y <= y1 + 0.5;
   }
@@ -9475,8 +9507,8 @@ export class Game {
     const k = this.king;
     const kingAt = part.get(cellKey(Math.floor(k.x), Math.floor(k.y + 0.01), Math.floor(k.z)));
     if (kingAt !== undefined && kingAt !== home) return 0;
-    if (this.visitor) {
-      const at = part.get(cellKey(this.visitor.x, this.visitor.y, this.visitor.z));
+    for (const v of this.visitors) {
+      const at = part.get(cellKey(v.x, v.y, v.z));
       if (at !== undefined && at !== home) return 0;
     }
     for (const d of this.dwarfs) {
@@ -11652,8 +11684,8 @@ export class Game {
       out.push(d.rx, d.rz, WAR.clear);
       who.push(d);
     }
-    const v = this.visitor;
-    if (v && close(v)) {
+    for (const v of this.visitors) {
+      if (!close(v)) continue;
       out.push(v.rx, v.rz, WAR.clear);
       who.push(v);
     }
@@ -11945,7 +11977,7 @@ export class Game {
       out.push(m.rx, m.rz, going ? m.x + 0.5 + m.ex : m.rx, going ? m.z + 0.5 + m.ez : m.rz);
     };
     for (const d of this.dwarfs) add(d);
-    if (this.visitor) add(this.visitor);
+    for (const v of this.visitors) add(v);
     for (const t of this.traders) {
       // (One who lies on the ground is stepped over.)
       if (t.state === 3 || t.dead > 0) continue;
@@ -13338,18 +13370,14 @@ export class Game {
     t.job = 5;
     t.door = s.id;
     t.hit -= dt;
-    let blow = false;
-    if (t.hit <= 0) {
-      t.hit = RAID.bangEvery * (0.8 + this.rng.next() * 0.4);
-      blow = true;
-      this.events.push({ type: 'blow', x: s.x, y: s.y + 1, z: s.z, what: 'gate' });
-    }
-    const holds = s.kind === 'door' ? DOORS.holds.door : s.kind === 'ingate' ? DOORS.holds.ingate : 0;
-    if (holds <= 0) return;
-    // (A plank door stands so many blows of those who rob, and no more: the small folk wear it down by being at it.)
-    if (s.kind === 'door' && !t.gob) s.hurt += blow ? holds / RAID.hits : 0;
-    else s.hurt += dt;
-    if (s.hurt < holds - 1e-6) return;
+    if (t.hit > 0) return;
+    t.hit = (t.gob ? WAR.goblin.every : RAID.bangEvery) * (0.8 + this.rng.next() * 0.4);
+    this.events.push({ type: 'blow', x: s.x, y: s.y + 1, z: s.z, what: 'gate' });
+    const n = s.kind === 'irongate' ? 0 : (t.gob ? WAR.goblin : WAR.raider).hit;
+    this.events.push({ type: 'hit', x: s.x + s.sx / 2 + (this.rng.next() - 0.5) * 0.7, y: s.y - 0.6 + this.rng.next() * 0.7, z: s.z + s.sz / 2, n, who: 'gate', after: 0 });
+    s.hurtAt = this.time;
+    s.hurt += n;
+    if (s.hurt < doorHp(s.kind) - 1e-6) return;
     s.hurt = 0;
     s.broken = true;
     s.on = false;
@@ -13888,11 +13916,12 @@ export class Game {
 
   /** Doors that were beaten down are hung again once nobody of a band is left about: for a quarter of the wood they were built of. */
   private mendDoors(): void {
-    if (this.foes > 0) return;
+    const foes = this.foes > 0;
     for (const s of this.structs.values()) {
-      if (!isDoor(s.kind) || !s.built) continue;
+      if (!isDoor(s.kind) || !s.built || (foes && s.broken)) continue;
       if (!s.broken) {
-        s.hurt = 0;
+        // (Once a second: left alone, it comes back to itself.)
+        if (s.hurt > 0 && this.time - s.hurtAt > GATE.settle) s.hurt = Math.max(0, s.hurt - doorHp(s.kind) * GATE.regain);
         continue;
       }
       let wood = 0;
@@ -14056,7 +14085,12 @@ export class Game {
             this.gateStruck = this.time;
             this.events.push({ type: 'blow', x: t.x, y: GROUND + 1, z: GATE_Z - 1, what: 'gate' });
           }
-          if (this.gateLevel <= GOBLIN.breaks) this.batter(dt, 'goblins');
+          // (Each of them strikes at its own pace.)
+          t.strikeT -= dt;
+          if (t.strikeT <= 0) {
+            t.strikeT = WAR.goblin.every * (0.85 + this.rng.next() * 0.3);
+            this.batter(t);
+          }
         }
         if (t.hit >= 1) {
           // (Once a second: is the way open now, and a place by the gold free?)
@@ -14263,62 +14297,131 @@ export class Game {
     }
   }
 
-  /** Somebody comes up the road, to ask at the gate whether there is room for one more. */
-  private sendVisitor(): void {
-    // Its number says which way it comes from - and goes back, if it is sent away.
-    const side = this.nextId & 1;
+  /**
+   * Those who come to join: so many on each day, as `JOIN` has it. They come up the road together by daylight, and
+   * ask at the gate. Who cannot come on the day - nobody joins a hold of ten that has no mead - comes later.
+   */
+  private tendJoins(dt: number): void {
+    for (const v of [...this.visitors]) this.updateDwarf(v, dt);
+    const today = this.days + 1;
+    if (this.joinDay < today && this.hour >= JOIN.at) {
+      for (let k = this.joinDay + 1; k <= today; k++) this.joinOwed += joinsOn(this.seed, k);
+      this.joinDay = today;
+      this.joinNext = this.time;
+    }
+    if (this.knocking) {
+      this.knockLeft -= dt;
+      if (this.knockLeft <= 0) this.answer(true);
+      return;
+    }
+    if (this.joinSend > 0) {
+      // One after another, out of the end of the road.
+      if (this.time < this.joinNext) return;
+      this.joinNext = this.time + 1.1;
+      const sent = this.sendVisitor();
+      if (sent === 'no') {
+        // No way to the gate: those who are not on the road yet stay at home for now.
+        this.joinOwed += this.joinSend;
+        this.joinSend = 0;
+        this.joinNext = this.time + JOIN.again;
+      } else if (sent === 'yes') this.joinSend--;
+      return;
+    }
+    if (this.visitors.length > 0) {
+      if (this.visitors.every((v) => v.task?.kind === 'visit' && v.task.stage === 1)) {
+        // All of them are at the gate.
+        this.knocking = true;
+        this.knockLeft = DWARF.knockWait;
+        this.events.push({ type: 'knock' });
+      }
+      return;
+    }
+    if (this.joinOwed <= 0 || this.time < this.joinNext || this.hour < JOIN.at || this.hour > JOIN.until) return;
+    this.joinNext = this.time + JOIN.again;
+    const room = DWARF.max - this.dwarfs.length;
+    if (room <= 0) {
+      // The hold is full.
+      this.joinOwed = 0;
+      return;
+    }
+    if (this.dwarfs.length >= MEAD.need && this.meadLeft <= 0) {
+      // Nobody joins a hold of ten that has no mead: said now and then, not every time.
+      if (this.time - this.noJoinSaid > DAY.len * 0.8) {
+        this.noJoinSaid = this.time;
+        this.events.push({ type: 'mead', what: 'nobody' });
+      }
+      return;
+    }
+    this.joinSend = Math.min(room, this.joinOwed);
+    this.joinOwed = 0;
+    this.joinSide = this.rng.int(2);
+    this.joinNext = this.time;
+  }
+
+  /** One of them sets out up the road, to ask at the gate whether there is room. `wait`: somebody is at the end of the road this moment. */
+  private sendVisitor(): 'yes' | 'no' | 'wait' {
+    const side = this.joinSide;
     const from = this.roadEnd(side);
-    if (!from) return;
+    if (!from) return 'no';
     const v = this.makeDwarf(from[0], from[1], from[2]);
     v.visitor = true;
     const at = this.freeNear(GATE_X, GROUND, GATE_Z + 1, v, 5) ?? [GATE_X, GROUND, GATE_Z + 1];
     const way = this.wayIn(side, at[0], at[1], at[2], false);
-    if (!way) return;
-    if (this.endTaken(way.from, way.path)) {
-      // Somebody is at the end of the road this moment: it sets out when they are out of the way.
-      this.nextKnock = this.time + 2;
-      return;
-    }
+    if (!way) return 'no';
+    if (this.endTaken(way.from, way.path)) return 'wait';
     v.task = { kind: 'visit', cell: -1, need: null, stage: 0 };
-    this.visitor = v;
+    this.visitors.push(v);
     this.go(v, way.path);
+    return 'yes';
   }
 
   private doVisit(v: Dwarf, t: Task): void {
     if (t.kind === 'leave') {
       // Gone down the road.
       this.gone(v);
-      this.visitor = null;
+      this.visitors = this.visitors.filter((o) => o !== v);
       return;
     }
     if (t.stage === 0) {
-      // At the gate.
+      // At the gate. (They knock when all of them are there.)
       t.stage = 1;
       v.face = Math.PI;
-      this.knocking = true;
-      this.knockLeft = DWARF.knockWait;
-      this.events.push({ type: 'knock' });
     }
   }
 
-  /** Let the one at the gate in, or send them away. */
+  /** Let those at the gate in, or send them away. */
   answer(accept: boolean): void {
-    const v = this.visitor;
-    if (!v || !this.knocking) return;
+    if (this.visitors.length === 0 || !this.knocking) return;
     this.knocking = false;
-    if (accept && this.dwarfs.length < DWARF.max) {
+    const names: string[] = [];
+    for (const v of accept ? [...this.visitors] : []) {
+      if (this.dwarfs.length >= DWARF.max) break;
       v.visitor = false;
       v.task = null;
       this.go(v, []);
       v.wait = 0.5;
-      this.visitor = null;
+      this.visitors.splice(this.visitors.indexOf(v), 1);
       this.dwarfs.push(v);
-      this.events.push({ type: 'join', name: v.name });
-      return;
+      names.push(v.name);
     }
-    this.events.push({ type: 'left', name: v.name });
-    v.task = { kind: 'leave', cell: -1, need: null, stage: 0 };
-    this.go(v, this.wayOut(v, v.id & 1), false);
+    if (names.length > 0) this.events.push({ type: 'join', name: sayAll(names), n: names.length });
+    if (this.visitors.length === 0) return;
+    this.events.push({ type: 'left', name: sayAll(this.visitors.map((v) => v.name)) });
+    for (const v of this.visitors) {
+      v.task = { kind: 'leave', cell: -1, need: null, stage: 0 };
+      this.go(v, this.wayOut(v, this.joinSide), false);
+    }
+  }
+
+  /** So many come to join, now if it is day and nothing keeps them: for the checks, and for scenes. */
+  expect(n: number): void {
+    this.joinOwed += n;
+    this.joinNext = this.time;
+  }
+
+  /** For the save: how many are still to come, those on the road among them. */
+  get joinsDue(): number {
+    return this.joinOwed + this.joinSend + this.visitors.filter((v) => v.task?.kind === 'visit').length;
   }
 
   /** A mover is no more: its place is free, and nobody is where it was. */
@@ -14715,8 +14818,8 @@ export class Game {
       if (t.job === 5) {
         this.gateStruck = this.time;
         this.events.push({ type: 'blow', x: t.x, y: GROUND + 1, z: GATE_Z - 1, what: 'gate' });
-        // A gate they are strong enough for gives at the tenth blow: then it hangs open, and they are in - if there is anything in there for them.
-        if (this.gateLevel >= 1 && this.gateLevel <= RAID.breaks && this.batter(GATES[this.gateLevel].holds / RAID.hits, 'raiders')) this.sayRaid('forced', 64);
+        // A gate they are strong enough for gives in the end - the plank door at the tenth blow: then it hangs open, and they are in, if there is anything in there for them.
+        if (this.batter(t)) this.sayRaid('forced', 64);
       }
     }
     if (this.time - this.raidShout >= RAID.shoutEvery && t.sayT <= 0 && this.rng.next() < dt * 1.5) {
@@ -15482,7 +15585,7 @@ export class Game {
       }
     }
     this.tendRacks();
-    this.mendGate();
+    this.mendGate(1); // (Once a second.)
     // Something is wanted that only a bench makes, and there is none - or no wood for ladders.
     if (short && this.time - this.lastHint > 120) {
       // Wood that is spoken for is wood on its way to the bench: only none at all is worth saying.
@@ -15659,25 +15762,7 @@ export class Game {
     this.kingLx += (leanX - this.kingLx) * lean;
     this.kingLz += (leanZ - this.kingLz) * lean;
     // Someone new at the gate, every so often.
-    const v = this.visitor;
-    if (v) {
-      this.updateDwarf(v, dt);
-      if (this.knocking) {
-        this.knockLeft -= dt;
-        if (this.knockLeft <= 0) this.answer(false);
-      }
-    } else if (this.time >= this.nextKnock) {
-      this.nextKnock = this.time + DWARF.knockEvery;
-      if (this.dwarfs.length >= DWARF.max) {
-        // The hold is full.
-      } else if (this.dwarfs.length >= MEAD.need && this.meadLeft <= 0) {
-        // Nobody joins a hold of ten that has no mead: said now and then, not every time.
-        if (this.time - this.noJoinSaid > DWARF.knockEvery * 2.5) {
-          this.noJoinSaid = this.time;
-          this.events.push({ type: 'mead', what: 'nobody' });
-        }
-      } else this.sendVisitor();
-    }
+    this.tendJoins(dt);
   }
 
   /** Plans that could be carried out now: there is a place for them and the stores can pay for them. */
