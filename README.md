@@ -110,7 +110,7 @@ keys. `Esc` again, or a click beside it, puts it away.
 |---|---|
 | `1` **Dig** | Flat, Up stairs, Down stairs |
 | `2` **Blocks** | Block, Pillar, Great pillar, Stairs, Battlement - of rock or of stone |
-| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Large stone furnace, Iron furnace, Gold furnace), Market, Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel, Lift |
+| `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Large stone furnace, Iron furnace, Gold furnace), **Market ▸** (Market, Timber hall, Stone hall), Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel, Lift |
 | `4` **Arms** | Armourer's bench, Weapon rack, King's rack, Guard stand, Crossbow stand |
 
 At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, gold ore,
@@ -595,6 +595,30 @@ goblins on their way (see *Night* and *Goblins* below).
   each is left; with its gold spent and its goods sold it packs up and goes. Gold that is
   earned wants a **treasury chest** that the dwarfs can get to: without one the game says
   so, and the coin is not put away.
+- **The market is built up twice** (`3` Build, Market ▸). It need not be pointed at: a click orders
+  it, and the dwarfs bring what it costs while the market goes on. What is brought shows as it comes:
+  a half-built hall is half there. Given up (a click on the market with that menu open), what was
+  brought is laid down in it; and a market that is taken down leaves all its halls cost on the floor.
+
+  | | | |
+  |---|---|---|
+  | **Timber hall** | 100 wood | Posts, trusses and rafters over the whole market, striped cloth for some of the roof and the walls, and a desk for a **manager**. |
+  | **Stone hall** | 200 stone, 200 wood | A floor of flags, pillars and piers of stone, walls and shelves of boards, a roof of shingles. The stands are **fixed**: a merchant brings its goods and no more. |
+
+  The two great posts of a hall hold the rock up over it: those of timber as far as a pillar
+  does, those of stone as far as a great pillar.
+- **The manager of the market** is a dwarf who keeps the desk and does nothing else. Click the manager, or the
+  desk: the list has each of the five trades, and how many times it is to be done - ten fewer to a
+  hundred more at a click, or **∞**, for always. The manager sees to it alone: goes to a
+  merchant, agrees on as many as it has the gold or the goods for and the stores can cover, carries
+  the goods over twenty at a time and brings back what is paid, and goes on to the next, until all
+  of it is done. No other dwarf helps with that. What the king orders of a merchant himself is
+  carried by everybody, as ever. **Let go**, the dwarf is free for other work, and the orders are kept until
+  somebody is **put to work** there again.
+- **In the stone hall the stands are never long empty.** When one merchant packs up, the next
+  sets out from the end of the road at once, by day and by night, as long as the gate is open and no
+  enemy is about - also on the day after a robbery. It takes the walk in, and no longer. Of a stand that is robbed
+  only the goods and the barrow are lost.
 - **Before there is a market** one travelling merchant comes along the road each day, by day,
   and stops before the way in for six minutes, a barrow of logs and kegs beside it. It does
   the same five trades, with the same five gold either way. Click it to trade. **No merchant
@@ -831,10 +855,10 @@ npm run build       # the game, built into dist/
 
 | Folder | |
 |---|---|
-| `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the shape of the great pile of gold (`heap.ts`), the numbers (`config.ts`) |
-| `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), the great pile of gold and the shine of it (`gold.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
+| `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), which cells the halls of the market take (`hall.ts`), the shape of the great pile of gold (`heap.ts`), the numbers (`config.ts`) |
+| `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the hall of the market (`hallView.ts`), the light they carry (`lamps.ts`), the great pile of gold and the shine of it (`gold.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
 | `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`), the land - its trees, what grows low, what lies on the ground, and the tiles the faces of its cells are laid with (`land.py`) - and the kit they are made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
-| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), the cave troll and what stands before its door (`troll.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor, the chest, and what lies in the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
+| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), the cave troll and what stands before its door (`troll.ts`), the halls of the market and where each part of them goes (`market.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor, the chest, and what lies in the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts`, `src/demo.ts`, `src/info.ts` | Keeping the game in the browser; sound, all of it made in code; the ready-made states below; and the page of numbers |
 | `scripts` | `simtest.ts`; `traffic.ts`, which measures how long thirty dwarfs take through one narrow place, and how often they change places to and fro; and `release.mjs`, which puts together what is published |
@@ -854,7 +878,9 @@ rows), `?demo=hoard`, `?demo=pile` and `?demo=greathoard` (a hoard that has spre
 hundred thousand), `?demo=cover` (a grand hall with a million coins in it, seen as on the page that lists the games), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=watch` (a balcony with battlements over the gate, two guard
 stands and two crossbow stands with the gate kept, a mead barrel, a wooden and a metal gate before a strongroom, and kegs in the
-stores), `?demo=den` (the king and his band before the door of a troll cave), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
+stores), `?demo=market`, `?demo=timberhall` and `?demo=stonehall` (a market with full stores beside it, as
+it is first and built up, with orders left with its manager), `?demo=timberplan` and `?demo=stoneplan` (the same, half
+built), `?demo=den` (the king and his band before the door of a troll cave), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
 standing, with a dozen idle dwarfs), `?demo=bowl` (a fire bowl burning in a hall with no other
 light, and one that is out), `?demo=ladders` (a pit marked in a hall's floor and a
 loft over it, with ladders in the stores), `?demo=lift` (a shaft twelve deep with a lift over

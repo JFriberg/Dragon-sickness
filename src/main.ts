@@ -13,14 +13,14 @@ import { U } from './render/shaders';
 import { TerrainView } from './render/terrainView';
 import { clearSave, loadGame, saveGame, savedAt, staleSave, type CameraState } from './save';
 import { RES_NAME, R_GOLD, R_MEAD } from './sim/blocks';
-import { DEN, GATE, GATES, GATE_IRON, GATE_X, GATE_Z, GROUND, MEAD, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
+import { DEN, GATE, GATES, GATE_IRON, GATE_X, GATE_Z, GROUND, HALLS, MEAD, MOUTH, SMELT, STRUCTS, TICK, TREE_CFG, WAR, WY, cellKey, isDoor } from './sim/config';
 import { PEAK_TOP, PEAK_X, PEAK_Z } from './sim/gen';
 import { A_FELL, DOOR_X, DOOR_Z, Game, doorHp, type Body, type GameEvent, type Trader } from './sim/game';
 import { SKY_MAX, skyOf } from './sim/world';
 import { Hud, type HudLink, type Saying } from './ui/hud';
 import { Input } from './ui/input';
 import { loading } from './ui/loading';
-import { Marker, gateCost } from './ui/marker';
+import { Marker, gateCost, hallCost, hallOf } from './ui/marker';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('view') as HTMLCanvasElement;
@@ -261,6 +261,10 @@ function wire(): void {
           (game.gates.some((g) => game.wayDown(g)) ? ' · the old gate is down: the way is open to all until the new one hangs' : '') +
           (game.gates.some((g) => g.x === game.gatePlan!.x && g.y === game.gatePlan!.y) ? '' : ` · a new entrance, ${game.gatePlan.y - GROUND} above the road`),
         short.length ? '' : 'good', 11);
+    } else if (n > 0 && hallOf(tool) && game.hallPlan) {
+      const def = HALLS[game.hallPlan.level];
+      const short = def.cost.filter(([k, c]) => game.total[k] < c).map(([k]) => RES_NAME[k].toLowerCase());
+      hud.toast(`${def.name}: ${hallCost(def.level)}${short.length ? ` · short of ${short.join(', ')}` : ''} · the market goes on meanwhile`, short.length ? '' : 'good', 9);
     } else if (walled > 0 && tool !== 'cancel' && tool !== 'remove') {
       hud.toast('An entrance is not walled up while it is in use: build another (Build, Gates), then take this one down.', 'bad', 9);
     } else if (spared > 0 && tool !== 'cancel' && tool !== 'remove') {
@@ -764,7 +768,13 @@ function useThing(): boolean {
     return true;
   } else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
   else if (s.kind === 'rack' || s.kind === 'kingrack') hud.openRack(s);
-  else if (isDoor(s.kind)) {
+  else if (s.kind === 'market') {
+    // The manager of the market, at his desk or on his way about.
+    hud.openBoss();
+    freeMouse();
+    sound.click();
+    return true;
+  } else if (isDoor(s.kind)) {
     // A door is worked where it hangs: no panel, and the mouse stays as it is.
     game.toggleDoor(s);
     return true;
@@ -1214,6 +1224,14 @@ function hear(e: GameEvent): void {
         if (game.gateLevel >= GATE.tall) hud.toast('Market open: click a trader to trade.', 'good', 10);
         else hud.toast(`Market built - but traders need the ${GATES[GATE.tall].name.toLowerCase()} (3, 5, 1).`, 'bad', 12);
       } else hud.toast('Market removed.', '', 4);
+      break;
+    case 'hall':
+      if (!e.done) {
+        if (game.market) sound.place(nearness(game.market.x + 10, game.market.y, game.market.z + 10));
+        break;
+      }
+      sound.chime();
+      hud.toast(e.level >= 3 ? 'The stone hall stands: its stands are fixed, and when a merchant packs up another sets out.' : 'The timber hall stands. Click its manager, or his desk, to leave larger orders with him.', 'good', 12);
       break;
     case 'trader':
       // The first to come is news; after that they come and go.

@@ -444,6 +444,35 @@ export const TRADE_NAME = ['Buys stone', 'Buys coal', 'Buys iron', 'Sells wood',
  */
 export const MERCHANT = { buys: 5, sells: 5, near: 2, hand: 1.6 };
 
+/** What a market is built up into, a level at a time: what each costs on top of the one before it, and the seconds a dwarf is at it with each load. */
+export interface HallDef {
+  level: number;
+  name: string;
+  cost: readonly (readonly [number, number])[];
+  blurb: string;
+}
+export const HALLS: readonly HallDef[] = [
+  { level: 0, name: 'No market', cost: [], blurb: '' },
+  { level: 1, name: 'Market', cost: [], blurb: 'A yard within a low wall. Merchants bring their own stalls.' },
+  { level: 2, name: 'Timber market hall', cost: [[R_WOOD, 100]], blurb: 'Posts and a roof frame of timber over the whole market, with striped cloth for a roof and for walls. A market manager has his desk in it.' },
+  { level: 3, name: 'Stone market hall', cost: [[R_STONE, 200], [R_WOOD, 200]], blurb: 'A floor and pillars of stone, walls of oak and a shingled roof. Six stands stand ready in it, and there is always a merchant on the way to an empty one.' },
+];
+export const HALL = {
+  /** The seconds a dwarf is at it with each load. */
+  work: 1.4,
+  /** A merchant sets out this often for a stand that is free, in a stone hall; and stays its time, give or take this part of it. */
+  every: 5,
+  spread: 0.25,
+};
+
+/**
+ * The market's manager: a dwarf who does nothing else. What is ordered of him he sees to with whichever
+ * merchants there are, for as long as it takes, and nobody else carries for him. `pack`: he carries more at a
+ * time than another does. `talk`: the seconds it takes him to agree on a trade. `spell`: how long he sits at
+ * his book before he looks up. `most`: the most of one thing that can be ordered of him, but for "always".
+ */
+export const MANAGER = { pack: 20, talk: 1.8, spell: 1.1, most: 9999 };
+
 /**
  * The merchant who travels the road alone, where there is no market yet: one a day. When in the day it
  * comes by (as a part of the day), how long it stops before the gate, and how far along the road from the

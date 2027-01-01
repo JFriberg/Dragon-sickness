@@ -90,6 +90,14 @@ chain), `thigh`, `shin` and `club`, about the joints in `J` - the same numbers a
 in the other. The plates of rock are laid on by rays against the hide (`Hull`, `lay`), so they follow it when
 that is made fatter. What stands before the door of a troll cave is `den.py`: two stakes and a midden.
 
+The halls a market is built up into are `market.py`, in parts: posts, trusses, rafters and cloth for the one of
+timber; piers, pillars, walls, shingles and flags for the one of stone; the stands, what lies on them, the desk, and
+the manager's hat (`cap`) and `mantle`. Each is modelled once, and `hall(level)` says where they go - the same
+places as `hallPlaces` in `src/art/market.ts`: what is changed in the one is changed in the other. Cloth is of two
+parts, a cream one and a white one (`…Dye`) that the game dyes. The oak and the stone are greyer than they look right
+in Blender: the light of lanterns is warm, and brings the yellow back by itself. `lineup(level)` sets a whole hall up
+to be looked at.
+
 Nothing built carries a glowing rune mark any more: the turquoise signs are out of `fittings.py`, `works.py`
 and `valley.py`. (The gold runes on the gate of the king are gold, and stay.)
 

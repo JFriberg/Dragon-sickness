@@ -1,7 +1,7 @@
 // Ready-made states of the game, for looking at and for testing: ?demo=hall and the like.
 import { IN_X, IN_Z } from './sim/dens';
 import { AIR, BLOCK, CRENEL, DUG, FINE, LADDER, LANTERN, PILLAR, PILLAR_BIG, R_ARMOUR, R_SHIELD, R_SPEAR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_STONE, R_TORCH, R_WOOD, STAIRS } from './sim/blocks';
-import { GATE_X, GATE_Z, GROUND, HOARD, TICK, cellKey } from './sim/config';
+import { GATE_X, GATE_Z, GROUND, HALLS, HOARD, TICK, cellKey, keyX, keyY, keyZ } from './sim/config';
 import { COIN_STEPS } from './art/hoard';
 import type { Game } from './sim/game';
 
@@ -38,6 +38,54 @@ function market(g: Game, hz: number): void {
   for (let y = GROUND; y <= GROUND + 4; y++) for (let q = 0; q < 4; q++) w.set(x0 + 9 + (q & 1), y, z0 + 9 + (q >> 1), PILLAR_BIG + q);
   g.stock(R_ROCK, 120);
   g.planStruct('market', x0, GROUND, z0 + 9, 1);
+}
+
+/**
+ * A market that stands, built up to a level - and, with `part`, so much of the next brought for it - with full
+ * stores beside it, and orders left with its manager.
+ */
+function marketHall(g: Game, back: number, level: number, part: number): void {
+  const hz = back - 10;
+  open(g, GATE_X - 1, GROUND, back - 9, GATE_X + 1, GROUND + 2, back);
+  open(g, GATE_X - 8, GROUND, hz - 16, GATE_X + 8, GROUND + 4, hz);
+  for (const px of [-5, 4]) for (const pz of [-4, -12]) {
+    for (let y = GROUND; y <= GROUND + 4; y++) for (let q = 0; q < 4; q++) g.world.set(GATE_X + px + (q & 1), y, hz + pz + (q >> 1), PILLAR_BIG + q);
+  }
+  for (const [x, z] of [[-8, -3], [-8, -13], [8, -3], [-3, -16], [3, -16]]) g.planBuild('lantern', { x0: GATE_X + x, y0: GROUND + 2, z0: hz + z, x1: GATE_X + x, y1: GROUND + 2, z1: hz + z });
+  for (const [k, p] of [...g.builds]) {
+    g.restorePlan(k, p.piece, p.id);
+    g.world.set(keyX(k), keyY(k), keyZ(k), LANTERN | DUG);
+    g.restoreLight(k, { kind: LANTERN, fuel: 4, burn: 900, lit: true });
+    g.builds.delete(k);
+    g.sites.set(keyX(k), keyY(k), keyZ(k), false);
+  }
+  yard(g, GATE_X - 6, hz - 2, 3);
+  yard(g, GATE_X - 1, hz - 7, 3);
+  yard(g, GATE_X - 1, hz - 13, 3);
+  yard(g, GATE_X + 6, hz - 2, 3);
+  for (const [k, n] of [[R_STONE, 240], [R_COAL, 90], [R_IRON, 60], [R_WOOD, 40]]) g.stock(k, n);
+  g.unlocked = true;
+  for (let i = g.dwarfs.length; i < 12; i++) {
+    const at = g.nav.nearestStand(GATE_X - 3 + (i % 7), GROUND, hz - 9 + Math.floor(i / 7), 4);
+    if (at) g.addDwarf(at[0], at[1], at[2]);
+  }
+  market(g, hz);
+  for (const k of [...g.builds.keys()]) {
+    g.world.set(keyX(k), keyY(k), keyZ(k), BLOCK);
+    g.sites.set(keyX(k), keyY(k), keyZ(k), false);
+    g.builds.delete(k);
+  }
+  run(g, 1.5);
+  if (level > 1) g.raiseHall(level);
+  if (part > 0) {
+    g.planHall(level + 1);
+    for (const [k, n] of HALLS[level + 1].cost) if (g.hallPlan) g.hallPlan.got[k] = Math.floor(n * part);
+  }
+  if (level > 1) {
+    g.orderMore(0, 12);
+    g.orderMore(1, 4);
+    g.orderAlways(3, true);
+  }
 }
 
 /** Where the camera stands in the `cover` scene, and what it looks at. */
@@ -186,7 +234,11 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
   const back = GATE_Z - 3;
   if (gate < 0 && (name === 'hall' || name === 'town' || name === 'watch' || name === 'lift')) gate = 3;
   if (gate > 0) g.raiseGate(gate);
-  if (name === 'tunnel') {
+  const halls: Record<string, readonly [number, number]> = { market: [1, 0], timberplan: [1, 0.55], timberhall: [2, 0], stoneplan: [2, 0.55], stonehall: [3, 0] };
+  if (halls[name]) {
+    if (gate < 0) g.raiseGate(3);
+    marketHall(g, back, halls[name][0], halls[name][1]);
+  } else if (name === 'tunnel') {
     g.markDig({ x0: GATE_X - 1, y0: GROUND, z0: back, x1: GATE_X + 1, y1: GROUND + 2, z1: back - 13 });
   } else if (name === 'heaps') {
     // A short way in, and what was dug out of it lying where it was set down: no stockpile yet.

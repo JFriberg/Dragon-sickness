@@ -8,6 +8,8 @@
 export const AIR = 0;
 /** A ladder, made fast to the wall beside it. A dwarf climbs it, and stands on the top of it. */
 export const LADDER = 1;
+/** Light in the air, with nothing of its own to be seen: from a lamp or a wheel of candles that hangs there, and is drawn by whoever draws the hall it hangs in. */
+export const GLOW = 2;
 export const TORCH = 3;
 export const LANTERN = 4;
 /** A natural hollow nobody has found yet. Dark, and treated as rock by everything that looks at it. */
@@ -191,6 +193,7 @@ for (const id of [SOIL, GRASS, STONE, COAL, IRON, GOLD, CRYSTAL, PATH, SNOW, MAG
 for (const dug of [0, DUG]) {
   EMIT_WARM[TORCH | dug] = 24;
   EMIT_WARM[LANTERN | dug] = 30;
+  EMIT_WARM[GLOW | dug] = 30;
   EMIT_WARM[FIRE | dug] = 26;
   EMIT_WARM[WORKS_LIT | dug] = 20;
   EMIT_WARM[WORKS_FIRE | dug] = 36;

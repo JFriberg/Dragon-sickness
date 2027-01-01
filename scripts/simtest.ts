@@ -5172,6 +5172,118 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   for (let i = 0; i < 4; i++) for (let y = 0; y < 3; y++) for (const q of [-1, 0, 1]) wide += PASS[w.get(mx + sx * (out + i) + sz * q, my + y, mz + sz * (out + i) + sx * q)];
   check('a troll that does not fit into a tunnel breaks the rock with its club until it does, and gets to whoever is at the end of it', smashed > 2 && struck > 0 && wide >= 20, `${smashed} blows at the rock, ${wide} of 36 cells open where 8 were; ${struck ? 'the king is hit' : 'the king is not got at'}`);
 }
+// ---- the market built up into a hall of timber, and the manager it gets ------------------------------
+{
+  let hg = new Game(7);
+  demo(hg, 'market', 0);
+  check('a market is built up a level at a time, and only where one stands', new Game(7).hallWhy(2) !== '' && hg.hallWhy(2) === '' && hg.hallWhy(3) !== '', hg.hallWhy(3));
+  check('a plain market has no manager', hg.market!.level === 1 && hg.keeperOf(hg.market!) === null);
+  hg.stock(R_WOOD, 100);
+  const wood = hg.total[R_WOOD];
+  check('the hall of timber is ordered', hg.planHall(2) === '' && hg.hallPlan !== null && hg.planHall(2) !== '');
+  const play = (seconds: number, until: () => boolean = () => false): number => {
+    let n = 0;
+    for (; n < seconds * 30 && !until(); n++) {
+      hg.hour = 0.3;
+      hg.tick(1 / 30);
+      apart(hg);
+      for (const e of hg.events) heard.push(e);
+      hg.events.length = 0;
+    }
+    return n / 30;
+  };
+  let heard: GameEvent[] = [];
+  play(20, () => hg.hallDone > 0.3);
+  // Given up, and ordered again: nothing of it is lost.
+  const held = (): number => hg.dwarfs.reduce((n, d) => n + d.pack[R_WOOD], 0), had = hg.hallPlan!.got[R_WOOD];
+  hg.cancelHall();
+  check('given up half-way, what was brought for it lies in the market', hg.hallPlan === null && had > 0 && hg.total[R_WOOD] + held() === wood, `${had} brought; ${hg.total[R_WOOD]} and ${held()} in hand, of ${wood} wood`);
+  hg.planHall(2);
+  play(4);
+  hg = reread(hg);
+  const t = play(240, () => hg.market!.level === 2);
+  check('the dwarfs carry a hundred wood to it, and it stands', hg.market!.level === 2 && hg.total[R_WOOD] <= wood - 100 + 20 && heard.some((e) => e.type === 'hall' && e.done), `after ${t.toFixed(0)} s, ${wood} wood before and ${hg.total[R_WOOD]} after`);
+  const m = (): Struct => hg.market!;
+  play(40, () => hg.keeperOf(m())?.act === A_TEND);
+  check('a dwarf takes the manager\'s desk, and stands at it', hg.keeperOf(m())?.act === A_TEND, hg.keeperOf(m()) ? hg.describe(hg.keeperOf(m())!) : 'nobody');
+  // Orders. They are seen to by him alone, with what merchants there are.
+  hg.orderMore(0, 4);
+  hg.orderMore(3, 1);
+  const stone = hg.total[R_STONE];
+  let helped = 0, agreed = 0;
+  for (let i = 0; i < 420 && hg.orderLeft(0) + hg.orderLeft(3) > 0; i++) {
+    play(1);
+    for (const d of hg.dwarfs) if (d.task && d.task.kind === 'trade' && d.id !== m().keeper) helped++;
+    agreed = Math.max(agreed, ...hg.traders.filter((q) => !q.raid).map((q) => q.own.asked[0]), 0);
+  }
+  check('what is ordered of the manager is done: he goes to the merchants, sells and buys, and carries it all', hg.orderLeft(0) === 0 && hg.orderLeft(3) === 0 && m().dealt[0] === 4 && m().dealt[3] === 1, `${m().dealt.join(',')} done, ${hg.orderLeft(0)} and ${hg.orderLeft(3)} left, at most ${agreed} agreed on at once`);
+  check('and nobody else carries any of it', helped === 0, `${helped} times somebody else did`);
+  check('the stone is gone from the stores, and there is gold for it', hg.total[R_STONE] === stone - 160, `${stone} before, ${hg.total[R_STONE]} after`);
+  // What the king orders of a merchant himself is carried by everybody, as ever.
+  play(200, () => hg.traders.some((q) => q.state === 1 && hg.tradeLeft(q, true) > 1));
+  const who = hg.traders.find((q) => q.state === 1 && hg.tradeLeft(q, true) > 1);
+  const r = who ? hg.trade(who.id, 1, 2) : { done: 0, why: 'nobody came' };
+  let others = 0;
+  for (let i = 0; i < 60 && who && who.asked[1] > 0; i++) {
+    play(1);
+    for (const d of hg.dwarfs) if (d.task && d.task.kind === 'trade' && d.id !== m().keeper) others++;
+  }
+  check('a trade the king agrees on himself is carried by the others', r.done === 2 && others > 0, `${r.done} ordered, ${others} seen at it ${r.why}`);
+  // For always; and let go.
+  hg.orderAlways(1, true);
+  check('an order can be for always', hg.orderLeft(1) === -1);
+  play(20);
+  hg = reread(hg);
+  check('the manager, his orders and what he has done are kept in a save', hg.market!.level === 2 && hg.orderLeft(1) === -1 && hg.market!.dealt[0] === 4 && hg.market!.on);
+  play(20, () => hg.keeperOf(m()) !== null);
+  const k = hg.keeperOf(m())?.id ?? -1;
+  hg.setManager(false);
+  play(3);
+  check('let go, he is a dwarf like another, and nobody takes the desk', hg.keeperOf(m()) === null && k >= 0 && hg.dwarfs.every((d) => d.post !== m().id) && hg.traders.every((q) => q.raid || q.own.asked.every((n) => n === 0)));
+  hg.setManager(true);
+  play(30, () => hg.keeperOf(m()) !== null);
+  check('wanted again, one comes', hg.keeperOf(m()) !== null);
+}
+// ---- the hall of stone: its stands are never long empty ----------------------------------------------
+{
+  let hg = new Game(7);
+  demo(hg, 'stonehall', 0);
+  const play = (seconds: number, until: () => boolean = () => false): number => {
+    let n = 0;
+    for (; n < seconds * 30 && !until(); n++) {
+      hg.hour = 0.3;
+      hg.tick(1 / 30);
+      apart(hg);
+      hg.events.length = 0;
+    }
+    return n / 30;
+  };
+  const here = (): number => hg.traders.filter((q) => !q.raid && !q.lone && q.state === 1).length;
+  const t = play(200, () => here() === 6);
+  check('every stand of a hall of stone is taken, one merchant close on the other', here() === 6, `${here()} of 6 after ${t.toFixed(0)} s`);
+  // (Nobody has anything agreed on with them, that they would wait for.)
+  hg.setManager(false);
+  const first = hg.traders.find((q) => q.state === 1)!;
+  const spot = first.spot;
+  first.t = 0;
+  play(3, () => first.state === 2);
+  play(20, () => hg.traders.some((q) => q.spot === spot && q.state === 0));
+  check('when one packs up another sets out at once to take the place', hg.traders.some((q) => q.spot === spot && q.state === 0) && first.state === 2);
+  const back = play(200, () => hg.traders.some((q) => q !== first && q.spot === spot && q.state === 1));
+  check('and has it before long', hg.traders.some((q) => q !== first && q.spot === spot && q.state === 1), `${back.toFixed(0)} s`);
+  hg = reread(hg);
+  play(2);
+  check('the hall of stone is kept in a save, with whoever is in it', hg.market!.level === 3 && here() >= 4, `${here()} at their stands`);
+  // The roof is carried by its pillars: the rock over the hall does not come down without the hold's own.
+  const m = hg.market!, fell = hg.support.fallen;
+  for (let y = m.y; y < m.y + 5; y++) for (let a = 9; a < 11; a++) for (let b = 9; b < 11; b++) hg.world.set(m.x + a, y, m.z + b, AIR | DUG);
+  play(12);
+  check('its pillars carry the rock over it, as great pillars do', hg.support.fallen === fell, `${hg.support.fallen - fell} fell`);
+  const stone = hg.total[R_STONE], wood = hg.total[R_WOOD];
+  hg.pointRemove(m.walls[0] & 255, m.walls[0] >> 16, (m.walls[0] >> 8) & 255);
+  play(1);
+  check('taken down, what it was built of lies on the floor', hg.total[R_STONE] >= stone + 200 && hg.total[R_WOOD] >= wood + 300, `${hg.total[R_STONE] - stone} stone, ${hg.total[R_WOOD] - wood} wood`);
+}
 
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);
 check('nor was anybody in the king, whom they walk round', nearKing >= 0.6, `${nearKing.toFixed(2)} of a cell from him at the nearest: ${nearKingAt}`);
