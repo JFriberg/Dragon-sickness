@@ -156,6 +156,14 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .panel .btns.step { align-items: center; }
 .panel .btns.step button { min-width: 26px; }
 .panel .btns.step .n { min-width: 22px; text-align: center; color: var(--gold); }
+/* The manager of the market: who is at the desk, and what is ordered of him. */
+#boss { width: min(500px, 94vw); }
+#boss .duty .what { display: block; overflow: hidden; text-overflow: ellipsis; }
+#boss .duty .what b { color: var(--gold); }
+#boss .duty .what .off { color: var(--dim); font-style: normal; }
+#boss .state { min-width: 54px; text-align: right; }
+#boss .btns.step .n { min-width: 30px; }
+#boss .btns.step button { padding: 3px 6px; }
 
 #cross { position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border: 1.5px solid rgba(255, 255, 255, 0.75); border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); }
 

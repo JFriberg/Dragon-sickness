@@ -117,6 +117,8 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   bench: line('<path d="M3 9h18M5 9v11M19 9v11M5 15h14"/>'),
   furnace: line('<path d="M5 21V9l7-5 7 5v12zM9 21v-5a3 3 0 0 1 6 0v5"/>'),
   market: line('<path d="M3 10l2-5h14l2 5M3 10a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0M5 13v7h14v-7"/>'),
+  hall2: line('<path d="M2 11l10-7 10 7M5 9.200V20M19 9.200V20M5 12h14M12 4v8M5 16l4-4M19 16l-4-4"/>'),
+  hall3: line('<path d="M2 10l10-7 10 7zM5 10v8M9.500 10v8M14.500 10v8M19 10v8M3 18h18v3H3z"/>'),
   yard: line('<rect x="3" y="12" width="8" height="8"/><rect x="13" y="12" width="8" height="8"/><rect x="8" y="4" width="8" height="8"/>'),
   gate: line('<path d="M4 21V11a8 8 0 0 1 16 0v10M12 3v18M3 21h18"/>'),
   kiln: line('<path d="M4 21v-7a8 8 0 0 1 16 0v7zM9 21v-4h6v4"/>'),
@@ -162,4 +164,5 @@ export const SUB_ICON: Readonly<Record<string, string>> = {
   light: line('<circle cx="12" cy="12" r="3.500"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100"/>'),
   treasury: RES_ICON[4],
   gates: TOOL_ICON.gate,
+  market: TOOL_ICON.market,
 };

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { ARMS_CARRY, BOW_STAND, CROSSBOW, CROSSBOW_FORE, HALBERD_GRIP, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
 import { GOBLIN_KINDS, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
+import { hallPart } from '../art/market';
 import { JOINT_T, denParts, trollParts, type TrollParts } from '../art/troll';
 import { IN_X, IN_Z } from '../sim/dens';
 import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from '../art/hoard';
@@ -19,6 +20,8 @@ import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PASS, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
 import { CHEST, DEN, FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, MEAD, PILE, RAID, SMELT, TICK, WAR, WX, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { Batch } from './batch';
+import { HallView } from './hallView';
 import { A_BUILD, A_CLIMB, A_DIG, A_DRINK, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_SIT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -83,71 +86,6 @@ interface GateView {
   swing: number;
   shake: number;
   age: number;
-}
-
-/** Many copies of one model, each with its own place, colour and light. */
-class Batch {
-  readonly mesh: THREE.InstancedMesh;
-  private lit: THREE.InstancedBufferAttribute;
-  n = 0;
-
-  constructor(private readonly src: THREE.BufferGeometry, private cap: number, private readonly mat: THREE.Material, private readonly parent: THREE.Object3D) {
-    this.lit = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-    this.mesh = this.make();
-  }
-
-  private make(): THREE.InstancedMesh {
-    const g = new THREE.BufferGeometry();
-    for (const name of ['position', 'normal', 'color', 'surf']) g.setAttribute(name, this.src.getAttribute(name));
-    this.lit.setUsage(THREE.DynamicDrawUsage);
-    g.setAttribute('iLit', this.lit);
-    const m = new THREE.InstancedMesh(g, this.mat, this.cap);
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.frustumCulled = false;
-    m.count = 0;
-    for (let i = 0; i < this.cap; i++) m.setColorAt(i, WHITE);
-    this.parent.add(m);
-    return m;
-  }
-
-  begin(): void {
-    this.n = 0;
-  }
-
-  /** Room for `n` copies: the batch is made again, bigger, if it has to be. */
-  reserve(n: number): void {
-    if (n <= this.cap) return;
-    this.parent.remove(this.mesh);
-    this.mesh.geometry.dispose();
-    this.mesh.dispose();
-    this.cap = Math.max(n, this.cap * 2);
-    this.lit = new THREE.InstancedBufferAttribute(new Float32Array(this.cap * 3), 3);
-    (this as { mesh: THREE.InstancedMesh }).mesh = this.make();
-  }
-
-  /** Twice as large, with what is in it: there is never somebody drawn without his legs for want of room. */
-  private grow(): void {
-    const was = this.mesh, lit = this.lit;
-    this.reserve(this.cap * 2);
-    (this.mesh.instanceMatrix.array as Float32Array).set(was.instanceMatrix.array as Float32Array);
-    if (was.instanceColor && this.mesh.instanceColor) (this.mesh.instanceColor.array as Float32Array).set(was.instanceColor.array as Float32Array);
-    (this.lit.array as Float32Array).set(lit.array as Float32Array);
-  }
-
-  add(m: THREE.Matrix4, sky: number, warm: number, cold: number, colour: THREE.Color = WHITE): void {
-    if (this.n >= this.cap) this.grow();
-    const i = this.n++;
-    this.mesh.setMatrixAt(i, m);
-    this.mesh.setColorAt(i, colour);
-    this.lit.setXYZ(i, sky, warm, cold);
-  }
-
-  end(): void {
-    this.mesh.count = this.n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
-    this.lit.needsUpdate = true;
-  }
 }
 
 /** Flat boxes of plain colour, for marks on the ground and in the air. */
@@ -422,6 +360,11 @@ export class ActorsView {
   private readonly trollPose = new Map<number, number[]>();
   private readonly stood = { x: 0, z: 0 };
   private readonly awnings: Batch;
+  /** The hall of the market; and what its manager wears: who he is, of those who are drawn, is said by `boss`. */
+  private readonly hall: HallView;
+  private readonly bossCap: Batch;
+  private readonly bossMantle: Batch;
+  private boss = false;
   private readonly barrows: Batch;
   // The same after a robbery, and the stars over whoever was knocked down in it.
   private readonly tableWrecks: Batch;
@@ -545,8 +488,10 @@ export class ActorsView {
     this.ownCup = new Batch(ml.cup, 1, mat, g);
     this.ownSleeve = new Batch(ml.cupSleeve, 1, mat, g);
     this.ownMead = new Batch(ml.cupMead, 1, mat, g);
+    this.bossCap = new Batch(hallPart('cap'), 1, mat, g);
+    this.bossMantle = new Batch(hallPart('mantle'), 1, mat, g);
     this.figures = [
-      this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.thigh, this.shin, this.boot, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
+      this.body, this.gear, this.head, this.bossCap, this.bossMantle, ...this.hats, ...this.beards, this.arm, this.hand, this.thigh, this.shin, this.boot, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
       this.helm, this.cuirass, this.armPlate, this.cuisse, this.greave, this.sabaton, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff, this.ownCup, this.ownSleeve, this.ownMead,
       this.halberd, this.crossbow, this.crossbowSpanned, this.mail, this.mailSleeve, this.mailHat,
     ];
@@ -583,6 +528,7 @@ export class ActorsView {
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
     this.rocks = new Batch(rock, 170, mat, g);
+    this.hall = new HallView(this.world, mat, g);
     const lib = propLib();
     this.barrows = new Batch(lib.barrow, 8, mat, g);
     this.tables = lib.tables.map((t) => new Batch(t, 8, mat, g));
@@ -1034,6 +980,17 @@ export class ActorsView {
         headYaw = 0.12 - down * 0.24;
         legA = 0.14;
         roll = (0.5 - down) * 0.05;
+      } else if (act === A_TEND && this.boss) {
+        // At his desk: the one hand goes along the line with the quill, and back for the next; the other lies on the book. Now and then he looks up.
+        const c = (time * 0.5 + id * 0.2) % 1, far = (time * 0.11 + id * 0.37) % 1;
+        const up = far > 0.8 ? Math.sin(((far - 0.8) / 0.2) * Math.PI) : 0;
+        const line = c < 0.8 ? c / 0.8 : 1 - (c - 0.8) / 0.2;
+        armR = -1.12 - Math.sin(time * 21) * 0.025 * (1 - up) * (c < 0.8 ? 1 : 0) - up * 0.12;
+        yawR = 0.42 - line * 0.34;
+        armL = -1.05;
+        lean = 0.1 - up * 0.07;
+        headPitch = 0.3 - up * 0.34;
+        headYaw = (0.1 - line * 0.16) * (1 - up) + Math.sin(time * 0.7) * 0.3 * up;
       } else if (act === A_TEND) {
         // At the fire: both hands in to it and out again, as with a rake; then a look at how it burns, a hand up against the heat.
         const c = (time * 0.42 + id * 0.31) % 1;
@@ -1193,7 +1150,11 @@ export class ActorsView {
     this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw);
     if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw);
     else if (bow) this.part(this.mailHat, 0, NY, 0, headPitch, WHITE, 1, headYaw);
-    else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
+    else if (this.boss) {
+      // The manager of the market: a broad hat with a feather in it, and a mantle with the chain of his office over his shoulders.
+      this.part(this.bossCap, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+      this.part(this.bossMantle, 0, 0, 0, 0, WHITE, chest);
+    } else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
     this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
     if (hold) {
@@ -1349,12 +1310,14 @@ export class ActorsView {
     const kind = d.task ? d.task.kind : '';
     // In its place in the block, out of doors, with the shields up: one of a wall of them.
     const set = d.armed && d.rank > 0 && game.formed && game.wall && d.free && d.stun <= 0;
+    this.boss = game.market !== null && d.post === game.market.id && game.market.keeper === d.id && !d.armed;
     const wall = this.walled(d.id, set ? 1 : 0, dt);
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
       loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed || d.guard, kind === 'arm' || kind === 'feed', wall, game.line ? 3 : d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
       false, d.md <= 0 && !d.task ? d.rest : d.act === A_DRINK && !d.load ? 4 : d.act === A_TEND && game.structs.get(d.post)?.kind === 'mint' ? -1 : 0, d.guard, d.bow ? Math.max(0, Math.min(1, d.shotT / (WAR.every * GUARD.reload))) : 0, d.bow,
     );
+    this.boss = false;
   }
 
   /** One piece of a villager: as `part`, with the light and the frame that are set. */
@@ -1626,10 +1589,12 @@ export class ActorsView {
       const st = game.stall(game.market, t.spot);
       const fs = Math.sin(st.face), fc = Math.cos(st.face);
       // Under the cudgels it jumps at every blow.
-      const jolt = this.stallJolt(game, t, time);
+      const jolt = this.stallJolt(game, t, time), own = game.market.level < 3;
       mO.makeRotationFromEuler(eT.set(jolt * 0.05, st.face, jolt * 0.035, 'YXZ')).setPosition(st.tx + 0.5 + fc * 0.5, game.market.y, st.tz + 0.5 - fs * 0.5);
-      this.tables[t.deal & 3].add(mO, this.lit[0], this.lit[1], this.lit[2]);
-      this.awnings.add(mO, this.lit[0], this.lit[1], this.lit[2], L.cloth);
+      if (own) {
+        this.tables[t.deal & 3].add(mO, this.lit[0], this.lit[1], this.lit[2]);
+        this.awnings.add(mO, this.lit[0], this.lit[1], this.lit[2], L.cloth);
+      }
       mO.makeRotationFromEuler(eT.set(0, st.face + 0.1, -jolt * 0.06, 'YXZ')).setPosition(st.x + 0.5 + fc - fs * 0.62, game.market.y, st.z + 0.5 - fs - fc * 0.62);
       this.barrows.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
@@ -1918,8 +1883,11 @@ export class ActorsView {
       const fs = Math.sin(st.face), fc = Math.cos(st.face);
       this.lightAt(st.tx, m.y, st.tz);
       mO.makeRotationY(st.face).setPosition(st.tx + 0.5 + fc * 0.5, m.y, st.tz + 0.5 - fs * 0.5);
-      this.tableWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2]);
-      this.awningWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2], villagerLook(look, false).cloth);
+      // (A stand of a hall of stone is not broken up so soon: only what was on it, and the barrow.)
+      if (m.level < 3) {
+        this.tableWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+        this.awningWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2], villagerLook(look, false).cloth);
+      }
       mO.makeRotationY(st.face + 0.1).setPosition(st.x + 0.5 + fc - fs * 0.62, m.y, st.z + 0.5 - fs - fc * 0.62);
       this.barrowWrecks.add(mO, this.lit[0], this.lit[1], this.lit[2]);
     }
@@ -2601,6 +2569,7 @@ export class ActorsView {
       this.seenStruct = game.structVersion;
       this.structAge = 0;
       this.rebuildStructs(game);
+      this.hall.rebuild(game, FRONT_TURN[game.market ? game.market.dir : 2]);
     }
     this.drawPresses(game);
     this.drawDoors();

@@ -3,10 +3,10 @@
 import './hud.css';
 import type { Quality } from '../render/stage';
 import { FINE, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
-import { ARMS, DAY, DWARF, GATE, GATES, GROUND, MERCHANT, RECIPES, STRUCTS, TRADES, WAR, pieceCost } from '../sim/config';
+import { ARMS, DAY, DWARF, GATE, GATES, GROUND, HALLS, MERCHANT, RECIPES, STRUCTS, TRADES, WAR, pieceCost } from '../sim/config';
 import { sayAll, type Game, type Struct, type Trader } from '../sim/game';
 import { GROUP_ICON, ICON, RES_ICON, SUB_ICON, TOOL_ICON } from './icons';
-import { GROUPS, isSub, toolKeys, type Marker, type ToolDef, type ToolId } from './marker';
+import { GROUPS, hallOf, isSub, toolKeys, type Marker, type ToolDef, type ToolId } from './marker';
 
 /** The keys that take a tool in hand, as they are shown. */
 const keysOf = (id: ToolId): string => toolKeys(id).map((n) => `<kbd>${n}</kbd>`).join('');
@@ -113,6 +113,13 @@ const costOf = (cost: readonly (readonly [number, number])[]): string => cost.ma
 function toolCost(t: ToolDef, fine: boolean, g: Game): string {
   if (t.piece) return costOf(pieceCost(t.piece, fine ? FINE : 0)) + (t.id === 'bigpillar' ? '<i>per quarter</i>' : t.id === 'stairs' ? '<i>per step</i>' : '');
   if (t.struct) return costOf(STRUCTS[t.struct].cost);
+  if (hallOf(t.id)) {
+    // What the hall wants; or how far it has got, while it is being built. One that stands costs nothing more.
+    const level = hallOf(t.id), plan = g.hallPlan;
+    if (g.market && g.market.level >= level) return '<i>stands</i>';
+    if (plan && plan.level === level) return HALLS[level].cost.map(([k, n]) => resHtml(k, Math.min(n, plan.got[k]), n)).join('');
+    return costOf(HALLS[level].cost);
+  }
   if (t.id === 'gate') {
     // The next gate, and what it wants; or how far the one being built has got.
     const next = g.nextGate, plan = g.gatePlan;
@@ -154,6 +161,14 @@ export class Hud {
   private readonly keepText: Text;
   /** How far the gate that is being built has got. */
   private readonly gateNote: HTMLElement;
+  private readonly boss: HTMLElement;
+  private readonly bossBtn: HTMLButtonElement;
+  private readonly bossDoes: Text;
+  private readonly bossHave: Text;
+  private readonly bossLeft: Text[] = [];
+  private readonly bossDone: Text[] = [];
+  private readonly bossRows: HTMLButtonElement[][] = [];
+  private lastHall = '';
   private readonly gateNoteText: Text;
   private readonly knockHead: HTMLElement;
   private lastGate = '';
@@ -574,6 +589,66 @@ export class Hud {
     this.tradeSay = new Text(say);
     this.trade.append(say);
     root.append(this.trade);
+
+    // The manager of the market: what he is to buy and sell, by and by, with whoever comes.
+    this.boss = el('div', 'p panel hide');
+    this.boss.id = 'boss';
+    const oHead = this.panelHead('Market manager', 'He sees to these orders by himself, with whatever merchants there are: he carries the goods over, as much as the stores can cover, and brings back what is paid. No other dwarf helps him.');
+    this.boss.append(oHead);
+    const duty = el('div', 'line duty');
+    const dWhat = el('div', 'what');
+    this.bossDoes = new Text(dWhat, true);
+    this.bossBtn = el('button');
+    this.bossBtn.onclick = () => {
+      link.press();
+      const m = link.game.market;
+      if (m) link.game.setManager(!m.on);
+      this.slow = 0;
+    };
+    duty.append(dWhat, this.bossBtn);
+    const bHave = el('div', 'have');
+    this.bossHave = new Text(bHave, true);
+    this.boss.append(duty, bHave);
+    TRADES.forEach((t, i) => {
+      const line = el('div', 'line');
+      const what = el('div', 'what');
+      what.innerHTML = `${resHtml(t.give, t.n)}<span class="arrow">→</span>${resHtml(t.get, t.m)}`;
+      const state = el('span', 'state');
+      state.title = 'How many times it has been done';
+      const btns = el('span', 'btns step');
+      const n = el('span', 'n');
+      this.bossLeft.push(new Text(n));
+      this.bossDone.push(new Text(state));
+      const row: HTMLButtonElement[] = [];
+      for (const by of [-10, -1, 0, 1, 10, 100]) {
+        if (by === 0) {
+          btns.append(n);
+          continue;
+        }
+        const b = el('button', '', by < 0 ? `−${-by}` : `+${by}`);
+        b.title = by < 0 ? `${-by} fewer` : `${by} more`;
+        b.onclick = () => {
+          link.press();
+          link.game.orderMore(i, by);
+          this.slow = 0;
+        };
+        row.push(b);
+        btns.append(b);
+      }
+      const ever = el('button', '', '∞');
+      ever.title = 'For always: as often as there is somebody to trade with, and the stores allow it';
+      ever.onclick = () => {
+        link.press();
+        link.game.orderAlways(i, link.game.orderLeft(i) >= 0);
+        this.slow = 0;
+      };
+      row.push(ever);
+      btns.append(ever);
+      this.bossRows.push(row);
+      line.append(what, state, btns);
+      this.boss.append(line);
+    });
+    root.append(this.boss);
 
     // Settings and help.
     this.menu = el('div', 'p hide');
@@ -1060,12 +1135,20 @@ export class Hud {
     this.slow = 0;
   }
 
+  /** The manager of the market: what he is to see to, and whether there is to be one. */
+  openBoss(): void {
+    this.closePanel();
+    this.boss.classList.remove('hide');
+    this.slow = 0;
+  }
+
   /** Shut whichever of them is open. False if none was. */
   closePanel(): boolean {
     const open = this.panelOpen;
     this.bench.classList.add('hide');
     this.trade.classList.add('hide');
     this.rack.classList.add('hide');
+    this.boss.classList.add('hide');
     this.rackOf = null;
     this.panelOf = null;
     return open;
@@ -1091,7 +1174,7 @@ export class Hud {
   }
 
   get panelOpen(): boolean {
-    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.rack.classList.contains('hide');
+    return !this.bench.classList.contains('hide') || !this.trade.classList.contains('hide') || !this.rack.classList.contains('hide') || !this.boss.classList.contains('hide');
   }
 
   /** The first screen. `when` is when a game was last saved, if one was; `stale`: there is one from an older version, that cannot be read. */
@@ -1157,6 +1240,8 @@ export class Hud {
     if (g.total[R_WOOD] < 4 && g.felled === 0 && g.fells.size === 0 && g.dug > 120) return 'Click a tree to chop it down';
     if (!g.market && g.total[R_ROCK] >= 150 && g.gateLevel < GATE.tall && !(g.gatePlan && g.gatePlan.level >= GATE.tall)) return `Traders need the ${GATES[GATE.tall].name.toLowerCase()} ${keysOf('gate')}`;
     if (!g.market && g.total[R_ROCK] >= 150) return `Market ${keysOf('market')} · hall 20 × 20 × 5`;
+    if (g.market && g.market.open && !g.hallPlan && g.market.level === 1 && g.traded >= 3) return `${HALLS[2].name} ${keysOf('hall2')} ${costOf(HALLS[2].cost)}`;
+    if (g.market && !g.hallPlan && g.market.level === 2 && g.traded >= 30) return `${HALLS[3].name} ${keysOf('hall3')} ${costOf(HALLS[3].cost)}`;
     return '';
   }
 
@@ -1236,6 +1321,13 @@ export class Hud {
         this.gateNote.title = `Building the ${GATES[plan.level].name.toLowerCase()}`;
         this.gateNoteText.set(ICON.hammer + GATES[plan.level].cost.map(([k, n]) => resHtml(k, Math.min(n, plan.got[k]), n)).join(''));
       }
+    }
+    // The hall the market is being built up into: what has come for it.
+    const hall = g.hallPlan;
+    const hallKey = `${g.market ? g.market.level : 0}:${hall ? hall.got.join(',') : ''}`;
+    if (hallKey !== this.lastHall) {
+      this.lastHall = hallKey;
+      this.lastGroup = -2;
     }
     this.knockHead.textContent = g.gateLevel > 0 ? 'A knock at the gate' : 'A call at the cave';
     this.gateText.set(`${g.gateShut ? ICON.lock : ICON.unlock}<kbd>G</kbd>`);
@@ -1362,6 +1454,24 @@ export class Hud {
                       : "The call is given at the king's rack"
           }</span>`,
         );
+      }
+    }
+    if (!this.boss.classList.contains('hide')) {
+      const m = g.market;
+      if (!m || m.level < 2) this.closePanel();
+      else {
+        const k = g.keeperOf(m);
+        this.bossDoes.set(!m.on ? '<em class="off">Off duty</em>' : k ? `<b>${k.name}</b> · ${g.describe(k)}` : 'Waiting for a dwarf who is free');
+        this.bossBtn.textContent = m.on ? 'Let go' : 'Put to work';
+        this.bossBtn.title = m.on ? 'The dwarf goes back to other work; the orders are kept' : 'One dwarf keeps the desk full time, and sees to the orders';
+        this.bossHave.set([R_STONE, R_COAL, R_IRON, R_GOLD, R_WOOD, R_MEAD].map((r) => resHtml(r, r === R_GOLD ? g.coins : g.total[r])).join(''));
+        TRADES.forEach((_, i) => {
+          const left = g.orderLeft(i), row = this.bossRows[i];
+          this.bossLeft[i].set(left < 0 ? '∞' : String(left));
+          this.bossDone[i].set(m.dealt[i] > 0 ? `done ${m.dealt[i]}` : '');
+          row[0].disabled = row[1].disabled = left === 0;
+          row[row.length - 1].classList.toggle('on', left < 0);
+        });
       }
     }
     if (!this.trade.classList.contains('hide')) {

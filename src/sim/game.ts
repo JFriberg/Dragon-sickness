@@ -1,16 +1,17 @@
 // The game itself: the mountain, the dwarfs, what they have been told to do, and what they have laid by.
 // Nothing in here knows about the screen; it can be run headless (scripts/simtest.ts).
 import {
-  AIR, BLOCK, BULK, BUSH, CAVERN, CLIMB, COAL, DIGGABLE, DUG, FINE, GATEWORK, GATE_SHUT, GOLD, GRASS, HARD, HOIST, IRON, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
+  AIR, BLOCK, BULK, BUSH, CAVERN, CLIMB, COAL, DIGGABLE, DUG, FINE, GATEWORK, GATE_SHUT, GLOW, GOLD, GRASS, HARD, HOIST, IRON, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
   PILLAR_BIG, RES_NAME, RUBBLE, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STAIR_DX,
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, FIRE, CRENEL, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, CAGE, CAMP, DAY, DEN, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, JOIN, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, CAGE, CAMP, DAY, DEN, DOORS, GATE_IRON, GUARD, HALL, HALLS, LAYER, MANAGER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, JOIN, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { IN_X, IN_Z, trollWay, type DenShape, type DenSite } from './dens';
 import { FACE_HALF } from './gen';
+import { DESKS, POSTS, STALLS, hallCells } from './hall';
 import { GoldHeap, HEAP, heapFloor } from './heap';
 import { Nav, type Found, type GoalFn } from './nav';
 import { RNG } from './rng';
@@ -44,7 +45,7 @@ export const A_HEW = 13;
 /** Sitting: a crossbow dwarf on the bench of its stand, the bow across its knees. */
 export const A_SIT = 14;
 
-export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'coins' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate' | 'arm' | 'tend' | 'trade' | 'drink' | 'guard';
+export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'hall' | 'manage' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'coins' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate' | 'arm' | 'tend' | 'trade' | 'drink' | 'guard';
 
 export interface Task {
   kind: TaskKind;
@@ -63,6 +64,15 @@ export interface Task {
   left?: number;
   /** For one who digs or sets a piece: which of the king's biddings it is at, if it is one of them. */
   bid?: Bidding | null;
+  /** A trade that the market's manager sees to by himself, and not one the king ordered of the merchant. */
+  own?: boolean;
+}
+
+/** What is ordered of a merchant, for each of the TRADES: how many times over; what it has been handed towards that; and what is on its way to it. */
+export interface Dealings {
+  asked: number[];
+  got: number[];
+  coming: number[];
 }
 
 /**
@@ -402,6 +412,8 @@ export interface Trader extends Mover {
   asked: number[];
   got: number[];
   coming: number[];
+  /** And the same of what the market's manager has agreed with it, which he carries by himself: with what it has been paid for and he has yet to fetch. */
+  own: Dealings & { due: number[] };
   /** Of one who came out of the woods: the camp it belongs to, by number, or -1. */
   camp: number;
   /** Of one who is beating on a door within: the door, by number, or -1. */
@@ -559,6 +571,12 @@ export interface Struct {
   lost: boolean;
   /** A lift: its cage. (None while it is to be taken down, once nobody is in it.) */
   cage: Cage | null;
+  /** A market: what it is built up into (see `HALLS`), and in which of the places for it the manager's desk stands. */
+  level: number;
+  desk: number;
+  /** A market: what its manager has standing orders for - how many more times each of the TRADES is to be done, or -1 for always - and how often he has done each. */
+  standing: number[];
+  dealt: number[];
 }
 
 /** The cage of a lift: where it is, and what it is about. */
@@ -679,6 +697,7 @@ export type GameEvent =
   | { type: 'gateBroken'; by: 'raiders' | 'goblins' }
   | { type: 'gateMended'; wood: number }
   | { type: 'timber'; level: number }
+  | { type: 'hall'; level: number; done: boolean }
   | { type: 'dusk'; market: boolean; kept: boolean }
   | { type: 'dawn'; robbed: boolean }
   | { type: 'raid'; what: 'come' | 'shut' | 'in' | 'robbed' | 'opened' | 'gone' | 'struck' | 'woke' | 'forced' }
@@ -974,15 +993,16 @@ export function slopeLayers(ax: number, az: number, width: number, y0: number, h
   return out;
 }
 
-/** The places for a trader's table within the market wall: across, in from the front, and the way the table lies from the trader. */
-const STALLS: readonly (readonly [number, number, number, number])[] = [
-  [3, 6, 1, 0], [3, 13, 1, 0], [7, 16, 0, -1], [12, 16, 0, -1], [16, 13, -1, 0], [16, 6, -1, 0],
-];
-
 /** A stroke of the axe, in seconds: a tree is felled a stroke at a time. */
 const FELL_STROKE = 0.5;
 /** How far a step up or down has got, by how far the move has: taken in the first or the last half of it, as a foot would. */
 const foot = (rise: number, s: number): number => (rise > 0 ? Math.min(1, s * 1.8) : Math.max(0, s * 1.8 - 0.8));
+
+/** Nothing agreed on yet. */
+const dealings = (): Dealings & { due: number[] } => {
+  const none = (): number[] => new Array(TRADES.length).fill(0);
+  return { asked: none(), got: none(), coming: none(), due: none() };
+};
 
 /** Something laid out four-square that faces one of four ways: the market, or where one would stand. */
 interface Frame {
@@ -2792,9 +2812,16 @@ export class Game {
   /** How many more of a kind a dwarf can take up. */
   private roomIn(d: Dwarf, kind: number): number {
     const b = BULK[kind];
-    if (b === 1) return Math.max(0, DWARF.pack - d.load);
+    const pack = this.packOf(d);
+    if (b === 1) return Math.max(0, pack - d.load);
     const others = d.load - Math.ceil(d.pack[kind] / b);
-    return Math.max(0, (DWARF.pack - others) * b - d.pack[kind]);
+    return Math.max(0, (pack - others) * b - d.pack[kind]);
+  }
+
+  /** How much a dwarf carries at a time: the market's manager more than the others. */
+  private packOf(d: Dwarf): number {
+    const m = this.market;
+    return m && m.keeper === d.id && d.post === m.id ? MANAGER.pack : DWARF.pack;
   }
 
   // ---- what lies about -----------------------------------------------------------------------------------
@@ -3006,7 +3033,7 @@ export class Game {
         hit.add(s);
         return;
       }
-      if (this.marketWalls.has(key) || this.marketLamps.has(key)) {
+      if (this.marketCell(key)) {
         market = true;
         return;
       }
@@ -3046,9 +3073,9 @@ export class Game {
     return n;
   }
 
-  /** Is this cell part of the market: its wall, built or only planned, or one of its lamps? */
+  /** Is this cell part of the market: its wall, built or only planned, one of its lamps, or something of the hall it was built up into? */
   marketCell(key: number): boolean {
-    return this.marketWalls.has(key) || this.marketLamps.has(key);
+    return this.marketWalls.has(key) || this.marketLamps.has(key) || this.hall.has(key);
   }
 
   /** Is there something in this cell that the dwarfs made, and could take away again? */
@@ -3056,7 +3083,7 @@ export class Game {
     const key = cellKey(x, y, z);
     const s = this.structAt.get(key);
     if (s) return s.built && !s.remove;
-    if (this.hoardAt(key) || this.marketWalls.has(key) || this.marketLamps.has(key)) return true;
+    if (this.hoardAt(key) || this.marketCell(key)) return true;
     const id = this.world.get(x, y, z);
     return !NATURAL[id] && id !== RUBBLE && removable(id) && !this.world.dig.has(x, y, z);
   }
@@ -3183,6 +3210,8 @@ export class Game {
     const takesIn = (g: { x: number; y: number }): boolean =>
       Math.max(b.x0, b.x1) >= g.x - 2 && Math.min(b.x0, b.x1) <= g.x + 2 && Math.max(b.y0, b.y1) >= g.y && Math.min(b.y0, b.y1) <= g.y + 5 && Math.max(b.z0, b.z1) >= GATE_Z - 2 && Math.min(b.z0, b.z1) <= GATE_Z;
     if (this.gatePlan && takesIn(this.gatePlan) && this.cancelGate()) n++;
+    // And the hall the market was being built up into, if it takes in a cell of the market.
+    if (this.hallPlan && this.marketHas(b.x0, b.y0, b.z0) && this.cancelHall()) n++;
     for (const g of this.gates) {
       if (!g.remove || !takesIn(g)) continue;
       this.keepWay(g);
@@ -3699,9 +3728,23 @@ export class Game {
   /** The lanterns of the market: one on each post of its wall. They are the traders' own, need no coal, and burn while it is open. */
   private readonly marketLamps = new Set<number>();
 
+  /** What the market is being built up into, and what has been brought for it so far; and the cells that is brought to. */
+  hallPlan: { level: number; got: number[] } | null = null;
+  private readonly hallSites = new Set<number>();
+  /** The cells that the hall takes up, by what each of them is: 0 nobody walks through it, 1 a light hangs there. */
+  private readonly hall = new Map<number, number>();
+  /** Not all of them are as they should be yet: somebody was in the way. */
+  private hallLoose = false;
+
   /** Light the market's lanterns, or put them out. */
   private lightMarket(on: boolean): void {
     const w = this.world;
+    for (const [key, what] of this.hall) {
+      if (what !== 1) continue;
+      const x = keyX(key), y = keyY(key), z = keyZ(key);
+      const here = w.get(x, y, z), b = here & 0x7f;
+      if (isVoid(here) && (b === AIR || b === GLOW)) w.set(x, y, z, (on ? GLOW : AIR) | DUG);
+    }
     for (const key of this.marketLamps) {
       const x = keyX(key), y = keyY(key), z = keyZ(key);
       const here = w.get(x, y, z);
@@ -3918,7 +3961,7 @@ export class Game {
     const across = dir >= 2;
     const s: Struct = {
       id: this.nextId++, kind, x, y, z, sx: across ? def.w : def.d, sz: across ? def.d : def.w, h: def.h, dir, key: cellKey(x, y, z),
-      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, swing: 0, hurt: 0, hurtAt: -1000, broken: false, used: -1000, arms: [0, 0, 0], cage: null, keeper: -1, keptAt: -1000, lost: false,
+      built: false, remove: false, got: new Array(R_COUNT).fill(0), held: 0, coal: 0, made: 0, t: 0, heat: 0, on: true, lit: false, walls: [], open: false, level: kind === 'market' ? 1 : 0, desk: -1, standing: kind === 'market' ? new Array(TRADES.length).fill(0) : [], dealt: kind === 'market' ? new Array(TRADES.length).fill(0) : [], swing: 0, hurt: 0, hurtAt: -1000, broken: false, used: -1000, arms: [0, 0, 0], cage: null, keeper: -1, keptAt: -1000, lost: false,
     };
     this.structs.set(s.id, s);
     if (kind === 'market') this.market = s;
@@ -5655,15 +5698,17 @@ export class Game {
    */
   private tendPosts(): void {
     for (const s of this.structs.values()) {
-      if (!this.keptKind(s.kind) || (this.untended && s.kind !== 'smithy')) continue;
+      // (A market that has been built up into a hall has a manager for as long as he is wanted: he has nothing else to do.)
+      const hall = s.kind === 'market' && s.level >= 2;
+      if (!hall && (!this.keptKind(s.kind) || (this.untended && s.kind !== 'smithy'))) continue;
       let k = s.keeper >= 0 ? this.byId(s.keeper) : null;
       if (k && (k.post !== s.id || k.armed || k.called || k.visitor)) {
         if (k.post === s.id) k.post = -1;
         k = null;
       }
       if (!k) s.keeper = -1;
-      const live = s.built && !s.remove && (SMELT[s.kind] ? s.on : true);
-      const wants = live && this.postWants(s, k);
+      const live = s.built && !s.remove && (hall ? s.on && s.open : SMELT[s.kind] ? s.on : true);
+      const wants = live && (hall || this.postWants(s, k));
       if (wants) s.keptAt = this.time;
       if (k) {
         if (!live || this.time - s.keptAt > KEEP.linger) {
@@ -5687,7 +5732,9 @@ export class Game {
       }
       if (!best) continue;
       // It has to be able to get there: one that cannot is not asked again for a while, and another is tried next time.
-      const way = this.nav.find(best.x, best.y, best.z, this.besideGoal(s, best), false, 9000, s.x, s.y, s.z);
+      const way = hall
+        ? this.nav.find(best.x, best.y, best.z, this.deskGoal(s, best), false, 20000, this.deskAt(s).hx, s.y, this.deskAt(s).hz)
+        : this.nav.find(best.x, best.y, best.z, this.besideGoal(s, best), false, 9000, s.x, s.y, s.z);
       if (!way) {
         best.feedFail = this.time;
         continue;
@@ -5745,6 +5792,7 @@ export class Game {
       this.leavePost(d);
       return false;
     }
+    if (s.kind === 'market') return this.manage(d, s);
     // Somebody else has it in hand - it is being looked at, or taken down: in a moment, then.
     const c = this.claims.get(s.key);
     if (c !== undefined && c !== d.id) return false;
@@ -5930,6 +5978,10 @@ export class Game {
       else if (takeDown && this.world.get(x, y, z) === BLOCK) this.world.dig.set(x, y, z, true);
     }
     for (const t of this.traders) if (t.state < 2) this.sendHome(t);
+    if (this.hallPlan) this.cancelHall();
+    this.clearHall(m);
+    const k = this.keeperOf(m);
+    if (k) this.leavePost(k);
     if (m.open) this.events.push({ type: 'market', open: false });
     this.marketWalls.clear();
     this.nav.noTall.clear();
@@ -5974,7 +6026,7 @@ export class Game {
     let n = buys ? who.purse : who.wares;
     for (let i = 0; i < TRADES.length; i++) {
       const t = TRADES[i];
-      if ((t.get === R_GOLD) === buys) n -= who.asked[i] * (buys ? t.m : t.n);
+      if ((t.get === R_GOLD) === buys) n -= (who.asked[i] + who.own.asked[i]) * (buys ? t.m : t.n);
     }
     return Math.max(0, n);
   }
@@ -5986,7 +6038,7 @@ export class Game {
     const n = Math.min(times, who.asked[deal]);
     if (n <= 0) return 0;
     who.asked[deal] -= n;
-    this.handBack(who, deal);
+    this.handBack(who, who, deal);
     this.countTrades();
     this.workVersion++;
     this.structVersion++;
@@ -5994,11 +6046,11 @@ export class Game {
   }
 
   /** What a merchant was handed towards a trade that is not asked for any more is set down before it again: nothing is lost. */
-  private handBack(who: Trader, deal: number): void {
+  private handBack(who: Trader, of: Dealings, deal: number): void {
     const t = TRADES[deal];
-    const over = who.got[deal] - who.asked[deal] * t.n;
+    const over = of.got[deal] - of.asked[deal] * t.n;
     if (over <= 0) return;
-    who.got[deal] -= over;
+    of.got[deal] -= over;
     this.layDown(who.x, who.y, who.z, t.give, over);
   }
 
@@ -6007,9 +6059,22 @@ export class Game {
     for (let i = 0; i < TRADES.length; i++) {
       if (who.asked[i] <= 0 && who.got[i] <= 0) continue;
       who.asked[i] = 0;
-      this.handBack(who, i);
+      this.handBack(who, who, i);
     }
+    this.endOwn(who);
     this.workVersion++;
+  }
+
+  /** What the manager had agreed with a merchant is off: it is left with him again, for the next one. What was paid for and not fetched is set down. */
+  private endOwn(who: Trader): void {
+    const m = this.market, own = who.own;
+    for (let i = 0; i < TRADES.length; i++) {
+      if (m && own.asked[i] > 0 && m.standing[i] >= 0) m.standing[i] += own.asked[i];
+      own.asked[i] = 0;
+      this.handBack(who, own, i);
+      if (own.due[i] > 0) this.layDown(who.x, who.y, who.z, TRADES[i].get, own.due[i]);
+      own.due[i] = 0;
+    }
   }
 
   /** How many trades wait for something to be carried to a merchant, that there is some of to carry: counted once a second. */
@@ -6018,8 +6083,8 @@ export class Game {
   traded = 0;
 
   /** What is still to be brought to a merchant for one of its trades: not what it has been handed, nor what is on its way. */
-  private tradeWant(who: Trader, i: number): number {
-    return who.asked[i] * TRADES[i].n - who.got[i] - who.coming[i];
+  private tradeWant(of: Dealings, i: number): number {
+    return of.asked[i] * TRADES[i].n - of.got[i] - of.coming[i];
   }
 
   private countTrades(): void {
@@ -6046,25 +6111,30 @@ export class Game {
       if (who.raid || who.state !== 1) continue;
       for (let i = 0; i < TRADES.length; i++) {
         if (who.asked[i] <= 0) continue;
-        const t = TRADES[i];
-        const want = this.tradeWant(who, i);
-        if (want <= 0) continue;
-        const bring = Math.min(want, d.pack[t.give] + this.roomIn(d, t.give), d.pack[t.give] + this.avail(t.give));
-        if (bring <= 0) continue;
-        const need = new Array(R_COUNT).fill(0);
-        need[t.give] = bring;
-        const short = bring - d.pack[t.give];
-        if (short > 0) {
-          d.res[t.give] = short;
-          this.reserved[t.give] += short;
-        }
-        who.coming[i] += bring;
-        d.task = { kind: 'trade', cell: -1, need, stage: 0, who: who.id, recipe: i };
-        this.go(d, []);
-        return true;
+        if (this.carryFor(d, who, i, false)) return true;
       }
     }
     return false;
+  }
+
+  /** It takes on a load for a trade: what is still wanted for it, as far as it can carry that and there is any. `own`: for the manager's side of it. */
+  private carryFor(d: Dwarf, who: Trader, i: number, own: boolean): boolean {
+    const t = TRADES[i], of = own ? who.own : who;
+    const want = this.tradeWant(of, i);
+    if (want <= 0) return false;
+    const bring = Math.min(want, d.pack[t.give] + this.roomIn(d, t.give), d.pack[t.give] + this.avail(t.give));
+    if (bring <= 0) return false;
+    const need = new Array(R_COUNT).fill(0);
+    need[t.give] = bring;
+    const short = bring - d.pack[t.give];
+    if (short > 0) {
+      d.res[t.give] = short;
+      this.reserved[t.give] += short;
+    }
+    of.coming[i] += bring;
+    d.task = { kind: 'trade', cell: -1, need, stage: 0, who: who.id, recipe: i, ...(own ? { own: true } : {}) };
+    this.go(d, []);
+    return true;
   }
 
   /** On a trade: it fetches what is to be given, carries it to the merchant, and hands it over. */
@@ -6073,7 +6143,7 @@ export class Game {
     const i = t.recipe ?? 0;
     const need = t.need!;
     // The merchant has gone, or the order has been taken back: what it carries goes back to the stores.
-    if (!who || who.state !== 1 || who.asked[i] <= 0) {
+    if (!who || who.state !== 1 || (t.own ? who.own : who).asked[i] <= 0) {
       this.dropTask(d);
       d.wait = 0.2;
       return;
@@ -6141,17 +6211,18 @@ export class Game {
     const brought = t.need ? t.need[tr.give] : 0;
     this.dropTask(d);
     d.wait = 0.2;
-    if (who && who.state === 1 && who.asked[i] > 0) {
-      const give = Math.max(0, Math.min(d.pack[tr.give], brought, who.asked[i] * tr.n - who.got[i]));
+    const of: Dealings | null = who ? (t.own ? who.own : who) : null;
+    if (who && of && who.state === 1 && of.asked[i] > 0) {
+      const give = Math.max(0, Math.min(d.pack[tr.give], brought, of.asked[i] * tr.n - of.got[i]));
       if (give > 0) {
         d.pack[tr.give] -= give;
         this.weigh(d);
-        who.got[i] += give;
+        of.got[i] += give;
       }
       let paid = 0;
-      while (who.asked[i] > 0 && who.got[i] >= tr.n) {
-        who.got[i] -= tr.n;
-        who.asked[i]--;
+      while (of.asked[i] > 0 && of.got[i] >= tr.n) {
+        of.got[i] -= tr.n;
+        of.asked[i]--;
         paid++;
         if (tr.get === R_GOLD) who.purse -= tr.m;
         else who.wares -= tr.n;
@@ -6160,7 +6231,13 @@ export class Game {
         const all = paid * tr.m;
         const take = Math.min(all, this.roomIn(d, tr.get));
         if (take > 0) this.give(d, tr.get, take);
-        if (all > take) this.layDown(d.x, d.y, d.z, tr.get, all - take);
+        // (What is more than one can carry is set down before the table for the next - but what the manager
+        // bought is kept there for him: he comes back for it.)
+        if (all > take) {
+          if (t.own) who.own.due[i] += all - take;
+          else this.layDown(d.x, d.y, d.z, tr.get, all - take);
+        }
+        if (t.own && this.market) this.market.dealt[i] += paid;
         this.traded += paid;
         this.events.push({ type: 'trade', give: tr.give, n: paid * tr.n, get: tr.get, m: all, x: d.x, y: d.y, z: d.z });
       }
@@ -6170,6 +6247,427 @@ export class Game {
     }
     // What it has now - the gold it was paid, the goods, or what was not wanted after all - it goes to put by.
     if (d.load > 0) d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
+  }
+
+  // ---- the market hall, and its manager ------------------------------------------------------------------
+  //
+  // A market is built up, a level at a time: first into a hall of timber, then into one of stone. The market
+  // goes on as it is while that is done. A hall has a manager: a dwarf who keeps nothing else, and can be let
+  // go. What the king orders of him he sees to with whatever merchants there are, by himself: he walks over to
+  // one, agrees on as many of the trades as it has the gold or the goods for and the stores can cover, carries
+  // it all over and back, and starts on the next. What the king orders of a merchant himself is carried by
+  // everybody, as ever.
+
+  /** What is against building the market up to a level. Nothing, if it can be. */
+  hallWhy(level: number): string {
+    const m = this.market;
+    if (!m || !m.built) return 'There is no market standing to build up';
+    if (this.hallPlan) return `The ${HALLS[this.hallPlan.level].name.toLowerCase()} is being built already`;
+    if (m.level >= level) return `The ${HALLS[m.level].name.toLowerCase()} stands already`;
+    if (level > m.level + 1) return `The ${HALLS[m.level + 1].name.toLowerCase()} comes first`;
+    if (!m.open) return 'The wall of the market has to stand first';
+    return '';
+  }
+
+  /** Have the market built up to the next level. Says what is against it, or nothing if the dwarfs are to set about it. */
+  planHall(level: number): string {
+    const why = this.hallWhy(level);
+    if (why) return why + '.';
+    this.hallPlan = { level, got: new Array(R_COUNT).fill(0) };
+    this.markHall();
+    this.planVersion++;
+    this.structVersion++;
+    this.ordered();
+    return '';
+  }
+
+  /** What is brought for the hall is brought to the wall of the market, from within or from without: anywhere along it. */
+  private markHall(): void {
+    for (const k of this.hallSites) if (!this.builds.has(k)) this.sites.set(keyX(k), keyY(k), keyZ(k), false);
+    this.hallSites.clear();
+    const m = this.market;
+    if (!this.hallPlan || !m) return;
+    for (const k of m.walls) if (keyY(k) === m.y) this.hallSites.add(k);
+    for (const k of this.hallSites) this.sites.set(keyX(k), keyY(k), keyZ(k), true);
+  }
+
+  /** The hall is not to be built after all: what was brought for it is laid down within the market. */
+  cancelHall(): boolean {
+    const plan = this.hallPlan, m = this.market;
+    if (!plan || !m) return false;
+    this.hallPlan = null;
+    this.markHall();
+    const [x, z] = this.local(m, 9, 3);
+    for (let k = 0; k < R_COUNT; k++) if (plan.got[k] > 0) this.layDown(x, m.y, z, k, plan.got[k]);
+    this.planVersion++;
+    this.structVersion++;
+    this.workVersion++;
+    return true;
+  }
+
+  /** How much of what the hall that is being built costs has been brought: 0 to 1. */
+  get hallDone(): number {
+    const plan = this.hallPlan;
+    if (!plan) return 0;
+    let all = 0, got = 0;
+    for (const [k, n] of HALLS[plan.level].cost) {
+      all += n;
+      got += Math.min(n, plan.got[k]);
+    }
+    return all > 0 ? got / all : 1;
+  }
+
+  /** What a dwarf could bring now for the hall - a pack of it at most, and not what others are bringing already - or null if nothing. */
+  private hallNeed(d: Dwarf): number[] | null {
+    const plan = this.hallPlan;
+    if (!plan) return null;
+    let room = DWARF.pack, need: number[] | null = null;
+    for (const [k, n] of HALLS[plan.level].cost) {
+      let left = n - plan.got[k];
+      if (left <= 0) continue;
+      for (const o of this.dwarfs) if (o !== d && o.task && o.task.kind === 'hall' && o.task.need) left -= o.task.need[k];
+      const bring = Math.min(left, room, d.pack[k] + this.avail(k));
+      if (bring <= 0) continue;
+      need ??= new Array<number>(R_COUNT).fill(0);
+      need[k] = bring;
+      room -= bring;
+    }
+    return need;
+  }
+
+  /** The hall stands. (Called from outside only to set a scene.) */
+  raiseHall(level: number): void {
+    const m = this.market;
+    if (!m) return;
+    this.hallPlan = null;
+    this.markHall();
+    m.level = level;
+    this.layHall(m);
+    this.fitHall();
+    this.lightMarket(m.open);
+    if (level >= 3) this.nextTrader = Math.min(this.nextTrader, this.time + HALL.every);
+    this.events.push({ type: 'hall', level, done: true });
+    this.planVersion++;
+    this.structVersion++;
+    this.workVersion++;
+  }
+
+  /** For reading a game back: what the market was built up into, or was being; and its manager's orders. */
+  restoreHall(level: number, desk: number, standing: readonly number[], dealt: readonly number[], plan: { level: number; got: number[] } | null): void {
+    const m = this.market;
+    if (!m) return;
+    m.level = Math.max(1, Math.min(HALLS.length - 1, level));
+    m.desk = desk >= 0 && desk < DESKS.length ? desk : -1;
+    for (let i = 0; i < TRADES.length; i++) {
+      m.standing[i] = Math.max(-1, Math.min(MANAGER.most, standing[i] ?? 0));
+      m.dealt[i] = Math.max(0, dealt[i] ?? 0);
+    }
+    this.layHall(m);
+    if (plan && plan.level === m.level + 1 && plan.level < HALLS.length) {
+      const got = new Array(R_COUNT).fill(0);
+      for (let k = 0; k < R_COUNT; k++) got[k] = Math.max(0, plan.got[k] ?? 0);
+      this.hallPlan = { level: plan.level, got };
+      this.markHall();
+    }
+  }
+
+  /** Work out which cells the hall takes up, and where its posts hold the roof. */
+  private layHall(m: Struct): void {
+    this.hall.clear();
+    this.support.posts.clear();
+    if (m.level < 2) return;
+    if (m.desk < 0) m.desk = this.deskSpot(m);
+    for (const c of hallCells(m.level, m.desk, m.dir >= 2 ? 1 : -1)) {
+      const [x, z] = this.local(m, c.u, c.v);
+      this.hall.set(cellKey(x, m.y + c.up, z), c.lamp ? 1 : 0);
+    }
+    // A post of timber carries the roof as a pillar does; a pillar of the hall of stone, as a great one does.
+    for (const [u, v] of POSTS) {
+      for (let q = 0; q < 4; q++) {
+        const [x, z] = this.local(m, u + (q & 1), v + (q >> 1));
+        this.support.posts.set(cellKey(x, m.y + m.h, z), m.level > 2 ? SUPPORT.bigPillar : SUPPORT.pillar);
+      }
+    }
+    this.hallLoose = true;
+  }
+
+  /** The best of the places for the manager's desk that nothing stands in: no pillar of the hold's own, and no rock. */
+  private deskSpot(m: Struct): number {
+    for (let i = 0; i < DESKS.length; i++) {
+      const [u, v, way] = DESKS[i];
+      let free = true;
+      for (let a = 0; a < 2 && free; a++) {
+        for (let b = -1; b <= 1 && free; b++) {
+          const [x, z] = this.local(m, u + a, v + b * way);
+          if (!PASS[this.world.get(x, m.y, z)] || !PASS[this.world.get(x, m.y + 1, z)]) free = false;
+        }
+      }
+      if (free) return i;
+    }
+    return 0;
+  }
+
+  /** What the hall is of is set up, cell by cell: as far as nobody stands where it goes. The rest is done in a second's time. */
+  private fitHall(): void {
+    this.hallLoose = false;
+    const w = this.world;
+    for (const [key, what] of this.hall) {
+      if (what !== 0) continue;
+      const x = keyX(key), y = keyY(key), z = keyZ(key);
+      const here = w.get(x, y, z), b = here & 0x7f;
+      // (Rock that was left standing there is left; and so is a light that somebody hung there.)
+      if (!isVoid(here) || b !== AIR) continue;
+      if (this.someoneIn(x, y, z, null)) {
+        this.kingAside(x, y, z);
+        this.hallLoose = true;
+        continue;
+      }
+      w.set(x, y, z, WORKS | DUG);
+      // What lay there is moved out from under it.
+      const h = this.heaps.get(key);
+      if (!h) continue;
+      const lay = h.slice();
+      for (let k = 0; k < R_COUNT; k++) {
+        this.total[k] -= h[k];
+        h[k] = 0;
+      }
+      this.heapGone(key);
+      for (let k = 0; k < R_COUNT; k++) if (lay[k] > 0) this.layDown(x, y, z, k, lay[k]);
+    }
+  }
+
+  /** The hall is taken down: its cells are open again, and what it was built of is left on the floor of it. */
+  private clearHall(m: Struct): void {
+    const w = this.world;
+    for (const key of this.hall.keys()) {
+      const x = keyX(key), y = keyY(key), z = keyZ(key);
+      const here = w.get(x, y, z), b = here & 0x7f;
+      if (isVoid(here) && (b === WORKS || b === GLOW)) w.set(x, y, z, AIR | DUG);
+    }
+    this.hall.clear();
+    const held = [...this.support.posts.keys()];
+    this.support.posts.clear();
+    for (const k of held) this.support.disturb(keyX(k), keyY(k), keyZ(k));
+    const [x, z] = this.local(m, 9, 4);
+    for (let level = 2; level <= m.level; level++) for (const [k, n] of HALLS[level].cost) this.layDown(x, m.y, z, k, n);
+    m.level = 1;
+  }
+
+  /** Where the manager's desk stands: the middle of it; the two cells he stands in at it; and the way he looks across it. */
+  deskAt(m: Struct): { x: number; z: number; hx: number; hz: number; gx: number; gz: number; face: number } {
+    const [u, v, way] = DESKS[Math.max(0, m.desk)];
+    const [ax, az] = this.local(m, u, v), [bx, bz] = this.local(m, u + 1, v);
+    const [hx, hz] = this.local(m, u + 1, v - way), [gx, gz] = this.local(m, u, v - way);
+    const [dx, dz] = this.turn2(m, 0, way);
+    return { x: (ax + bx + 1) / 2, z: (az + bz + 1) / 2, hx, hz, gx, gz, face: Math.atan2(dx, dz) };
+  }
+
+  /** The goal of the manager on his way to his desk: behind it, at either end. */
+  private deskGoal(m: Struct, d: Dwarf): GoalFn {
+    const at = this.deskAt(m);
+    return (px, py, pz) => (py === m.y && ((px === at.hx && pz === at.hz) || (px === at.gx && pz === at.gz)) && !this.taken(px, py, pz, d) ? 1 : 0);
+  }
+
+  /** The market's manager is wanted, or is let go: then he is a dwarf like another again, at once, and what he had agreed on is off. */
+  setManager(on: boolean): void {
+    const m = this.market;
+    if (!m || m.level < 2 || m.on === on) return;
+    m.on = on;
+    if (!on) {
+      for (const t of this.traders) if (!t.raid) this.endOwn(t);
+      const k = this.keeperOf(m);
+      if (k) {
+        if (k.task && (k.task.kind === 'manage' || k.task.own)) this.dropTask(k);
+        this.leavePost(k);
+      }
+    }
+    this.workVersion++;
+    this.structVersion++;
+  }
+
+  /** How much of a trade the manager still has to see to - with what he has agreed on and not done - or -1 if it is to go on for always. */
+  orderLeft(deal: number): number {
+    const m = this.market;
+    if (!m || m.level < 2) return 0;
+    if (m.standing[deal] < 0) return -1;
+    let n = m.standing[deal];
+    for (const t of this.traders) if (!t.raid) n += t.own.asked[deal];
+    return n;
+  }
+
+  /** So many more of a trade are ordered of the manager, or so many fewer. */
+  orderMore(deal: number, n: number): void {
+    const m = this.market;
+    if (!m || m.level < 2 || !TRADES[deal] || n === 0) return;
+    if (m.standing[deal] < 0) m.standing[deal] = 0;
+    else if (n > 0) m.standing[deal] = Math.min(MANAGER.most, m.standing[deal] + n);
+    else {
+      let less = -n;
+      const off = Math.min(less, m.standing[deal]);
+      m.standing[deal] -= off;
+      less -= off;
+      // (And then of what he has agreed on with somebody, and not done yet.)
+      for (const t of this.traders) {
+        if (less <= 0 || t.raid) continue;
+        const back = Math.min(less, t.own.asked[deal]);
+        if (back <= 0) continue;
+        t.own.asked[deal] -= back;
+        this.handBack(t, t.own, deal);
+        less -= back;
+      }
+    }
+    this.workVersion++;
+    this.structVersion++;
+  }
+
+  /** A trade is to go on for always: as often as there is somebody to do it with and the stores allow it. Or no longer. */
+  orderAlways(deal: number, on: boolean): void {
+    const m = this.market;
+    if (!m || m.level < 2 || !TRADES[deal]) return;
+    m.standing[deal] = on ? -1 : 0;
+    this.workVersion++;
+    this.structVersion++;
+  }
+
+  /**
+   * What the manager would agree on with a merchant as things are: how many times each of the TRADES. As much
+   * as it has the gold, or the goods, for; as the stores can cover, besides what he has agreed on already; and
+   * turn and turn about, so that one order does not wait for another to be done with.
+   */
+  private agree(m: Struct, who: Trader): number[] | null {
+    const n = TRADES.length, out: number[] = new Array(n).fill(0);
+    let buys = this.tradeLeft(who, true), sells = this.tradeLeft(who, false), any = false;
+    const spare = new Map<number, number>();
+    for (const t of TRADES) if (!spare.has(t.give)) spare.set(t.give, this.avail(t.give));
+    for (const o of this.traders) {
+      if (o.raid) continue;
+      for (let i = 0; i < n; i++) spare.set(TRADES[i].give, spare.get(TRADES[i].give)! - Math.max(0, this.tradeWant(o.own, i)));
+    }
+    for (let more = true; more; ) {
+      more = false;
+      for (let i = 0; i < n; i++) {
+        const t = TRADES[i], buy = t.get === R_GOLD;
+        if (m.standing[i] >= 0 && out[i] >= m.standing[i]) continue;
+        if ((buy ? buys : sells) < (buy ? t.m : t.n) || spare.get(t.give)! < t.n) continue;
+        out[i]++;
+        if (buy) buys -= t.m;
+        else sells -= t.n;
+        spare.set(t.give, spare.get(t.give)! - t.n);
+        more = any = true;
+      }
+    }
+    return any ? out : null;
+  }
+
+  /** The manager looks to what there is to do: to his cup, to what he has bought, to what he has agreed to bring, to the next merchant - or sits down at his desk. */
+  private manage(d: Dwarf, m: Struct): boolean {
+    if (!m.open || !m.on) {
+      this.leavePost(d);
+      return false;
+    }
+    const putBy = (): boolean => {
+      d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
+      return true;
+    };
+    if (d.cupSpan !== this.cupSpanNo) this.lateThirst(d);
+    if (d.load === 0 && this.time >= d.thirstAt && this.drinkFirst(d)) return true;
+    if (this.searchNodes >= SEARCH_BUDGET) return true;
+    if (this.time - d.tradeFail > 6) {
+      const at = this.traders.filter((t) => !t.raid && !t.lone && t.state === 1);
+      // What has been paid for, and waits for him by a merchant's table.
+      for (const who of at) {
+        for (let i = 0; i < TRADES.length; i++) {
+          if (who.own.due[i] <= 0) continue;
+          if (d.load > 0) return putBy();
+          if (this.goTo(d, who, 4, i)) return true;
+        }
+      }
+      // What he has said he would bring.
+      for (const who of at) {
+        for (let i = 0; i < TRADES.length; i++) {
+          if (this.tradeWant(who.own, i) <= 0) continue;
+          for (let k = 0; k < R_COUNT; k++) if (k !== TRADES[i].give && d.pack[k] > 0) return putBy();
+          if (this.carryFor(d, who, i, true)) return true;
+        }
+      }
+      // And somebody to talk to, who has time for it.
+      if (m.standing.some((n) => n !== 0)) {
+        for (const who of at) if (who.t > 20 && this.agree(m, who) && this.goTo(d, who, 1, 0)) return true;
+      }
+    }
+    if (d.load > 0) return putBy();
+    const desk = this.deskAt(m);
+    if (d.y === m.y && ((d.x === desk.hx && d.z === desk.hz) || (d.x === desk.gx && d.z === desk.gz))) {
+      d.task = { kind: 'manage', cell: -1, need: null, stage: 8 };
+      this.go(d, []);
+      d.face = desk.face;
+      d.act = A_TEND;
+      d.work = MANAGER.spell;
+      return true;
+    }
+    const f = this.nav.find(d.x, d.y, d.z, this.deskGoal(m, d), false, 20000, desk.hx, m.y, desk.hz);
+    this.searchNodes += this.nav.lastNodes;
+    if (!f) {
+      // There is no getting to it from where he is: somebody else has it, then, if there is anybody.
+      d.feedFail = this.time;
+      this.leavePost(d);
+      return false;
+    }
+    d.task = { kind: 'manage', cell: -1, need: null, stage: 0 };
+    this.go(d, f.path);
+    return true;
+  }
+
+  /** The manager goes to a merchant: to talk (1), or to fetch something (4). */
+  private goTo(d: Dwarf, who: Trader, stage: number, deal: number): boolean {
+    const f = this.nav.find(d.x, d.y, d.z, this.tradeGoal(who, d), false, 20000, who.x, who.y, who.z);
+    this.searchNodes += this.nav.lastNodes;
+    if (!f) {
+      d.tradeFail = this.time;
+      return false;
+    }
+    d.task = { kind: 'manage', cell: -1, need: null, stage, who: who.id, recipe: deal };
+    this.go(d, f.path);
+    return true;
+  }
+
+  /** He has got to where he was going. */
+  private doManage(d: Dwarf, t: Task): void {
+    const who = t.stage === 1 || t.stage === 4 ? this.traderOf(t.who ?? -1) : null;
+    if (!who || who.state !== 1 || Math.abs(d.y - who.y) > 1 || Math.max(Math.abs(d.x - who.x), Math.abs(d.z - who.z)) > MERCHANT.near) {
+      // At his desk, or at nobody's table any more: what is next?
+      this.dropTask(d);
+      d.wait = 0;
+      return;
+    }
+    this.faceTo(d, who.x, who.z);
+    d.act = A_GIVE;
+    d.work = t.stage === 1 ? MANAGER.talk : MERCHANT.hand;
+    t.stage++;
+  }
+
+  /** He has had his talk with a merchant - or has what he came for. */
+  private finishManage(d: Dwarf, t: Task): void {
+    const who = this.traderOf(t.who ?? -1), m = this.market, stage = t.stage, i = t.recipe ?? 0;
+    this.dropTask(d);
+    d.wait = 0.1;
+    if (!who || who.state !== 1 || !m || m.keeper !== d.id) return;
+    if (stage === 2) {
+      const out = this.agree(m, who);
+      if (!out) return;
+      for (let k = 0; k < out.length; k++) {
+        who.own.asked[k] += out[k];
+        if (m.standing[k] > 0) m.standing[k] -= out[k];
+      }
+    } else {
+      const k = TRADES[i].get;
+      const n = Math.min(who.own.due[i], this.roomIn(d, k));
+      if (n <= 0) return;
+      who.own.due[i] -= n;
+      this.give(d, k, n);
+      d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
+    }
+    this.structVersion++;
   }
 
   // ---- mead ----------------------------------------------------------------------------------------------
@@ -8982,6 +9480,8 @@ export class Game {
       for (const [kind, n] of pieceCost(plan.piece, plan.id)) if (d.pack[kind] + this.avail(kind) < n) return 0;
       return 2;
     }
+    // The market, that is being built up: as many bring for it as there is something still to bring.
+    if (this.hallPlan && this.hallSites.has(key)) return this.hallNeed(d) ? 13 : 0;
     // The gate that is being built: there is something to bring for it, or there is not yet.
     // (One of them at a time.)
     if (this.gatePlan && this.gateSites.has(key)) return !this.dwarfs.some((o) => o !== d && o.task?.kind === 'timber') && this.gateNeed(d) ? 10 : 0;
@@ -9153,7 +9653,8 @@ export class Game {
     if (t && t.kind === 'trade' && t.need) {
       // What it was bringing to a merchant is on its way no longer.
       const who = this.traderOf(t.who ?? -1), i = t.recipe ?? 0;
-      if (who) who.coming[i] = Math.max(0, who.coming[i] - t.need[TRADES[i].give]);
+      const of = who && (t.own ? who.own : who);
+      if (of) of.coming[i] = Math.max(0, of.coming[i] - t.need[TRADES[i].give]);
       t.need = null;
     }
     if (t && t.kind === 'lift') {
@@ -9389,11 +9890,13 @@ export class Game {
         return;
       }
     }
-    if (d.load >= DWARF.pack) {
+    if (d.load >= this.packOf(d)) {
       d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
       return;
     }
-    if (this.calls.size > 0 && this.answerCall(d)) return;
+    // (The manager of the market keeps nothing else: there are others to lift one up.)
+    const boss = this.market !== null && this.market.level > 1 && d.post === this.market.id && this.dwarfs.length > 2;
+    if (!boss && this.calls.size > 0 && this.answerCall(d)) return;
     // Somebody is shut in a hole: a ladder is brought, before anything else.
     if (this.wayUrgent && this.time - this.wayWant < 12 && this.ladderWay(d)) return;
     // One who keeps a furnace or the armourer's bench sees to that: before anything is dug, built or carried.
@@ -9507,6 +10010,10 @@ export class Game {
         } else if (f.token === 10) {
           task.kind = 'timber';
           const want = this.gateNeed(d);
+          if (want) for (let k = 0; k < R_COUNT; k++) need[k] = want[k];
+        } else if (f.token === 13) {
+          task.kind = 'hall';
+          const want = this.hallNeed(d);
           if (want) for (let k = 0; k < R_COUNT; k++) need[k] = want[k];
         } else if (f.token === 7) {
           task.kind = 'raze';
@@ -10476,6 +10983,7 @@ export class Game {
         : t.kind === 'works' ? this.worksTime(this.structAt.get(t.cell)!, d)
         : t.kind === 'craft' ? RECIPES[t.recipe ?? 0].work
         : t.kind === 'timber' ? GATE.work
+        : t.kind === 'hall' ? HALL.work
         : t.kind === 'raze' ? 2.5
         : t.kind === 'arm' ? ARMS.take
         : 0.8;
@@ -10591,6 +11099,26 @@ export class Game {
         this.raiseGate(plan.level, plan.x, plan.y);
         this.events.push({ type: 'gateBuilt', level: plan.level, moved: this.gates.length > 1 });
       }
+      return;
+    } else if (t.kind === 'hall') {
+      // What it brought goes into the hall; and when all of it is there, the hall stands.
+      const plan = this.hallPlan;
+      this.dropTask(d);
+      if (!plan) return;
+      let left = 0;
+      for (const [k, n] of HALLS[plan.level].cost) {
+        const give = Math.max(0, Math.min(d.pack[k], n - plan.got[k]));
+        d.pack[k] -= give;
+        plan.got[k] += give;
+        left += n - plan.got[k];
+      }
+      this.weigh(d);
+      this.planVersion++;
+      this.structVersion++;
+      if (left > 0) {
+        this.workVersion++;
+        this.events.push({ type: 'hall', level: plan.level, done: false });
+      } else this.raiseHall(plan.level);
       return;
     } else if (t.kind === 'raze') {
       const s = this.structAt.get(key);
@@ -11069,12 +11597,20 @@ export class Game {
     }
     if (d.act === A_GIVE) {
       d.act = A_IDLE;
-      this.finishTrade(d, t);
+      if (t.kind === 'manage') this.finishManage(d, t);
+      else this.finishTrade(d, t);
       return;
     }
     if (d.act === A_DRINK) {
       d.act = A_IDLE;
       this.finishDrink(d, t);
+      return;
+    }
+    if (t.kind === 'manage') {
+      // The manager looks up from his book.
+      this.dropTask(d);
+      d.act = A_IDLE;
+      d.wait = 0;
       return;
     }
     if (d.act === A_BUILD || d.act === A_TEND) {
@@ -11448,6 +11984,7 @@ export class Game {
       else if (t.kind === 'visit' || t.kind === 'leave') this.doVisit(d, t);
       else if (t.kind === 'gate') this.doGate(d, t);
       else if (t.kind === 'trade') this.doTrade(d, t);
+      else if (t.kind === 'manage') this.doManage(d, t);
       else if (t.kind === 'drink') this.doDrink(d, t);
       else if (t.kind === 'guard') this.doGuard(d, t, dt);
       else this.doSupply(d, t);
@@ -13671,7 +14208,7 @@ export class Game {
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
       look: this.rng.int(1 << 30), spot: i, deal: 0, lone: false, away: 0, home: cellKey(p[0], p[1], p[2]), hp: gob ? WAR.goblin.hp : WAR.raider.hp, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob, loot: 0, dead: 0,
-      state: 11, raid: true, late: false, bare: gob, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp, door: -1,
+      state: 11, raid: true, late: false, bare: gob, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), own: dealings(), camp, door: -1,
       wx: p[0] + 0.5, wy: p[1], wz: p[2] + 0.5, owx: p[0] + 0.5, owy: p[1], owz: p[2] + 0.5,
       x: p[0], y: p[1], z: p[2], fx: p[0], fy: p[1], fz: p[2], mt: 0, md: 0,
       rx: p[0] + 0.5, ry: p[1], rz: p[2] + 0.5, ox: p[0] + 0.5, oy: p[1], oz: p[2] + 0.5,
@@ -15470,7 +16007,7 @@ export class Game {
     const x = st.x, y = m.y, z = st.z;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look, spot, deal, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
+      look, spot, deal, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: down ? 3 : 1, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: down ? 5 : 0, t: Math.max(0, stay), b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), own: dealings(), camp: -1, door: -1,
       wx: x + 0.5, wy: y, wz: z + 0.5, owx: x + 0.5, owy: y, owz: z + 0.5,
       x, y, z, fx: x, fy: y, fz: z, mt: 0, md: 0,
       rx: x + 0.5, ry: y, rz: z + 0.5, ox: x + 0.5, oy: y, oz: z + 0.5,
@@ -15478,6 +16015,13 @@ export class Game {
     };
     // What it has left to buy with and to sell; what is ordered of it; and what it has been handed.
     const n = TRADES.length;
+    if (more.length >= 2 + 5 * n) {
+      for (let i = 0; i < n; i++) {
+        t.own.asked[i] = Math.max(0, more[2 + 2 * n + i]);
+        t.own.got[i] = Math.max(0, more[2 + 3 * n + i]);
+        t.own.due[i] = Math.max(0, more[2 + 4 * n + i]);
+      }
+    }
     if (more.length >= 2 + 2 * n) {
       t.purse = Math.max(0, more[0]);
       t.wares = Math.max(0, more[1]);
@@ -15511,8 +16055,8 @@ export class Game {
       return;
     }
     if (!this.wayOpen) {
-      // Nobody comes to a shut gate.
-      if (this.time - this.lastHint > 90) {
+      // Nobody comes to a shut gate. (By night that is as it should be.)
+      if (!this.night && this.time - this.lastHint > 90) {
         this.lastHint = this.time;
         this.events.push({ type: 'hint', what: 'gate' });
       }
@@ -15546,7 +16090,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
+      look: this.rng.int(1 << 30), spot, deal: this.dealTurn++ % TRADES.length, lone: false, away: 0, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), own: dealings(), camp: -1, door: -1,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -15630,7 +16174,7 @@ export class Game {
     const at = way.from;
     const t: Trader = {
       id: this.nextId++, tall: true, place: -1, side: 0, bumpAt: -1, bumpT: 0, bumpN: 0, barT: -1, stepT: -1000, roundT: -1000, swapId: -1, swapT: -1000, astray: false, crowded: false, pass: -1, ex: 0, ez: 0, efx: 0, efz: 0, via: null, viaOf: null, noKey: -1, noT: -1, nox: 0, noz: 0, sx: 0, sz: 0, lx: 0, lz: 0, turn: 0, pushT: 0, pushed: 0, sorryAt: -1000, thinT: -1000,
-      look: this.rng.int(1 << 30), spot: -1, deal: this.day % 4, lone: true, away: 1 - side, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), camp: -1, door: -1,
+      look: this.rng.int(1 << 30), spot: -1, deal: this.day % 4, lone: true, away: 1 - side, home: -1, hp: 100, foe: -1, strikeT: 0, frayT: -1000, calmT: 0, hurtT: -1000, gob: false, loot: 0, dead: 0, state: 0, raid: false, late: false, bare: false, say: '', sayT: 0, job: 0, aim: -1, hit: 0, t: 0, b1: -1, b2: -1, b3: -1, b4: -1, b5: -1, ramp: false, purse: MERCHANT.buys, wares: MERCHANT.sells, asked: new Array(TRADES.length).fill(0), got: new Array(TRADES.length).fill(0), coming: new Array(TRADES.length).fill(0), own: dealings(), camp: -1, door: -1,
       wx: at[0] + 0.5, wy: at[1], wz: at[2] + 0.5, owx: at[0] + 0.5, owy: at[1], owz: at[2] + 0.5,
       x: at[0], y: at[1], z: at[2], fx: at[0], fy: at[1], fz: at[2], mt: 0, md: 0,
       rx: at[0] + 0.5, ry: at[1], rz: at[2] + 0.5, ox: at[0] + 0.5, oy: at[1], oz: at[2] + 0.5,
@@ -16160,9 +16704,10 @@ export class Game {
       // Its time is up - but nobody goes out by a shut gate: it stays at its table until that is opened.
       // (One who stopped on the road goes on when its time is up, or when it gets dark.)
       // (While something it was asked for is on its way to it, it waits a little longer.)
-      const busy = t.asked.some((n) => n > 0) && t.t > -90;
+      const owed = t.own.asked.some((n) => n > 0) || t.own.due.some((n) => n > 0);
+      const busy = (owed || t.asked.some((n) => n > 0)) && t.t > -90;
       // With its gold spent and its goods sold it has nothing to stay for.
-      const sold = t.purse <= 0 && t.wares <= 0 && !t.asked.some((n) => n > 0);
+      const sold = t.purse <= 0 && t.wares <= 0 && !owed && !t.asked.some((n) => n > 0);
       // And nobody takes the road while a band is about - by its fire, or out from it: it stays until they are gone.
       const clear = this.foes === 0;
       if (t.lone ? clear && ((t.t <= 0 && !busy) || this.night || sold) : (clear && ((t.t <= 0 && !busy) || sold) ? this.wayOpen : false) || !m || !m.open) {
@@ -16188,7 +16733,8 @@ export class Game {
       if (!m) return false;
       // At its place: up goes the table.
       t.state = 1;
-      t.t = t.late ? 0 : MARKET.stay;
+      // (Where there is always another on its way, they do not all go at once.)
+      t.t = t.late ? 0 : MARKET.stay * (m.level >= 3 ? 1 + (this.rng.next() * 2 - 1) * HALL.spread : 1);
       t.late = false;
       t.face = this.stall(m, t.spot).face;
       this.events.push({ type: 'trader', came: true });
@@ -16279,7 +16825,7 @@ export class Game {
         : !t ? HAIL_IDLE
         : t.kind === 'dig' ? HAIL_DIG
         : t.kind === 'haul' ? HAIL_CARRY
-        : t.kind === 'build' || t.kind === 'works' || t.kind === 'timber' || t.kind === 'craft' ? HAIL_BUILD
+        : t.kind === 'build' || t.kind === 'works' || t.kind === 'timber' || t.kind === 'hall' || t.kind === 'craft' ? HAIL_BUILD
         : HAIL;
       d.say = lines[this.rng.int(lines.length)].replace('{k}', k.name).replace('{n}', d.name);
       d.sayT = 4.5;
@@ -16497,6 +17043,9 @@ export class Game {
     if (this.gatePlan) {
       for (const [kind, n] of GATES[this.gatePlan.level].cost) if (n - this.gatePlan.got[kind] > this.total[kind]) lack |= 1 << kind;
     }
+    if (this.hallPlan) {
+      for (const [kind, n] of HALLS[this.hallPlan.level].cost) if (n - this.hallPlan.got[kind] > this.total[kind]) lack |= 1 << kind;
+    }
     // What is made at a workbench is not wanting while it can be made: then it is what it is made of that may be.
     if (lack && this.hasBench) {
       for (const r of RECIPES) {
@@ -16651,9 +17200,20 @@ export class Game {
         this.structVersion++;
         this.lightMarket(open);
       }
-      // They come by day, and not on the day after the market was robbed.
-      if (open && this.time >= this.nextTrader && !this.night && !this.robbed) {
-        this.nextTrader = this.time + MARKET.every;
+      if (this.hallLoose) this.fitHall();
+      // (A stand of a hall of stone is not broken up: when those who cleared it have gone, and whoever kept it, it is free again.)
+      if (m.level >= 3 && this.wrecks.size > 0 && this.foes === 0) {
+        for (const i of [...this.wrecks.keys()]) {
+          if (this.traders.some((t) => !t.raid && !t.lone && t.spot === i && t.state !== 2)) continue;
+          this.wrecks.delete(i);
+          this.structVersion++;
+        }
+      }
+      // They come by day, and not on the day after the market was robbed. But to a hall of stone somebody is
+      // always on the way, day and night, for as long as there is a stand free - unless a band is about.
+      const always = m.level >= 3;
+      if (open && this.time >= this.nextTrader && (always ? this.foes === 0 : !this.night && !this.robbed)) {
+        this.nextTrader = this.time + (always ? HALL.every : MARKET.every);
         this.sendTrader(m);
       }
     }
@@ -16842,6 +17402,10 @@ export class Game {
         return t.stage === 0 ? 'Fetching materials' : 'Building';
       case 'timber':
         return t.stage === 0 ? 'Fetching timber for the gate' : 'Building the gate';
+      case 'hall':
+        return t.stage === 0 ? 'Fetching for the market hall' : 'Building the market hall';
+      case 'manage':
+        return t.stage === 1 || t.stage === 2 ? 'Talking to a merchant' : t.stage >= 4 && t.stage < 8 ? 'Fetching what it has bought' : t.stage === 8 ? 'At its desk in the market' : 'Going to its desk in the market';
       case 'raze':
         return 'Taking down';
       case 'feed': {

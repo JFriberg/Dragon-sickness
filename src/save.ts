@@ -93,7 +93,14 @@ interface Saved {
     /** A door or a gate within: beaten down, and hanging open until it is mended; and how far one that still holds has been beaten. */
     broken?: boolean;
     hurt?: number;
+    /** The market, built up into a hall: how far, where its manager has his desk, what he has orders for, and how often he has done each. */
+    level?: number;
+    desk?: number;
+    standing?: number[];
+    dealt?: number[];
   }[];
+  /** What the market is being built up into, and what has been brought for it. */
+  hallPlan?: { level: number; got: number[] } | null;
   /** What has been asked for at the workbench, by kind. */
   orders: number[];
   lights: number[][];
@@ -219,7 +226,9 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     structs: [...game.structs.values()].map((t) => ({
       kind: t.kind, x: t.x, y: t.y, z: t.z, dir: t.dir, built: t.built, remove: t.remove, ore: t.held, coal: t.coal, iron: t.made, t: t.t, on: t.on, open: t.open,
       heat: t.heat, ...(t.built ? {} : { got: [...t.got] }), ...(isRack(t.kind) ? { arms: [...t.arms] } : {}), ...(t.broken ? { broken: true } : {}), ...(t.hurt > 0 ? { hurt: Math.round(t.hurt * 10) / 10 } : {}),
+      ...(t.level > 1 ? { level: t.level, desk: t.desk, standing: [...t.standing], dealt: [...t.dealt] } : {}),
     })),
+    ...(game.hallPlan ? { hallPlan: { level: game.hallPlan.level, got: [...game.hallPlan.got] } } : {}),
     orders: [...game.orders],
     lights: [...game.lights].map(([k, l]) => [k, l.kind, l.fuel, l.burn, l.lit ? 1 : 0]),
     removals: [...game.removals],
@@ -229,7 +238,7 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     // (Those on the road are not kept: others come.)
     traders: game.traders
       .filter((t) => !t.raid && (t.state === 1 || t.state === 3 || t.state === 4))
-      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look, 0, t.deal, t.purse, t.wares, ...t.asked, ...t.got] : [t.spot, 0, t.look, 1, t.deal])),
+      .map((t) => (t.state === 1 ? [t.spot, Math.round(t.t * 10) / 10, t.look, 0, t.deal, t.purse, t.wares, ...t.asked, ...t.got, ...t.own.asked, ...t.own.got, ...t.own.due] : [t.spot, 0, t.look, 1, t.deal])),
     wrecks: [...game.wrecks],
     ...(() => {
       const owed = game.traders.filter((t) => !t.raid && t.lone).flatMap((t) => t.got.map((n, i) => [t.x, t.y, t.z, TRADES[i].give, n]).filter((o) => o[4] > 0));
@@ -324,6 +333,7 @@ export function restore(s: Saved): Game {
     made.broken = t.broken === true && !t.on;
     made.hurt = t.hurt ?? 0;
     if (t.arms) for (let i = 0; i < 3; i++) made.arms[i] = Math.max(0, t.arms[i] ?? 0);
+    if (t.kind === 'market') game.restoreHall(t.level ?? 1, t.desk ?? -1, t.standing ?? [], t.dealt ?? [], s.hallPlan ?? null);
   }
   for (const [k, kind, n, closing] of s.piles) game.restorePile(k, kind, n, closing === 1);
   for (const [x, y, z, ...rest] of s.hoards ?? []) {

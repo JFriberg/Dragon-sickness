@@ -42,6 +42,8 @@ export class Support {
   private readonly loose = new Map<number, number>();
   readonly falling: Falling[] = [];
   private readonly reach = new Int8Array(W * W);
+  /** The roof over the great posts of a market hall, which are no rock: cells that are held up by one, and how far out from there it holds. */
+  readonly posts = new Map<number, number>();
   private lastFall = -100;
   /** Cells that have fallen, ever. */
   fallen = 0;
@@ -82,6 +84,7 @@ export class Support {
         }
         const below = w.get(x, L - 1, z);
         if (SOLID[below]) reach[o] = plain(below) === PILLAR ? SUPPORT.span + SUPPORT.pillar : isBigPillar(below) && this.wholePillar(x, L - 1, z, below) ? SUPPORT.span + SUPPORT.bigPillar : SUPPORT.span;
+        else if (this.posts.size > 0 && this.posts.has(cellKey(x, L, z))) reach[o] = SUPPORT.span + this.posts.get(cellKey(x, L, z))!;
         else if (NATURAL[id] && NATURAL_VOID[below]) reach[o] = SUPPORT.span;
         else {
           reach[o] = -1;

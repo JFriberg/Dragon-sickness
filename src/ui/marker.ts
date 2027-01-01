@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, CRENEL, FINE, LADDER, LANTERN, LANTERN_OUT, NATURAL, PASS, RES_KEY, RES_NAME, RUBBLE, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_FIRE, WORKS_LIT, isVoid } from '../sim/blocks';
-import { CHEST, FACES, GATE, GATES, GATE_X, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
+import { CHEST, FACES, GATE, GATES, GATE_X, GATE_Z, GROUND, HALLS, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
 import { blockSpot, slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader, type Way } from '../sim/game';
 import { FACE_HALF } from '../sim/gen';
 import type { Hit } from '../sim/world';
@@ -17,7 +17,7 @@ import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'bigkiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
-  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'oldgate' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'xbow' | 'hoist';
+  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'oldgate' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'xbow' | 'hoist' | 'hall2' | 'hall3';
 
 export interface ToolDef {
   id: ToolId;
@@ -31,10 +31,10 @@ export interface ToolDef {
   colour: [number, number, number];
   /**
    * How it is marked: a box into the rock, a box out from it, either, a flight of steps, a cell before the
-   * face, a pillar up from a floor, one of the works on its floor, along a wall, a stretch of ground, or a
-   * flight of steps built up from a floor.
+   * face, a pillar up from a floor, one of the works on its floor, along a wall, a stretch of ground, a
+   * flight of steps built up from a floor, or the market that stands, wherever that is.
    */
-  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate' | 'hand' | 'spot' | 'door';
+  how: 'in' | 'out' | 'both' | 'steps' | 'cell' | 'pillar' | 'works' | 'wall' | 'area' | 'flight' | 'gate' | 'hand' | 'spot' | 'door' | 'hall';
 }
 
 /** A smaller menu within a group: tools of a kind, under one name. */
@@ -75,6 +75,14 @@ export function gateCost(level: number): string {
   return GATES[level].cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ');
 }
 
+/** What the next level of the market costs, in words: "100 wood". */
+export function hallCost(level: number): string {
+  return HALLS[level].cost.map(([k, n]) => `${n} ${RES_KEY[k]}`).join(' · ');
+}
+
+/** Which level of the market a tool builds it up to; 0 if it is none of those. */
+export const hallOf = (id: ToolId): number => (id === 'hall2' ? 2 : id === 'hall3' ? 3 : 0);
+
 /** The menu: a number opens a group, a number within it takes a tool in hand - or opens a smaller menu, and a number within that takes one. */
 export const GROUPS: ToolGroup[] = [
   {
@@ -112,7 +120,14 @@ export const GROUPS: ToolGroup[] = [
           { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high (R turns it). It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
         ],
       },
-      { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high (R turns it). Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
+      {
+        sub: 'market', name: 'Market', hint: 'The market, and what it is built up into: a hall of timber with a manager, and then a hall of stone with stands that are never long empty.',
+        tools: [
+          { id: 'market', name: 'Market', hint: 'Click the floor of a hall dug for it under the mountain - 20 by 20, and 5 high (R turns it). Traders come in by the gate once its wall stands.', struct: 'market', colour: GREEN, how: 'works' },
+          { id: 'hall2', name: 'Timber hall', hint: 'Click to have the market built up: posts and a roof frame of timber over all of it, with striped cloth for roof and walls. It has a desk for a manager, who keeps nothing else: click him to leave larger orders with him.', colour: GREEN, how: 'hall' },
+          { id: 'hall3', name: 'Stone hall', hint: 'Click to have the timber hall built up: floor and pillars of stone, walls and roof of wood. The stands are fixed, and when a merchant packs up another sets out to take the place.', colour: GREEN, how: 'hall' },
+        ],
+      },
       { id: 'yard', name: 'Stockpile', hint: 'Click a floor under the mountain (R turns it). What lies about is carried here.', struct: 'yard', colour: GREEN, how: 'works' },
       {
         sub: 'gates', name: 'Gates', hint: 'Gates: the one in the way in, and gates of wood and of iron to hang in a way through under the mountain.',
@@ -221,7 +236,7 @@ export interface Aim {
   /** Of the chest, with the group open that it is built from: it is taken up, and not counted. */
   take?: boolean;
   /** Of an order: digging or taking away, a piece planned, one of the works, or a tree to be felled. */
-  kind?: 'mark' | 'plan' | 'struct' | 'fell';
+  kind?: 'mark' | 'plan' | 'struct' | 'fell' | 'hall';
 }
 
 /** How many cells of one order are followed, at the most, when the whole of it is taken back. */
@@ -797,6 +812,11 @@ export class Marker {
     }
     const plan = this.planUnder(far);
     if (plan) return { what: 'task', kind: plan.struct ? 'struct' : 'plan', x: plan.x, y: plan.y, z: plan.z };
+    // A hall that is being built up is given up anywhere on the market - while the market's own menu is open.
+    if (g.hallPlan && g.market && hit && here === placeOf('hall2')[0] && this.sub === placeOf('hall2')[1]) {
+      const m = g.market, hx = hit.x + hit.nx, hy = hit.y + hit.ny, hz = hit.z + hit.nz;
+      if (hx >= m.x && hx < m.x + m.sx && hz >= m.z && hz < m.z + m.sz && hy >= m.y && hy < m.y + m.h) return { what: 'task', kind: 'hall', x: hx, y: hy, z: hz };
+    }
     // The treasury chest itself, whatever lies behind it. It is counted; with its own group open it is taken up.
     if (this.chestUnder(far) >= 0) {
       const c = g.chest!;
@@ -910,6 +930,22 @@ export class Marker {
         bestT = at;
       }
     }
+    // The manager of the market is spoken to wherever he is - and at his desk, whether he is at it or not.
+    let boss = false;
+    if (g.market && g.market.level > 1) {
+      const m = g.market, at = g.deskAt(m), k = g.keeperOf(m);
+      const near = [this.pass(at.x, m.y + 0.1, m.y + 1.1, at.z)[0] < 0.85 ? this.pass(at.x, m.y + 0.1, m.y + 1.1, at.z)[1] : Infinity];
+      if (k) {
+        const [d, t] = this.pass(k.rx, k.ry + 0.2, k.ry + 1.3, k.rz);
+        if (d < 0.5) near.push(t);
+      }
+      const t = Math.min(...near);
+      if (t < bestT && (this.cut === null || m.y < this.cut)) {
+        boss = true;
+        bestT = t;
+        best = null;
+      }
+    }
     // A door is pointed at through the way it hangs in - shut, before whatever is behind it; open, only
     // from near by, and only if nothing else is pointed at through it.
     let door: Struct | null = null, doorT = far;
@@ -923,6 +959,7 @@ export class Marker {
     }
     if (door && door.on && doorT < bestT) return { trader: null, struct: door };
     if (best) return { trader: best, struct: null };
+    if (boss) return { trader: null, struct: g.market };
     const s = hit ? g.structAt.get(cellKey(hit.x, hit.y, hit.z)) : undefined;
     if (s && s.built) return { trader: null, struct: s };
     const lift = this.liftUnder(far);
@@ -1025,6 +1062,10 @@ export class Marker {
     }
     if (this.tool === 'gate') {
       this.orderGate();
+      return;
+    }
+    if (hallOf(this.tool)) {
+      this.orderHall();
       return;
     }
     if (this.phase === 2) {
@@ -1439,6 +1480,14 @@ export class Marker {
     if (!why) this.tool = 'none';
   }
 
+  /** Have the market built up a level - or hear why not. There is but the one market: it need not be pointed at. */
+  private orderHall(): void {
+    const tool = this.tool, why = this.game.planHall(hallOf(tool));
+    this.onApply?.(why ? 0 : 1, tool, why.replace(/\.$/, ''));
+    this.cancel();
+    if (!why) this.tool = 'none';
+  }
+
   private apply(): void {
     if (!this.anchor) return;
     const g = this.game;
@@ -1512,6 +1561,10 @@ export class Marker {
     }
     if (code === 'Enter' && this.tool === 'gate') {
       this.orderGate();
+      return true;
+    }
+    if (code === 'Enter' && hallOf(this.tool)) {
+      this.orderHall();
       return true;
     }
     if (code === 'Enter' && this.phase === 2) {
@@ -1714,6 +1767,11 @@ export class Marker {
         else if (a.z === GATE_Z - 1 && g.gatePlan && a.kind === 'struct' && a.x === g.gatePlan.x && a.y === g.gatePlan.y && !g.structAt.has(cellKey(a.x, a.y, a.z))) {
           const sp = g.gateSpan(g.gatePlan.level, a.x);
           shapes.push({ x: sp.x0 - 0.02, y: a.y, z: GATE_Z - 0.98, sx: sp.x1 - sp.x0 + 1.04, sy: sp.h + 0.02, sz: 1, tint: [PALE[0], PALE[1], PALE[2], 0.24] });
+        } else if (a.kind === 'hall' && g.market && g.hallPlan) {
+          const m = g.market;
+          this.label = `Cancel: ${HALLS[g.hallPlan.level].name.toLowerCase()} · ${Math.round(g.hallDone * 100)}% built`;
+          this.tip = 'What was brought for it is laid down in the market';
+          shapes.push({ x: m.x - 0.02, y: m.y, z: m.z - 0.02, sx: m.sx + 0.04, sy: m.h - 0.02, sz: m.sz + 0.04, tint: [PALE[0], PALE[1], PALE[2], 0.1] });
         } else shapes.push(this.wholeOf(a.x, a.y, a.z, [PALE[0], PALE[1], PALE[2], 0.24]));
       }
     }
@@ -1775,6 +1833,18 @@ export class Marker {
       if (!why) this.tip = at ? 'Click to build' : 'Click to build · the old one stays until everybody can use this one';
       const c = why ? [0.5, 0.5, 0.5] : [r, g, b];
       this.actors.setPreview([onFace(0, 0, 1, sp.x0, y, GATE_Z - 1, sp.x1, y + sp.h - 1, GATE_Z - 1)], c[0], c[1], c[2], why ? 0.14 : 0.26);
+      return;
+    }
+    if (def.how === 'hall') {
+      // The whole of the market is marked, as high as the hall will be.
+      this.hover = null;
+      this.tip = '';
+      const gm = this.game, level = hallOf(def.id), m = gm.market, why = gm.hallWhy(level);
+      if (gm.hallPlan && gm.hallPlan.level === level) this.label = `${def.name} · ${Math.round(gm.hallDone * 100)}% built`;
+      else this.label = why ? `${def.name} · ${why}` : `${HALLS[level].name} · ${hallCost(level)}`;
+      if (!why) this.tip = 'Click to build · the market goes on meanwhile';
+      if (!m || (why && !gm.hallPlan)) this.actors.setPreview([], 0, 0, 0);
+      else this.actors.setPreview([{ x: m.x - 0.02, y: m.y, z: m.z - 0.02, sx: m.sx + 0.04, sy: m.h - 0.02, sz: m.sz + 0.04 }], r, g, b, why ? 0.08 : 0.16);
       return;
     }
     if (def.how === 'spot') {
@@ -1972,6 +2042,10 @@ export class Marker {
         return `${STRUCTS[s.kind].name} · ${state} · ${holds}`;
       }
       if (s.kind === 'bench') return 'Workbench';
+      if (s.kind === 'market') {
+        const k = this.game.keeperOf(s);
+        return `Market manager · ${!s.on ? 'off duty' : k ? this.game.describe(k).toLowerCase() : 'nobody is free to be one'} · click to leave orders`;
+      }
       if (s.kind === 'hoist') {
         const c = s.cage;
         if (!c) return 'Lift · to be taken down';
