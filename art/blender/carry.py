@@ -305,11 +305,117 @@ def make_meet():
     return out
 
 
+# ---- the king's cup, as he sees it himself --------------------------------------------------------------------------------------
+#
+# Held a hand's breadth before the eyes, where the mug of the dwarfs would show what it is made of. It stands on the
+# origin, upright; +z is towards the eyes, and the hand that has it by the handle comes in from +x, low. What is in it
+# is a part by itself, a lid of mead and foam at the origin: the game sets it lower in the cup as he drinks.
+
+CUP_IN = 0.0475  # the cup within, from its middle to its side: the same all the way down
+
+
+def make_cup():
+    oak = Skin(0x6f4f2e, rough=0.75)
+    oak_d = Skin(0x4a3320, rough=0.7)
+    wet = Skin(0x3a2613, rough=0.5, ao=0)
+    gold = Skin(0xd8a640, metal=0.9, rough=0.32)
+    skin = Skin(0xc98f6b, rough=0.75, edge=0.5)
+    hide, hide_d = Skin(0x4a3423, rough=0.7), Skin(0x2e2118, rough=0.75)
+    ps = []
+    # The staves, and the cup within them, which is open.
+    ps.append(loft([(0.0, 0.0585, 0.0585), (0.012, 0.0595, 0.0595), (0.065, 0.0555, 0.0555), (0.132, 0.0525, 0.0525)], wet, seg=24, steps=1, caps='bottom'))
+    rows = ((0.0, 0.0595), (0.008, 0.0615), (0.065, 0.0575), (0.133, 0.0545))
+    for k in range(12):
+        v, f = [], []
+        for y, r in rows:
+            for c, e in ((-0.47, -0.0022), (-0.4, 0.0), (0.0, 0.0006), (0.4, 0.0), (0.47, -0.0022)):
+                a = (k + 0.5 + c) / 12 * TAU
+                v.append((math.cos(a) * (r + e), y, math.sin(a) * (r + e)))
+        for j in range(len(rows) - 1):
+            for c in range(4):
+                f.append((j * 5 + c, (j + 1) * 5 + c, (j + 1) * 5 + c + 1, j * 5 + c + 1))
+        ps.append(dskit.Piece(v, f, oak).tone(0.82 + rr_(k, 3) * 0.36))
+    inner = loft([(0.012, CUP_IN + 0.001, CUP_IN + 0.001), (0.134, CUP_IN + 0.001, CUP_IN + 0.001)], wet, seg=20, steps=1, caps='none')
+    inner.f = [tuple(reversed(q)) for q in inner.f]
+    ps.append(inner)
+    ps.append(cyl(CUP_IN + 0.001, CUP_IN + 0.001, 0.004, wet, seg=20).at(0, 0.011, 0))
+    # The rim, worn round; two hoops of gold, studded; and a band of points under the upper one.
+    ps.append(torus(0.0508, 0.0042, Skin(0x8a6a42, rough=0.6), seg=24, sides=6).at(0, 0.134, 0))
+    # (Open rings: a hoop closed over would be a lid on the cup.)
+    for y0, y1, r0, r1 in ((0.01, 0.028, 0.0615, 0.0605), (0.1, 0.118, 0.0555, 0.0548)):
+        ps.append(loft([(y0 - 0.0005, r0 - 0.003, r0 - 0.003), (y0, r0 + 0.0022, r0 + 0.0022), (y0 + 0.003, r0 + 0.0032, r0 + 0.0032), (y1 - 0.003, r1 + 0.0032, r1 + 0.0032), (y1, r1 + 0.0022, r1 + 0.0022), (y1 + 0.0005, r1 - 0.003, r1 - 0.003)], gold, seg=24, steps=1, caps='none'))
+    for i in range(12):
+        a = (i + 0.5) / 12 * TAU
+        for y, r in ((0.019, 0.0645), (0.109, 0.0585)):
+            ps.append(ball(0.0034, gold, sub=1).at(math.cos(a) * r, y, math.sin(a) * r))
+        # A point of gold let down from the upper hoop over each joint between the staves.
+        tip = loft([(0.082, 0.0008, 0.0008), (0.1, 0.0085, 0.0016)], gold, seg=4, steps=1, caps='none')
+        ps.append(tip.at(0, 0, 0.0562).rot('y', a + TAU / 24))
+    # The handle: a bow of dark oak, riveted to the hoops.
+    ps.append(tube([(0.05, 0.108, 0), (0.078, 0.113, 0), (0.1, 0.1, 0), (0.106, 0.068, 0), (0.098, 0.036, 0), (0.078, 0.021, 0), (0.055, 0.02, 0)], 0.0095, oak_d, sides=8, steps=3))
+    for y, x in ((0.109, 0.064), (0.0195, 0.07)):
+        ps.append(box(0.02, 0.008, 0.024, gold, bevel=0.002).at(x, y + 0.002, 0))
+
+    # The fist. The palm lies along the handle; four fingers go forward round it, and come back through the bow of it; the
+    # thumb is laid over the top.
+    ps.append(box(0.036, 0.088, 0.078, skin, bevel=0.016, seg=2).rot('z', -0.06).at(0.133, 0.064, 0.012))
+    ps.append(ball(0.03, skin, sub=2).scale(0.72, 0.8, 1.25).rot('x', 0.5).at(0.135, 0.086, 0.03))
+    for i in range(4):
+        y = 0.0955 - i * 0.0215
+        r = (0.0122, 0.0128, 0.0124, 0.0108)[i]
+        k = (0.0, 0.004, 0.002, -0.005)[i]
+        path = [(0.137, y, -0.012), (0.133, y - 0.001, -0.039 - k), (0.113, y - 0.002, -0.05 - k), (0.091, y - 0.003, -0.041 - k), (0.0815, y - 0.003, -0.018)]
+        ps.append(tube(path, [r * 1.06, r * 1.1, r, r * 0.97, r * 0.86], skin, sides=8, steps=3))
+        # A knuckle to each, and the nail of none: they are turned away.
+        ps.append(ball(r * 1.16, skin, sub=1).soft(80).at(0.1375, y, -0.03 - k))
+    ps.append(tube([(0.136, 0.098, 0.034), (0.124, 0.116, 0.022), (0.108, 0.1255, 0.004), (0.093, 0.1265, -0.014)], [0.0165, 0.0145, 0.0135, 0.0115], skin, sides=8, steps=3))
+    ps.append(box(0.0125, 0.003, 0.0135, Skin(0xe0b294, rough=0.5, edge=0), bevel=0.0012).rot('y', 0.7).at(0.0965, 0.1385, -0.0095))
+    # The wrist, and the bracer on it: leather, strapped and studded.
+    w0, w1 = np.array((0.137, 0.058, 0.036)), np.array((0.2, -0.045, 0.19))
+    along = lambda t: tuple(w0 + (w1 - w0) * t)  # noqa: E731
+    ps.append(tube([along(0), along(0.2), along(0.34)], [0.036, 0.034, 0.036], skin, sides=12, steps=2))
+    ps.append(tube([along(0.24), along(0.27), along(0.6), along(1.0)], [0.041, 0.0425, 0.049, 0.056], hide, sides=14, steps=2).grad(0.9, 1.06))
+    d = (w1 - w0) / np.linalg.norm(w1 - w0)
+    for t, r in ((0.31, 0.0455), (0.56, 0.0505)):
+        ps.append(tube([along(t - 0.035), along(t + 0.035)], [r, r + 0.001], hide_d, sides=14, steps=1))
+        side = np.cross(d, (0, 1, 0))
+        side /= np.linalg.norm(side)
+        up = np.cross(side, d)
+        for a in (0.3, 1.1, 1.9, 2.7):
+            q = np.array(along(t)) + (side * math.cos(a) + up * math.sin(a)) * (r + 0.0015)
+            ps.append(ball(0.0055, gold, sub=1).at(*q))
+    out = [part('meet.cup', ps, group='meet', ao=(0.05, 0.6), edge=0.35)]
+
+    # His sleeve: of his own cloth (the game dyes it), gathered into its cuff with a braid of gold.
+    cloth, fold = Skin(0xf2f2f2, rough=0.9), Skin(0xaeaeae, rough=0.9)
+    sl = [tube([along(0.74), along(0.8), along(0.98), along(1.3), along(1.9), along(2.6)], [0.062, 0.066, 0.074, 0.083, 0.09, 0.094], cloth, sides=16, steps=3)]
+    sl.append(tube([along(0.72), along(0.84)], [0.0655, 0.068], fold, sides=16, steps=1))
+    for t, r in ((0.725, 0.066), (0.835, 0.069)):
+        sl.append(tube([along(t - 0.011), along(t + 0.011)], [r + 0.0015, r + 0.002], gold, sides=16, steps=1))
+    out.append(part('meet.cupSleeve', sl, group='meet', ao=(0.06, 0.5), edge=0.3))
+
+    # What is in it: mead, and the foam about its edge and in islands on it.
+    mead = Skin(0xc9791a, rough=0.25, glow=0.1, edge=0, ao=0)
+    lid = [cyl(CUP_IN, CUP_IN, 0.004, mead, seg=20).at(0, -0.002, 0)]
+    for i in range(15):
+        a, q = i / 15 * TAU, rr_(i, 1)
+        lid.append(ball(0.0092 + q * 0.005, foam, sub=1).soft(80).scale(1, 0.5, 1).at(math.cos(a) * 0.0385, 0.0005, math.sin(a) * 0.0385))
+    for i in range(7):
+        a = i * 2.4
+        lid.append(ball(0.006 + rr_(i, 2) * 0.007, foam, sub=1).soft(80).scale(1, 0.4, 1).at(math.cos(a) * (0.008 + i * 0.0032), 0, math.sin(a) * (0.008 + i * 0.0032)))
+    out.append(part('meet.cupMead', lid, group='meet', ao=None, edge=0.2))
+    return out
+
+
+def rr_(i, k):
+    return ((i * 7919 + k * 104729) % 1000) / 1000
+
+
 def build():
     dskit.clear('carry')
     dskit.clear('meet')
     out = {}
-    for ob in make_loads() + make_meet():
+    for ob in make_loads() + make_meet() + make_cup():
         out[ob.name] = len(ob.data.polygons)
     return out
 
@@ -324,6 +430,9 @@ def lineup(group='preview'):
     dskit.stand('mt.mug', 'meet.mug', (6.2, 0.9, 0), group=group)
     dskit.stand('mt.pipe', 'meet.pipe', (6.6, 0.5, 0), group=group)
     dskit.stand('mt.puff', 'meet.puff', (6.9, 0.5, 0), group=group)
+    dskit.stand('mt.cup', 'meet.cup', (7.3, 0.5, 0), group=group)
+    dskit.stand('mt.cupSleeve', 'meet.cupSleeve', (7.3, 0.5, 0), dye=(0.42, 0.1, 0.1), group=group)
+    dskit.stand('mt.cupMead', 'meet.cupMead', (7.3, 0.618, 0), group=group)
     dskit.show('carry', False)
     dskit.show('meet', False)
 

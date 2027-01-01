@@ -2,8 +2,9 @@
 // Each stands about the middle of its floor, with its front towards +z. (The iron furnace, which is older,
 // is in props.ts; the stone furnace shares its front, so that what lies in their bins is the same.)
 import { Convex, ball, boulder, box, cone, cyl, ico, lathe, model, taper, topTint, torus, type Geo, type Skin } from './kit';
-import { C, COLD, WAITING, WORKING, fires, grate, hearthFront, type Fire } from './props';
+import { C, COLD, WAITING, WORKING, fires, grate, hearthFront, paleGeo, type Fire } from './props';
 import { made } from './models';
+import { DRESSED_TONES } from './stone';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
 const iron = { c: C.iron, metal: 0.8, rough: 0.5, vary: 0.05 };
@@ -468,11 +469,99 @@ export function mintGoods(): { nuggets: Geo[]; coins: Geo[] } {
   return { nuggets, coins };
 }
 
+// ---- the large stone furnace -------------------------------------------------------------------------
+
+/**
+ * Six cells by two, and three high: the stone furnace drawn out to three times its length. One long vault
+ * with round ends, bound with straps of iron, behind a breast wall with three mouths in it; over the
+ * middle one the chimney they share, and a lesser flue to either side. A slab before the mouths, and a
+ * great bin at either end: coal in the left as one faces it, rock in the right.
+ */
+export function bigKiln(state: Fire): Geo {
+  const parts: Geo[] = [];
+  const { fire, core, hot } = fires(state);
+  const ZC = -0.3, LX = 1.98;
+  parts.push(at(box(5.98, 0.22, 1.98, dark, 0.02), 0, 0.11, 0));
+  // The vault, course by course: a long box for each, and its round ends.
+  const courses: [number, number, number, number][] = [[0.94, 0.94, 0.22, 0.6], [0.92, 0.9, 0.6, 1.0], [0.87, 0.81, 1.0, 1.38], [0.76, 0.66, 1.38, 1.7], [0.59, 0.43, 1.7, 1.94], [0.36, 0.16, 1.94, 2.08]];
+  courses.forEach(([rb, rt, y0, y1], k) => {
+    const skin = k ? body : dark;
+    parts.push(at(taper(box(2 * LX, y1 - y0, 2 * rb * 0.7, skin), 1, rt / rb), 0, (y0 + y1) / 2, ZC));
+    for (const s of [-1, 1]) {
+      const end = cyl(rt, rb, y1 - y0, 10, skin);
+      end.scale(1, 1, 0.7);
+      parts.push(at(end, s * LX, (y0 + y1) / 2, ZC));
+    }
+  });
+  parts.push(at(box(4.12, 0.1, 0.36, dark, 0.02), 0, 2.105, ZC));
+  // The chimney and the two flues, with the heat of the fires in their throats.
+  parts.push(at(cyl(0.52, 0.56, 0.78, 8, body), 0, 2.11, ZC));
+  parts.push(at(cyl(0.58, 0.58, 0.08, 8, iron), 0, 2.11, ZC));
+  parts.push(at(cyl(0.62, 0.62, 0.17, 8, dark), 0, 2.6, ZC));
+  parts.push(at(cyl(0.56, 0.48, 0.28, 8, body), 0, 2.83, ZC));
+  parts.push(at(cyl(0.42, 0.42, 0.02, 8, hot), 0, 2.975, ZC));
+  for (const s of [-1, 1]) {
+    parts.push(at(cyl(0.2, 0.26, 0.26, 8, dark), s * 1.46, 2.2, ZC));
+    parts.push(at(cyl(0.255, 0.255, 0.07, 8, body), s * 1.46, 2.35, ZC));
+    parts.push(at(cyl(0.16, 0.16, 0.02, 8, hot), s * 1.46, 2.39, ZC));
+    parts.push(at(box(0.07, 0.15, 0.2, fire), s * 2.83, 1.24, ZC));
+  }
+  // The breast wall and its coping, and the three mouths.
+  parts.push(at(box(5.94, 1.05, 0.21, body, 0.014), 0, 0.745, 0.305));
+  for (const s of [-1, 1]) parts.push(at(box(2.38, 0.1, 0.28, dark, 0.012), s * 1.79, 1.32, 0.3));
+  for (const [x, w, y, t] of [[0, 0.78, 0.93, 0.19], [-1.305, 0.5, 0.84, 0.15], [1.305, 0.5, 0.84, 0.15]]) {
+    parts.push(...arch(x, y, 0.445, w, t, 0.13, 0.497, dark, 7));
+    parts.push(at(box(w, y - 0.497, 0.04, fire), x, (y + 0.497) / 2, 0.425));
+    parts.push(at(cyl(w / 2, w / 2, 0.04, 12, fire).rotateX(X90), x, y, 0.425));
+    parts.push(at(box(w * 0.6, 0.22, 0.05, core), x, 0.64, 0.435));
+    parts.push(...grate(x, (0.497 + y + w * 0.36) / 2, 0.475, w, y + w * 0.36 - 0.497, w > 0.6 ? 6 : 4));
+  }
+  // The slab, in three, and the bins.
+  for (const i of [-1, 0, 1]) {
+    parts.push(at(box(1.235, 0.25, 0.52, dark, 0.014), i * 1.245, 0.345, 0.7));
+    parts.push(at(box(1.14, 0.03, 0.44, ironDark), i * 1.245, 0.482, 0.7));
+  }
+  for (const s of [-1, 1]) {
+    for (const x of [1.92, 2.925]) parts.push(at(box(0.09, 0.5, 0.57, dark, 0.012), s * x, 0.47, 0.695));
+    parts.push(at(box(0.92, 0.2, 0.06, dark, 0.012), s * 2.42, 0.32, 0.95));
+    parts.push(at(box(0.96, 0.035, 0.08, iron), s * 2.42, 0.437, 0.95));
+  }
+  return made('works', `bigkiln${state}`, () => model(parts, { dist: 0.5, strength: 0.75, ground: 0 }));
+}
+
+/** What lies in its bins, a little to full, and on its slab. */
+export function bigKilnGoods(): { coal: Geo[]; rock: Geo[]; blocks: Geo[] } {
+  const bin = (lv: number, side: number, base: number, lump: (i: number) => Geo): Geo => {
+    const parts: Geo[] = [], top = [0.42, 0.56, 0.72][lv - 1];
+    parts.push(at(box(0.9, top - 0.22, 0.5, { c: base, vary: 0.15 }), side * 2.42, (top + 0.22) / 2, 0.665));
+    for (let i = 0; i < 18; i++) parts.push(at(lump(i), side * (2.07 + (i % 6) * 0.14), top + rr(i, 3) * 0.04, 0.48 + Math.floor(i / 6) * 0.17));
+    return model(parts, { dist: 0.12, strength: 0.5, ground: null });
+  };
+  const coal = [1, 2, 3].map((lv) => made('works', `bigCoal${lv}`, () => bin(lv, -1, 0x0e0f12, (i) => ico(0.062 + rr(i, 5) * 0.03, 0, { c: i % 2 ? 0x15161a : 0x0c0d10, vary: 0.2, rough: 0.5 }))));
+  const rock = [1, 2, 3].map((lv) => made('works', `bigRock${lv}`, () => bin(lv, 1, 0x4a4948, (i) => boulder(0.16 + rr(i, 5) * 0.05, 0.12 + rr(i, 6) * 0.04, 0.14 + rr(i, 7) * 0.05, 5, i + 31, { c: 0x77736c, vary: 0.16 }))));
+  const blocks = [3, 7, 14, 24, 36].map((n, k) =>
+    paleGeo(made('works', `bigBlocks${k}`, () => {
+      const parts: Geo[] = [];
+      for (let i = 0; i < n; i++) {
+        // Before all three mouths in turn, and then a second row on the first.
+        const up = i >= 24 ? 1 : 0, q = Math.floor((i - up * 24) / 3), m = [0, -1, 1][i % 3];
+        const x = m * 1.245 + (up ? ((q % 2) - 0.5) * 0.26 + 0.02 : ((q % 4) - 1.5) * 0.25);
+        const z = Math.floor(q / (up ? 2 : 4)) ? 0.82 : 0.6;
+        parts.push(at(box(0.2, 0.15, 0.2, { c: DRESSED_TONES[i % 3], vary: 0.1 }, 0.014).rotateY((rr(i, 3) - 0.5) * 0.2), x, 0.572 + up * 0.152, z));
+      }
+      return model(parts, { dist: 0.12, strength: 0.5, ground: 0.497 });
+    })),
+  );
+  return { coal, rock, blocks };
+}
+
 // ---- the library -------------------------------------------------------------------------------------
 
 export interface WorksLib {
   /** Cold, at work, and lit but waiting: by `Fire`. */
   kiln: Geo[];
+  bigKiln: Geo[];
+  bigKilnGoods: { coal: Geo[]; rock: Geo[]; blocks: Geo[] };
   /** The fire bowl: out, and burning. */
   bowl: Geo[];
   goldForge: Geo[];
@@ -485,6 +574,6 @@ export interface WorksLib {
 let lib: WorksLib | null = null;
 
 export function worksLib(): WorksLib {
-  if (!lib) lib = { kiln: [kiln(COLD), kiln(WORKING), kiln(WAITING)], bowl: [fireBowl(0), fireBowl(1)], goldForge: [goldForge(COLD), goldForge(WORKING), goldForge(WAITING)], goldForgeGoods: goldForgeGoods(), mint: mint(), mintArm: mintArm(), mintGoods: mintGoods() };
+  if (!lib) lib = { kiln: [kiln(COLD), kiln(WORKING), kiln(WAITING)], bigKiln: [bigKiln(COLD), bigKiln(WORKING), bigKiln(WAITING)], bigKilnGoods: bigKilnGoods(), bowl: [fireBowl(0), fireBowl(1)], goldForge: [goldForge(COLD), goldForge(WORKING), goldForge(WAITING)], goldForgeGoods: goldForgeGoods(), mint: mint(), mintArm: mintArm(), mintGoods: mintGoods() };
   return lib;
 }

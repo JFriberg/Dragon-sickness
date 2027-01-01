@@ -2,7 +2,7 @@
 // about - and what they have in hand there: a mug, a pipe, and the smoke of it. The cask stands in its
 // cell facing +z, its middle at the origin, on the floor. The mug is made to be held in a dwarf's fist
 // (about the shoulder of the arm that holds it), the pipe to be held in its teeth (about its neck).
-import { ball, box, cyl, lathe, model, tube, type Geo, type Skin } from './kit';
+import { ball, box, cyl, lathe, model, torus, tube, type Geo, type Skin } from './kit';
 import { made } from './models';
 
 const at = (g: Geo, x: number, y: number, z: number): Geo => g.translate(x, y, z);
@@ -31,7 +31,15 @@ export interface MeetLib {
   pipe: Geo;
   /** A puff of its smoke, about its own middle. */
   puff: Geo;
+  /** The king's own cup, as he sees it: upright on the origin, +z towards his eyes, his fist at its handle from +x. */
+  cup: Geo;
+  /** His sleeve behind that fist (to be dyed), and what is in the cup: a lid of mead and foam, at the origin. */
+  cupSleeve: Geo;
+  cupMead: Geo;
 }
+
+/** How wide the king's cup is within, from its middle to its side; how high its rim is, and how far out. */
+export const CUP = { r: 0.0475, rim: 0.134, out: 0.055, floor: 0.014, full: 0.118 };
 
 /** Where the bowl of the pipe is, from the neck: its smoke rises from there. */
 export const BOWL = { x: 0.085, y: 0.05, z: 0.33 };
@@ -139,9 +147,29 @@ export function meetLib(): MeetLib {
 
   const puff = model([ball(0.05, smoke, 6, 5)], false);
 
+  // ---- the king's cup, as he sees it ----
+  const hide: Skin = { c: 0x4a3423, rough: 0.7 }, palm: Skin = { c: 0xc98f6b, rough: 0.75 }, gold: Skin = { c: 0xd8a640, metal: 0.9, rough: 0.32 };
+  const fingers: Geo[] = [];
+  for (let i = 0; i < 4; i++) fingers.push(tube([[0.137, 0.095 - i * 0.0215, -0.012], [0.13, 0.095 - i * 0.0215, -0.046], [0.092, 0.093 - i * 0.0215, -0.042], [0.081, 0.093 - i * 0.0215, -0.018]], 0.012, 6, palm));
+  const cup = model(
+    [
+      lathe([[0.0, 0.0], [0.06, 0.0], [0.0615, 0.012], [0.0575, 0.065], [0.0545, 0.134], [0.0485, 0.134], [0.0485, 0.012], [0.0, 0.012]], 16, stave, 'none'),
+      at(cyl(0.063, 0.0635, 0.018, 16, gold), 0, 0.019, 0),
+      tube([[0.05, 0.108, 0], [0.1, 0.1, 0], [0.106, 0.068, 0], [0.098, 0.036, 0], [0.055, 0.02, 0]], 0.0095, 6, staveD),
+      at(box(0.036, 0.088, 0.078, palm, 0.014), 0.133, 0.064, 0.012),
+      ...fingers,
+      tube([[0.136, 0.098, 0.034], [0.122, 0.118, 0.02], [0.093, 0.1265, -0.014]], 0.0135, 6, palm),
+      tube([[0.137, 0.058, 0.036], [0.158, 0.023, 0.088]], 0.036, 8, palm),
+      tube([[0.152, 0.033, 0.073], [0.2, -0.045, 0.19]], 0.05, 10, hide),
+    ],
+    false,
+  );
+  const cupSleeve = model([tube([[0.184, -0.018, 0.15], [0.3, -0.21, 0.436]], 0.08, 12, { c: 0xf2f2f2, vary: 0.05 })], false);
+  const cupMead = model([at(cyl(CUP.r, CUP.r, 0.004, 16, { c: 0xc9791a, rough: 0.25, glow: 0.1 }), 0, -0.002, 0), at(torus(0.04, 0.007, 14, 5, foam), 0, 0, 0)], false);
+
   // Made in Blender (art/blender/carry.py); what is built above stands in for any part that has not come.
   const m = (name: string, g: Geo): Geo => made('meet', name, g);
-  lib = { stand: m('stand', stand), keg: m('keg', keg), mug: m('mug', held), pipe: m('pipe', pipe), puff: m('puff', puff) };
+  lib = { stand: m('stand', stand), keg: m('keg', keg), mug: m('mug', held), pipe: m('pipe', pipe), puff: m('puff', puff), cup: m('cup', cup), cupSleeve: m('cupSleeve', cupSleeve), cupMead: m('cupMead', cupMead) };
   return lib;
 }
 

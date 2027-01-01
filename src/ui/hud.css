@@ -101,6 +101,11 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .bubble.coins { display: flex; align-items: center; gap: 6px; padding: 4px 10px; background: var(--panel); color: var(--gold); border: 1px solid var(--edge); border-radius: 6px; font: 600 14px/1.3 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .bubble.coins::after { border-top-color: rgba(17, 15, 13, 0.84); }
 
+/* What a blow did: a number that rises from whoever had it. Gold over those who come to rob, red over one's own. */
+.hit { position: absolute; left: 0; top: 0; color: #ffe08a; font: 800 20px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 1px 3px #000, 0 2px 8px rgba(0, 0, 0, 0.7); white-space: nowrap; will-change: transform, opacity; }
+.hit.band, .hit.king { color: #ff6a52; font-size: 17px; }
+.hit.king { font-size: 22px; }
+
 #guide { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); max-width: min(620px, 64vw); padding: 7px 12px; text-align: center; font-family: var(--serif); font-size: 15px; color: #f4ead2; }
 #ui #guide, #ui #label, #ui #warn, #ui .toast { pointer-events: none; }
 #guide em { color: var(--gold); font-style: normal; }

@@ -8,7 +8,7 @@ import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from 
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
 import { JAMB, doorLib } from '../art/door';
-import { BOWL, MUG_HOLD, meetLib } from '../art/meet';
+import { BOWL, CUP, MUG_HOLD, meetLib } from '../art/meet';
 import { HOIST_BAIL, HOIST_DRUM, hoistLib } from '../art/hoist';
 import { box, merge } from '../art/kit';
 import { DRESSED } from '../art/stone';
@@ -16,7 +16,7 @@ import { FOLK_GEAR, flatOf, flatten, propLib, type PropGeo } from '../art/props'
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
-import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
+import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, MEAD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_DRINK, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_SIT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
@@ -222,6 +222,14 @@ const FRONT_X = [1, -1, 0, 0], FRONT_Z = [0, 0, 1, -1];
 /** How full a place in a stockpile looks, 0..3: made things are counted singly, the rest by the heap. */
 /** How far off what lies about on the floor is still drawn. */
 const HEAP_FAR = 72;
+/**
+ * The king's draughts, seen with his own eyes: one `every` so many seconds, the cup going `up` and coming down in so
+ * long and held at his mouth for so `long`, after a `wait`; the `first` comes sooner by so much. And how large it is
+ * drawn, and how near in the same measure: nearer and smaller looks the same, and does not reach into a wall before him.
+ */
+const SIP = { every: 5, up: 0.75, long: 1.25, wait: 1.5, first: 0.6, size: 0.8 };
+const vCup = new THREE.Vector3();
+
 /** How full a bin of a furnace looks: 0 empty, 3 full. */
 const binLevel = (n: number, cap: number): number => (n <= 0 ? 0 : n * 3 <= cap ? 1 : n * 3 <= cap * 2 ? 2 : 3);
 /** Which of the five heaps on its slab stands for so many bars, or blocks: -1 for none. */
@@ -231,13 +239,14 @@ const slabLevel = (n: number, steps: readonly number[]): number => {
   return k;
 };
 /** How much lies on a furnace's plate, or in the mint's chest, before the next of the five heaps is shown: by the kind of work. */
-const OUT_STEPS: Partial<Record<StructKind, readonly number[]>> = { furnace: [1, 2, 3, 5, 9], kiln: [1, 2, 4, 7, 12], goldforge: [1, 2, 4, 7, 10], mint: [1, 60, 150, 280, 400] };
+const OUT_STEPS: Partial<Record<StructKind, readonly number[]>> = { furnace: [1, 2, 3, 5, 9], kiln: [1, 2, 4, 7, 12], bigkiln: [1, 7, 14, 24, 36], goldforge: [1, 2, 4, 7, 10], mint: [1, 60, 150, 280, 400] };
 /** What shows at a furnace or the mint, as one number: its coal (0..3), what it holds of what goes in it (0..3), and what it has made (0..5). */
 function workShows(s: Struct): number {
   const def = SMELT[s.kind];
   if (!def) return 0;
-  const coal = def.perCoal > 0 ? binLevel(s.coal, FURNACE_CFG.hopper) : 0;
-  return coal + binLevel(s.held, def.hold) * 4 + (slabLevel(s.made, OUT_STEPS[s.kind]!) + 1) * 16;
+  const coal = def.perCoal > 0 ? binLevel(s.coal, def.hopper ?? FURNACE_CFG.hopper) : 0;
+  // (The mint has one nugget at a time on it: that is shown as one, and not as a full measure of them.)
+  return coal + (def.hold === 1 ? (s.held > 0 ? 1 : 0) : binLevel(s.held, def.hold)) * 4 + (slabLevel(s.made, OUT_STEPS[s.kind]!) + 1) * 16;
 }
 function fullness(kind: number, n: number): number {
   // Arms are counted out one by one: each model shows as many as there are, as far as it goes.
@@ -285,7 +294,9 @@ export class ActorsView {
   // Gold on the floor: a place of coins by how many lie on it, the sea a hoard becomes, and what lies on a great one.
   private readonly coinB: Batch[] = [];
   private readonly seaB: Batch;
-  private readonly plinthB: Batch;
+  /** The courses a place of the pile is heaped up of, and the crest on one with lower places beside it. */
+  private readonly bankB: Batch;
+  private readonly crestB: Batch;
   private readonly riches: Batch[] = [];
   private readonly gemB: Batch;
   private readonly chestB: Batch;
@@ -393,6 +404,15 @@ export class ActorsView {
   private structAge = 0;
   /** The king is not drawn: the camera is in his head. */
   hideKing = false;
+  /** Where the camera is and how it looks: what the king has in his own hand, seen with his eyes, is drawn before it. */
+  readonly sight = new THREE.Matrix4();
+  private readonly ownCup: Batch;
+  private readonly ownSleeve: Batch;
+  private readonly ownMead: Batch;
+  /** How far up his cup is, how long he has had it, and how much is in it. */
+  private cupUp = 0;
+  private cupClock = 0;
+  private cupLeft = 1;
   /** Which way each figure was last drawn facing, so that it turns and does not flip. */
   private readonly facing = new Map<number, number>();
   /**
@@ -480,9 +500,12 @@ export class ActorsView {
     this.mug = new Batch(ml.mug, 36, mat, g);
     this.pipe = new Batch(ml.pipe, 36, mat, g);
     this.puff = new Batch(ml.puff, 108, mat, g);
+    this.ownCup = new Batch(ml.cup, 1, mat, g);
+    this.ownSleeve = new Batch(ml.cupSleeve, 1, mat, g);
+    this.ownMead = new Batch(ml.cupMead, 1, mat, g);
     this.figures = [
       this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.thigh, this.shin, this.boot, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
-      this.helm, this.cuirass, this.armPlate, this.cuisse, this.greave, this.sabaton, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff,
+      this.helm, this.cuirass, this.armPlate, this.cuisse, this.greave, this.sabaton, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff, this.ownCup, this.ownSleeve, this.ownMead,
       this.halberd, this.crossbow, this.crossbowSpanned, this.mail, this.mailSleeve, this.mailHat,
     ];
     const v = villagerParts();
@@ -557,6 +580,9 @@ export class ActorsView {
       const forge = lib.forge.map(mk), kiln = wl.kiln.map(mk), gold = wl.goldForge.map(mk), mint = mk(wl.mint);
       this.looks.set('furnace', { cold: forge[0], hot: forge[1], warm: forge[2], coal, inn: fg.ore.map(mk), out: fg.bars.map(mk) });
       this.looks.set('kiln', { cold: kiln[0], hot: kiln[1], warm: kiln[2], coal, inn: fg.rock.map(mk), out: fg.blocks.map(mk) });
+      const long = wl.bigKiln.map(mk), lg = wl.bigKilnGoods;
+      this.looks.set('bigkiln', { cold: long[0], hot: long[1], warm: long[2], coal: lg.coal.map(mk), inn: lg.rock.map(mk), out: lg.blocks.map(mk) });
+      this.ghostGeo.set('bigkiln', wl.bigKiln[0]);
       this.looks.set('goldforge', { cold: gold[0], hot: gold[1], warm: gold[2], coal: wl.goldForgeGoods.coal.map(mk), inn: wl.goldForgeGoods.ore.map(mk), out: wl.goldForgeGoods.nuggets.map(mk) });
       this.looks.set('mint', { cold: mint, hot: mint, warm: mint, coal: [], inn: wl.mintGoods.nuggets.map(mk), out: wl.mintGoods.coins.map(mk) });
       this.ghostGeo.set('furnace', lib.forge[0]).set('kiln', wl.kiln[0]).set('goldforge', wl.goldForge[0]).set('mint', wl.mint);
@@ -586,7 +612,8 @@ export class ActorsView {
       const hl = hoardLib();
       for (const geo of hl.coins) this.coinB.push(new Batch(geo, 8, mat, g));
       this.seaB = new Batch(hl.sea, 16, mat, g);
-      this.plinthB = new Batch(hl.skirt, 16, mat, g);
+      this.bankB = new Batch(hl.bank, 32, mat, g);
+      this.crestB = new Batch(hl.crest, 16, mat, g);
       for (const geo of [hl.goblet, hl.crown, hl.bar, hl.dish, hl.sword, hl.chest]) this.riches.push(new Batch(geo, 8, mat, g));
       this.gemB = new Batch(hl.gem, 16, mat, g);
       this.chestB = new Batch(hl.treasury, 1, mat, g);
@@ -1640,6 +1667,51 @@ export class ActorsView {
     }
   }
 
+  /**
+   * The cup in the king's own hand, as he sees it while he has it: brought up from below before his eyes, and
+   * every so often to his mouth - which is a little under them - and tipped, further as there is less in it.
+   */
+  private drawOwnCup(game: Game, dt: number): void {
+    const has = this.hideKing && game.kingCup > 0;
+    if (!this.hideKing) this.cupUp = 0;
+    this.cupUp += ((has ? 1 : 0) - this.cupUp) * Math.min(1, dt * (has ? 4 : 7));
+    if (!has && this.cupUp < 0.02) {
+      this.cupUp = 0;
+      this.cupClock = 0;
+      return;
+    }
+    if (has) {
+      this.cupClock += dt;
+      this.cupLeft = game.kingCup / MEAD.king;
+    }
+    // A draught: up, held, and down again; and a breath before the next.
+    const t = (this.cupClock + SIP.first) % SIP.every;
+    const q = has ? smoothStep((t - SIP.wait) / SIP.up) * (1 - smoothStep((t - SIP.wait - SIP.up - SIP.long) / SIP.up)) : 0;
+    const breath = Math.sin(this.cupClock * 1.7) * 0.003;
+    // Where the near side of its rim is, as his eyes see it (x to the right, y up, -z ahead): held before him, and at his mouth.
+    const low = (1 - this.cupUp) * 0.3;
+    const rx = 0.085 * (1 - q), ry = -0.1 + breath - 0.035 * q - low, rz = -0.36 + 0.165 * q;
+    const tip = 0.16 + (0.8 + 0.42 * (1 - this.cupLeft)) * q, turn = -0.12 * (1 - q), lay = 0.05 * (1 - q);
+    const s = SIP.size;
+    mT.makeRotationFromEuler(eT.set(tip, turn, lay, 'YXZ'));
+    // (It turns about that place on its rim.)
+    vCup.set(0, CUP.rim, CUP.out).applyMatrix4(mT);
+    mT.scale(vS.set(s, s, s)).setPosition((rx - vCup.x) * s, (ry - vCup.y) * s, (rz - vCup.z) * s);
+    mO.multiplyMatrices(this.sight, mT);
+    const k = game.king;
+    this.lightAt(Math.floor(k.x), Math.floor(k.y + 0.01), Math.floor(k.z));
+    this.ownCup.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+    this.ownSleeve.add(mO, this.lit[0], this.lit[1], this.lit[2], dwarfLook(k.look).cloth);
+    // What is in it lies level, as far as the cup lets it: higher up the side that is down.
+    const depth = CUP.floor + (CUP.full - CUP.floor) * (0.08 + 0.92 * this.cupLeft);
+    let slope = Math.min(1.15, Math.tan(Math.min(1.3, tip)));
+    const at = Math.min(depth, CUP.rim - 0.004 - CUP.r * slope);
+    slope = Math.min(slope, Math.max(0, (at - CUP.floor) / CUP.r));
+    mB.set(1, 0, 0, 0, 0, 1, slope, at, 0, 0, 1, 0, 0, 0, 0, 1);
+    mB.premultiply(mO);
+    this.ownMead.add(mB, this.lit[0], this.lit[1], this.lit[2]);
+  }
+
   /** The king: a dwarf like the others, who goes where the one who plays walks him. */
   private drawKing(game: Game, time: number, dt: number): void {
     const k = game.king;
@@ -2049,45 +2121,36 @@ export class ActorsView {
   }
 
   /**
-   * The hoards, and what coin lies loose. A place of a hoard is drawn by how many coins lie on it; where
-   * the hoard has spread and a place is full with full places all round it, it is heaped higher - the
-   * further in, the higher, as far as the roof lets it - so that a hoard that has grown is a hill of gold.
-   * A great hoard is steeper, and has more in it than coin.
+   * The treasury, and what coin lies loose. A place of the pile is drawn by how many coins lie on it: up to
+   * five hundred as a heap of so many, and over that as high as so many make it, sloping down to the places
+   * beside it - so that it is one hill of gold, as high as there is gold in it, with the chest on top. A
+   * great hoard has more in it than coin.
    */
   private rebuildHoards(game: Game, loose: readonly { x: number; y: number; z: number; s: number; a: number; n: number }[]): void {
     const w = game.world;
     const great = game.hoarded >= HOARD.great;
-    const rise = great ? 0.3 : 0.2;
-    // How deep in each full place is: 1 at the edge, and one more for every ring within.
-    const deep = new Map<number, number>();
     const cells: { key: number; n: number }[] = [];
     for (const h of game.hoards) {
       for (const k of h.cells) {
         const p = game.piles.get(k);
-        if (!p || p.n <= 0) continue;
-        cells.push({ key: k, n: p.n });
-        if (p.n >= HOARD.cell) deep.set(k, 1);
+        if (p && p.n > 0) cells.push({ key: k, n: p.n });
       }
     }
-    for (let pass = 0, more = deep.size > 4; pass < 14 && more; pass++) {
-      more = false;
-      for (const [k, d] of deep) {
-        const m = 1 + Math.min(deep.get(k + 1) ?? 0, deep.get(k - 1) ?? 0, deep.get(k + 256) ?? 0, deep.get(k - 256) ?? 0);
-        if (m > d && m === d + 1) {
-          deep.set(k, m);
-          more = true;
-        }
-      }
-    }
+    // How high the gold lies at a place: and of one that is heaped higher than five hundred coins, whether it is.
+    const high = (k: number): number => game.goldHigh(k);
+    const heaped = (k: number): boolean => high(k) > HOARD.up * 1.001;
     // The two places the treasury chest stands on: what lies on them is in the chest, until the gold has risen round it.
     const chest = game.chest;
-    const inChest = (k: number): boolean => chest !== null && (k === cellKey(chest.x, chest.y, chest.z) || k === cellKey(chest.x2, chest.y, chest.z2));
-    let within = 0, lift = Infinity;
+    const inChest = (k: number): boolean => chest !== null && game.inChest(k);
+    const lift = game.chestLift;
+    let within = 0;
     const steps = this.coinB.map(() => 0);
-    let sea = 0;
+    let sea = 0, courses = 0;
     for (const c of cells) {
-      if ((deep.get(c.key) ?? 0) >= 2) sea++;
-      else if (!inChest(c.key)) steps[coinStep(c.n)]++;
+      if (inChest(c.key) ? high(c.key) > 0 : heaped(c.key)) {
+        sea++;
+        courses += Math.ceil(high(c.key) / HOARD.up) + 1;
+      } else if (!inChest(c.key)) steps[coinStep(c.n)]++;
     }
     for (const h of loose) steps[coinStep(h.n)]++;
     for (let i = 0; i < this.coinB.length; i++) {
@@ -2096,8 +2159,10 @@ export class ActorsView {
     }
     this.seaB.reserve(sea);
     this.seaB.begin();
-    this.plinthB.reserve(sea);
-    this.plinthB.begin();
+    this.crestB.reserve(sea);
+    this.crestB.begin();
+    this.bankB.reserve(courses);
+    this.bankB.begin();
     for (const b of this.riches) {
       b.reserve(great ? 24 : 0);
       b.begin();
@@ -2110,45 +2175,54 @@ export class ActorsView {
     for (const c of cells) {
       const x = keyX(c.key), y = keyY(c.key), z = keyZ(c.key);
       this.lightAt(x, y, z);
-      const d = deep.get(c.key) ?? 0;
+      const up0 = high(c.key), own = inChest(c.key);
       const turn = (hash(c.key, 1) / 1000) * 6.283;
-      if (inChest(c.key)) within += c.n;
-      if (d < 2 && inChest(c.key)) {
-        lift = 0;
-        if (d === 1) tops.push(x + 0.5, y + TREASURY.brim + 0.02, z + 0.5, c.key);
-        continue;
-      }
-      if (d < 2) {
+      if (own) {
+        within += c.n;
+        if (c.n >= HOARD.cell) tops.push(x + 0.5, y + lift + TREASURY.brim + 0.02, z + 0.5, c.key);
+        if (up0 <= 0) continue;
+      } else if (!heaped(c.key)) {
         mO.makeRotationY(turn).setPosition(x + 0.5, y, z + 0.5);
         this.coinB[coinStep(c.n)].add(mO, this.lit[0], this.lit[1], this.lit[2]);
-        if (d === 1) tops.push(x + 0.5, y + 0.34, z + 0.5, c.key);
+        if (c.n >= HOARD.cell) tops.push(x + 0.5, y + 0.34, z + 0.5, c.key);
         continue;
       }
-      // Heaped higher: as far as there is room under the roof.
       let room = 1;
-      while (room < 7 && !SOLID[w.get(x, y + room, z)]) room++;
+      while (room < 9 && !SOLID[w.get(x, y + room, z)]) room++;
+      // The gold of a place heaped higher: course on course of coin from the lowest of the places beside it up to its
+      // top - and no further out than its foot, where that is the bare floor somebody may stand on.
       // (Never quite the same height twice, so that the hill is not made of steps.)
-      const up = Math.min((d - 1) * rise + (hash(c.key, 23) / 1000 - 0.5) * 0.07, Math.max(0, room - 0.85));
-      // The slope down from it to the places beside it: one step of the hoard high, its turn a quarter at a time.
-      mO.makeRotationY((hash(c.key, 29) / 1000) * 6.283).scale(vS.set(1, rise * 1.08, 1)).setPosition(x + 0.5, y + Math.max(0, up - rise), z + 0.5);
-      this.plinthB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
-      const wide = 0.94 + (hash(c.key, 31) / 1000) * 0.2;
-      mO.makeRotationY(turn).scale(vS.set(wide, 0.85 + (hash(c.key, 37) / 1000) * 0.4, wide)).setPosition(x + 0.5, y + up, z + 0.5);
-      this.seaB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
-      tops.push(x + 0.5, y + up + 0.22, z + 0.5, c.key);
-      // (The chest stands on the gold that has risen under it: on the lower of its two places.)
-      if (inChest(c.key)) {
-        lift = Math.min(lift, up + 0.1);
-        continue;
+      const up = Math.max(0.05, Math.min(own ? up0 : up0 - 0.06 + (hash(c.key, 23) / 1000 - 0.5) * 0.12, room - 0.3));
+      let foot = up0, bare = false;
+      for (const q of [c.key + 1, c.key - 1, c.key + 256, c.key - 256]) {
+        const there = game.nav.gold.has(q) ? (inChest(q) ? Math.max(high(q), lift) : high(q)) : SOLID[w.get(keyX(q), y, keyZ(q))] ? up0 : 0;
+        foot = Math.min(foot, there);
+        if (there <= 0.02) bare = true;
       }
+      const level = foot >= up - 0.1;
+      const ox0 = bare ? 0 : (hash(c.key, 31) / 1000 - 0.5) * 0.18, oz0 = bare ? 0 : (hash(c.key, 37) / 1000 - 0.5) * 0.18;
+      if (!level || own) {
+        const n = Math.max(1, Math.round((up - foot) / HOARD.up)), each = Math.max(0.04, up - foot) / n;
+        const spread = bare ? 0.84 : 1;
+        for (let i = 0; i < n; i++) {
+          mO.makeRotationY((hash(c.key + i * 977, 29) / 1000) * 6.283).scale(vS.set(spread, each / HOARD.up, spread)).setPosition(x + 0.5 + ox0, y + foot + each * i, z + 0.5 + oz0);
+          this.bankB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
+        }
+      }
+      // (The chest stands on the gold that has risen under it.)
+      const wide = bare ? 0.86 : 1;
+      mO.makeRotationY(turn).scale(vS.set(wide, own ? 0.3 : 1, wide)).setPosition(x + 0.5 + ox0, y + up - (own ? 0.05 : level ? 0.1 : 0.02), z + 0.5 + oz0);
+      (level && !own ? this.seaB : this.crestB).add(mO, this.lit[0], this.lit[1], this.lit[2]);
+      if (own) continue;
+      tops.push(x + 0.5, y + up + 0.14, z + 0.5, c.key);
       if (!great) continue;
       // And on a great hoard, here and there, what is not coin: cups, crowns, bars, dishes, old swords, chests - and cut stones.
       const pick = hash(c.key, 7);
       const ox = (hash(c.key, 3) / 1000 - 0.5) * 0.5, oz = (hash(c.key, 5) / 1000 - 0.5) * 0.5;
-      const ty = y + up + 0.2 - (ox * ox + oz * oz) * 0.4;
+      const ty = y + up + 0.12 - (ox * ox + oz * oz) * 0.4;
       if (pick < 300) {
         const kind = pick < 80 ? 0 : pick < 125 ? 1 : pick < 205 ? 2 : pick < 250 ? 3 : pick < 280 ? 4 : 5;
-        if (kind === 5 && (d < 3 || room < 3)) continue;
+        if (kind === 5 && (up0 < 0.9 || room < up0 + 1)) continue;
         // Cups lie over as often as they stand; a sword stands in the gold by its point, a little out of true.
         const over = kind === 0 && pick % 2 === 0;
         eT.set(over ? 1.35 : kind === 4 ? 0.14 : kind === 3 ? 0.75 : 0, turn * 2, kind === 4 ? 0.1 : 0, 'YXZ');
@@ -2187,7 +2261,7 @@ export class ActorsView {
       const shut = (s: number): number => (SOLID[w.get(chest.x + fx * s, chest.y, chest.z + fz * s)] ? 1 : 0) + (SOLID[w.get(chest.x2 + fx * s, chest.y, chest.z2 + fz * s)] ? 1 : 0);
       const a = (along ? 0 : Math.PI / 2) + (shut(1) > shut(-1) ? Math.PI : 0);
       const cx = (chest.x + chest.x2) / 2 + 0.5, cz = (chest.z + chest.z2) / 2 + 0.5;
-      const cy = chest.y + (lift === Infinity ? 0 : lift);
+      const cy = chest.y + lift;
       this.lightAt(chest.x, chest.y, chest.z);
       mO.makeRotationY(a).setPosition(cx, cy, cz);
       this.chestB.add(mO, this.lit[0], this.lit[1], this.lit[2]);
@@ -2203,7 +2277,8 @@ export class ActorsView {
     for (const b of this.pileB) b.end();
     for (const b of this.coinB) b.end();
     this.seaB.end();
-    this.plinthB.end();
+    this.crestB.end();
+    this.bankB.end();
     for (const b of this.riches) b.end();
     this.gemB.end();
     // Points of light on the gold: the more of it there is, the more of them, and a great hoard is alive with them.
@@ -2258,7 +2333,7 @@ export class ActorsView {
     const b = this.boltB, all = this.bolts;
     for (let i = all.length - 1; i >= 0; i--) {
       const o = all[i];
-      o.t += (dt * 38) / Math.max(1, Math.hypot(o.tx - o.x, o.ty - o.y, o.tz - o.z));
+      o.t += (dt * GUARD.flies) / Math.max(1, Math.hypot(o.tx - o.x, o.ty - o.y, o.tz - o.z));
       if (o.t >= 1) all.splice(i, 1);
     }
     b.reserve(all.length);
@@ -2302,6 +2377,7 @@ export class ActorsView {
     if (game.visitor) this.drawDwarf(game, game.visitor, alpha, time, dt);
     if (!this.hideKing) this.drawKing(game, time, dt);
     else this.facing.set(-1, game.king.face + Math.PI);
+    this.drawOwnCup(game, dt);
     for (const b of all) b.end();
     for (const b of this.folk) b.begin();
     for (const t of game.traders) this.drawTrader(game, t, alpha, time, dt);

@@ -402,6 +402,244 @@ def kiln_pieces(lit):
     return ps
 
 
+# ---- the large stone furnace --------------------------------------------------------------------------------------------------
+
+LZ = -0.3  # its middle, front to back
+LX = 1.98  # half the length of its straight sides; beyond them its ends are round
+LBIN = (1.97, 2.87)  # a bin, from side to side
+LONG = ((0.94, 0.94, 0.22, 0.6), (0.92, 0.9, 0.6, 1.0), (0.87, 0.81, 1.0, 1.38), (0.76, 0.66, 1.38, 1.7), (0.59, 0.43, 1.7, 1.94), (0.36, 0.16, 1.94, 2.08))
+
+
+def round_end(s, r, arc, lx=LX, sz=0.7):
+    """A place on the edge of a long shape with round ends, so far (`s`) round it from the left end of its front;
+    `r` is how far that edge lies out from the line down its middle, and `arc` the `r` that the way is measured by."""
+    s = s % (4 * lx + math.tau * arc)
+    if s < 2 * lx:
+        return -lx + s, r * sz
+    s -= 2 * lx
+    if s < PI * arc:
+        return lx + math.sin(s / arc) * r, math.cos(s / arc) * r * sz
+    s -= PI * arc
+    if s < 2 * lx:
+        return lx - s, -r * sz
+    a = PI + (s - 2 * lx) / arc
+    return -lx + math.sin(a) * r, math.cos(a) * r * sz
+
+
+def long_band(rb, rt, y0, y1, sk, turns=9, zc=LZ):
+    """A plain skin round the long shape, from y0 up to y1: two straight sides, and `turns` faces round either end."""
+    arc = (rb + rt) / 2
+    half = PI * arc
+    at_ = [0.0] + [2 * LX + half * k / turns for k in range(turns + 1)] + [4 * LX + half + half * k / turns for k in range(turns)]
+    seg = len(at_)
+    v, f = [], []
+    for s in at_:
+        for r, y in ((rb, y0), (rt, y1)):
+            x, z = round_end(s, r, arc)
+            v.append((x, y, z + zc))
+    for i in range(seg):
+        j = (i + 1) % seg
+        f.append((i * 2, j * 2, j * 2 + 1, i * 2 + 1))
+    return Piece(v, f, sk)
+
+
+def bent_block(w, h, t, sk, m, b=0.016):
+    """A face block in `m` strips from side to side, for a wall that bends: see `face_block`."""
+    xs = [-w / 2 + w * i / m for i in range(m + 1)]
+    v, f = [], []
+    for i, x in enumerate(xs):
+        c = x + (b if i == 0 else -b if i == m else 0)
+        v += [(x, -h / 2, 0), (x, -h / 2, t - b), (c, -h / 2 + b, t), (c, h / 2 - b, t), (x, h / 2, t - b), (x, h / 2, 0)]
+    for i in range(m):
+        for j in range(5):
+            f.append((i * 6 + j, i * 6 + 6 + j, i * 6 + 7 + j, i * 6 + 1 + j))
+    f += [(5, 4, 1, 0), (4, 3, 2, 1), (m * 6, m * 6 + 1, m * 6 + 4, m * 6 + 5), (m * 6 + 1, m * 6 + 2, m * 6 + 3, m * 6 + 4)]
+    return Piece(v, f, sk)
+
+
+def long_course(ps, rb, rt, y0, y1, n, sk, seed, t=0.1):
+    """A course of the long vault: `n` stones round it, each leaning in as the vault does."""
+    h, arc = y1 - y0, (rb + rt) / 2
+    P = 4 * LX + math.tau * arc
+    ps.append(long_band(rb - 0.03, rt - 0.03, y0, y1 - 0.015, joint))
+    w = P / n
+    for k in range(n):
+        # One that goes round an end is laid in strips, so that it goes round with it.
+        s0, s1 = (k + (seed % 2) * 0.5 - 0.5) * w, (k + (seed % 2) * 0.5 + 0.5) * w
+        half = PI * arc
+        turn = sum(max(0.0, min(s1, e + half) - max(s0, e)) for e in (2 * LX, 4 * LX + half, -half)) / arc
+        m = 1 if turn < 0.05 else max(2, math.ceil(turn / 0.3) + (1 if turn < w / arc - 0.02 else 0))
+        g = bent_block(w - 0.016, h - 0.014, t, sk, m).at(0, h / 2, 0)
+
+        def lay(v, k=k):
+            out = []
+            for x, y, z in v:
+                px, pz = round_end(x + (k + (seed % 2) * 0.5) * w, rb + (rt - rb) * (y / h) + (z - t), arc)
+                out.append((px, y0 + y, pz + LZ))
+            return np.array(out)
+
+        ps.append(toned(g, seed * 23 + k).warp(lay))
+
+
+def strap(path, x, w, t, sk):
+    """A flat strap of iron laid along a way of (z, y), its middle at x."""
+    pts = [np.array(p, dtype=float) for p in path]
+    v, f = [], []
+    for i, p in enumerate(pts):
+        d = pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]
+        d /= np.linalg.norm(d)
+        out = np.array((d[1], -d[0]))
+        for sx, q in ((-1, 0.0), (1, 0.0), (1, t), (-1, t)):
+            e = p + out * q
+            v.append((x + sx * w / 2, e[1], e[0]))
+    for i in range(len(pts) - 1):
+        for j in range(4):
+            k = (j + 1) % 4
+            f.append((i * 4 + j, i * 4 + k, i * 4 + 4 + k, i * 4 + 4 + j))
+    return Piece(v, f, sk).outward()
+
+
+def kiln_mouth(ps, x, w, y, t, foot, F, lit, seed, flames):
+    """One mouth of a kiln: an arch of cut stones, and the fire deep in it behind its bars."""
+    ps += arch(x, y, 0.445, w, t, 0.13, foot, dark, 7, seed=seed)
+    n, r = 8, w / 2
+    shape = [(-r, foot), (r, foot)] + [(math.cos(i / n * PI) * r, y + math.sin(i / n * PI) * r) for i in range(n + 1)]
+    back = prism(shape, 0.01, F['fire']).at(x, 0, 0.412)
+    if lit:
+        back.tint(0x5a1204, 0.85, lambda v: (v[:, 1] - foot - 0.12) / (y + r - foot))
+    ps.append(back)
+    m = max(5, round(w / 0.1))
+    for i in range(m):
+        ps.append(ember(i + seed, lit, 0.9).at(x - w / 2 + (i + 0.5) * w / m, foot + 0.025 + rr(i, 8) * 0.02, 0.45 + rr(i, 9) * 0.02))
+    if lit == WORKING:
+        for dx, s in flames:
+            ps.append(flame(x + dx, foot + 0.02, 0, s, F['core'], lean=dx * 4).scale(1, 1, 0.45).at(0, 0, 0.447))
+    ps += grate(x, (foot + y + r * 0.72) / 2, 0.475, w, y + r * 0.72 - foot, max(4, round(w / 0.125)))
+
+
+def bigkiln_pieces(lit):
+    """Six cells by two, and three high. The stone furnace drawn out to three times its length: one long vault of
+    corbelled stone with round ends, bound over with straps of iron, behind a breast wall with three mouths in it -
+    the middle one the greatest. Over that stands the chimney the three fires share, with a lesser flue to either
+    side. One slab runs before all three mouths, and there is one great bin at each end of it: coal in the left as
+    one faces it, rock in the right. One dwarf walks from end to end of it, and it does the work of three."""
+    F = fires(lit)
+    work = lit == WORKING
+    ps = floor(5.98, 1.98, 0.22, 6, 2)
+    for k, (rb, rt, y0, y1) in enumerate(LONG):
+        long_course(ps, rb, rt, y0, y1, (30, 28, 27, 24, 22, 18)[k], body if k else dark, k)
+    # The ridge: a line of stones on the crown of the vault.
+    for i in range(8):
+        x0, x1 = -2.06 + i * 0.515, -2.06 + (i + 1) * 0.515
+        ps.append(toned(box(x1 - x0 - 0.014, 0.1, 0.36, dark, bevel=0.022), 60 + i).at((x0 + x1) / 2, 2.105, LZ))
+
+    # A hoop of iron about the vault, and a strap over it at either side of the chimney, riveted down.
+    for r0, r1, y0, y1 in ((0.9, 0.925, 0.96, 0.97), (0.925, 0.925, 0.97, 1.04), (0.925, 0.89, 1.04, 1.05)):
+        ps.append(long_band(r0, r1, y0, y1, iron, 10))
+    prof = [(0.94, 0.6), (0.915, 1.0), (0.825, 1.38), (0.67, 1.7), (0.45, 1.945), (0.2, 2.09)]
+    way = [(LZ + r * 0.7 + 0.004, y) for r, y in prof] + [(LZ + 0.17, 2.16), (LZ - 0.17, 2.16)] + [(LZ - r * 0.7 - 0.004, y) for r, y in reversed(prof)]
+    for s in (-1, 1):
+        for x in (0.86, 1.9):
+            ps.append(strap(way, s * x, 0.13, 0.024, iron))
+            for z, y, tip in ((LZ + 0.53, 1.55, 0.42), (LZ + 0.41, 1.8, 0.72), (LZ - 0.53, 1.55, PI - 0.42), (LZ - 0.645, 1.15, PI - 0.2), (LZ - 0.66, 0.78, PI)):
+                ps.append(rivet(0, 0, 0.012, 0.03, stud_iron).rot('x', -tip if z > LZ else tip - PI).rot('y', 0 if z > LZ else PI).at(s * x, y, z))
+
+    # The chimney: eight-sided, of two courses, a cornice and a lip that flares, bound with iron - and the throat of it open.
+    for k, (r, y, h) in enumerate(((0.56, 1.72, 0.4), (0.52, 2.12, 0.38))):
+        oct_course(ps, r, y, h, LZ, body, k + 3, n=1 if k else 2, t=0.1)
+    ps.append(octl([(0.56, 2.07), (0.575, 2.08), (0.575, 2.15), (0.55, 2.16)], iron, LZ))
+    for k in range(8):
+        ps += turned([rivet(0, 0, 0, 0.024, stud_iron)], k * PI / 4, y=2.115, z=LZ, far=0.575 * C8)
+    ps.append(octl([(0.48, 2.49), (0.62, 2.55), (0.62, 2.68), (0.52, 2.7)], dark, LZ))
+    ps.append(octl([(0.47, 2.69), (0.49, 2.76), (0.56, 2.97), (0.55, 2.98), (0.42, 2.98)], body, LZ))
+    throat = octl([(0.36, 2.72), (0.42, 2.98)], Skin(0x8a2a08, glow=0.7, edge=0, ao=0) if work else soot, LZ)
+    throat.f = [tuple(reversed(q)) for q in throat.f]
+    ps.append(throat)
+    ps.append(octl([(0.37, 2.72), (0.37, 2.73)], F['hot'], LZ, 'top'))
+    # The lesser flues, as the small furnace has one.
+    for s in (-1, 1):
+        x = s * 1.46
+        ps.append(loft([(2.08, 0.26, 0.26), (2.32, 0.2, 0.2)], dark, seg=10, steps=1, caps='none').at(x, 0, LZ))
+        ps.append(loft([(2.3, 0.21, 0.21), (2.315, 0.255, 0.255), (2.4, 0.255, 0.255), (2.4, 0.165, 0.165)], body, seg=10, steps=1, caps='none').at(x, 0, LZ))
+        inner = loft([(2.27, 0.14, 0.14), (2.4, 0.165, 0.165)], Skin(0x8a2a08, glow=0.7, edge=0, ao=0) if work else soot, seg=10, steps=1, caps='none')
+        inner.f = [tuple(reversed(q)) for q in inner.f]
+        ps.append(inner.at(x, 0, LZ))
+        ps.append(cyl(0.148, 0.148, 0.01, F['hot'], seg=10).at(x, 2.275, LZ))
+
+    # A spy hole in either end, and three vents behind: one for each fire.
+    for s in (-1, 1):
+        hole = [box(0.2, 0.15, 0.02, F['fire']).at(0, 0, 0.0), box(0.3, 0.04, 0.06, iron, bevel=0.008).at(0, 0.095, 0.01), box(0.3, 0.04, 0.06, iron, bevel=0.008).at(0, -0.095, 0.01)]
+        hole.append(box(0.3, 0.23, 0.14, iron_d).at(0, 0, -0.075))
+        ps += turned(hole, s * X90, x=s * LX, y=1.24, z=LZ, far=0.855)
+    for x in (-1.46, 0, 1.46):
+        ps += each(turned(vent(0.36, 0.24, F['fire'], 3), PI, y=0.8, z=LZ, far=0.648), lambda g, x=x: g.at(x, 0, 0))
+
+    # The breast wall: a foot of great stones, two courses on that, and a coping the arch of the middle mouth stands up through.
+    for i, (x0, x1) in enumerate(((-2.97, -1.52), (-1.52, 0), (0, 1.52), (1.52, 2.97))):
+        ps.append(stone(x1 - x0 - 0.008, 0.48, 0.21, body, 31 + i, bevel=0.014).at((x0 + x1) / 2, 0.46, 0.305))
+    ps.append(box(5.9, 0.56, 0.17, joint).at(0, 0.98, 0.305))
+    for y, n, sd in ((0.7, 13, 41), (0.985, 12, 47)):
+        ps += turned(row(-2.97, 2.97, y, 0.285, 0.1, n, sd, body, 0.5 if n == 12 else 0.0), 0, far=0.31)
+        for s in (-1, 1):
+            ps += turned(row(-0.105, 0.105, y, 0.285, 0.1, 1, sd + 3, body, gap=0.0), s * X90, z=0.305, far=2.87)
+    for s in (-1, 1):
+        for i, (x0, x1) in enumerate(((0.6, 1.4), (1.4, 2.2), (2.2, 2.99))):
+            ps.append(stone(x1 - x0 - 0.01, 0.1, 0.28, dark, 33 + i + s, bevel=0.016).at(s * (x0 + x1) / 2, 1.32, 0.3))
+    # Piers between the mouths, which carry it.
+    for s in (-1, 1):
+        for i, x in enumerate((0.78, 1.83)):
+            ps.append(toned(prism_x([(0.4, 0.47), (0.6, 0.47), (0.57, 0.98), (0.47, 1.2), (0.4, 1.2)], s * x - 0.1, s * x + 0.1, dark), 70 + i + s))
+
+    # The three mouths.
+    kiln_mouth(ps, 0, 0.78, 0.93, 0.19, 0.497, F, lit, 50, ((-0.24, 1.0), (-0.03, 1.7), (0.2, 1.2)))
+    for s in (-1, 1):
+        kiln_mouth(ps, s * 1.305, 0.5, 0.84, 0.15, 0.497, F, lit, 60 + 5 * s, ((-0.13, 0.9), (0.03, 1.25), (0.15, 0.8)))
+
+    # The slab before them, in three, each with its plate of iron to set the hot stone out on; and the great bins.
+    for i in (-1, 0, 1):
+        ps.append(stone(1.235, 0.25, 0.52, dark, 3 + i, bevel=0.02).at(i * 1.245, 0.345, 0.7))
+        ps.append(box(1.14, 0.03, 0.44, iron_d, bevel=0.006).at(i * 1.245, 0.482, 0.7))
+        for dx in (-0.585, 0.585):
+            ps.append(box(0.03, 0.03, 0.46, iron, bevel=0.006).at(i * 1.245 + dx, 0.5, 0.7))
+    cheek = [(0.41, 0.22), (0.98, 0.22), (0.98, 0.46), (0.41, 1.06)]
+    cap = [(0.41, 1.06), (0.98, 0.46), (0.985, 0.485), (0.415, 1.085)]
+    for sx in (-1, 1):
+        for x, w, k in ((2.925, 0.09, 1), (1.92, 0.08, 2)):
+            ps.append(toned(prism_x(cheek, sx * x - w / 2, sx * x + w / 2, dark), k + sx))
+            ps.append(prism_x(cap, sx * x - w / 2 - 0.01, sx * x + w / 2 + 0.01, dark).tone(0.88))
+        for i, x in enumerate((2.19, 2.65)):
+            ps.append(stone(0.455, 0.2, 0.06, dark, 7 + sx + i * 3, bevel=0.012).at(sx * x, 0.32, 0.95))
+        ps.append(box(0.96, 0.035, 0.08, iron, bevel=0.006).at(sx * 2.42, 0.437, 0.95))
+        for dx in (-0.4, -0.13, 0.13, 0.4):
+            ps.append(rivet(sx * 2.42 + dx, 0.437, 0.99, 0.02, stud_iron))
+    return ps
+
+
+def bigbin_fill(level, left, base, lump):
+    """What lies in a bin of the large stone furnace (1 a little, 3 full)."""
+    back, front = (0.44, 0.66, 0.9)[level - 1], (0.29, 0.35, 0.45)[level - 1]
+    ps = heap(LBIN[0], LBIN[1], 0.412, 0.915, 0.22, back, front, base, lump, 2 + level, 6, level + (5 if left else 0), 0.035)
+    return each(ps, lambda g: g.scale(-1, 1, 1)) if left else ps
+
+
+def bigblocks_of(n):
+    """Blocks of stone on the slab of the large furnace: before all three mouths, and then a second row on the first."""
+    spots = []
+    for up in (0, 1):
+        for q in range(8 if not up else 4):
+            for i in (0, -1, 1):
+                x = ((q % 4) - 1.5) * 0.25 if not up else ((q % 2) - 0.5) * 0.26 + 0.02
+                z = (0.6 if (q // 4 if not up else q // 2) == 0 else 0.82) + (0 if not up else -0.005)
+                spots.append((i * 1.245 + x, up, z))
+    ps = []
+    for i in range(n):
+        x, up, z = spots[i]
+        g = box(0.2, 0.15, 0.2, Skin(DRESSED_TONES[i % 3], rough=0.9), bevel=0.016)
+        g.tint(0x3f4043, 0.3, lambda v: tri((v[:, 0] * 0.6 + v[:, 1] + v[:, 2] * 0.4) * 150))
+        ps.append(g.rot('y', (rr(i, 3) - 0.5) * 0.2).at(x + (rr(i, 4) - 0.5) * 0.03, 0.572 + up * 0.152, z))
+    return ps
+
+
 # ---- the gold furnace -------------------------------------------------------------------------------------------------------
 
 GZ = -0.62
@@ -906,6 +1144,7 @@ def makers():
     for lit in (COLD, WORKING, WAITING):
         m['forge%d' % lit] = (lambda lit=lit: forge_pieces(lit), big)
         m['kiln%d' % lit] = (lambda lit=lit: kiln_pieces(lit), big)
+        m['bigkiln%d' % lit] = (lambda lit=lit: bigkiln_pieces(lit), big)
         m['gold%d' % lit] = (lambda lit=lit: gold_pieces(lit), dict(ao=(0.45, 0.6), edge=0.35, ground=0.0))
     for lit in (0, 1):
         m['bowl%d' % lit] = (lambda lit=lit: bowl_pieces(lit), dict(ao=(0.4, 0.7), edge=0.4, ground=0.0))
@@ -915,12 +1154,16 @@ def makers():
         m['binCoal%d' % lv] = (lambda lv=lv: bin_fill(lv, True, 0x0e0f12, lambda i: carry.coal_lump(i, 1.0)), lie)
         m['binOre%d' % lv] = (lambda lv=lv: bin_fill(lv, False, 0x5e3320, carry.ore_lump), lie)
         m['binRock%d' % lv] = (lambda lv=lv: bin_fill(lv, False, 0x4a4948, rock_lump), lie)
+        m['bigCoal%d' % lv] = (lambda lv=lv: bigbin_fill(lv, True, 0x0e0f12, lambda i: carry.coal_lump(i, 1.0)), lie)
+        m['bigRock%d' % lv] = (lambda lv=lv: bigbin_fill(lv, False, 0x4a4948, rock_lump), lie)
         m['goldCoal%d' % lv] = (lambda lv=lv: trough_fill(-1, lv, 0x0e0f12, lambda i: carry.coal_lump(i, 1.0)), lie)
         m['goldOre%d' % lv] = (lambda lv=lv: trough_fill(1, lv, 0x4c4840, carry.gold_lump), lie)
     for k, n in enumerate((1, 2, 3, 5, 6)):
         m['bars%d' % k] = (lambda n=n: bars_of(n), dict(ao=(0.12, 0.5), edge=0.45, ground=0.497))
     for k, n in enumerate((1, 2, 4, 6, 9)):
         m['blocks%d' % k] = (lambda n=n: blocks_of(n), dict(ao=(0.12, 0.5), edge=0.45, ground=0.497))
+    for k, n in enumerate((3, 7, 14, 24, 36)):
+        m['bigBlocks%d' % k] = (lambda n=n: bigblocks_of(n), dict(ao=(0.12, 0.5), edge=0.45, ground=0.497))
     for k, n in enumerate((1, 2, 4, 7, 10)):
         m['goldNuggets%d' % k] = (lambda n=n: cast_nuggets(n), dict(ao=(0.12, 0.5), edge=0.4, ground=CAST_Y))
     for k, n in enumerate((1, 3, 6)):
@@ -996,7 +1239,7 @@ def lineup(group='works.preview'):
     """Each of the works five times over, with what lies in it at each of its levels: rows of the same thing, to
     see the levels side by side. Gives the names of each row."""
     dskit.clear(group)
-    rows = {'forge': [], 'kiln': [], 'gold': [], 'mint': []}
+    rows = {'forge': [], 'kiln': [], 'bigkiln': [], 'gold': [], 'mint': []}
 
     def st(row, i, part_, at):
         n = 'wp.%s%d.%s' % (row, i, part_)
@@ -1010,6 +1253,9 @@ def lineup(group='works.preview'):
             st('forge', i, p, at)
         for p in ('kiln%d' % (i % 2), 'binCoal%d' % lv, 'binRock%d' % lv, 'blocks%d' % i):
             st('kiln', i, p, at)
+        at = (i * 6.6, 0, 0)
+        for p in ('bigkiln%d' % (i % 3), 'bigCoal%d' % lv, 'bigRock%d' % lv, 'bigBlocks%d' % i):
+            st('bigkiln', i, p, at)
         at = (i * 4.4, 0, 0)
         for p in ('gold%d' % (i % 2), 'goldCoal%d' % lv, 'goldOre%d' % lv, 'goldNuggets%d' % i):
             st('gold', i, p, at)

@@ -15,7 +15,7 @@ import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
-  | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
+  | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'bigkiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
   | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'xbow' | 'hoist';
 
 export interface ToolDef {
@@ -106,6 +106,7 @@ export const GROUPS: ToolGroup[] = [
         sub: 'furnace', name: 'Furnace', hint: 'Furnaces: for stone to build with, for iron, and for gold.',
         tools: [
           { id: 'kiln', name: 'Stone furnace', hint: 'Click a floor under the mountain (R turns it). It burns rock into pale stone to build with: one in 20 seconds, four to a coal.', struct: 'kiln', colour: GREEN, how: 'works' },
+          { id: 'bigkiln', name: 'Large stone furnace', hint: 'Click a floor under the mountain - it wants six cells by two, and three high (R turns it). It burns rock into pale stone as fast as three stone furnaces, and one dwarf keeps it.', struct: 'bigkiln', colour: GREEN, how: 'works' },
           { id: 'furnace', name: 'Iron furnace', hint: 'Click a floor under the mountain (R turns it). It makes a bar of iron of one ore and one coal, in a minute.', struct: 'furnace', colour: GREEN, how: 'works' },
           { id: 'goldforge', name: 'Gold furnace', hint: 'Click a floor under the mountain - it wants four cells by four, and eight high (R turns it). It melts gold ore into nuggets: one of one ore and one coal, in a minute.', struct: 'goldforge', colour: GREEN, how: 'works' },
         ],
@@ -131,12 +132,12 @@ export const GROUPS: ToolGroup[] = [
       {
         sub: 'treasury', name: 'Treasury', hint: 'The treasury: a mint to strike the coins, and a chest to keep them in.',
         tools: [
-          { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). It strikes a nugget of gold into 400 coins, one a second.', struct: 'mint', colour: GREEN, how: 'works' },
-          { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, ${HOARD.cell} to each half - and when it is full they heap them on the floor round it, so that the heap grows. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
+          { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). It takes one nugget of gold at a time and strikes it into 400 coins, one a second. Then it waits until a dwarf has carried them to the treasury.', struct: 'mint', colour: GREEN, how: 'works' },
+          { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, and ${HOARD.cell * CHEST.cells} fill it - what comes after that they heap about it, in a pile that grows out and up. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
         ],
       },
       { id: 'meet', name: 'Mead barrel', hint: 'Click a floor under the mountain (R turns it): a cask is set up there under a sign. Dwarfs with nothing to do come to it - to talk, smoke a pipe and draw a mug - and leave it when there is work.', struct: 'meet', colour: WARM, how: 'works' },
-      { id: 'hoist', name: 'Lift', hint: 'Click the floor at the edge of a hole two cells by two - dig the hole first, as deep as the lift is to go. A head frame is set over it, and a cage goes up and down the hole on a rope, as far as it is dug: it takes four, and the dwarfs ride it wherever that is quicker than their legs. On its deck yourself, Space takes it up and Ctrl down.', struct: 'hoist', colour: GREEN, how: 'works' },
+      { id: 'hoist', name: 'Lift', hint: 'Click the floor at the edge of a hole two cells by two - dig the hole first, as deep as the lift is to go. A head frame is set over it, and a cage goes up and down the hole on a rope, as far as it is dug: it takes four, and the dwarfs ride it wherever that is quicker than their legs. Click the lift and it comes to you, with a place on it kept free. On its deck yourself, Space takes it up and Ctrl down.', struct: 'hoist', colour: GREEN, how: 'works' },
     ],
   },
   {
@@ -198,6 +199,8 @@ const clamp = (v: number, a: number, b: number): number => (v < a ? a : v > b ? 
 const MARKET_REACH = 6;
 /** How tall a tree is taken to be, and how wide, when it is pointed at or shown as marked. */
 const TREE_TALL = 3.6, TREE_WIDE = 0.8;
+/** How near one must be to point at a lift by its shaft, and not by its frame. */
+const LIFT_NEAR = 6;
 /** How high the treasury chest stands on its two places, for a click to find it: its box, and the lid that stands open. */
 const CHEST_TALL = 1.3;
 
@@ -577,16 +580,10 @@ export class Marker {
     return y >= s.y && y <= s.y + s.h && u >= u0 && u <= u1 ? t : -1;
   }
 
-  /**
-   * How far along the ray the treasury chest itself is, short of `far`, or -1: the two places it stands
-   * on, as high as it stands. (The chest is no block: a level ray goes through it to the wall behind.)
-   */
-  private chestUnder(far: number): number {
-    const c = this.game.chest;
-    if (!c || (this.cut !== null && c.y >= this.cut)) return -1;
+  /** How far along the ray, short of `far`, it goes into a box - 0, if the eye is in it - or -1. */
+  private boxAt(far: number, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number {
     const o = this.origin, d = this.dir;
-    const from = [o.x, o.y, o.z], way = [d.x, d.y, d.z];
-    const lo = [Math.min(c.x, c.x2), c.y, Math.min(c.z, c.z2)], hi = [Math.max(c.x, c.x2) + 1, c.y + CHEST_TALL, Math.max(c.z, c.z2) + 1];
+    const from = [o.x, o.y, o.z], way = [d.x, d.y, d.z], lo = [x0, y0, z0], hi = [x1, y1, z1];
     let t0 = 0, t1 = far;
     for (let i = 0; i < 3; i++) {
       if (Math.abs(way[i]) < 1e-6) {
@@ -599,6 +596,45 @@ export class Marker {
       if (t0 > t1) return -1;
     }
     return t0;
+  }
+
+  /**
+   * The lift that is pointed at, short of `far`: by its frame from anywhere, and by its shaft - its guides and
+   * its rope, at any level - from near by. (Not by one who is on it.)
+   */
+  private liftUnder(far: number): Struct | null {
+    let best: Struct | null = null, least = far;
+    for (const s of this.game.lifts) {
+      const c = s.cage;
+      if (!c || s.remove) continue;
+      const top = this.cut !== null ? Math.min(this.cut, s.y + 3) : s.y + 3;
+      const t = this.boxAt(far, s.x, s.y - c.depth, s.z, s.x + 2, top, s.z + 2);
+      if (t <= 0 || t >= least) continue;
+      if (this.origin.y + this.dir.y * t < s.y - 0.1 && t > LIFT_NEAR) continue;
+      best = s;
+      least = t;
+    }
+    return best;
+  }
+
+  /**
+   * How far along the ray the treasury chest itself is, short of `far`, or -1: the two places it stands
+   * on, as high as it stands. (The chest is no block: a level ray goes through it to the wall behind.)
+   */
+  private chestUnder(far: number): number {
+    const c = this.game.chest;
+    if (!c || (this.cut !== null && c.y >= this.cut)) return -1;
+    const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number): number => this.boxAt(far, x0, y0, z0, x1, y1, z1);
+    let best = box(Math.min(c.x, c.x2), c.y, Math.min(c.z, c.z2), Math.max(c.x, c.x2) + 1, c.y + this.game.chestLift + CHEST_TALL, Math.max(c.z, c.z2) + 1);
+    // (The pile about it is the treasury as much as the chest is.)
+    for (const k of this.game.nav.gold) {
+      const high = this.game.goldHigh(k);
+      if (high <= 0 || this.game.inChest(k)) continue;
+      const x = k & 255, y = k >> 16, z = (k >> 8) & 255;
+      const t = box(x, y, z, x + 1, y + high, z + 1);
+      if (t >= 0 && (best < 0 || t < best)) best = t;
+    }
+    return best;
   }
 
   /** How near the ray passes an upright line, and how far along the ray that is. */
@@ -786,6 +822,8 @@ export class Marker {
     if (best) return { trader: best, struct: null };
     const s = hit ? g.structAt.get(cellKey(hit.x, hit.y, hit.z)) : undefined;
     if (s && s.built) return { trader: null, struct: s };
+    const lift = this.liftUnder(far);
+    if (lift) return { trader: null, struct: lift };
     return door ? { trader: null, struct: door } : null;
   }
 
@@ -1518,11 +1556,11 @@ export class Marker {
         // The button held down: on to the next, as each is done - and to whichever is pointed at, if the hand moves.
         if (held) this.strike(false);
       } else if (a.what === 'chest') {
-        this.label = a.take ? 'Take up the chest' : `Treasury chest · ${HOARD.cell * CHEST.cells} coins fill it`;
+        this.label = a.take ? 'Take up the chest' : 'Treasury';
         this.tip = a.take ? 'Click: the coins lie loose where they were' : 'Click: count the coins';
-        // (What is marked is the chest: both the places it stands on, as high as it stands.)
-        const c = g.chest, tint: [number, number, number, number] = a.take ? [RED[0], RED[1], RED[2], 0.16] : [GOLDEN[0], GOLDEN[1], GOLDEN[2], 0.14];
-        shapes.push(c ? { x: Math.min(c.x, c.x2) - 0.02, y: c.y, z: Math.min(c.z, c.z2) - 0.02, sx: Math.abs(c.x2 - c.x) + 1.04, sy: CHEST_TALL, sz: Math.abs(c.z2 - c.z) + 1.04, tint } : this.wholeOf(a.x, a.y, a.z, tint));
+        // (It is marked only where a click would take it up: then it is the chest, both the places it stands on, as high as it stands.)
+        const c = g.chest, tint: [number, number, number, number] = [RED[0], RED[1], RED[2], 0.16];
+        if (a.take) shapes.push(c ? { x: Math.min(c.x, c.x2) - 0.02, y: c.y, z: Math.min(c.z, c.z2) - 0.02, sx: Math.abs(c.x2 - c.x) + 1.04, sy: g.chestLift + CHEST_TALL, sz: Math.abs(c.z2 - c.z) + 1.04, tint } : this.wholeOf(a.x, a.y, a.z, tint));
       } else if (a.what === 'tree') {
         this.tip = 'Click to chop it down';
         this.label = `Tree · ${TREE_CFG.wood} wood`;
@@ -1766,7 +1804,8 @@ export class Marker {
         const c = s.cage;
         if (!c) return 'Lift · to be taken down';
         const down = Math.round(s.y - c.deck);
-        return `Lift · ${c.depth} deep · the cage ${down <= 0 ? 'up' : down >= c.depth ? 'at the foot' : `${down} down`}`;
+        const at = down <= 0 ? 'up' : down >= c.depth ? 'at the foot' : `${down} down`;
+        return `Lift · ${c.depth} deep · the cage ${at} · ${!c.kingFirst ? 'click: it comes to the king' : c.dir === 0 && c.deck === c.kingAt ? 'waiting for the king' : 'on its way to the king'}`;
       }
       if (s.kind === 'brazier') return s.lit ? `Fire bowl · burning · ${s.coal} coal in it` : 'Fire bowl · out: it wants coal';
       if (isDoor(s.kind)) return `${STRUCTS[s.kind].name} · ${s.on ? 'shut' : 'open'}`;

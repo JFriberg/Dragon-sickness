@@ -70,10 +70,8 @@ export interface Saying {
   kind?: 'coins';
 }
 
-/** What is counted at the top of the screen from the first: and the coin beside the wood. */
-const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_WOOD, R_GOLD, R_MEAD];
-/** Gold on its way to the coin: the ore and the nuggets are shown once there are any. */
-const GOLDS = [R_GOLD_ORE, R_NUGGET];
+/** What is counted at the top of the screen from the first: the ores and what comes of them side by side, and the coin beside the wood. */
+const RAW = [R_ROCK, R_STONE, R_COAL, R_ORE, R_IRON, R_GOLD_ORE, R_NUGGET, R_WOOD, R_GOLD, R_MEAD];
 const MADE = [R_TORCH, R_LANTERN, R_LADDER];
 /** What is not counted at the top of the screen: lights, ladders and arms. Each is shown there only while what is planned waits for it. */
 const QUIET = new Set([R_TORCH, R_LANTERN, R_LADDER, R_ARMOUR, R_SHIELD, R_SPEAR]);
@@ -225,15 +223,14 @@ export class Hud {
   private readonly tradeHave: Text;
   private readonly tradeSay: Text;
   private readonly resBox: HTMLElement[] = [];
-  private readonly goldsBox: HTMLElement;
   private seenMead = false;
   /** What was short when the counts were last looked at: a bit for each kind. */
   private lastShort = 0;
   private seeBox!: HTMLInputElement;
-  private seenGold = false;
   private readonly says: HTMLElement;
   private readonly bubbles = new Map<number, { e: HTMLElement; text: string }>();
   private readonly meters = new Map<number, { e: HTMLElement; fill: HTMLElement; part: number }>();
+  private readonly blows = new Map<number, HTMLElement>();
   private title: HTMLElement | null = null;
   private slow = 0;
   private lastTool: ToolId | null = null;
@@ -267,16 +264,13 @@ export class Hud {
     };
     const stores = el('div', 'p');
     for (const k of RAW) store(k, stores);
-    const golds = (this.goldsBox = el('div', 'p hide'));
-    golds.title = 'Gold: dug as ore, melted into nuggets in the gold furnace, struck into coins at the mint';
-    for (const k of GOLDS) store(k, golds);
     this.made = el('div', 'p hide');
     this.made.title = 'Made at the workbench: what is planned waits for these';
     for (const k of MADE) store(k, this.made);
     this.armsBox = el('div', 'p hide');
     this.armsBox.title = 'Arms: what is planned waits for these';
     for (const k of ARMSK) store(k, this.armsBox);
-    top.append(stores, golds, this.made, this.armsBox);
+    top.append(stores, this.made, this.armsBox);
 
     const folkBox = el('div', 'p stat');
     const folkBtn = el('button', '', '');
@@ -976,6 +970,30 @@ export class Hud {
     }
   }
 
+  /** What each blow did, as a number that rises from whoever had it and fades: `age` from nought to one. */
+  hits(list: readonly { id: number; x: number; y: number; text: string; who: string; age: number }[]): void {
+    if (list.length === 0 && this.blows.size === 0) return;
+    const seen = new Set<number>();
+    for (const s of list) {
+      seen.add(s.id);
+      let e = this.blows.get(s.id);
+      if (!e) {
+        e = el('div', `hit ${s.who}`, s.text);
+        this.says.append(e);
+        this.blows.set(s.id, e);
+      }
+      // (Large as it lands, and then as large as it stays.)
+      const size = s.age < 0.12 ? 1.5 - 0.5 * (s.age / 0.12) : 1;
+      e.style.opacity = String(s.age < 0.6 ? 1 : Math.max(0, (1 - s.age) / 0.4));
+      e.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px) translate(-50%, -50%) scale(${size.toFixed(2)})`;
+    }
+    for (const [id, e] of this.blows) {
+      if (seen.has(id)) continue;
+      e.remove();
+      this.blows.delete(id);
+    }
+  }
+
   /** How far along a piece of work is, as a small bar over it: `part` from nought to one. */
   bars(list: readonly { id: number; x: number; y: number; part: number; kind?: string }[]): void {
     if (list.length === 0 && this.meters.size === 0) return;
@@ -1169,7 +1187,8 @@ export class Hud {
     this.slow -= dt;
     if (this.slow > 0) return;
     this.slow = 0.2;
-    for (let k = 0; k < R_COUNT; k++) this.res[k]?.set(String(g.total[k]));
+    // (Of the coins, those in the treasury: what lies at the mint or on the floor counts when a dwarf has carried it there.)
+    for (let k = 0; k < R_COUNT; k++) this.res[k]?.set(String(k === R_GOLD ? g.coins : g.total[k]));
     // (Arms on the racks are counted at the bench and at the racks themselves.)
     const racked = g.racked();
     // What is planned and waits for something there is not enough of: that thing is marked red where it is counted.
@@ -1188,8 +1207,6 @@ export class Hud {
       this.made.classList.toggle('hide', !MADE.some((k) => short & (1 << k)));
       this.armsBox.classList.toggle('hide', !ARMSK.some((k) => short & (1 << k)));
     }
-    // Ore and nuggets of gold are not spoken of until there are some.
-    if (g.total[R_GOLD_ORE] > 0) this.seenGold = true;
     // (Kegs of mead are counted once there has been one: and the cups in the casks are said with them.)
     const cups = g.meadCups;
     if (g.total[R_MEAD] > 0 || cups > 0) this.seenMead = true;
@@ -1198,9 +1215,6 @@ export class Hud {
       mead.classList.toggle('hide', !this.seenMead);
       mead.title = `Kegs of mead in the stores: ${g.total[R_MEAD]} · cups in the casks: ${cups}`;
     }
-    this.resBox[R_GOLD_ORE]?.classList.toggle('hide', !this.seenGold);
-    this.resBox[R_NUGGET]?.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
-    this.goldsBox.classList.toggle('hide', !this.seenGold && g.total[R_NUGGET] === 0);
     this.folkN.set(`${ICON.folk}<b>${g.dwarfs.length}</b>/${DWARF.max}`);
     this.depth.set(`${ICON.depth}<b>${g.deepest}</b>`);
     for (const b of this.speedBtns) b.classList.toggle('on', Number(b.dataset.n) === l.speed);
@@ -1351,7 +1365,7 @@ export class Hud {
       const here = !!who && who.state === 1;
       const buys = here ? g.tradeLeft(who, true) : 0, sells = here ? g.tradeLeft(who, false) : 0;
       this.tradeHave.set(
-        [R_STONE, R_COAL, R_IRON, R_GOLD, R_WOOD, R_MEAD].map((k) => resHtml(k, g.total[k])).join('') +
+        [R_STONE, R_COAL, R_IRON, R_GOLD, R_WOOD, R_MEAD].map((k) => resHtml(k, k === R_GOLD ? g.coins : g.total[k])).join('') +
           `<div class="who">${here ? `buys for <b>${buys}</b> more gold · sells for <b>${sells}</b> more gold · ${ICON.clock} ${Math.max(1, Math.ceil(Math.max(0, who.t) / 60))} min` : 'Gone'}</div>`,
       );
       TRADES.forEach((t, i) => {
