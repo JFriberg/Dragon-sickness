@@ -4948,6 +4948,87 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     `${onRope} on the rope at once, down to ${lift.y - lowest} of 12; ${sacks} coins in their sacks; ${theirs().filter((t) => t.state === 12).length} of ${theirs().length} back by their fire${rode ? '; one rode the cage' : ''}${headOn ? `; ${headOn} steps against the side kept` : ''}${broken.length ? '; broke ' + broken.join() : ''}`);
 }
 
+{
+  // ---- a way in at another height: built beside the one there is, which goes when everybody can use the new one ----
+  let hg = new Game(5);
+  demo(hg, 'town', 0);
+  hg.gobAt = 1e9;
+  const X = GATE_X + 12, Y = GROUND + 5;
+  let built: { type: string; moved?: boolean } | null = null, gone = 0, sold = 0;
+  const moves: string[] = [];
+  const on = (s: number, until?: () => boolean): number => {
+    const t = hg.time;
+    while (hg.time - t < s && !until?.()) {
+      hg.hour = 0.4;
+      hg.pedlarDay = hg.day;
+      hg.joinOwed = 0;
+      hg.joinDay = hg.days + 1;
+      hg.tick(TICK);
+      for (const e of hg.events) {
+        if (e.type === 'gateBuilt') built = e;
+        else if (e.type === 'gateMove') moves.push(e.why);
+        else if (e.type === 'gateGone') gone++;
+        else if (e.type === 'trader' && e.came) sold++;
+      }
+      hg.events.length = 0;
+    }
+    return hg.time - t;
+  };
+  const no = [hg.planGate(X, GROUND + GATE.rise + 1), hg.planGate(X, GROUND - 1), hg.planGate(GATE_X + 3, GROUND + 2), hg.planGate(GATE_X + 40, Y)];
+  check('a way in goes anywhere in the face of the mountain from the road to fifteen over it - not higher, not lower, not on top of the one there is, and not where the face is broken', no.every((s) => s !== '') && hg.gateWhy(GATE_X + 12, GROUND + GATE.rise) === '' && hg.gateWhy(GATE_X - 7, GROUND) === '' && hg.gateWhy(GATE_X, GROUND + GATE.over) === '', no.join(' / '));
+  for (const k of [R_WOOD, R_IRON, R_ROCK]) hg.stock(k, 200);
+  hg.cancel({ x0: 1, y0: GROUND - 20, z0: 1, x1: 254, y1: GROUND + 20, z1: 254 });
+  const w = hg.world, level = hg.gateLevel;
+  // Behind the place for it: a room, and steps from that down to the old way in.
+  const cut = (x0: number, x1: number, y0: number, y1: number, z0: number, z1: number): void => { for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) w.set(x, y, z, AIR | DUG); };
+  cut(X - 1, X + 1, Y, Y + 3, GATE_Z - 8, GATE_Z - 3);
+  for (let i = 0; i < 5; i++) { cut(X - 2 - i, X - 2 - i, GROUND + 4 - i, Y + 3, GATE_Z - 8, GATE_Z - 6); for (let z = GATE_Z - 8; z <= GATE_Z - 6; z++) w.set(X - 2 - i, GROUND + 4 - i, z, STAIRS); }
+  cut(GATE_X + 1, X - 7, GROUND, GROUND + 3, GATE_Z - 8, GATE_Z - 6);
+  const ordered = hg.planGate(X, Y);
+  const took = on(400, () => hg.gates.length > 1);
+  on(5);
+  const e1 = built as { type: string; moved?: boolean } | null;
+  check('the new one has a gate of the same kind as the old, and the old one stands meanwhile', ordered === '' && hg.gates.length === 2 && e1?.moved === true && hg.gates.every((g) => g.level === level) && hg.way.y === GROUND, `${hg.gates.map((g) => `level ${g.level} at ${g.y - GROUND}`).join(', ')}, after ${took.toFixed(0)} s`);
+  const barred = hg.leaveGate(hg.way);
+  const kept = hg.planBuild('block', { x0: GATE_X - 1, y0: GROUND, z0: GATE_Z - 1, x1: GATE_X + 1, y1: GROUND + 2, z1: GATE_Z - 1 });
+  check('with no way up to it from the road it will not do: the old one is neither given up nor walled up', barred !== '' && kept === 0 && hg.waySpared > 0 && moves.length === 1 && moves[0] !== '', `${barred}; ${kept} blocks planned in it`);
+  // Before it: a ledge, and steps up to that from the road.
+  for (let z = GATE_Z; z <= GATE_Z + 2; z++) {
+    for (let x = X - 2; x <= X + 2; x++) for (let y = GROUND; y < Y; y++) w.set(x, y, z, BLOCK);
+    for (let i = 0; i < 5; i++) { for (let y = GROUND; y < GROUND + 4 - i; y++) w.set(X - 3 - i, y, z, BLOCK); w.set(X - 3 - i, GROUND + 4 - i, z, STAIRS); }
+  }
+  on(6);
+  check('with steps up to it, everybody comes in by the new one', moves.length === 2 && moves[1] === '' && hg.way.x === X && hg.way.y === Y && hg.gates.length === 2, `${moves[1] || 'fit for all'}; the way in is ${hg.way.y - GROUND} over the road`);
+  // Put away and taken out again, with both of them standing.
+  hg = reread(hg);
+  check('two ways in are kept with the game', hg.gates.length === 2 && hg.way.x === X && hg.way.y === Y && hg.gates.every((g) => g.level === level) && hg.isOld(hg.gates[1]), hg.gates.map((g) => `${g.x - GATE_X},${g.y - GROUND} level ${g.level}`).join(' | '));
+  hg.king.x = GATE_X + 0.5;
+  hg.king.y = GROUND;
+  hg.king.z = GATE_Z - 0.5;
+  const old = hg.gates.find((g) => g.y === GROUND)!;
+  const given = hg.leaveGate(old);
+  on(120, () => hg.gates.length < 2);
+  const plan = hg.planBuild('block', { x0: GATE_X - 1, y0: GROUND, z0: GATE_Z - 1, x1: GATE_X + 1, y1: GROUND + 3, z1: GATE_Z - 1 });
+  const filled = on(300, () => hg.builds.size === 0);
+  let solid = 0;
+  for (let y = GROUND; y <= GROUND + 3; y++) for (let x = GATE_X - 1; x <= GATE_X + 1; x++) solid += SOLID[hg.world.get(x, y, GATE_Z - 1)];
+  check('then the old one is taken down, and the hole walled up - the king, who stood in it, goes out of the way', given === '' && gone === 1 && hg.gates.length === 1 && plan === 12 && solid === 12, `${given || 'given up'}; ${solid} of 12 blocks set in ${filled.toFixed(0)} s`);
+  sold = 0;
+  hg.nextTrader = hg.time;
+  on(200, () => hg.traders.some((t) => !t.raid && t.state === 1));
+  const inBy = hg.traders.some((t) => !t.raid && t.state === 1);
+  check('merchants come in by it, barrows and all', inBy && sold > 0, `${sold} came`);
+  // The small folk come up to it - and a gate that is beaten on up there has its life like any other.
+  hg.setGate(true);
+  hg.layDown(X, Y, GATE_Z - 5, R_GOLD, 300);
+  const sent = hg.sendBand(true);
+  for (const c of hg.camps) c.until = hg.time + 1e6;
+  on(150, () => hg.way.hurt > 0);
+  on(10);
+  const at = hg.traders.filter((t) => t.gob && t.y === Y && t.z >= GATE_Z && Math.abs(t.x - X) <= 3).length;
+  check('and the small folk beat on it where it is', sent && at >= 2 && hg.gateLife.hp < hg.gateLife.full && hg.way.y === Y, `${at} of them before it, ${hg.gateLife.hp} of ${hg.gateLife.full} left`);
+}
+
 check('in all of this, no two were ever in each other', nearest >= 0.55, `${nearest.toFixed(2)} of a cell apart at the nearest: ${nearestAt}`);
 check('nor was anybody in the king, whom they walk round', nearKing >= 0.6, `${nearKing.toFixed(2)} of a cell from him at the nearest: ${nearKingAt}`);
 check('nor under a barrow, which takes up room as its trader does', nearBarrow >= 0.44, `${nearBarrow.toFixed(2)} of a cell from its middle at the nearest: ${nearBarrowAt}`);

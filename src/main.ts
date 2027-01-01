@@ -247,8 +247,9 @@ function wire(): void {
   };
   marker.onApply = (n, tool, why) => {
     // Rock about the way in that was asked for is left standing: said, so that it is not wondered at.
-    const spared = game.gateSpared;
+    const spared = game.gateSpared, walled = game.waySpared;
     game.gateSpared = 0;
+    game.waySpared = 0;
     if (n > 0) sound.click();
     if (n > 0 && tool === 'gate' && game.gatePlan) {
       // What has been ordered, what it wants, and - if the stores cannot cover it - where the rest is to come from.
@@ -257,8 +258,11 @@ function wire(): void {
       hud.toast(
         `${def.name}: ${gateCost(def.level)}` +
           (short.length ? ` · short of ${short.join(', ')}` : '') +
-          (game.gateDown ? ' · the old gate is down: the way is open to all until the new one hangs' : ''),
+          (game.gates.some((g) => game.wayDown(g)) ? ' · the old gate is down: the way is open to all until the new one hangs' : '') +
+          (game.gates.some((g) => g.x === game.gatePlan!.x && g.y === game.gatePlan!.y) ? '' : ` · a new entrance, ${game.gatePlan.y - GROUND} above the road`),
         short.length ? '' : 'good', 11);
+    } else if (walled > 0 && tool !== 'cancel' && tool !== 'remove') {
+      hud.toast('An entrance is not walled up while it is in use: build another (Build, Gates), then take this one down.', 'bad', 9);
     } else if (spared > 0 && tool !== 'cancel' && tool !== 'remove') {
       hud.toast('The rock at the way in stays: the gate is set in it.', n > 0 ? '' : 'bad', 8);
     } else if (n > 0) {
@@ -494,7 +498,13 @@ function startOpening(): void {
 
 function kingByDoor(): boolean {
   const k = game.king;
-  return Math.hypot(k.x - DOOR_X, k.z - DOOR_Z) < 3.5 && Math.abs(k.y - GROUND) < 1.5;
+  return game.gates.some((g) => Math.hypot(k.x - g.x - 0.5, k.z - DOOR_Z) < 3.5 && Math.abs(k.y - g.y) < 1.5);
+}
+
+/** The entrance that lies nearest a place along the face of the mountain. */
+function doorBy(x: number): { x: number; y: number } {
+  const g = game.gates.reduce((a, b) => (Math.abs(b.x + 0.5 - x) < Math.abs(a.x + 0.5 - x) ? b : a));
+  return { x: g.x + 0.5, y: g.y };
 }
 
 /**
@@ -507,7 +517,7 @@ function enterKing(atDoor: boolean, walked = false): void {
   if (!walked && game.kingAbroad && !kingByDoor()) {
     // He is out on the land before the mountain: he is the king again where he comes in, not where he stands.
     if (atDoor) return;
-    const why = game.kingGoal === cellKey(Math.floor(game.doorX), GROUND, GATE_Z - 1) ? '' : game.kingHome();
+    const why = game.kingGoal === cellKey(Math.floor(game.doorX), game.way.y, GATE_Z - 1) ? '' : game.kingHome();
     sayAway(why && why !== 'in' ? why : 'The king is walking back in.');
     return;
   }
@@ -527,8 +537,9 @@ function enterKing(atDoor: boolean, walked = false): void {
   const door = !walked && (atDoor || (link.cut === null && kingByDoor()));
   const go = (): void => {
     if (door) {
-      k.x = DOOR_X;
-      k.y = GROUND;
+      const d = doorBy(atDoor ? orbit.target.x : k.x);
+      k.x = d.x;
+      k.y = d.y;
       k.z = DOOR_Z;
       k.face = 0;
     }
@@ -581,7 +592,7 @@ function leaveKing(byDoor: boolean, byMouth = false): void {
     // On out the way he was going, to the nearest ground the camera may be over; from there it looks
     // back at the mountain, and at him standing in the mouth of his tunnel.
     const fx = -Math.sin(king.yaw), fz = -Math.cos(king.yaw);
-    const at = orbit.nearest(w, k.x + fx * 4, k.z + fz * 4) ?? { x: DOOR_X, z: GATE_Z + 8 };
+    const at = orbit.nearest(w, k.x + fx * 4, k.z + fz * 4) ?? { x: doorBy(k.x).x, z: GATE_Z + 8 };
     let ox = at.x - k.x, oz = at.z - k.z;
     const far = Math.hypot(ox, oz);
     if (far < 2.5) {
@@ -609,9 +620,9 @@ function leaveKing(byDoor: boolean, byMouth = false): void {
     let yaw = king.yaw - Math.PI;
     yaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
     yaw = Math.PI + Math.max(-0.75, Math.min(0.75, yaw));
-    const fx = -Math.sin(yaw);
+    const fx = -Math.sin(yaw), d = doorBy(k.x);
     orbit.face(yaw, 0.3);
-    orbit.jump(Math.max(DOOR_X - 5, Math.min(DOOR_X + 5, DOOR_X + fx * 8)), GROUND, GATE_Z + 8.6, 8);
+    orbit.jump(Math.max(d.x - 5, Math.min(d.x + 5, d.x + fx * 8)), GROUND, GATE_Z + 8.6, 8);
     setCut(null);
     snapRest = 1.6;
     startBlend(1.0);
@@ -911,12 +922,14 @@ function hear(e: GameEvent): void {
       break;
     case 'timber':
       // A load of what the gate wants is set down at it.
-      sound.place(Math.max(0.3, nearness(GATE_X, GROUND, GATE_Z)));
+      sound.place(Math.max(0.3, nearness(game.way.x, game.way.y, GATE_Z)));
       break;
     case 'gateBuilt':
       sound.chime();
       hud.toast(
-        e.level === 1
+        e.moved
+          ? `${GATES[e.level].name} built: a second entrance.`
+          : e.level === 1
           ? `${GATES[1].name} built. Too low for traders.`
           : e.level === 2
             ? `${GATES[2].name} built: traders can come in.`
@@ -925,16 +938,28 @@ function hear(e: GameEvent): void {
               : `${GATES[e.level].name} built.`,
         'good', 12);
       break;
+    case 'gateMove':
+      // While there are two entrances: whether the new one will do for everybody.
+      if (e.why) hud.toast(`Not everybody can use the new entrance yet: ${e.why}. The old one stays.`, 'bad', 12);
+      else {
+        sound.chime();
+        hud.toast(`Everybody comes in by the new entrance now.${game.gates.length > 1 ? ' The old one can be taken down: open Build (3) and click it.' : ''}`, 'good', 14);
+      }
+      break;
+    case 'gateGone':
+      sound.thud(0.6);
+      hud.toast('The old entrance is given up: the hole can be walled up with blocks.', 'good', 12);
+      break;
     case 'gateBroken':
       sound.warn();
       hud.toast(e.by === 'goblins' ? 'The goblins have beaten the gate down!' : 'The bandits have beaten the gate down!', 'bad', 10);
       break;
     case 'gateMended':
-      sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
+      sound.thud(nearness(game.way.x, game.way.y, GATE_Z) * 0.9 + 0.1);
       hud.toast(`The gate is mended: ${e.wood} wood.`, 'good', 7);
       break;
     case 'gate':
-      sound.thud(nearness(GATE_X, GROUND, GATE_Z) * 0.9 + 0.1);
+      sound.thud(nearness(game.way.x, game.way.y, GATE_Z) * 0.9 + 0.1);
       if (e.by === 'raiders' || e.by === 'goblins' || e.by === 'builders') break;
       if (e.by) hud.toast(e.shut ? `${e.by} shut the gate.` : `${e.by} opened the gate.`, '', 5);
       else hud.toast(e.shut ? '' : '', '', 4);
@@ -1348,11 +1373,12 @@ function frame(now: number): void {
       // Zooming in goes towards what the cursor is on, as long as it is ground and not the mountain's face.
       zoomTo.x = h ? h.x + 0.5 : 0;
       zoomTo.z = h ? h.z + 0.5 : 0;
+      orbit.doors = game.gates.map((g) => ({ x: g.x + 0.5, y: g.y }));
       orbit.update(dt, input, w, link.cut, !marker.busy, !marker.choosingDepth, h && input.over && (link.cut !== null || h.y < GROUND + 9) ? zoomTo : null);
       // Brought up close to the gate, as if to look in: it goes in, and is the king.
       if (link.cut === null && game.unlocked && snapRest <= 0 && !marker.busy) {
         const t = orbit.target;
-        const near = Math.abs(t.x - DOOR_X) < 2.8 && t.z < GATE_Z + 3.4;
+        const near = game.gates.some((g) => Math.abs(t.x - g.x - 0.5) < 2.8) && t.z < GATE_Z + 3.4;
         const facing = Math.cos(orbit.yaw) > 0.35 && cam.position.z > GATE_Z + 0.5;
         // (Not while he is out on the land with his dwarfs: there the camera may come as close to the gate as it likes.)
         const home = !game.kingAbroad || kingByDoor();
@@ -1378,6 +1404,7 @@ function frame(now: number): void {
         const c = s.cage;
         if (c) king.decks.push({ x: s.x, z: s.z, y: c.odeck + (c.deck - c.odeck) * alpha, carry: c.dir === 0 || c.king });
       }
+      king.doors = game.gates.map((g) => ({ x: g.x + 0.5, y: g.y }));
       king.update(dt, input, w, true, !marker.choosingDepth);
       king.leave(game.king);
       game.kingRide = king.ride;
@@ -1584,7 +1611,7 @@ function speak(titled: boolean, alpha: number): void {
   // How far each tree is on its way down: a small bar at the tree, and one over the dwarf who is at it.
   const bars: { id: number; x: number; y: number; part: number; kind?: string; text?: string }[] = [];
   // (The gate, and any door within, that has been beaten on.)
-  const beaten = !titled && (game.gateStruckNow || [...game.structs.values()].some((s) => isDoor(s.kind) && s.built && (s.hurt > 0 || game.time - s.hurtAt <= GATE.settle)));
+  const beaten = !titled && (game.gates.some((g) => game.struckNow(g)) || [...game.structs.values()].some((s) => isDoor(s.kind) && s.built && (s.hurt > 0 || game.time - s.hurtAt <= GATE.settle)));
   const fight = beaten || game.foes > 0 || game.kingHp < WAR.hp || game.kingDown > 0 || game.traders.some((t) => t.raid && t.hp < (t.gob ? WAR.goblin.hp : WAR.raider.hp));
   // (A piece on the armourer's bench: how far it has got.)
   const smithing = game.smithing;
@@ -1619,10 +1646,11 @@ function speak(titled: boolean, alpha: number): void {
     };
     if (fight) {
       // A gate, or a door, that is beaten on: its life, whether the blows do anything to it or not.
-      if (game.gateStruckNow) {
-        const { hp, full } = game.gateLife, h = GATES[game.gateLevel].h;
-        put(-5000000, game.doorX, GROUND + h + 0.55, GATE_Z + 0.35, hp / full, 'gate', `${Math.ceil(hp)} / ${full}`);
-      }
+      game.gates.forEach((g, i) => {
+        if (!game.struckNow(g)) return;
+        const { hp, full } = game.lifeOf(g), def = GATES[g.level];
+        put(-5000000 - i * 500000, g.x - 1 + def.w / 2, g.y + def.h + 0.55, GATE_Z + 0.35, hp / full, 'gate', `${Math.ceil(hp)} / ${full}`);
+      });
       for (const s of game.structs.values()) {
         if (!isDoor(s.kind) || !s.built || (s.hurt <= 0 && game.time - s.hurtAt > GATE.settle)) continue;
         const full = doorHp(s.kind), hp = s.broken ? 0 : Math.max(0, full - s.hurt), c = stage.camera.position;
@@ -1656,7 +1684,7 @@ function speak(titled: boolean, alpha: number): void {
     for (const s of smithing) put(-4000000 - s.id, s.x + s.sx / 2, s.y + 2.15, s.z + s.sz / 2, s.part);
     // And how much of what the gate being built wants has been brought: a bar before the way in.
     const plan = game.gatePlan;
-    if (plan) put(-1000000, GATE_X - 1 + GATES[plan.level].w / 2, GROUND + 1.5, GATE_Z + 0.9, game.gateDone);
+    if (plan) put(-1000000, plan.x - 1 + GATES[plan.level].w / 2, plan.y + 1.5, GATE_Z + 0.9, game.gateDone);
   }
   hud.bars(bars);
 }

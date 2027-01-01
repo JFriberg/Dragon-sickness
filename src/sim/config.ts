@@ -471,6 +471,11 @@ export const GATE = {
   work: 2.5,
   /** The least gate the tall folk of the valley can come in by: lower, and they cannot stoop through. */
   tall: 2,
+  /** How high above the road the floor of an entrance can lie. */
+  rise: 15,
+  /** Two entrances are so many cells apart, one beside the other - or so many, one over the other. */
+  beside: 5,
+  over: 7,
   /** A gate that was beaten down is hung again for this part of the wood it was built of. */
   mend: 0.25,
   /** A gate or a door that has been left alone for this many seconds comes back to itself: so much of its life each second. */

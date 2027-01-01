@@ -153,9 +153,11 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   stand with their back against it. What is as wide as it is deep keeps its place as it is
   turned, and only its way in goes round. All of them stand **under the mountain only**:
   nothing of the kind is built out of doors. (Blocks, pillars and lights still are.)
-- **Entrance** (under *Gates*) has its place already, so there is nothing to point at: with it
-  in hand a click anywhere, or `Enter`, orders the next gate. The opening it will have is shown
-  on the face of the cliff, and its name and cost under the cursor. See [The gate](#what-to-know).
+- **Entrance** (under *Gates*) is pointed at on the face of the cliff. On the entrance there is - or
+  anywhere off the face, or with `Enter` - a click orders the next gate for it. Anywhere else on the
+  face, from the road to fifteen cells above it, it orders a **new entrance** there. The opening
+  is shown where it will be, with its height above the road, its gate and the cost under the cursor - or
+  why it cannot be there. See [The gate](#what-to-know).
 - **Wooden gate** and **Metal gate** are hung by one click on the floor of a way through,
   under the mountain, two cells wide and three high. There has to be rock, or something
   built, to either side and overhead. See [Gates within](#what-to-know).
@@ -522,6 +524,16 @@ goblins on their way (see *Night* and *Goblins* below).
   gate that stands is taken out first**: from the moment the next is ordered until it hangs,
   there is no gate - only the scaffold - and the way in stands open to everybody, friend or
   foe; it cannot be shut or kept, and the game says so. Called off, the old gate hangs again.
+
+  **The entrance can be moved.** A new one goes anywhere in the face of the mountain from the level of the road
+  to fifteen cells above it: five cells or more beside the one there is, or seven above it, with whole rock
+  about it. It is built with a gate of the same kind as the old one has, for the price of that gate, and the dwarfs
+  have to be able to get at it: dig a tunnel up to it from within, or build a way up to it before the cliff. The old
+  entrance stands meanwhile, and `G` and `K` work both. Two stand at a time at the most. As soon as **everybody can
+  come in by the new one** - merchants with their barrows from both ends of the road, which takes stairs or a ramp and three
+  cells of room over them, and on from it to the market or to the halls behind the old one - they all do: merchants,
+  newcomers, bandits and goblins. Until then the game says what is in the way, and the old entrance can neither be taken
+  down nor walled up. After that a click on it with *Build* open has it taken down, and then the hole can be filled with *Blocks*.
 - **The road** runs past the way in, from one town to another, nine cells out from it. It is the
   way newcomers come, and the traders.
 - **The market** (the floor of a hall under the mountain, twenty cells by twenty and five high;

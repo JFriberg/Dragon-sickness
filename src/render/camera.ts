@@ -4,7 +4,7 @@
 // made, and is stopped by rock.
 import * as THREE from 'three';
 import { CLIMB, GATE_SHUT, HOIST, PASS, SOLID, isStairs, stairDir } from '../sim/blocks';
-import { CAGE, GATE_X, GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
+import { CAGE, GATE_Z, GROUND, WX, WY, WZ } from '../sim/config';
 import { DOOR_X, DOOR_Z, type Body, type King } from '../sim/game';
 import type { World } from '../sim/world';
 import type { Input } from '../ui/input';
@@ -78,6 +78,8 @@ function between(f: Float32Array, x: number, z: number): number {
  * dips into a hillside: it is held up over the ground it stands above.
  */
 export class OrbitRig {
+  /** The ways in, by the middle of each and the level of its floor: the one everybody comes by first. */
+  doors: { x: number; y: number }[] = [{ x: DOOR_X, y: GROUND }];
   readonly target = new THREE.Vector3(128, GROUND, 150);
   yaw = 0.42;
   /** How steeply it looks down; below nought it looks up. */
@@ -355,11 +357,11 @@ export class OrbitRig {
         stopped = true;
       }
       // Stopped at the gateway while making for it: it is being asked to go in.
-      const atGate = Math.abs(g.x - DOOR_X) < 1.7 && g.z < GATE_Z + 1.6 && mz < 0;
+      const atGate = this.doors.some((d) => Math.abs(g.x - d.x) < 1.7) && g.z < GATE_Z + 1.6 && mz < 0;
       this.pushing = stopped && atGate ? this.pushing + dt : 0;
       if (!this.lowGround(world, g.x, g.z)) {
         // It has been left on the mountain (by a cut that is closed again): back to the ground before the gate.
-        g.x = DOOR_X;
+        g.x = this.doors[0].x;
         g.z = GATE_Z + 8;
       }
     }
@@ -473,6 +475,8 @@ export interface Deck {
 
 /** The king, walked by the one who plays: the mouse turns his head, the keys move his feet. */
 export class KingRig {
+  /** The ways in, by the middle of each and the level of its floor. */
+  doors: { x: number; y: number }[] = [{ x: DOOR_X, y: GROUND }];
   yaw = 0;
   pitch = 0;
   /** Where his feet are. */
@@ -567,7 +571,7 @@ export class KingRig {
             }
             if ((id & 0x7f) !== GATE_SHUT) continue;
             // The gate, shut, stops him at its leaves.
-            if (cz === GATE_Z - 1 && cy <= GROUND + 6 && Math.abs(cx - GATE_X) <= 4) {
+            if (cz === GATE_Z - 1 && this.doors.some((d) => cy >= d.y && cy <= d.y + 6 && Math.abs(cx + 0.5 - d.x) <= 4)) {
               if (z + KING_R > GATE_Z - 0.12) return true;
               continue;
             }
@@ -796,7 +800,7 @@ export class KingRig {
     this.pace += (Math.min(1, going / WALK) - this.pace) * Math.min(1, dt * 10);
     this.stride += went;
     // At the door, making outwards.
-    this.atDoor = p.z > GATE_Z - 0.36 && Math.abs(p.x - DOOR_X) < 1.6 && p.y < GROUND + 1.5 && wz > 0.5;
+    this.atDoor = p.z > GATE_Z - 0.36 && wz > 0.5 && this.doors.some((d) => Math.abs(p.x - d.x) < 1.6 && Math.abs(p.y - d.y) < 1.5);
     // Or at the mouth of some other way out.
     this.atMouth = out && !this.atDoor;
   }
