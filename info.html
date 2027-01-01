@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Dragon-sickness: HP, damage and armour of every unit and building.">
+<meta name="theme-color" content="#0b0a09">
+<title>Dragon-sickness: units and buildings</title>
+<style>
+:root { color-scheme: dark; --ink: #ece3d0; --dim: #a79f8c; --gold: #e2b04a; --line: rgba(200, 160, 90, .2); --serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #0b0a09 radial-gradient(1200px 500px at 50% -120px, #2a2013, transparent) no-repeat; color: var(--ink); font: 16px/1.5 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+main { max-width: 1000px; margin: 0 auto; padding: 48px 20px 72px; }
+h1 { margin: 0; font: 400 clamp(28px, 6vw, 44px)/1.1 var(--serif); color: var(--gold); text-wrap: balance; }
+h2 { margin: 44px 0 10px; font: 400 25px/1.2 var(--serif); color: #f3dfae; }
+p { margin: 10px 0; color: var(--dim); max-width: 66ch; }
+a { color: var(--gold); }
+.wide { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+caption { text-align: left; }
+th, td { padding: 11px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
+thead th { padding-bottom: 7px; font-size: 13px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+tbody th { font-weight: 600; min-width: 190px; }
+td.n { font-size: 20px; line-height: 1.2; font-weight: 600; white-space: nowrap; }
+.n.r, th.r { text-align: right; }
+small { display: block; margin-top: 2px; font-size: 13.5px; line-height: 1.4; font-weight: 400; color: var(--dim); white-space: normal; }
+td.n small { min-width: 120px; max-width: 250px; }
+.safe { color: #a9c8a0; font-size: 15px; }
+footer { margin-top: 48px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Units and buildings</h1>
+<p>HP, damage and armour in Dragon-sickness. Armour is the share of each blow that is kept out: at 50%, a blow of 10 takes 5.</p>
+<h2>Your hold</h2>
+<div class="wide"><table>
+<thead><tr><th scope="col">Unit</th><th scope="col">HP</th><th scope="col">Damage</th><th scope="col">Armour</th></tr></thead>
+<tbody>
+<tr><th scope="row">King, under arms<small>In his armour from the king’s rack.</small></th><td class="n">100</td><td class="n">100<small>spear, every 1.1 s, reaches 3 cells</small></td><td class="n">50%<small>99% from the front behind raised shields</small></td></tr>
+<tr><th scope="row">Dwarf at arms<small>Called up by the king, with a set from a weapon rack.</small></th><td class="n">100</td><td class="n">100<small>spear, every 1.1 s, reaches 3 cells</small></td><td class="n">50%<small>99% from the front behind raised shields</small></td></tr>
+<tr><th scope="row">Guard<small>Posted at a guard stand.</small></th><td class="n">100</td><td class="n">50<small>halberd, every 1.1 s, reaches 2.4 cells</small></td><td class="n">50%</td></tr>
+<tr><th scope="row">Crossbow dwarf<small>Posted at a crossbow stand, in ring mail.</small></th><td class="n">100</td><td class="n">50<small>bolt, every 4.4 s, flies 20 cells and 1 more for each cell of height, up to 40</small></td><td class="n">50%</td></tr>
+<tr><th scope="row">King, without armour<small>Thieves do not go for him; the folk of a troll cave do.</small></th><td class="n">100</td><td class="n">–</td><td class="n">0%</td></tr>
+<tr><th scope="row">Dwarf at work<small>Walks away from enemies nearer than 5 cells.</small></th><td class="n">100</td><td class="n">–</td><td class="n">0%</td></tr>
+</tbody></table></div>
+<h2>Enemies</h2>
+<div class="wide"><table>
+<thead><tr><th scope="col">Unit</th><th scope="col">HP</th><th scope="col">Damage</th><th scope="col">Armour</th></tr></thead>
+<tbody>
+<tr><th scope="row">Bandit<small>Comes by night to rob the market, three together.</small></th><td class="n">100</td><td class="n">10<small>cudgel, every 1 s</small></td><td class="n">0%</td></tr>
+<tr><th scope="row">Goblin<small>Comes for the gold, 10 together.</small></th><td class="n">100</td><td class="n">5<small>blade or club, every 0.8 s</small></td><td class="n">0%</td></tr>
+<tr><th scope="row">Cave troll<small>One in each of the 5 troll caves, with 10 goblins. Breaks rock that is in its way.</small></th><td class="n">100</td><td class="n">40<small>club, every 2.4 s, reaches 2.9 cells, and armour counts half against it</small></td><td class="n">90%</td></tr>
+</tbody></table></div>
+<h2>Gates</h2>
+<p>A gate left alone for 8 seconds starts to mend by itself. One that is broken hangs open until the enemies are gone and the dwarfs have mended it with wood.</p>
+<div class="wide"><table>
+<thead><tr><th scope="col">Gate</th><th scope="col">HP</th><th scope="col">Damage</th><th scope="col">Armour against bandits</th><th scope="col">Armour against goblins</th></tr></thead>
+<tbody>
+<tr><th scope="row">Plank door<small>Entrance gate, level 1</small></th><td class="n">100</td><td class="n">–</td><td class="n">0%<small>10 blows break it</small></td><td class="n">0%<small>20 blows break it</small></td></tr>
+<tr><th scope="row">Timber gate<small>Entrance gate, level 2</small></th><td class="n">700</td><td class="n">–</td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td><td class="n">0%<small>140 blows break it</small></td></tr>
+<tr><th scope="row">Great gate<small>Entrance gate, level 3</small></th><td class="n">3750</td><td class="n">–</td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td><td class="n">0%<small>750 blows break it</small></td></tr>
+<tr><th scope="row">Iron gate<small>Entrance gate, level 4</small></th><td class="n">6000</td><td class="n">–</td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td></tr>
+<tr><th scope="row">Gate of the king<small>Entrance gate, level 5</small></th><td class="n">10000</td><td class="n">–</td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td></tr>
+<tr><th scope="row">Wooden gate<small>Gate inside the mountain</small></th><td class="n">250</td><td class="n">–</td><td class="n">0%<small>25 blows break it</small></td><td class="n">0%<small>50 blows break it</small></td></tr>
+<tr><th scope="row">Metal gate<small>Gate inside the mountain</small></th><td class="n">4000</td><td class="n">–</td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td><td class="n"><span class="safe">100%</span><small>never breaks it</small></td></tr>
+</tbody></table></div>
+<h2>Other buildings</h2>
+<p>These have no HP, damage or armour, because enemies do not attack them: Stockpile, Workbench, Iron furnace, Stone furnace, Large stone furnace, Gold furnace, Mint, Armourer's bench, Weapon rack, King's rack, Mead barrel, Guard stand, Crossbow stand, Fire bowl, Lift, Market. In the market, bandits break up the merchants’ stalls.</p>
+<footer><p><a href="./">Play Dragon-sickness</a></p></footer>
+</main>
+</body>
+</html>
