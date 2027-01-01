@@ -15,7 +15,7 @@ import os
 import sys
 
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -512,18 +512,19 @@ def ladder_pile(s):
 
 # ---- coin --------------------------------------------------------------------------------------------------------------------
 
-GOLD = (0xffd04a, 0xf6b21a, 0xe9a418, 0xffc233)
-EDGE = 0xa87410
+# (The same old gold as the coin of the great pile, in gold.py: no two quite alike.)
+GOLD = (0xf5b830, 0xf2b32c, 0xe2a01f, 0xf6bd3c)
+EDGE = 0x7a4f0c
 COIN_R, COIN_H = 0.058, 0.016
 COIN_STEPS = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 200, 300, 400, 500)
 
 
 def coin_skin(i):
-    return Skin(GOLD[i % 4], metal=0.95, rough=0.26, glow=0.2)
+    return Skin(GOLD[i % 4], metal=0.95, rough=0.28, glow=0.2)
 
 
-# The body of a heap: every face of it its own gold, so that it is seen to be made of many pieces.
-deep = Skin(0xc9952a, metal=0.95, rough=0.3, glow=0.08, vary=0.34, flat=True)
+# The body of a heap, where it shows between the coins that lie on it: gold in the shade of gold.
+deep = Skin(0xa06c14, metal=0.95, rough=0.4, glow=0.06, vary=0.3, flat=True)
 
 
 def band(i, r=COIN_R, h=COIN_H, seg=7, turn=0.0):
@@ -533,17 +534,15 @@ def band(i, r=COIN_R, h=COIN_H, seg=7, turn=0.0):
 
 
 def face(i, r, y, seg, turn=0.0, rim=True):
-    """The face of a coin, at height y: with `rim`, a rim that stands up round its field and catches the light."""
-    v = [(math.cos(turn + j / seg * TAU) * r, y, math.sin(turn + j / seg * TAU) * r) for j in range(seg)]
-    if rim:
-        v += [(x * 0.7, y - 0.003, z * 0.7) for x, _, z in v]
-        f = [(j, (j + 1) % seg, seg + (j + 1) % seg, seg + j) for j in range(seg)] + [tuple(range(seg, 2 * seg))]
-    else:
-        f = [tuple(range(seg))]
+    """The face of a coin, at height y: with `rim`, a flat rim round a sunken field, as on the coin of the great pile."""
+    if not rim:
+        return face_dir(Piece([(math.cos(turn + j / seg * TAU) * r, y, math.sin(turn + j / seg * TAU) * r) for j in range(seg)], [tuple(range(seg))], coin_skin(i)), (0, 1, 0))
+    v = [(math.cos(turn + j / seg * TAU) * q, h, math.sin(turn + j / seg * TAU) * q) for q, h in ((r, y), (r * 0.85, y), (r * 0.8, y - 0.003)) for j in range(seg)]
+    f = [(k * seg + j, k * seg + (j + 1) % seg, (k + 1) * seg + (j + 1) % seg, (k + 1) * seg + j) for k in range(2) for j in range(seg)] + [tuple(range(2 * seg, 3 * seg))]
     p = face_dir(Piece(v, f, coin_skin(i)), (0, 1, 0))
-    if rim:
-        p.col[:seg] *= 1.2
-        p.col[seg:] *= 0.88
+    # (Flat, every face of it: rounded into one another they would make a bowl.)
+    p.sharp = 4
+    p.col[2 * seg:] *= 0.74
     return p
 
 
@@ -552,7 +551,7 @@ def coin(i, seg=8, rim=True, r=COIN_R, h=COIN_H, turn=0.0):
     return [band(i, r, h, seg, turn), face(i, r, h, seg, turn, rim)]
 
 
-def stack(n, i, lean=0.05, r=COIN_R, h=COIN_H, seg=7, per=1, rim=True, slip=1.0):
+def stack(n, i, lean=0.05, r=COIN_R, h=COIN_H, seg=9, per=1, rim=True, slip=1.0):
     """
     A stack of `n` coins standing on the origin, every coin of it to be seen by its edge. Here and there one has
     slipped on the one under it; the top one has slipped further; and the whole of it leans - the coins sliding,
@@ -589,10 +588,10 @@ def few(n):
     m = min(n, 5)
     for k in range(m):
         x, z = (0.0, 0.0) if m == 1 else ((rh(k, 1) - 0.5) * 0.022, (rh(k, 2) - 0.5) * 0.022)
-        ps += each(coin(k, 8, True, turn=rh(k, 3) * TAU), lambda q: q.at(x, COIN_H * k, z))
+        ps += each(coin(k, 10, True, turn=rh(k, 3) * TAU), lambda q: q.at(x, COIN_H * k, z))
     for k in range(5, n):
         a, d = ((k - 5) / 5) * TAU + 0.6, 0.15 + rh(k, 3) * 0.05
-        c = coin(k, 8, True, turn=rh(k, 3) * TAU)
+        c = coin(k, 10, True, turn=rh(k, 3) * TAU)
         if k in (6, 9):
             # Leant against the stack: its foot on the floor, its rim on the rim of the top coin.
             th = math.asin(min(0.9, (m * COIN_H - 0.006) / (2 * COIN_R)))
@@ -631,48 +630,61 @@ def tens(n):
         a, d = k * 2.3 + stacks, 0.3 + rh(k + n, 6) * 0.05
         at = free_spot(a, d, taken, COIN_R, 0.2, 0.36)
         if at:
-            ps += each(coin(k + n, 8, True, turn=k * 1.1), lambda q: q.at(at[0], 0, at[1]))
+            ps += each(coin(k + n, 10, True, turn=k * 1.1), lambda q: q.at(at[0], 0, at[1]))
             taken.append((at[0], at[1], COIN_R))
     return ps
 
 
-def mound(rad, h, n, seed, seg=10, coin_seg=7, size=1.0, proud=5, wob=0.0, more=1.3):
+def mound(rad, h, n, seed, sx=1.0, sz=1.0, wob=0.035):
     """
-    Coins poured out: a mound of them, `rad` across the foot and `h` high. The body of it is one piece, and on that
-    lie coins - `n` of them, each flat to the slope where it lies, and one in every `proud` standing up out of it on
-    its edge - so that it is seen to be a heap of coin and not a lump of gold.
+    Coins poured out: a mound of them, `rad` across the foot - by so much more or less along x and z - and `h` high.
+    They lie as they do on the great pile: close, each over the edge of the next, most of them nearly flat to the
+    slope, some cocked up, one here and there on its edge; and what shows between them is gold in the shade.
     """
-    prof = [(rad, 0), (rad * 0.93, h * 0.2), (rad * 0.74, h * 0.52), (rad * 0.46, h * 0.82), (rad * 0.16, h * 0.97), (0, h)]
-    body = lathe(prof, seg, deep, seed, (lambda a, y: 1 + wob * math.sin(a * 3 + seed) * (1 - y / h)) if wob else None).outward()
-    tree = BVHTree.FromPolygons(body.v.tolist(), body.f)
-    ps = [body.tone(0.82)]
-    # (More of them than are told of, by so much: the body of the heap is to be seen between them, not instead of them.)
-    n = round(n * more)
-
     def high(d):
-        t = min(1, d / rad)
-        return h * (1 - t * t * (1.6 - 0.6 * t))
+        """How high it is at so much of the way out to its foot: a round crown, an even slope, and a foot that runs out."""
+        d = min(1.0, max(0.0, d))
+        return h * (1 - d) * (1 - 0.3 * d) * (1 + 0.42 * d * (1 - d)) - h * 0.1 * math.exp(-(d / 0.16) ** 2)
 
-    def on(x, z):
-        hit = tree.ray_cast(Vector((x, 5, z)), Vector((0, -1, 0)))
-        return hit[0].y if hit[0] is not None else 0.0
+    def at(x, z):
+        x, z = x / sx, z / sz
+        a = math.atan2(z, x)
+        return high(math.hypot(x, z) / (rad * (1 + wob * math.sin(a * 3 + seed) + wob * 0.7 * math.sin(a * 5 + seed * 2.1))))
 
-    R = COIN_R * size
+    seg, rows = 12, (1.0, 0.9, 0.7, 0.45, 0.2)
+    v, f = [], []
+    for q in rows:
+        for j in range(seg):
+            a = j / seg * TAU
+            r = rad * q * (1 + wob * math.sin(a * 3 + seed) + wob * 0.7 * math.sin(a * 5 + seed * 2.1))
+            x, z = math.cos(a) * r * sx, math.sin(a) * r * sz
+            v.append((x, max(0.0, at(x, z) - 0.007), z))
+    v.append((0, at(0, 0) - 0.007, 0))
+    for k in range(len(rows) - 1):
+        f += [(k * seg + j, k * seg + (j + 1) % seg, (k + 1) * seg + (j + 1) % seg, (k + 1) * seg + j) for j in range(seg)]
+    f += [((len(rows) - 1) * seg + j, (len(rows) - 1) * seg + (j + 1) % seg, len(v) - 1) for j in range(seg)]
+    ps = [Piece(v, f, deep).outward()]
     for k in range(n):
-        # Spread evenly over its area, with a little turn to each ring.
-        d, a = rad * math.sqrt((k + 0.5) / n) * 0.97, k * 2.399963 + seed
-        x, z = math.cos(a) * d, math.sin(a) * d
-        slope = math.atan2(high(max(0, d - 0.03)) - high(d + 0.03), 0.06)
-        up = proud and k % proud == proud - 2 and d < rad * 0.86
-        c = coin(k + seed, coin_seg, up or k % 7 == 0, R, COIN_H, rh(k, 11) * TAU)
-        # Flat to the slope, and then some of them cocked up a little further.
-        tilt = slope + 0.75 + rh(k, 12) * 0.3 if up else slope + (rh(k + seed, 8) - 0.35) * 0.4
-        y = on(x, z) + (R * 0.5 if up else 0.004 + R * 0.5 * abs(math.sin(tilt - slope)))
-        each(c, lambda q: q.at(0, -COIN_H / 2, 0).rot('z', -tilt).rot('y', -a).at(x, y + COIN_H / 2, z))
+        d, a = rad * math.sqrt((k + 0.5) / n) * 1.02, k * 2.399963 + seed
+        x, z = math.cos(a) * d * sx, math.sin(a) * d * sz
+        e = 0.02
+        gx, gz = (at(x + e, z) - at(x - e, z)) / (2 * e), (at(x, z + e) - at(x, z - e)) / (2 * e)
+        nrm = Vector((-gx, 1, -gz)).normalized()
+        q = rh(k + seed, 12)
+        edge = k % 15 == 7 and d < rad * 0.9
+        tilt = 0.75 + rh(k, 13) * 0.45 if edge else q * q * 0.5
+        lean = rh(k + seed, 14) * TAU
+        # Near to the eye one in three has its rim; the rest are seen by their edge and their light.
+        c = coin(k + seed, 9 if k % 3 == 0 or edge else 8, k % 3 == 0 or edge, COIN_R, COIN_H, rh(k, 11) * TAU)
+        turn = Vector((0, 1, 0)).rotation_difference(nrm).to_matrix() @ Matrix.Rotation(tilt, 3, Vector((math.cos(lean), 0, math.sin(lean))))
+        m = np.array(turn)
+        y = at(x, z) + math.sin(tilt) * COIN_R * 0.5 - 0.004 + rh(k, 15) * 0.008
+        for g in c:
+            g.v[:] = g.v @ m.T + np.array((x, y, z))
         # None of it under the floor the heap lies on.
-        low = min(q.v[:, 1].min() for q in c)
+        low = min(g.v[:, 1].min() for g in c)
         if low < 0.001:
-            each(c, lambda q: q.at(0, 0.001 - low, 0))
+            each(c, lambda g: g.at(0, 0.001 - low, 0))
         ps += c
     return ps
 
@@ -680,8 +692,8 @@ def mound(rad, h, n, seed, seg=10, coin_seg=7, size=1.0, proud=5, wob=0.0, more=
 def heap(n):
     """Two hundred to five hundred: a heap that fills more of its place with every hundred, and a stack at its foot for each."""
     hundreds = n // 100
-    rad, h = 0.2 + hundreds * 0.058, 0.1 + hundreds * 0.052
-    ps = mound(rad, h, 16 + hundreds * 7, n, seg=11, wob=0.035)
+    rad, h = 0.215 + hundreds * 0.052, 0.12 + hundreds * 0.042
+    ps = mound(rad, h, round(rad * rad * 560), n)
     taken = []
     # The stacks at its foot: counted, before they were poured on with the rest.
     for s in range(hundreds):
@@ -694,61 +706,9 @@ def heap(n):
         a, d = k * 1.9 + n, min(0.46, rad + 0.04 + rh(k + n, 9) * 0.05)
         at = free_spot(a, d, taken, COIN_R, min(0.46, rad + 0.03), min(0.46, rad + 0.09), 0.22)
         if at:
-            ps += each(coin(k, 7, True, turn=k * 0.9), lambda q: q.at(at[0], 0, at[1]))
+            ps += each(coin(k, 10, True, turn=k * 0.9), lambda q: q.at(at[0], 0, at[1]))
             taken.append((at[0], at[1], COIN_R))
     return ps
-
-
-def sea():
-    """A place in the middle of a hoard that has spread: a low swell that runs out past the edges of its place."""
-    return mound(0.8, 0.2, 30, 3, seg=12, coin_seg=6, size=1.25, proud=6, more=1.7)
-
-
-COURSE = 0.34  # how high five hundred coins lie on one place of the pile: as `HOARD.up` in src/sim/config.ts
-
-
-def bank():
-    """
-    One course of the great pile, as it is heaped about the chest: what five hundred coins more raise a place by. The
-    game lays as many of them on one another as the place is high, each turned its own way, and a crest on the last.
-    Its side runs up steeply from a foot that stands a little out over the place, and is all coin: laid on the slope
-    in rows, each half over the next, with one here and there that stands up out of it or has slid down to the foot.
-    """
-    prof = [(0.78, 0), (0.745, 0.07), (0.66, 0.2), (0.53, COURSE)]
-    seg = 13
-    body = lathe(prof, seg, deep, 0.3, lambda a, y: 1 + 0.035 * math.sin(a * 3 + 1) + 0.03 * math.sin(a * 5 + y * 9)).outward()
-    tree = BVHTree.FromPolygons(body.v.tolist(), body.f)
-    ps = [body.tone(0.8)]
-    R = COIN_R * 1.22
-    i = 0
-    for row, (y0, n) in enumerate(((0.03, 21), (0.11, 20), (0.19, 18), (0.265, 16), (0.325, 13))):
-        for k in range(n):
-            a = (k + 0.5 * (row % 2) + (rh(i, 4) - 0.5) * 0.5) / n * TAU
-            y = y0 + (rh(i, 5) - 0.5) * 0.035
-            dx, dz = math.cos(a), math.sin(a)
-            hit = tree.ray_cast(Vector((dx * 2, max(0.004, y), dz * 2)), Vector((-dx, 0, -dz)))
-            i += 1
-            if hit[0] is None:
-                continue
-            nx = Vector((hit[1].x, 0, hit[1].z)).length
-            slope = math.atan2(nx, hit[1].y)
-            up = i % 6 == 2
-            # Flat to the slope, or cocked up a little from it; and one in six stands out of it, on its edge.
-            tilt = slope - 0.75 - rh(i, 12) * 0.35 if up else slope - 0.12 - rh(i, 8) * 0.38
-            c = coin(i, 6, up or i % 5 == 0, R, COIN_H, rh(i, 14) * 6)
-            off = R * (0.42 if up else 0.5 * abs(math.sin(slope - tilt))) + 0.004
-            p = hit[0] + hit[1] * off
-            each(c, lambda q: q.at(0, -COIN_H / 2, 0).rot('z', -tilt).rot('y', -a).at(p.x, p.y, p.z))
-            low = min(q.v[:, 1].min() for q in c)
-            if low < 0.001:
-                each(c, lambda q: q.at(0, 0.001 - low, 0))
-            ps += c
-    return ps
-
-
-def crest():
-    """The top of a place of the pile with lower places beside it: a round crown of coin that closes the last course of it."""
-    return mound(0.74, 0.13, 30, 11, seg=11, coin_seg=6, size=1.2, proud=6, wob=0.05, more=1.7)
 
 
 def gold_pile(s):
@@ -766,7 +726,7 @@ def gold_pile(s):
         x, z = spots[si]
         ring = 0 if si == 0 else 1 if si < 7 else 2
         hgt = (0.34, 0.25, 0.13)[ring] * (0.8 + rr(n, 3) * 0.4)
-        ps += each(stack(max(3, round(hgt / COIN_H)), n, 0.045, R, COIN_H, 6, 2, False), lambda q: q.at(x, 0, z))
+        ps += each(stack(max(3, round(hgt / COIN_H)), n, 0.045, R, COIN_H, 8, 2, False), lambda q: q.at(x, 0, z))
         # And a coin lying loose by it.
         a, d = rr(n, 6) * 6.28, 0.108 + rr(n, 7) * 0.03
         cx, cz = max(-0.4, min(0.4, x + math.cos(a) * d)), max(-0.4, min(0.4, z + math.sin(a) * d))
@@ -780,44 +740,12 @@ def gold_pile(s):
 
 gold = Skin(0xf4bd3a, metal=0.95, rough=0.24, glow=0.22)
 goldD = Skin(0xb8801a, metal=0.9, rough=0.38, glow=0.1)
-steel = Skin(0xcfd6dd, metal=0.95, rough=0.2, glow=0.05)
 chest_wood = Skin(0x8a5a30, rough=0.85, vary=0.1)
 brass = Skin(0xc79a34, metal=0.9, rough=0.35, glow=0.08)
 
 
 def jewel(c, r, glow=0.7):
     return ball(r, Skin(c, glow=glow, metal=0.4, rough=0.1, flat=True, vary=0.18, edge=0.5, ao=0.3), sub=1)
-
-
-def goblet():
-    """A cup of gold: foot, stem with a knop, and a bowl - with a ring of small stones under its lip."""
-    prof = [(0.075, 0), (0.07, 0.012), (0.03, 0.03), (0.018, 0.06), (0.03, 0.085), (0.018, 0.11), (0.02, 0.13), (0.06, 0.16), (0.082, 0.22), (0.086, 0.27)]
-    ps = [loft([(y, r, r) for r, y in prof], gold, seg=10, steps=1, caps='bottom').soft(50)]
-    ps.append(flip(lathe([(0.08, 0.27), (0.075, 0.22), (0.052, 0.172), (0, 0.162)], 10, goldD, math.pi / 10).outward()).soft(50))
-    ps.append(face_dir(lathe([(0.086, 0.27), (0.08, 0.27)], 10, gold, math.pi / 10), (0, 1, 0)))
-    ps.append(torus(0.085, 0.008, goldD, seg=10, sides=4).at(0, 0.235, 0))
-    ps.append(torus(0.031, 0.007, goldD, seg=8, sides=3).at(0, 0.085, 0))
-    for k in range(4):
-        ps.append(jewel(0xff4a55 if k % 2 else 0x4d8dff, 0.015).at(math.cos(k * 1.571) * 0.088, 0.235, math.sin(k * 1.571) * 0.088))
-    return ps
-
-
-def crown():
-    """A crown: a band, eight points on it - four tall, four short - a pearl on each tall one and a stone under it."""
-    ps = [loft([(0, 0.1, 0.1), (0.02, 0.104, 0.104), (0.06, 0.1, 0.1)], gold, seg=12, steps=1, caps='none').soft(50)]
-    ps.append(flip(lathe([(0.092, 0), (0.092, 0.06)], 12, goldD, math.pi / 12).outward()).soft(50))
-    ps.append(face_dir(lathe([(0.1, 0.06), (0.092, 0.06)], 12, gold, math.pi / 12), (0, 1, 0)))
-    for k in range(8):
-        a, tall = (k / 8) * TAU, k % 2 == 0
-        r, h = (0.026, 0.078) if tall else (0.02, 0.042)
-        pt = cone(r, h, gold, seg=4).scale(1, 1, 0.42).rot('y', X90 - a)
-        ps.append(pt.at(math.cos(a) * 0.096, 0.058 + h / 2, math.sin(a) * 0.096))
-        if tall:
-            ps.append(ball(0.0125, gold, sub=1).soft(70).at(math.cos(a) * 0.096, 0.142, math.sin(a) * 0.096))
-            ps.append(jewel(0xff4a55 if k % 4 == 0 else 0x3fd28a, 0.017).at(math.cos(a) * 0.105, 0.031, math.sin(a) * 0.105))
-        else:
-            ps.append(ball(0.009, Skin(0xf2ead6, rough=0.3, glow=0.15), sub=1).soft(70).at(math.cos(a) * 0.104, 0.031, math.sin(a) * 0.104))
-    return ps
 
 
 def gem():
@@ -835,20 +763,6 @@ def gem():
         f.append((1 + j2, 1 + n + j, 1 + n + j2))
     f.append(tuple(range(1 + n, 1 + 2 * n)))
     return [Piece(v, f, sk).outward().tone(0.93)]
-
-
-def gold_bar():
-    """A bar of gold as it comes from the mould: wider at the foot, the maker's mark struck in it."""
-    g = box(0.3, 0.075, 0.12, gold, bevel=0.008)
-
-    def taper(v):
-        t = (v[:, 1] + 0.0375) / 0.075
-        v[:, 0] *= 1 - 0.1 * t
-        v[:, 2] *= 1 - 0.25 * t
-        return v
-
-    g.warp(taper).tint(0xb8801a, 0.8, lambda v: 1 - (v[:, 1] + 0.0375) / 0.075).at(0, 0.0375, 0)
-    return [g, box(0.09, 0.006, 0.04, goldD.but(edge=0.3)).at(0, 0.075, 0)]
 
 
 def arch(r0, r1, x0, x1, a0, a1, seg, skin):
@@ -883,7 +797,7 @@ def chest():
     ps += each(lid, lambda g: g.at(0, 0, 0.2).rot('x', -2.0).at(0, 0.305, -0.2))
     # What is in it: coin over the brim, and stones.
     ps.append(box(0.58, 0.02, 0.36, deep).at(0, 0.3, 0))
-    ps += each(mound(0.2, 0.11, 12, 5, seg=8, coin_seg=6, proud=4), lambda g: g.scale(1.35, 1, 0.85).at(0, 0.3, 0))
+    ps += each(mound(0.2, 0.12, 40, 5, 1.38, 0.86, 0.0), lambda g: g.at(0, 0.305, 0))
     ps.append(jewel(0xff4a55, 0.03, 0.8).at(0.14, 0.375, 0.06))
     ps.append(jewel(0x4d8dff, 0.026, 0.8).at(-0.1, 0.385, -0.02))
     ps.append(jewel(0x3fd28a, 0.024, 0.8).at(0.02, 0.405, 0.08))
@@ -1038,39 +952,6 @@ def chest_with(n, at=(0.0, 0.0, 0.0), tag='a'):
     return names
 
 
-def sword():
-    """A sword of the old kings, standing by its point: a blade with a ridge and a fuller, cross, grip and a pommel with a stone."""
-    ps = [loft([(0, 0.002, 0.001), (0.11, 0.03, 0.0075), (0.78, 0.031, 0.0075)], steel.but(flat=True), seg=4, steps=1, turn=0.0)]
-    ps.append(box(0.013, 0.56, 0.0165, Skin(0x9aa3ad, metal=0.9, rough=0.3)).at(0, 0.48, 0))
-    ps.append(box(0.3, 0.04, 0.04, gold, bevel=0.01).at(0, 0.8, 0))
-    ps.append(box(0.07, 0.06, 0.05, goldD, bevel=0.012).at(0, 0.795, 0))
-    for x in (-0.15, 0.15):
-        ps.append(ball(0.026, gold, sub=1).soft(70).at(x, 0.8, 0))
-    ps.append(cyl(0.02, 0.022, 0.17, Skin(0x4a2c1c, rough=0.8, vary=0.12, flat=True), seg=7).at(0, 0.905, 0))
-    for y in (0.835, 0.905, 0.975):
-        ps.append(cyl(0.024, 0.024, 0.012, goldD, seg=7).at(0, y, 0))
-    ps.append(ball(0.036, gold, sub=2).soft(70).at(0, 1.01, 0))
-    for sgn in (-1, 1):
-        ps.append(jewel(0xff4a55, 0.02, 0.8).scale(1, 1, 0.6).at(0, 1.01, sgn * 0.027))
-    return ps
-
-
-def dish():
-    """A great dish of gold: shallow, with a rolled rim and a boss in the middle of it."""
-    ps = [loft([(0, 0.05, 0.05), (0.012, 0.13, 0.13), (0.04, 0.2, 0.2), (0.05, 0.215, 0.215)], gold, seg=14, steps=1, caps='bottom').soft(50)]
-    ps.append(face_dir(lathe([(0.212, 0.052), (0.195, 0.044), (0.127, 0.018), (0.05, 0.007), (0, 0.007)], 14, gold, math.pi / 14), (0, 1, 0)).soft(50))
-    ps.append(torus(0.214, 0.009, goldD, seg=14, sides=4).at(0, 0.051, 0))
-    ps.append(face_dir(lathe([(0.042, 0.007), (0.032, 0.021), (0, 0.028)], 8, goldD), (0, 1, 0)).soft(60))
-    return ps
-
-
-def glint():
-    """A point of light: three thin blades crossed, bright."""
-    spark = Skin(0xfff3c4, glow=1.0, metal=0.0, rough=1.0, edge=0, ao=0)
-    one = lambda: lathe([(0, -0.055), (0.0075, 0), (0, 0.055)], 4, spark).outward()  # noqa: E731
-    return [one(), one().rot('z', X90), one().rot('x', X90)]
-
-
 # ---- all of it ------------------------------------------------------------------------------------------------------------------
 
 def mead_pile(s):
@@ -1100,7 +981,6 @@ def mead_pile(s):
 
 
 PILES = (('rock', rock_pile), ('coal', coal_pile), ('ore', ore_pile), ('iron', iron_pile), ('gold', gold_pile), ('wood', wood_pile), ('torch', torch_pile), ('lamp', lamp_pile), ('ladder', ladder_pile), ('stone', stone_pile), ('goldore', goldore_pile), ('nugget', nugget_pile), ('mead', mead_pile))
-RICHES = ('goblet', 'crown', 'goldbar', 'dish', 'sword', 'chest')
 
 
 def parts():
@@ -1116,20 +996,11 @@ def parts():
             d['coins%d' % n] = (lambda n=n: tens(n), dict(ao=(0.1, 0.55), edge=0.4))
         else:
             d['coins%d' % n] = (lambda n=n: heap(n), dict(ao=(0.14, 0.5), edge=0.4))
-    d['sea'] = (sea, dict(ao=(0.14, 0.35), edge=0.4))
-    d['bank'] = (bank, dict(ao=(0.12, 0.4), edge=0.4, ground=None))
-    d['crest'] = (crest, dict(ao=(0.14, 0.35), edge=0.4, ground=None))
-    d['goblet'] = (goblet, dict(ao=(0.06, 0.4), edge=0.4, ground=None, all_round=True))
-    d['crown'] = (crown, dict(ao=(0.05, 0.4), edge=0.4, ground=None))
     d['gem'] = (gem, dict(ao=None, edge=0, ground=None, cut=False))
-    d['goldbar'] = (gold_bar, dict(ao=(0.05, 0.4), edge=0.45, ground=None))
     d['chest'] = (chest, dict(ao=(0.12, 0.5), edge=0.4, ground=None))
     d['treasury'] = (treasury, dict(ao=(0.2, 0.55), edge=0.4, all_round=True))
     for n in range(1, 11):
         d['pile%d' % n] = (lambda n=n: pile(n), dict(ao=(0.05, 0.4), edge=0.4, ground=None))
-    d['sword'] = (sword, dict(ao=(0.05, 0.4), edge=0.45, ground=None, all_round=True))
-    d['dish'] = (dish, dict(ao=(0.05, 0.35), edge=0.4, ground=None, all_round=True))
-    d['glint'] = (glint, dict(ao=None, edge=0, ground=None, cut=False))
     return d
 
 
@@ -1170,38 +1041,8 @@ def lineup():
             put('%s%d' % (kind, s), k * 1.15, s * 1.15)
     for i, n in enumerate(COIN_STEPS):
         put('coins%d' % n, (i % 10) * 1.15, -2.0 - (i // 10) * 1.15)
-    for i, name in enumerate(RICHES + ('gem', 'glint')):
+    for i, name in enumerate(('chest', 'gem')):
         put(name, i * 1.15, -6.0)
-    # A hill of gold as the game builds it: course on course, and a crest on the last.
-    hill(11.5, -4.5)
-
-
-def hill(x0=0.0, z0=0.0, chest=True):
-    """For looking at: the chest in its pile, some twenty-six thousand coins, as the game stands it. Gives the names of what it put up."""
-    names = []
-    up = {}
-    for x in range(-3, 5):
-        for z in range(-3, 4):
-            d = math.hypot(max(0, -x, x - 1), z)
-            n = 2 if d == 0 else max(0, int((3.3 - d) / 0.45 + rr(x * 7 + z, 3) * 0.9))
-            if n:
-                up[x, z] = n
-
-    def stand(name, i, x, y, z, turn):
-        names.append(dskit.stand('stores.pre.hill.%s%d' % (name, i), 'stores.' + name, (x0 + x, y, z0 + z), turn=(0, turn, 0), group=PRE).name)
-
-    i = 0
-    for (x, z), n in up.items():
-        by = [up.get((x + a, z + b), 0) for a, b in ((1, 0), (-1, 0), (0, 1), (0, -1))]
-        for c in range(min(by + [n - 1]), n):
-            stand('bank', i, x, c * COURSE, z, rr(i, 5) * TAU)
-            i += 1
-        if (x, z) not in ((0, 0), (1, 0)):
-            stand('crest' if min(by) < n else 'sea', i, x + (rr(i, 7) - 0.5) * 0.2, n * COURSE - 0.05 + rr(i, 8) * 0.05, z + (rr(i, 9) - 0.5) * 0.2, rr(i, 6) * TAU)
-            i += 1
-    if chest:
-        names += chest_with(1000, (x0 + 0.5, 2 * COURSE, z0), 'hill')
-    return names
 
 
 def look(prefixes, path, view=(0.3, 0.75, 1.0), size=1000, zoom=1.0):

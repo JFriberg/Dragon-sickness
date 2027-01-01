@@ -1,5 +1,5 @@
-// Gold on the floor: what a place of coins looks like, from one coin to five hundred; the sea of it a
-// hoard becomes when it has spread; and what lies on a great hoard besides.
+// Gold on the floor: what a place of coins looks like, from one coin to five hundred; the coin the great pile
+// about the treasury chest is laid with (see `src/render/gold.ts`); and what lies in that besides.
 //
 // The counts each have a look of their own, and the look says the count: up to ten, every coin is there to
 // be counted - a little stack, and the rest lying by it. From twenty to a hundred they stand in stacks of
@@ -33,6 +33,9 @@ const deep: Skin = { c: 0xc9952a, metal: 0.95, rough: 0.3, glow: 0.08, vary: 0.3
 /** One coin, lying: a little thick, so that it is seen at all from across a hall. */
 const COIN_R = 0.058, COIN_H = 0.016;
 const coin = (i: number, seg = 8): Geo => cyl(COIN_R, COIN_R, COIN_H, seg, coinSkin(i));
+
+/** A coin of the great pile, lying on the origin, plainly made. */
+const flatCoin = (seg: number): Geo => model([cyl(COIN_R, COIN_R, COIN_H, seg, { c: 0xf2b32c, metal: 1, rough: 0.28 }).translate(0, COIN_H / 2, 0)], false);
 
 /** A stack of `n` coins, standing at the origin, leaning a little: one piece, with a dark line or two where coin lies on coin. */
 function stack(n: number, i: number, lean = 0.05): Geo[] {
@@ -133,21 +136,16 @@ function heap(n: number): Geo {
 export interface HoardLib {
   /** A place of coins by how many lie on it: one for each of `COIN_STEPS`. */
   coins: Geo[];
-  /**
-   * A place in the middle of a hoard that has spread: coin from edge to edge and over it, so that with
-   * its neighbours it is one sea of gold.
-   */
-  sea: Geo;
-  /**
-   * One course of a place heaped higher: what five hundred coins more raise it by (`HOARD.up`). They are laid on
-   * one another from the lowest place beside it up to its top.
-   */
-  bank: Geo;
-  /** The top of a place with lower ones beside it: a round crown of coin that closes its last course. */
-  crest: Geo;
+  /** A coin as it is seen from an arm's length, struck on its face, in a few strikings; across a room, with its rim; and across a hall. */
+  struck: Geo[];
+  rimmed: Geo;
+  plain: Geo;
   // What lies on a great hoard besides its coin.
   goblet: Geo;
+  jug: Geo;
   crown: Geo;
+  helm: Geo;
+  pearls: Geo;
   /** A cut stone: white, to be given its colour. */
   gem: Geo;
   bar: Geo;
@@ -156,8 +154,6 @@ export interface HoardLib {
   sword: Geo;
   /** A great dish, on its edge in the coin. */
   dish: Geo;
-  /** A point of light on the gold: it comes and goes. */
-  glint: Geo;
   /** The treasury chest the hoard is begun in: two places long, about the middle of the two, its length along x and its front to +z. */
   treasury: Geo;
   /** What stands in it: a stack of one coin, of two, and so on to ten - upright, to stand on the floor of the chest or on another stack. */
@@ -204,19 +200,6 @@ export function hoardLib(): HoardLib {
   // Each as it was made in Blender (`art/blender/stores.py`), or as it is built here when it was not.
   const coins: Geo[] = COIN_STEPS.map((n) => made('stores', `coins${n}`, () => n <= 10 ? few(n) : n <= 100 ? tens(n) : heap(n)));
 
-  // The sea: a low swell that runs out past the edges of its place, so that place joins place.
-  const sea = made('stores', 'sea', () => model(mound(0.8, 0.2, 30, 3, 11, 6, 1.25), { dist: 0.14, strength: 0.35, ground: 0 }));
-  // A course of the pile: gold, and coin laid on the steep side of it.
-  const bank = made('stores', 'bank', () => {
-    const parts: Geo[] = [lathe([[0.78, 0], [0.745, 0.07], [0.66, 0.2], [0.53, 0.34]], 13, deep, 'none')];
-    for (let k = 0; k < 40; k++) {
-      const t = (k % 4) * 0.08 + 0.04 + r(k, 12) * 0.03, a = k * 2.399963, out = 0.79 - t * 0.72;
-      parts.push(at(coin(k, 6).scale(1.2, 1, 1.2).rotateZ(-1).rotateY(-a), Math.cos(a) * out, t, Math.sin(a) * out));
-    }
-    return model(parts, false);
-  });
-  const crest = made('stores', 'crest', () => model(mound(0.74, 0.13, 40, 11, 11, 6, 1.2), { dist: 0.14, strength: 0.35, ground: 0 }));
-
   const gold: Skin = { c: 0xf4bd3a, metal: 0.95, rough: 0.24, glow: 0.22 };
   const goldD: Skin = { c: 0xb8801a, metal: 0.9, rough: 0.38, glow: 0.1 };
   const steel: Skin = { c: 0xcfd6dd, metal: 0.95, rough: 0.2, glow: 0.05 };
@@ -242,7 +225,21 @@ export function hoardLib(): HoardLib {
       crownParts.push(at(ico(0.016, 0, { c: k % 4 === 0 ? 0xff4a55 : 0x3fd28a, glow: 0.7, metal: 0.4, rough: 0.1 }), Math.cos(a) * 0.106, 0.032, Math.sin(a) * 0.106));
     }
   }
-  const crown = made('stores', 'crown', () => model(crownParts, { dist: 0.05, strength: 0.4 }));
+  const crown = model(crownParts, { dist: 0.05, strength: 0.4 });
+
+  // A jug of silver, a helm of steel bound with gold, and a string of pearls: each plainly.
+  const silver: Skin = { c: 0xd3d8e0, metal: 1, rough: 0.2 };
+  const jug = model([
+    lathe([[0.084, 0], [0.05, 0.03], [0.112, 0.1], [0.142, 0.17], [0.124, 0.235], [0.05, 0.34], [0.06, 0.43]], 12, silver, 'both'),
+    at(torus(0.143, 0.009, 12, 4, gold).rotateX(Math.PI / 2), 0, 0.17, 0),
+    at(torus(0.1, 0.012, 10, 4, gold), -0.1, 0.32, 0),
+  ], { dist: 0.06, strength: 0.4 });
+  const helm = model([
+    lathe([[0.15, 0], [0.155, 0.12], [0.14, 0.2], [0.09, 0.29], [0.01, 0.33]], 12, steel, 'bottom'),
+    at(torus(0.156, 0.014, 12, 4, gold).rotateX(Math.PI / 2), 0, 0.12, 0),
+    at(box(0.03, 0.14, 0.02, gold), 0, 0.06, 0.158),
+  ], { dist: 0.06, strength: 0.4 });
+  const pearls = model(Array.from({ length: 22 }, (_, k) => at(ico(0.018, 1, { c: 0xf1e9da, rough: 0.22, glow: 0.35 }), Math.cos(k * 0.2856) * 0.2, 0.018, Math.sin(k * 0.2856) * 0.15)), false);
 
   // A cut stone: two pyramids base to base, the upper one cut off flat.
   const gem = model([
@@ -291,23 +288,21 @@ export function hoardLib(): HoardLib {
     at(ball(0.035, goldD, 8, 5).scale(1, 0.5, 1), 0, 0.012, 0),
   ], { dist: 0.05, strength: 0.35 });
 
-  // A point of light: two thin blades crossed, bright.
-  const spark: Skin = { c: 0xfff3c4, glow: 1, metal: 0, rough: 1 };
-  const glint = model([box(0.11, 0.012, 0.012, spark), box(0.012, 0.11, 0.012, spark), box(0.012, 0.012, 0.11, spark)], false);
-
   return {
     coins,
-    sea,
-    bank,
-    crest,
-    goblet: made('stores', 'goblet', goblet),
-    crown,
+    struck: ['coinA', 'coinB', 'coinC'].map((name) => made('gold', name, () => flatCoin(14))),
+    rimmed: made('gold', 'coinMid', () => flatCoin(10)),
+    plain: made('gold', 'coinFar', () => flatCoin(7)),
+    goblet: made('gold', 'chalice', goblet),
+    jug: made('gold', 'ewer', jug),
+    crown: made('gold', 'kingscrown', crown),
+    helm: made('gold', 'helm', helm),
+    pearls: made('gold', 'pearls', pearls),
     gem: made('stores', 'gem', gem),
-    bar: made('stores', 'goldbar', bar),
+    bar: made('gold', 'bars', bar),
     chest: made('stores', 'chest', chest),
-    sword: made('stores', 'sword', sword),
-    dish: made('stores', 'dish', dish),
-    glint: made('stores', 'glint', glint),
+    sword: made('gold', 'oldsword', sword),
+    dish: made('gold', 'platter', dish),
     // (Plainly, where it was not made in Blender: a box of planks in iron, and stacks of coin.)
     treasury: made('stores', 'treasury', () => model([
       at(box(1.72, 0.5, 0.7, wood, 0.012), 0, 0.31, TREASURY.z),

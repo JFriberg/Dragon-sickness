@@ -6,9 +6,10 @@ import {
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, FIRE, CRENEL, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MINT, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, CHEST, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
+import { GoldHeap, HEAP, heapFloor } from './heap';
 import { Nav, type Found, type GoalFn } from './nav';
 import { RNG } from './rng';
 import { Support } from './support';
@@ -41,7 +42,7 @@ export const A_HEW = 13;
 /** Sitting: a crossbow dwarf on the bench of its stand, the bow across its knees. */
 export const A_SIT = 14;
 
-export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate' | 'arm' | 'tend' | 'trade' | 'drink' | 'guard';
+export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'coins' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate' | 'arm' | 'tend' | 'trade' | 'drink' | 'guard';
 
 export interface Task {
   kind: TaskKind;
@@ -605,6 +606,10 @@ export interface Hoard {
   z: number;
   n: number;
   cells: number[];
+  /** How it lies: the one slope of it, from the chest down to the floor. */
+  heap?: GoldHeap;
+  /** The floor about it as it was when that was worked out. */
+  floor?: string;
 }
 
 export type GameEvent =
@@ -1078,7 +1083,7 @@ export class Game {
   private raidSaid = 0;
   private raidNext = 0;
   /** Furnaces that want a dwarf and have none: counted once a second. */
-  private feedCalls = 0;
+  private coinCalls = 0;
   /** The dwarfs go armed: each takes a set of arms from a rack, and keeps it on. If not, they take them back. */
   muster = false;
   /** Weapon racks that want a dwarf and have none; and what has been said about arms, so that it is said once. */
@@ -2781,6 +2786,15 @@ export class Game {
     return n;
   }
 
+  /** May a battlement stand here: a clear cell - or one that is to be dug - with something solid under it, or planned there? */
+  bearsCrenel(x: number, y: number, z: number): boolean {
+    const w = this.world, here = w.get(x, y, z), key = cellKey(x, y, z);
+    if ((!PASS[here] || (here & 0x7f) !== AIR) && !w.dig.has(x, y, z)) return false;
+    if (this.structAt.has(key)) return false;
+    const under = this.builds.get(cellKey(x, y - 1, z));
+    return (SOLID[w.get(x, y - 1, z)] === 1 && !w.dig.has(x, y - 1, z)) || (!!under && SOLID[under.id] === 1);
+  }
+
   /**
    * Plan a piece in each open cell of a box. `dir` is the way stairs climb. Great pillars are planned by
    * the quarter: a box two cells by two (or four by four, and so on) makes whole ones.
@@ -2797,7 +2811,7 @@ export class Game {
       // An open cell, or one that will be open once it has been dug.
       const open = PASS[here] && (here & 0x7f) === AIR;
       if (!open && !this.world.dig.has(x, y, z)) return;
-      if (this.structAt.has(key)) return;
+      if (this.structAt.has(key) || (piece === 'crenel' && !this.bearsCrenel(x, y, z))) return;
       const id = piece === 'bigpillar' ? (of | (PILLAR_BIG + ((x - bx) & 1) + (((z - bz) & 1) << 1))) : base;
       this.builds.set(key, { piece, id });
       this.sites.set(x, y, z, true);
@@ -4527,7 +4541,7 @@ export class Game {
     if (!def || !s.built) return;
     s.on = !s.on;
     if (!s.on) this.setLit(s, false);
-    this.siteCells(s, s.remove || this.furnaceCalls(s, def));
+    this.siteCells(s, s.remove);
     this.events.push({ type: 'furnace', on: s.on, kind: s.kind, x: s.x, y: s.y, z: s.z });
     this.structVersion++;
     this.workVersion++;
@@ -4538,18 +4552,96 @@ export class Game {
     return s.on && s.held > 0 && s.made < def.plate && (def.perCoal === 0 || s.heat > 0 || s.coal > 0);
   }
 
-  /** Does it work? A furnace burns only while it has a keeper: the mint, which has no fire, works by itself. */
+  /**
+   * Does it work? A furnace burns while it has a keeper, who may be off for coal. The mint has no fire: coin is
+   * struck by its keeper's own hands, and only while he stands at the press.
+   */
   private burning(s: Struct, def: SmeltDef): boolean {
-    return this.fire(s, def) && (def.perCoal === 0 || s.keeper >= 0 || this.untended);
+    if (!this.fire(s, def)) return false;
+    if (this.untended) return true;
+    if (s.keeper < 0) return false;
+    return def.perCoal > 0 || this.byId(s.keeper)?.act === A_TEND;
   }
 
   /** For the checks that time a furnace to the second, walled up where nobody comes: fires burn with nobody by them. */
   untended = false;
 
-  /** Might it want a dwarf: it runs low of what goes in it or of coal, or its plate wants clearing? (A furnace has its keeper for that.) */
-  private furnaceCalls(s: Struct, def: SmeltDef): boolean {
-    if (!s.on || def.perCoal > 0) return false;
-    return s.held <= Math.min(FURNACE_CFG.feedAt, def.hold - 1) || s.made >= def.clearAt;
+  /**
+   * Is there coin in the mint to be carried to the treasury: a load of it - or the last, with no more nuggets to
+   * strike - and a chest for it that can be got to? That is for any dwarf but the one who keeps it. With no chest
+   * it stays where it is, and the mint stands still when it is full.
+   */
+  private coinWaits(s: Struct): boolean {
+    const def = SMELT[s.kind];
+    if (!def || def.out !== R_GOLD || !s.built || s.made <= 0 || this.hoards.length === 0 || this.chestLost) return false;
+    if (s.made < def.clearAt && (s.held > 0 || this.avail(def.in) > 0)) return false;
+    for (const d of this.dwarfs) if (d.task?.kind === 'coins' && this.structAt.get(d.task.cell) === s) return false;
+    return true;
+  }
+
+  /** The place before the mint that is so far along its front, from the middle of it. */
+  private mintPlace(s: Struct, along: number): [number, number] {
+    const mx = s.x + s.sx / 2, mz = s.z + s.sz / 2;
+    if (s.dir === 0) return [s.x + s.sx, Math.floor(mz - along)];
+    if (s.dir === 1) return [s.x - 1, Math.floor(mz + along)];
+    if (s.dir === 2) return [Math.floor(mx + along), s.z + s.sz];
+    return [Math.floor(mx - along), s.z - 1];
+  }
+
+  /** One with nothing better to do goes to the mint for the coin in its chest. Says whether it went. */
+  private coinFirst(d: Dwarf): boolean {
+    for (const s of this.structs.values()) {
+      if (s.keeper === d.id || !this.coinWaits(s) || this.roomIn(d, R_GOLD) < Math.min(s.made, BULK[R_GOLD])) continue;
+      if (this.searchNodes >= SEARCH_BUDGET) return false;
+      const [px, pz] = this.mintPlace(s, MINT.chest);
+      let f = this.taken(px, s.y, pz, d) ? null : this.nav.pathTo(d.x, d.y, d.z, px, s.y, pz, false, 9000);
+      if (f) this.searchNodes += this.nav.lastNodes;
+      else {
+        f = this.nav.find(d.x, d.y, d.z, this.besideGoal(s, d), false, 9000, s.x, s.y, s.z);
+        this.searchNodes += this.nav.lastNodes;
+      }
+      if (!f) {
+        d.feedFail = this.time;
+        continue;
+      }
+      const end = f.path.length > 0 ? f.path[f.path.length - 1] : cellKey(d.x, d.y, d.z);
+      const cx = Math.max(s.x, Math.min(s.x + s.sx - 1, keyX(end))), cz = Math.max(s.z, Math.min(s.z + s.sz - 1, keyZ(end)));
+      d.task = { kind: 'coins', cell: cellKey(cx, s.y, cz), need: null, stage: 1 };
+      d.fails = 0;
+      this.go(d, f.path);
+      return true;
+    }
+    return false;
+  }
+
+  /** At the mint: it bends to the chest. */
+  private doCoins(d: Dwarf, t: Task): void {
+    const s = this.structAt.get(t.cell), x = keyX(t.cell), z = keyZ(t.cell);
+    if (!s || s.made <= 0 || d.y !== s.y || Math.abs(x - d.x) > 1 || Math.abs(z - d.z) > 1) {
+      this.dropTask(d);
+      return;
+    }
+    this.faceTo(d, x, z);
+    d.act = A_BUILD;
+    d.workCell = t.cell;
+    d.work = 1.2;
+    t.stage = 2;
+  }
+
+  /** And off to the treasury with all it can carry of it. */
+  private finishCoins(d: Dwarf, t: Task): void {
+    const s = this.structAt.get(t.cell);
+    const n = s ? Math.min(s.made, this.roomIn(d, R_GOLD)) : 0;
+    if (s && n > 0) {
+      s.made -= n;
+      this.total[R_GOLD] -= n;
+      this.give(d, R_GOLD, n);
+      if (s.made === 0) this.eachBase(s, (px, pz) => this.stores.set(px, s.y, pz, false));
+      this.storeVersion++;
+      this.structVersion++;
+    }
+    this.dropTask(d);
+    if (d.load > 0) d.task = { kind: 'haul', cell: -1, need: null, stage: 0 };
   }
 
   /**
@@ -4576,56 +4668,11 @@ export class Game {
         any = any || need[R_COAL] > 0;
       }
     }
-    // What has gathered on its plate is carried off to the stores.
-    if (s.made >= def.clearAt) any = true;
+    // What has gathered on its plate is carried off to the stores. (Coin is for another to carry: see `coinWaits`.)
+    if (def.perCoal > 0 && s.made >= def.clearAt) any = true;
     // And a furnace's keeper carries off what is made as soon as the fire is out with nothing more to burn.
     if (!any && def.perCoal > 0 && s.made > 0 && (!d || s.keeper === d.id) && !this.fire(s, def)) any = true;
     return any ? need : null;
-  }
-
-  /**
-   * Smelting comes before digging and building: a furnace that wants feeding, and that nobody is seeing
-   * to, is seen to first. Says whether this dwarf took it on.
-   */
-  private feedFirst(d: Dwarf): boolean {
-    for (const s of this.structs.values()) {
-      const def = SMELT[s.kind];
-      if (!def || def.perCoal > 0 || !s.built || s.remove || !s.on || this.claims.has(s.key)) continue;
-      if (!this.furnaceCalls(s, def)) continue;
-      const need = this.feedNeed(s, d);
-      if (!need) continue;
-      if (this.searchNodes >= SEARCH_BUDGET) return false;
-      // A place beside it to work from, and the cell of it that is nearest that place.
-      const goal: GoalFn = (px, py, pz) =>
-        py === s.y && px >= s.x - 1 && px <= s.x + s.sx && pz >= s.z - 1 && pz <= s.z + s.sz && this.structAt.get(cellKey(px, py, pz)) !== s && !this.taken(px, py, pz, d) ? 1 : 0;
-      const f = this.nav.find(d.x, d.y, d.z, goal, false, 9000, s.x, s.y, s.z);
-      this.searchNodes += this.nav.lastNodes;
-      if (!f) {
-        d.feedFail = this.time;
-        continue;
-      }
-      const end = f.path.length > 0 ? f.path[f.path.length - 1] : cellKey(d.x, d.y, d.z);
-      const cx = Math.max(s.x, Math.min(s.x + s.sx - 1, keyX(end))), cz = Math.max(s.z, Math.min(s.z + s.sz - 1, keyZ(end)));
-      const task: Task = { kind: 'feed', cell: cellKey(cx, s.y, cz), need, stage: 1 };
-      this.claims.set(s.key, d.id);
-      let missing = false;
-      for (let k = 0; k < R_COUNT; k++) {
-        const short = need[k] - d.pack[k];
-        if (short > 0) {
-          missing = true;
-          d.res[k] = short;
-          this.reserved[k] += short;
-        }
-      }
-      // With something to fetch first, it goes nowhere yet.
-      task.stage = missing ? 0 : 1;
-      d.task = task;
-      d.fails = 0;
-      d.lost = 0;
-      this.go(d, missing ? [] : f.path);
-      return true;
-    }
-    return false;
   }
 
   /** Ask for so many more of something to be made at the bench (or, below nought, so many fewer). */
@@ -5002,7 +5049,13 @@ export class Game {
   private setTo(d: Dwarf, s: Struct, kind: TaskKind, need: number[]): number {
     if (this.searchNodes >= SEARCH_BUDGET) return -1;
     // One who tends a fire, and the armourer, stand before its front, where there is room there: the rest come to whichever side is nearest.
-    let f = kind === 'tend' || s.kind === 'smithy' ? this.nav.find(d.x, d.y, d.z, this.frontGoal(s, d), false, 9000, s.x, s.y, s.z) : null;
+    // (And the keeper of the mint at its press.)
+    let f = null;
+    if (kind === 'tend' && s.kind === 'mint') {
+      const [px, pz] = this.mintPlace(s, MINT.press);
+      if (!this.taken(px, s.y, pz, d)) f = this.nav.pathTo(d.x, d.y, d.z, px, s.y, pz, false, 9000);
+    }
+    if (!f && (kind === 'tend' || s.kind === 'smithy')) f = this.nav.find(d.x, d.y, d.z, this.frontGoal(s, d), false, 9000, s.x, s.y, s.z);
     if (f) this.searchNodes += this.nav.lastNodes;
     else {
       f = this.nav.find(d.x, d.y, d.z, this.besideGoal(s, d), false, 9000, s.x, s.y, s.z);
@@ -5105,7 +5158,7 @@ export class Game {
   /** Is this a work that a dwarf keeps? */
   private keptKind(kind: StructKind): boolean {
     const def = SMELT[kind];
-    return kind === 'smithy' || (!!def && def.perCoal > 0);
+    return kind === 'smithy' || !!def;
   }
 
   /** Who keeps a work, if anybody does. */
@@ -8921,8 +8974,8 @@ export class Game {
     if (this.wayUrgent && this.time - this.wayWant < 12 && this.ladderWay(d)) return;
     // One who keeps a furnace or the armourer's bench sees to that: before anything is dug, built or carried.
     if (d.post >= 0 && this.postWork(d)) return;
-    // The mint is fed first too, and the workbench gone to.
-    if (this.feedCalls > 0 && this.time - d.feedFail > 8 && this.feedFirst(d)) return;
+    // Coin is carried from the mint to the treasury, and the workbench gone to.
+    if (this.coinCalls > 0 && this.time - d.feedFail > 8 && this.coinFirst(d)) return;
     if (this.benchCalls > 0 && this.time - d.benchFail > 8 && this.benchFirst(d)) return;
     // Then arms: to the racks with what lies about of them.
     if (this.rackCalls > 0 && this.time - d.rackFail > 8 && this.rackFirst(d)) return;
@@ -10168,7 +10221,7 @@ export class Game {
         this.weigh(d);
         // And what has gathered on its plate goes with the one who fed it, to be laid by in the stores: all
         // of it, with a keeper who came for nothing else.
-        if (f.made >= def.clearAt || (f.made > 0 && f.keeper === d.id && put + coal === 0)) {
+        if (def.perCoal > 0 && (f.made >= def.clearAt || (f.made > 0 && f.keeper === d.id && put + coal === 0))) {
           const n = Math.min(f.made, this.roomIn(d, def.out));
           if (n > 0) {
             f.made -= n;
@@ -10178,7 +10231,7 @@ export class Game {
           }
         }
         if (f.made === 0) this.eachBase(f, (px, pz) => this.stores.set(px, f.y, pz, false));
-        this.siteCells(f, f.remove || this.furnaceCalls(f, def));
+        this.siteCells(f, f.remove);
         this.structVersion++;
       }
     } else if (t.kind === 'fuel') {
@@ -10571,7 +10624,8 @@ export class Game {
     }
     if (d.act === A_BUILD || d.act === A_TEND) {
       d.act = A_IDLE;
-      if (t.kind === 'gather') this.finishGather(d, t);
+      if (t.kind === 'coins') this.finishCoins(d, t);
+      else if (t.kind === 'gather') this.finishGather(d, t);
       else this.finishSupply(d, t);
     }
   }
@@ -10931,6 +10985,7 @@ export class Game {
       if (t.kind === 'dig') this.doDig(d, t);
       else if (t.kind === 'haul') this.doHaul(d);
       else if (t.kind === 'gather') this.doGather(d, t);
+      else if (t.kind === 'coins') this.doCoins(d, t);
       else if (t.kind === 'lift') this.doLift(d, t);
       else if (t.kind === 'visit' || t.kind === 'leave') this.doVisit(d, t);
       else if (t.kind === 'gate') this.doGate(d, t);
@@ -12547,10 +12602,8 @@ export class Game {
   coinsMoved = 0;
   /** The hoards: where each was begun, how many coins are in it, and the places it lies on - the chest's two first, and then the nearest to it first. */
   hoards: Hoard[] = [];
-  /** The places a pile may grow on, and so many coins' worth of height of each, in the order they are filled: see `heapOrder`. */
-  private heapList: Int32Array = new Int32Array(0);
-  private heapListAt = -1000;
-  private heapListOf: Hoard | null = null;
+  /** When the floor about it was last looked over. */
+  private heapSeen = -1000;
 
   /** Why a hoard cannot be begun here - or nothing, if it can. */
   hoardWhy(x: number, y: number, z: number): string {
@@ -12628,120 +12681,126 @@ export class Game {
     return h !== undefined && (k === h.cells[0] || (h.cells.length > 1 && k === h.cells[1]));
   }
 
-  /** How high the gold lies at a place of the treasury: of the two the chest stands on, how high it lies under the chest. */
+  /** How high the gold lies at a place of the treasury, on the whole: of the two the chest stands on, how high it lies under the chest. */
   goldHigh(k: number): number {
-    const p = this.piles.get(k);
-    if (!p || !p.gold || p.n <= 0) return 0;
-    return (Math.max(0, p.n - (this.inChest(k) ? HOARD.cell : 0)) / HOARD.cell) * HOARD.up;
+    const h = this.hoards[0];
+    if (!h?.heap || !this.nav.gold.has(k)) return 0;
+    return this.inChest(k) ? h.heap.lift : h.heap.mean(keyX(k), keyZ(k));
   }
 
-  /** How high the chest has been lifted by the gold under it: as high as it lies under the lower of its two places. */
+  /** How high the chest has been lifted by the gold under it. */
   get chestLift(): number {
-    const h = this.hoards[0];
-    if (!h || h.cells.length < 2) return 0;
-    return Math.min(this.goldHigh(h.cells[0]), this.goldHigh(h.cells[1]));
+    return this.hoards[0]?.heap?.lift ?? 0;
   }
 
   /**
-   * In what order the gold is heaped up about a chest: place by place, and height by height. The floor
-   * nearest the chest comes first - by the way one walks, not through a wall - and a second layer on that
-   * before the floor far off. Places beside the works, and in a way one or two cells wide, are kept clear as
-   * long as there is anywhere else. Each entry is the place of a cell in `cells`, filled by `HOARD.cell` coins.
+   * The slope the gold about a chest lies in, for the floor as it is now: worked out anew when something
+   * there has changed. It lies on the open floor about the chest, by the way one walks and not through a wall.
+   * Places beside the works and before doors, and ways one or two cells wide, are kept clear as long as
+   * there is anywhere else; and it stays under the roof, and under any lamp that hangs there.
    */
-  private heapOrder(h: Hoard): Int32Array {
-    if (this.heapListOf === h && this.time - this.heapListAt < 2 && this.time >= this.heapListAt) return this.heapList;
-    const nav = this.nav, w = this.world, y = h.y;
+  private heapOf(h: Hoard): GoldHeap {
+    if (h.heap && this.time >= this.heapSeen && this.time - this.heapSeen < 2) return h.heap;
+    this.heapSeen = this.time;
+    const w = this.world, nav = this.nav, y = h.y, W = HOARD.wide + 2, n = W * 2 + 1, x0 = h.x - W, z0 = h.z - W;
     const own = new Set(h.cells);
-    const dist = new Map<number, number>();
-    const queue: number[] = [];
-    for (const k of h.cells.slice(0, 2)) {
-      dist.set(k, 0);
-      queue.push(k);
-    }
-    const may = (x: number, z: number): boolean => {
-      const k = cellKey(x, y, z);
-      if (own.has(k)) return nav.stands(x, y, z) && !this.structAt.has(k) && !this.inPlan(x, y, z);
-      return !this.hoardWhy(x, y, z) && !this.inGate(x, y, z);
+    const bare = (x: number, cy: number, z: number): boolean => {
+      const id = w.get(x, cy, z);
+      return isVoid(id) && (id & 0x7f) === AIR;
     };
-    for (let i = 0; i < queue.length; i++) {
-      // (Near enough in order of how far they are, for so small a floor: a shorter way found later is put right.)
-      const k = queue[i], x = keyX(k), z = keyZ(k), at = dist.get(k)!;
-      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
-        if (!dx && !dz) continue;
-        const d = at + (dx && dz ? 1.41 : 1), q = cellKey(x + dx, y, z + dz);
-        if (d > HOARD.wide || d >= (dist.get(q) ?? Infinity) - 1e-6 || !may(x + dx, z + dz)) continue;
-        // (Not through a wall: round a corner of rock there is no reaching across.)
-        if (dx && dz && !nav.fits(x + dx, y, z) && !nav.fits(x, y, z + dz)) continue;
-        dist.set(q, d);
-        queue.push(q);
-      }
-    }
-    const open = (x: number, z: number): boolean => nav.fits(x, y, z);
-    const keys: number[] = [];
-    for (const [k, d] of dist) {
-      const x = keyX(k), z = keyZ(k);
-      const chest = this.inChest(k);
-      let late = 0;
-      if (!chest) {
-        // How wide the way is here, either way.
-        let wx = 1, wz = 1;
-        for (const s of [-1, 1]) {
-          for (let i = 1; i < 3 && open(x + s * i, z); i++) wx++;
-          for (let i = 1; i < 3 && open(x, z + s * i); i++) wz++;
-        }
-        if (Math.min(wx, wz) <= 2) late = 40;
-        for (let dz = -1; dz <= 1 && !late; dz++) for (let dx = -1; dx <= 1 && !late; dx++) {
-          const s = this.structAt.get(cellKey(x + dx, y, z + dz));
-          if (s || w.get(x + dx, y, z + dz) === GATE_SHUT) late = 20;
+    // What each cell about it is: rock; open, but not for gold; a work, or a shut gate; or floor for it, and so many cells high.
+    const ROCK = 0, OPEN = 1, WORK = 2, FLOOR = 3;
+    const is = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = x0 + i, z = z0 + j, k = cellKey(x, y, z);
+      let v = ROCK;
+      if (this.structAt.has(k) || w.get(x, y, z) === GATE_SHUT) v = WORK;
+      else if (nav.fits(x, y, z)) {
+        v = OPEN;
+        const may = own.has(k) ? nav.stands(x, y, z) && !this.inPlan(x, y, z) : !this.hoardWhy(x, y, z) && !this.inGate(x, y, z);
+        if (k === h.cells[0] || (may && bare(x, y, z))) {
+          let high = 1;
+          while (high < 9 && bare(x, y + high, z)) high++;
+          v = FLOOR + high;
         }
       }
-      let high = 1;
-      while (high < 9 && !SOLID[w.get(x, y + high, z)]) high++;
-      // (Under the chest, no higher than leaves the chest room under the roof.)
-      const most = Math.max(1, Math.floor((high - (chest ? 1.2 : 0.3)) / HOARD.up));
-      for (let i = 0; i < most; i++) {
-        // The chest first, both its places; what is heaped under it after that goes with the ring about it.
-        const at = chest ? (i === 0 ? 0 : 1 + i * HOARD.steep) : d + i * HOARD.steep + late;
-        keys.push(Math.round(at * 1000) * 65536 + (x + (z << 8)));
+      is[j * n + i] = v;
+    }
+    const floor = h.cells.slice(0, 2).join() + ':' + String.fromCharCode(...is);
+    if (h.heap && h.floor === floor) return h.heap;
+    h.floor = floor;
+    const at = (x: number, z: number): number => (x < x0 || z < z0 || x >= x0 + n || z >= z0 + n ? ROCK : is[(z - z0) * n + x - x0]);
+    const open = (x: number, z: number): boolean => at(x, z) !== ROCK && at(x, z) !== WORK;
+    /** How wide the way is at a place, across: 1, 2, or 3 for more. */
+    const broad = (x: number, z: number, dx: number, dz: number): number => {
+      let b = 1;
+      for (const s of [-1, 1]) for (let i = 1; i < 3 && open(x + dx * s * i, z + dz * s * i); i++) b++;
+      return Math.min(b, 3);
+    };
+    // (A way through: narrow here, and as narrow a step on and a step back. Between a pillar and a wall is not one.)
+    const narrow = (x: number, z: number): boolean => {
+      for (const [dx, dz] of [[1, 0], [0, 1]]) {
+        if (broad(x, z, dx, dz) > 2) continue;
+        let all = true;
+        for (const s of [-1, 1]) if (open(x + dz * s, z + dx * s) && broad(x + dz * s, z + dx * s, dx, dz) > 2) all = false;
+        if (all) return true;
       }
-    }
-    const order = Float64Array.from(keys).sort();
-    const list = new Int32Array(order.length);
-    for (let i = 0; i < order.length; i++) list[i] = (order[i] % 65536) + y * 65536;
-    // (The place the hoard was begun on is the first to be filled, whichever way the chest lies.)
-    if (list.length > 1 && list[0] !== h.cells[0]) {
-      const j = list.indexOf(h.cells[0]);
-      list[j] = list[0];
-      list[0] = h.cells[0];
-    }
-    this.heapList = list;
-    this.heapListAt = this.time;
-    this.heapListOf = h;
-    return list;
+      return false;
+    };
+    const kept = (x: number, z: number): boolean => {
+      for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, z + dz) === WORK) return true;
+      return narrow(x, z);
+    };
+    const c0 = h.cells[0], c1 = h.cells[1] ?? c0;
+    const chest = { x0: Math.min(keyX(c0), keyX(c1)), z0: Math.min(keyZ(c0), keyZ(c1)), x1: Math.max(keyX(c0), keyX(c1)) + 1, z1: Math.max(keyZ(c0), keyZ(c1)) + 1 };
+    const inside = (x: number, z: number): boolean => x >= chest.x0 && x < chest.x1 && z >= chest.z0 && z < chest.z1;
+    const cells = heapFloor(chest, HOARD.wide, (x, z) => at(x, z) >= FLOOR, (x, z) => at(x, z) !== ROCK,
+      // (Where the chest stands, no higher than leaves it room under the roof.)
+      (x, z) => Math.max(0.1, at(x, z) - FLOOR - (inside(x, z) ? 1.2 - HEAP.sink : 0.3)), kept);
+    h.heap = new GoldHeap(chest, cells, (x, z) => at(x, z) !== ROCK);
+    return h.heap;
   }
 
-  /** So many coins are in the treasury now: they are laid in the chest, and heaped about it, as so many lie. */
+  /**
+   * So many coins are in the treasury now: the first of them in the chest, five hundred to each of its two
+   * places, and the rest heaped about it as so many lie. How many lie at each place goes by how much of the
+   * heap does.
+   */
   private heapCoins(h: Hoard, total: number): void {
     h.n = Math.max(0, total);
-    const list = this.heapOrder(h);
+    const heap = this.heapOf(h);
     const on = new Map<number, number>();
-    for (const k of h.cells.slice(0, 2)) on.set(k, 0);
-    let left = h.n, last = h.cells[0];
-    const k = this.king;
-    for (let i = 0; i < list.length && left > 0; i++) {
-      const c = list[i];
-      if (!on.has(c) && !this.piles.has(c)) {
-        // (Not over anybody's feet: where one stands it is heaped when he has gone.)
-        if (this.spots.has(c) || this.occ.has(c)) continue;
-        if (Math.abs(k.y - h.y) < 2 && Math.abs(k.x - keyX(c) - 0.5) < 0.95 && Math.abs(k.z - keyZ(c) - 0.5) < 0.95) continue;
-      }
+    let left = h.n;
+    for (const k of h.cells.slice(0, 2)) {
       const n = Math.min(left, HOARD.cell);
-      on.set(c, (on.get(c) ?? 0) + n);
+      on.set(k, n);
       left -= n;
-      last = c;
     }
-    // (No room anywhere for the rest: it lies on top.)
-    if (left > 0) on.set(last, (on.get(last) ?? 0) + left);
+    heap.fill((left * HOARD.up) / HOARD.cell);
+    if (left > 0) {
+      const at: { k: number; v: number }[] = [];
+      let all = 0;
+      for (const c of heap.cells) {
+        const k = cellKey(c.x, h.y, c.z), under = on.has(k);
+        const v = under ? heap.lift : heap.mean(c.x, c.z);
+        if (v < (under ? 1e-9 : HEAP.least)) continue;
+        at.push({ k, v });
+        all += v;
+      }
+      // (A handful may lie too thin anywhere to be counted to a place: it is in the chest's, then.)
+      if (at.length === 0) on.set(h.cells[0], on.get(h.cells[0])! + left);
+      else {
+        // Each place its part of them, in whole coins: what is over goes from the nearest outward.
+        let given = 0, due = 0;
+        for (const { k, v } of at) {
+          due += (v / all) * left;
+          const n = Math.min(left, Math.round(due)) - given;
+          given += n;
+          if (n > 0) on.set(k, (on.get(k) ?? 0) + n);
+        }
+        if (given < left) on.set(at[0].k, (on.get(at[0].k) ?? 0) + left - given);
+      }
+    }
     for (const c of h.cells) if (!on.has(c)) this.closeHoard(c);
     for (const c of on.keys()) if (!this.nav.gold.has(c)) this.openHoard(h, c);
     h.cells = [...on.keys()];
@@ -12849,18 +12908,12 @@ export class Game {
     return n;
   }
 
-  /** The pile about the chest is heaped anew now and then: the floor about it may have changed, or somebody has gone who stood in its way. */
+  /** The pile about the chest is heaped anew when the floor about it is not what it was: a wall taken down, a work set up by it. */
   private tendHoards(): void {
     for (const h of this.hoards) {
-      if (h.n <= HOARD.cell * CHEST.cells || this.time - this.heapListAt < 3) continue;
-      const was = h.cells.map((k) => this.piles.get(k)?.n ?? 0), at = h.cells;
-      const v = this.storeVersion, wv = this.workVersion;
-      this.heapCoins(h, h.n);
-      // (Where it lies as it lay, nobody need look again for work.)
-      if (at.length === h.cells.length && at.every((k, i) => h.cells[i] === k && this.piles.get(k)!.n === was[i])) {
-        this.storeVersion = v;
-        this.workVersion = wv;
-      }
+      if (h.n <= HOARD.cell * CHEST.cells || this.time - this.heapSeen < 3) continue;
+      const was = h.heap;
+      if (this.heapOf(h) !== was) this.heapCoins(h, h.n);
     }
   }
 
@@ -15349,7 +15402,7 @@ export class Game {
       this.events.push({ type: 'hint', what: 'rack' });
     }
     let bench = false;
-    this.feedCalls = 0;
+    this.coinCalls = 0;
     this.benchCalls = 0;
     for (const s of this.structs.values()) {
       if (!s.built || s.kind === 'market') continue;
@@ -15380,6 +15433,8 @@ export class Game {
           if (made > 0) {
             const was = s.made;
             s.made += made;
+            // Full, and nowhere to take it: the king is told what is wanting.
+            if (def.out === R_GOLD && s.made >= def.plate && this.hoards.length === 0) this.events.push({ type: 'hint', what: 'nochest' });
             this.total[def.out] += made;
             if (was === 0) {
               this.eachBase(s, (x, z) => this.stores.set(x, s.y, z, true));
@@ -15393,9 +15448,8 @@ export class Game {
           }
         }
         this.setLit(s, this.burning(s, def));
-        const calls = this.furnaceCalls(s, def);
-        if (calls && !this.claims.has(s.key)) this.feedCalls++;
-        this.siteCells(s, s.remove || calls);
+        if (this.coinWaits(s)) this.coinCalls++;
+        this.siteCells(s, s.remove);
       } else if (s.kind === 'brazier') {
         // A bowl of fire burns its coal down, a piece at a time; with none left it goes out, until it is fed.
         if (s.lit) {
@@ -15689,8 +15743,10 @@ export class Game {
         const s = this.structAt.get(t.cell);
         return s && s.kind === 'mint' ? 'Bringing nuggets to the mint' : s && isRack(s.kind) ? 'Carrying arms to a rack' : t.stage === 0 ? 'Fetching for the furnace' : 'Feeding the furnace';
       }
+      case 'coins':
+        return 'Fetching coin from the mint';
       case 'tend':
-        return 'Tending the furnace';
+        return this.structAt.get(t.cell)?.kind === 'mint' ? 'Striking coin at the mint' : 'Tending the furnace';
       case 'arm':
         return d.armed ? 'Laying its arms by' : 'Taking up arms';
       case 'fuel':

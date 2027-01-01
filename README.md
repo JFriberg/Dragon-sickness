@@ -160,7 +160,9 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   under the mountain, two cells wide and three high. There has to be rock, or something
   built, to either side and overhead. See [Gates within](#what-to-know).
 - **Battlement** is dragged along the top of a wall or the edge of a ledge, like a block: one
-  in each cell. See [Battlements](#what-to-know).
+  in each cell. From out of doors, where only the side of a balcony is seen, point at that side,
+  at the wall behind it or at the roof over it: the edge of it is meant, and the teeth are shown
+  where they will stand. Over the gate, the balcony has to be dug first. See [Battlements](#what-to-know).
 - **Guard stand** and **Crossbow stand** are each set down by one click on a floor under the
   mountain, one cell of it. See [Guards](#what-to-know).
 - **Treasury chest** is set down by one click on a floor under the mountain, two cells long:
@@ -293,8 +295,11 @@ goblins on their way (see *Night* and *Goblins* below).
 - **Gold** is dug as **ore**, melted into **nuggets** in the gold furnace, and struck into
   **coin** at the **mint** (six cells wide, two deep, two high; 12 rock and 4 iron). The mint
   takes **one nugget at a time**, burns nothing, and strikes one coin a second: four hundred
-  from a nugget, in four hundred seconds. Its chest holds **four hundred coins**: full, it
-  stands still until a dwarf has carried them off. A coin counts from the moment it is struck,
+  from a nugget, in four hundred seconds. **A dwarf works it**: one stands at the press for as
+  long as there is a nugget to strike, and while nobody stands there no coin is struck. **The
+  others carry the coin off**, from the chest at the end of it to the treasury, as soon as there
+  are a hundred in it, or what is left when the gold has run out. The mint's chest holds **four hundred
+  coins**: full, it stands still until some have been taken. A coin counts from the moment it is struck,
   and is in the treasury when a dwarf has picked it up and carried it there. Coin is what the market
   counts in, and is carried fifty to the place of one of anything else.
 - **The hoard.** Coin is not kept in a stockpile: it is kept in the **treasury chest**. *Build*,
@@ -306,13 +311,16 @@ goblins on their way (see *Night* and *Goblins* below).
   is counted at the top of the screen, beside the wood; **click the chest**, and what is in it
   stands over it for a while. What the chest has no room for is heaped about it, and **chest and
   pile are one**: a dwarf lays down its coin wherever it comes to the edge of the gold, and a
-  goblin fills its sack there. The pile grows **out and up together**, over the height of a
-  dwarf if there is enough of it, and lifts the chest with it; it goes round the works, and
-  keeps out of narrow ways for as long as there is other floor. Five hundred coins more on a
-  place raise it by a third of a cell. At **a hundred thousand** it is a great hoard, with
-  cups, crowns, bars, dishes, chests, old swords and cut stones lying in it, and lights that
-  come and go on the gold. What is paid for is taken from loose coin first, then from the
-  mint, then from the edge of the hoard. `Shift`-click takes the chest up, and its coin lies loose.
+  goblin fills its sack there. The first couple of hundred lie about the chest one by one; from there
+  on it is **one heap with one slope**, highest at the chest and running out thin at the foot, and
+  every coin more raises the whole of it by a hair, so that there is no step in it from the
+  first handful to a hall full. It lies as coin does when it is poured: up against the walls, round
+  the pillars and through open ways, but not in a doorway, a shaft or before a work. It grows
+  **out and up together**, over the height of a dwarf if there is enough of it, and lifts the chest
+  with it. As it gets deeper, what else is in it **comes to light**: cups, jugs, crowns, helms, dishes, bars,
+  pearls and cut stones from some twenty thousand coins on, then swords and small chests. At **a
+  hundred thousand** it is a great hoard. What is paid for is taken from loose coin first, then from the
+  mint, then from the hoard. With *Build* open, a click on the chest takes it up, and its coin lies loose.
   A vault is whatever you dig round it, and the doors you hang.
 - **Gates within.** A **wooden gate** (two cells wide, three high; 12 wood and 4 iron) and a
   **metal gate** (the same size, of bars and plate; 20 iron and 4 wood) are hung in a way
@@ -775,10 +783,10 @@ npm run build       # the game, built into dist/
 
 | Folder | |
 |---|---|
-| `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the numbers (`config.ts`) |
-| `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
+| `src/sim` | The game itself, with nothing of the screen in it: the world and its light (`world.ts`), what is in the rock (`gen.ts`), the dwarfs and their work (`game.ts`), finding the way (`nav.ts`), what the roof bears (`support.ts`), the shape of the great pile of gold (`heap.ts`), the numbers (`config.ts`) |
+| `src/render` | The picture: chunk meshes (`mesher.ts`, `terrainView.ts`), the same faces in relief near the eye, and what lies on the ground there (`relief.ts`), the dwarfs and everything that moves (`actors.ts`), the light they carry (`lamps.ts`), the great pile of gold and the shine of it (`gold.ts`), shaders, the camera outside and the king's walk (`camera.ts`), sky, clouds and fog (`stage.ts`) |
 | `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`), the land - its trees, what grows low, what lies on the ground, and the tiles the faces of its cells are laid with (`land.py`) - and the kit they are made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
-| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor and the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
+| `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor, the chest, and what lies in the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
 | `src/save.ts`, `src/audio.ts`, `src/demo.ts` | Keeping the game in the browser; sound, all of it made in code; and the ready-made states below |
 | `scripts` | `simtest.ts`; `traffic.ts`, which measures how long thirty dwarfs take through one narrow place, and how often they change places to and fro; and `release.mjs`, which puts together what is published |

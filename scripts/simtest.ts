@@ -8,6 +8,7 @@ import { ARMS, BODY, CAGE, CAMP, DAY, DOORS, DWARF, GATE_IRON, GUARD, KEEP, MEAD
 import { WORKS_FIRE } from '../src/sim/blocks';
 import { A_BUILD, A_SIT, A_TEND, Game, KING_ID, blockSpot, raidPlan, type Dwarf, type Mover, type Struct, type Trader } from '../src/sim/game';
 import { DALE, FACE_HALF, FACE_HIGH, FALLS, GOLD_FROM, Gen, LAND, PEAK_TOP, PEAK_X, PEAK_Z, STARTERS, daleMid } from '../src/sim/gen';
+import { HEAP } from '../src/sim/heap';
 import { demo } from '../src/demo';
 import { SKY_MAX, World, skyOf, warmOf } from '../src/sim/world';
 import { restore, snapshot, type CameraState } from '../src/save';
@@ -1879,10 +1880,10 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   gold.coal = 2;
   mint.held = 1;
   const works = [kiln, iron, gold, mint];
-  // Nobody can come to them: and a furnace does not burn without a dwarf to keep it. The mint has no fire, and works.
+  // Nobody can come to them: and no furnace burns without a dwarf to keep it - nor is coin struck with nobody at the press.
   run(sg, 12);
-  check('a furnace burns only while a dwarf keeps it: walled up where nobody comes, it stays cold - but the mint strikes',
-    !kiln.lit && !iron.lit && !gold.lit && kiln.made === 0 && kiln.held === 9 && iron.t === 0 && kiln.keeper < 0 && mint.made >= 10, `${kiln.made} stone, mint ${mint.made}`);
+  check('a furnace burns only while a dwarf keeps it, and the mint strikes only while one works it: walled up where nobody comes, they stand still',
+    !kiln.lit && !iron.lit && !gold.lit && kiln.made === 0 && kiln.held === 9 && iron.t === 0 && kiln.keeper < 0 && !mint.lit && mint.made === 0 && mint.held === 1 && mint.keeper < 0, `${kiln.made} stone, mint ${mint.made}`);
   // (From here the fires are let burn untended, so that what goes in, what comes out and when can be counted.)
   sg.untended = true;
   mint.held = 1;
@@ -1950,8 +1951,23 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('the gold furnace is more than one dwarf can carry: it is built a load at a time', forge.built && cost > DWARF.pack && loads >= 3 && part > 0 && part < cost, `${cost} to bring, seen brought in ${loads} loads, ${part} there at the most before it stood`);
   check('and all four stand', [...dg.structs.values()].every((s) => s.built), `after ${dg.time.toFixed(0)} s`);
   let nuggets = 0, carried = 0, heaviest = 0, coins = 0, onMint = 0;
+  // Who is at the mint: whenever a coin more lies in its chest, its keeper stands at the press; and who comes for the coin is another.
+  let struck = 0, alone = 0, atPress = 0, fetched = 0, ownHand = 0, hadCoin = 0;
+  const watchMint = (): void => {
+    const k = dg.dwarfs.find((d) => d.id === mint.keeper);
+    if (mint.made > hadCoin) {
+      struck++;
+      if (!k || k.act !== A_TEND || k.task?.kind !== 'tend') alone++;
+      // (Before the press: a step out from the front of the mint, in the middle of its length.)
+      else if (Math.abs(k.x - mint.x - (mint.dir < 2 ? mint.dir === 0 ? mint.sx : -1 : (mint.sx - 1) / 2)) <= 1 && Math.abs(k.z - mint.z - (mint.dir < 2 ? (mint.sz - 1) / 2 : mint.dir === 2 ? mint.sz : -1)) <= 1) atPress++;
+    }
+    if (mint.made < hadCoin) fetched++;
+    hadCoin = mint.made;
+    for (const d of dg.dwarfs) if (d.task?.kind === 'coins' && d.id === mint.keeper) ownHand++;
+  };
   const pileOf = (kind: number): number => [...dg.piles.values()].reduce((a, p) => Math.max(a, p.kind === kind ? p.n : 0), 0);
   run(dg, 1500, () => {
+    watchMint();
     nuggets = Math.max(nuggets, forge.made);
     coins = Math.max(coins, mint.made);
     onMint = Math.max(onMint, mint.held);
@@ -1959,11 +1975,17 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
       carried = Math.max(carried, d.pack[R_GOLD]);
       heaviest = Math.max(heaviest, d.load);
     }
-    return loose(dg, R_GOLD) >= 400 && nuggets > 0;
+    return mint.made >= 400 && nuggets > 0;
   });
   check('gold ore is taken to the gold furnace, and comes out as nuggets', nuggets > 0 && have(dg, R_GOLD_ORE) < 16, `${nuggets} on its table at the most, ${have(dg, R_GOLD_ORE)} of 16 ore left`);
   check('nuggets are taken to the mint one at a time, and come out as coin', onMint === 1 && coins >= 400 && coins <= 400 && dg.total[R_GOLD] >= 400, `${coins} in its chest at the most, ${dg.total[R_GOLD]} coins in all`);
-  check('with no hoard to take it to it is set down on the floor: coin is not kept in a stockpile', loose(dg, R_GOLD) >= 400 && pileOf(R_GOLD) === 0, `${loose(dg, R_GOLD)} on the floor, ${pileOf(R_GOLD)} in a stockpile`);
+  {
+    const was = dg.total[R_GOLD];
+    run(dg, 15, () => (watchMint(), false));
+    check('a dwarf works the mint: no coin is struck but by him, standing at its press', struck >= 300 && alone === 0 && atPress >= struck * 0.9, `${struck} coins struck, ${alone} with nobody at it, ${atPress} from before the press`);
+    check('with no treasury chest to take it to the coin stays in the mint, which stands still when it is full', mint.made === 400 && dg.total[R_GOLD] === was && !mint.lit && fetched === 0, `${mint.made} in it`);
+  }
+  check('coin is not laid on the floor, nor in a stockpile', loose(dg, R_GOLD) === 0 && pileOf(R_GOLD) === 0, `${loose(dg, R_GOLD)} on the floor, ${pileOf(R_GOLD)} in a stockpile`);
   // A hoard is begun on the floor of the hall: the coins are carried to it, and more with them.
   const hx = GATE_X + 1, hz0 = GATE_Z - 13 - 7;
   check('a hoard is not begun out of doors, nor where there is no floor', dg.placeHoard(GATE_X, GROUND, GATE_Z + 4) !== '' && dg.placeHoard(hx, GROUND + 3, hz0) !== '' && dg.hoards.length === 0);
@@ -1973,19 +1995,20 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   const inCell = (i: number): number => dg.piles.get(hoard.cells[i])?.n ?? -1;
   let grew = true;
   run(dg, 600, () => {
-    // (It never has more than one place that is not full, and never fewer than it needs.)
-    const full = hoard.cells.filter((k) => dg.piles.get(k)!.n === HOARD.cell).length;
-    // (But for the chest it was begun in, which has two from the first.)
-    if (hoard.cells.length > 2 && full < hoard.cells.length - 1) grew = false;
+    watchMint();
+    // (Nothing lies about the chest before that is full, and every place that is of the pile has coin in it.)
+    const n = hoard.cells.map((k) => dg.piles.get(k)!.n);
+    if (n.length > 2 && (n[0] < HOARD.cell || n[1] < HOARD.cell || n.some((v) => v < 1))) grew = false;
     for (const d of dg.dwarfs) {
       carried = Math.max(carried, d.pack[R_GOLD]);
       heaviest = Math.max(heaviest, d.load);
     }
     return loose(dg, R_GOLD) === 0 && dg.dwarfs.every((d) => d.pack[R_GOLD] === 0) && dg.hoarded >= 1300 && mint.made < 400;
   });
+  check('the coin is fetched out of the mint by another than the one who works it', fetched >= 1 && ownHand === 0, `fetched ${fetched} times, ${ownHand} by its keeper`);
   check('coin is carried four hundred at a time: fifty go where one of anything else does', carried === 400 && heaviest <= DWARF.pack, `${carried} coins in one pair of arms, ${heaviest} of ${DWARF.pack} places taken at the most`);
   check('a hoard begun on the floor under the mountain: the coins that lay about are carried to it', begun === '' && loose(dg, R_GOLD) === 0 && dg.hoarded >= 1300, `${begun || 'begun'}; ${dg.hoarded} in it, ${loose(dg, R_GOLD)} still on the floor`);
-  check('five hundred lie in one place of it; full, it takes the floor beside it, and so it grows', HOARD.cell === 500 && inCell(0) === 500 && inCell(1) === 500 && grew && hoard.cells.length === Math.floor(dg.hoarded / 500) + 1 &&
+  check('five hundred lie in each half of the chest; full, the rest lies on the floor all round it, and so it grows', HOARD.cell === 500 && inCell(0) === 500 && inCell(1) === 500 && grew && hoard.cells.length > 2 &&
       hoard.cells.every((k, i) => i === 0 || hoard.cells.slice(0, i).some((o) => Math.abs(keyX(o) - keyX(k)) <= 1 && Math.abs(keyZ(o) - keyZ(k)) <= 1 && keyY(o) === keyY(k))),
     `${hoard.cells.length} places for ${dg.hoarded}: ${hoard.cells.map((_, i) => inCell(i)).join('/')}`);
   check('the treasury chest is two places long, side by side', hoard.cells.length >= 2 && Math.abs(keyX(hoard.cells[0]) - keyX(hoard.cells[1])) + Math.abs(keyZ(hoard.cells[0]) - keyZ(hoard.cells[1])) === 1 && !!dg.chest);
@@ -1998,10 +2021,10 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   check('a game with all of them at work is saved and read back as it was', [...dg.structs.values()].every((s) => same(s, there.find((t) => t.kind === s.kind && t.x === s.x && t.z === s.z))) && again.total.every((n, k) => n === dg.total[k]),
     `${there.length} works; coins ${dg.total[R_GOLD]} and ${again.total[R_GOLD]}`);
   {
-    // Paid out, the coins come off its edge: the place opened last, not the first.
+    // Paid out, the coins come off the pile about the chest, and not out of the chest.
     const last = hoard.cells.length - 1, before = hoard.cells.map((_, i) => inCell(i)), chest = mint.made, all = dg.total[R_GOLD];
     const took = dg.takeOut(R_GOLD, chest + 40);
-    check('coins paid out come from the mint\'s chest, then off the edge of the hoard: its heart is the last to go', took === chest + 40 && mint.made === 0 && inCell(0) === 500 && dg.total[R_GOLD] === all - chest - 40 &&
+    check('coins paid out come from the mint\'s chest, then off the pile about the treasury chest: what is in that is the last to go', took === chest + 40 && mint.made === 0 && inCell(0) === 500 && dg.total[R_GOLD] === all - chest - 40 &&
         before.reduce((a, n) => a + n, 0) - hoard.cells.reduce((a, _, i) => a + inCell(i), 0) === 40 && inCell(last) <= before[last],
       `${before.join('/')} -> ${hoard.cells.map((_, i) => inCell(i)).join('/')}`);
     // Done away with, what lay in it lies there still, loose.
@@ -3761,7 +3784,9 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
   kw.set(bx, by, bz, AIR | DUG);
   kg.stock(R_ROCK, 4);
   const rock0 = have(kg, R_ROCK);
-  const planned = kg.planBuild('crenel', { x0: bx, y0: by, z0: bz, x1: bx, y1: by, z1: bz });
+  // (None is planned in the air before the ledge, nor where one stands already: dragged two deep and the whole length of it, one comes of it.)
+  const planned = kg.planBuild('crenel', { x0: GATE_X - 3, y0: by, z0: bz, x1: GATE_X + 3, y1: by, z1: bz + 1 });
+  const bears = !kg.bearsCrenel(bx, by, bz + 1) && !kg.bearsCrenel(bx + 1, by, bz) && kg.bearsCrenel(bx, by, bz - 1);
   go(40);
   const posted = guards().length, withBows = bows().length, open0 = !kg.gateShut;
   go(40, () => bows().length === 2 && bows().every((d) => d.act === A_SIT));
@@ -3773,7 +3798,7 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     `${posted} on guard, ${withBows} with crossbows - ${sitting} of them sitting; gate ${open0 ? 'open' : 'shut'}; said ${said.join(',')}`);
   go(200, () => teeth() === 7);
   check('a battlement is a block like another: planned on the edge of a ledge, built by the dwarfs of one rock, and nobody walks through it',
-    PIECES.crenel.cost.length === 1 && PIECES.crenel.cost[0][0] === R_ROCK && PIECES.crenel.cost[0][1] === 1 && planned === 1 && teeth() === 7 && have(kg, R_ROCK) === rock0 - 1
+    PIECES.crenel.cost.length === 1 && PIECES.crenel.cost[0][0] === R_ROCK && PIECES.crenel.cost[0][1] === 1 && planned === 1 && bears && teeth() === 7 && have(kg, R_ROCK) === rock0 - 1
       && SOLID[CRENEL] === 1 && !kg.nav.stands(bx, by, bz) && kg.nav.stands(bx, by, bz - 1) && isFine(kw.get(GATE_X + 2, by, bz)) && !isFine(kw.get(bx, by, bz)),
     `${teeth()} of 7 along the balcony; rock ${rock0} -> ${have(kg, R_ROCK)}`);
   // Their cup of mead: each of the watch leaves its post for it, arms and all, and is back when it has drunk.
@@ -4390,6 +4415,42 @@ function closest(game: Game, seconds: number, until: () => boolean): { near: num
     return pg.hoarded >= all + 800;
   });
   check('coin is laid on the pile from wherever one comes to it: nobody climbs to the chest with it', pg.hoarded >= all + 800 && laid.length >= 2 && laid.every((v) => v > 2), `${pg.hoarded - all} brought; laid down ${laid.map((v) => v.toFixed(1)).join(', ')} cells from the chest`);
+}
+
+// ---- the pile is one slope: it grows by a little with every coin, and nowhere by a step -----------------------------
+{
+  const pg = new Game(7);
+  demo(pg, 'gold', 0);
+  pg.placeHoard(GATE_X, GROUND, GATE_Z - 19);
+  const h = pg.hoards[0];
+  pg.stock(R_GOLD, 1000);
+  let was = h.heap!.high.slice(), rise = 0, sunk = 0, steep = 0, lift = pg.chestLift, drop = 0, wrong = 0;
+  const at9 = new Float32Array(was.length);
+  for (let n = 1040; n <= 40000; n += 40) {
+    pg.stock(R_GOLD, 40);
+    const p = h.heap!, f = p.high;
+    for (let i = 0; i < f.length; i++) {
+      rise = Math.max(rise, f[i] - was[i]);
+      sunk = Math.max(sunk, was[i] - f[i]);
+      // (From one point of it to the next, where both have gold on them.)
+      if (f[i] > 0 && (i + 1) % p.nx > 0 && f[i + 1] > 0) steep = Math.max(steep, Math.abs(f[i + 1] - f[i]) * HEAP.res);
+      if (f[i] > 0 && i + p.nx < f.length && f[i + p.nx] > 0) steep = Math.max(steep, Math.abs(f[i + p.nx] - f[i]) * HEAP.res);
+    }
+    drop = Math.max(drop, lift - pg.chestLift);
+    lift = pg.chestLift;
+    if (h.cells.reduce((a, k) => a + pg.piles.get(k)!.n, 0) !== n || h.cells.some((k) => pg.piles.get(k)!.n < 1)) wrong++;
+    if (n === 9000) at9.set(f);
+    was = f.slice();
+  }
+  check('forty coins at a time, from a full chest to forty thousand: no part of the pile ever sinks, none of it rises by a step, and every coin is counted', sunk < 1e-6 && drop < 1e-6 && rise < 0.16 && wrong === 0 && h.cells.length > 40,
+    `no more than ${(rise * 100).toFixed(1)} cm at once; ${h.cells.length} places; ${wrong} miscounts`);
+  check('it is one slope: nowhere a pit, a wall or a gap between one place and the next', steep < 1.15, `${steep.toFixed(2)} up for one along, at the steepest`);
+  pg.takeOut(R_GOLD, 31000);
+  const back = h.heap!.high;
+  check('coin taken out again, it lies as it did when there was so much', pg.hoarded === 9000 && back.every((v, i) => Math.abs(v - at9[i]) < 1e-4), `${pg.hoarded} left`);
+  const again = reread(pg);
+  again.stock(R_GOLD, 0);
+  check('and read back from a saved game it is the same pile', again.hoarded === 9000 && Math.abs(again.chestLift - pg.chestLift) < 1e-4, `${again.chestLift.toFixed(3)} and ${pg.chestLift.toFixed(3)} under the chest`);
 }
 
 // ---- the large stone furnace: three fires, and one dwarf to them ---------------------------------------------------

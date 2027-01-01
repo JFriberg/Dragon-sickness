@@ -116,6 +116,7 @@ let view = new TerrainView(game.world, propLib(), stage.def.detail, stage.def.fi
 loading.set((LOAD.game + LOAD.dress) / 2, 'Dressing the valley');
 await loading.seen();
 let actors = new ActorsView(game.world);
+actors.goldPile.prepare(stage.renderer, prefs.quality);
 let marker = new Marker(game, actors, stage.camera, input, canvas);
 stage.scene.add(view.group, actors.group);
 loading.set(LOAD.dress, 'Drawing the land');
@@ -308,6 +309,7 @@ function remakeView(): void {
   view = new TerrainView(game.world, propLib(), stage.def.detail, stage.def.fine);
   view.setCut(link.cut);
   stage.scene.add(view.group);
+  actors.goldPile.prepare(stage.renderer, prefs.quality);
   for (const ch of game.world.chunks) if (ch) game.world.dirty.add(ch.index);
 }
 
@@ -329,6 +331,7 @@ function setGame(g: Game, cam: CameraState | null): void {
   if (prefs.kingName) g.king.name = prefs.kingName;
   view = new TerrainView(g.world, propLib(), stage.def.detail, stage.def.fine);
   actors = new ActorsView(g.world);
+  actors.goldPile.prepare(stage.renderer, link.quality);
   marker = new Marker(g, actors, stage.camera, input, canvas);
   stage.scene.add(view.group, actors.group);
   stage.lamps.setWorld(g.world);
