@@ -353,6 +353,36 @@ export function timberFrame(wide: number): Geo {
 // ---- a gate being built -------------------------------------------------------------------------------
 
 /**
+ * What a scaffold stands on that is raised before a way in high up in the face: its two poles carried on down to the
+ * ground, ledgers and a brace between them, and the ladder up it. `down`: how far it is to the ground.
+ */
+export function stilts(x0: number, x1: number, down: number): Geo {
+  const parts: Geo[] = [];
+  const z = FACE + 0.075, wide = x1 - x0;
+  const pole = (len: number, r: number, c: number): Geo => cyl(r, r, len, 6, { c, vary: 0.09 });
+  for (const px of [x0, x1]) parts.push(at(pole(down + 0.1, 0.055, POLE), px, -down / 2, z));
+  const stages = Math.max(1, Math.round(down / 2.6)), tall = down / stages;
+  for (let i = 0; i < stages; i++) {
+    const y = -i * tall - 0.06;
+    const led = pole(wide + 0.5, 0.036, POLE_DARK);
+    led.rotateZ(Math.PI / 2);
+    parts.push(at(led, (x0 + x1) / 2, y, z + 0.07));
+    for (const px of [x0, x1]) parts.push(...lashing(0.065, 2).map((g) => at(g, px, y, z)));
+    const brace = pole(Math.hypot(wide, tall) - 0.1, 0.03, POLE_DARK);
+    brace.rotateZ((i % 2 ? 1 : -1) * Math.atan2(wide, tall));
+    parts.push(at(brace, (x0 + x1) / 2, y - tall / 2, z + 0.045));
+  }
+  const lx = x1 + 0.34;
+  for (const dx of [-0.13, 0.13]) parts.push(at(box(0.04, down, 0.04, { c: POLE_DARK, vary: 0.08 }), lx + dx, -down / 2, z));
+  for (let y = -0.02; y > -down + 0.1; y -= 0.3) {
+    const rung = pole(0.27, 0.018, POLE);
+    rung.rotateZ(Math.PI / 2);
+    parts.push(at(rung, lx, y, z + 0.012));
+  }
+  return model(parts, { ground: -down, strength: 0.6 });
+}
+
+/**
  * The scaffold that stands before the gate while the next is built: poles against the cliff on either
  * hand, ledgers lashed across them, a walk of planks up where the lintel will be, and a ladder to it.
  * `x0`, `x1` are where the poles stand, `high` how high they go and `walk` how high the planks lie;

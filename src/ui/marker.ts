@@ -9,14 +9,15 @@
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
 import { AIR, BLOCK_NAME, CAVERN, CRENEL, FINE, LADDER, LANTERN, LANTERN_OUT, NATURAL, PASS, RES_KEY, RES_NAME, RUBBLE, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_FIRE, WORKS_LIT, isVoid } from '../sim/blocks';
-import { CHEST, FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
-import { blockSpot, slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
+import { CHEST, FACES, GATE, GATES, GATE_X, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
+import { blockSpot, slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader, type Way } from '../sim/game';
+import { FACE_HALF } from '../sim/gen';
 import type { Hit } from '../sim/world';
 import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'bigkiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
-  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'xbow' | 'hoist';
+  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'oldgate' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'xbow' | 'hoist';
 
 export interface ToolDef {
   id: ToolId;
@@ -116,7 +117,7 @@ export const GROUPS: ToolGroup[] = [
       {
         sub: 'gates', name: 'Gates', hint: 'Gates: the one in the way in, and gates of wood and of iron to hang in a way through under the mountain.',
         tools: [
-          { id: 'gate', name: 'Entrance', hint: `Click, anywhere, to have the next gate built in the way in: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}.`, colour: GREEN, how: 'gate' },
+          { id: 'gate', name: 'Entrance', hint: `Click the entrance to have the next gate built in it - or the face of the mountain, up to ${GATE.rise} above the road, for a new entrance there with a gate like the one you have. The gates: ${GATES.slice(1).map((d) => `a ${d.name.toLowerCase()} (${gateCost(d.level)})`).join(', then ')}. The valley folk are tall: they come in by nothing lower than the ${GATES[2].name.toLowerCase()}. An old entrance can be taken down - click it with no tool in hand - once everybody can come in by the new one.`, colour: GREEN, how: 'gate' },
           { id: 'ingate', name: 'Wooden gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of timber are hung there, and the tall folk of the valley get through. Shut, it stops all but your own folk - until it is beaten down: a band is not long about that. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'ingate', colour: GOLDEN, how: 'door' },
           { id: 'irongate', name: 'Metal gate', hint: 'Click the floor of a way through under the mountain that is two cells wide and three high: two leaves of iron plate are hung there. Nobody beats it down. Click it with nothing in hand, or press G beside it, to shut or open it.', struct: 'irongate', colour: STEEL, how: 'door' },
         ],
@@ -213,7 +214,7 @@ const CHEST_TALL = 1.3;
  * click works things - a door, a furnace, the chest - and takes nothing away.
  */
 export interface Aim {
-  what: 'task' | 'tree' | 'thing' | 'rock' | 'chest';
+  what: 'task' | 'tree' | 'thing' | 'rock' | 'chest' | 'way';
   x: number;
   y: number;
   z: number;
@@ -738,6 +739,36 @@ export class Marker {
     return best;
   }
 
+  /**
+   * The entrance that is pointed at, by the face of the mountain it is in: one that stands or is being built - `at` is the
+   * gate that stands there - or where a new one would be. Null if it is not the face that is pointed at.
+   */
+  private gateSpot(): { x: number; y: number; at: Way | null; t: number } | null {
+    const g = this.game, o = this.origin, d = this.dir;
+    this.ray();
+    if (Math.abs(d.z) < 1e-5) return null;
+    // (From within, the face is pointed at from behind.)
+    const out = o.z > GATE_Z - 1;
+    const t = ((out ? GATE_Z : GATE_Z - 2) - o.z) / d.z;
+    if (t <= 0.05 || t > 400) return null;
+    const px = o.x + d.x * t, py = o.y + d.y * t;
+    if (Math.abs(px - GATE_X - 0.5) > FACE_HALF || py < GROUND - 1.5 || py > GROUND + GATE.rise + 6) return null;
+    if (!out) {
+      const hit = g.world.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 500, false, this.cut ?? Infinity);
+      if (hit && hit.t < t - 2) return null;
+    }
+    const plan = g.gatePlan;
+    const all = g.gates.map((w) => ({ x: w.x, y: w.y, level: w.level, at: w as Way | null }));
+    if (plan && !all.some((w) => w.x === plan.x && w.y === plan.y)) all.push({ x: plan.x, y: plan.y, level: plan.level, at: null });
+    for (const w of all) {
+      const { x0, x1, h } = g.gateSpan(w.level, w.x);
+      if (px >= x0 - 0.7 && px <= x1 + 1.7 && py >= w.y - 1.5 && py <= w.y + h + 0.8) return { x: w.x, y: w.y, at: w.at, t };
+    }
+    const wide = GATES[Math.max(1, g.gateLevel)].w;
+    const x = wide % 2 ? Math.floor(px) : Math.round(px);
+    return { x, y: g.gateFloor(x, clamp(Math.floor(py), GROUND, GROUND + GATE.rise)), at: null, t };
+  }
+
   /** With nothing in hand: what a click would do to what is under the cursor (see `Aim`). */
   private aimAt(hover: Hit | null): Aim | null {
     const g = this.game, w = g.world;
@@ -755,6 +786,15 @@ export class Marker {
     // A door is nothing the ray stops at: it is pointed at through the way it hangs in.
     const door = this.doorUnder(far);
     if (door) return { what: door.built && !door.remove ? 'thing' : 'task', kind: 'struct', x: door.x, y: door.y, z: door.z };
+    // Nor is an entrance: one that is being built is given up, and of two the one that nobody needs any longer is taken down.
+    if (here === placeOf('gate')[0]) {
+      const spot = this.gateSpot();
+      const gp = g.gatePlan;
+      if (spot && spot.t < far + 2) {
+        if (gp && spot.x === gp.x && spot.y === gp.y) return { what: 'task', kind: 'struct', x: gp.x, y: gp.y, z: GATE_Z - 1 };
+        if (spot.at && g.gates.length > 1) return { what: 'way', x: spot.x, y: spot.y, z: GATE_Z - 1 };
+      }
+    }
     const plan = this.planUnder(far);
     if (plan) return { what: 'task', kind: plan.struct ? 'struct' : 'plan', x: plan.x, y: plan.y, z: plan.z };
     // The treasury chest itself, whatever lies behind it. It is counted; with its own group open it is taken up.
@@ -823,6 +863,14 @@ export class Marker {
     }
     if (a.what === 'thing') {
       this.onApply?.(g.pointRemove(a.x, a.y, a.z), 'remove', '');
+      return true;
+    }
+    if (a.what === 'way') {
+      const way = g.gates.find((w) => w.x === a.x && w.y === a.y);
+      if (!way) return false;
+      const why = way.remove ? '' : g.leaveGate(way);
+      if (way.remove && why === '' && this.wasLeaving) g.keepWay(way);
+      this.onApply?.(why ? 0 : 1, 'oldgate', why);
       return true;
     }
     let n = 0;
@@ -975,7 +1023,6 @@ export class Marker {
       return;
     }
     if (this.tool === 'gate') {
-      // The gate has its place: there is nothing to point at, and a click anywhere orders it.
       this.orderGate();
       return;
     }
@@ -1380,9 +1427,12 @@ export class Marker {
     this.boxes = out;
   }
 
-  /** Have the next gate built - or hear why not. The tool is put down again: there is one gate. */
+  /** The old entrance that is pointed at is to be taken down already. */
+  private wasLeaving = false;
+  /** Have the next gate built where it is pointed at - or hear why not. The tool is put down again. */
   private orderGate(): void {
-    const why = this.game.planGate();
+    const spot = this.gateSpot();
+    const why = spot ? this.game.planGate(spot.x, spot.y) : this.game.planGate();
     this.onApply?.(why ? 0 : 1, 'gate', why.replace(/\.$/, ''));
     this.cancel();
     if (!why) this.tool = 'none';
@@ -1644,6 +1694,15 @@ export class Marker {
         this.tip = 'Click to chop it down';
         this.label = `Tree · ${TREE_CFG.wood} wood`;
         for (const s of this.trees(a.x, a.z, a.x, a.z)) shapes.push({ ...s, tint: [LEAF[0], LEAF[1], LEAF[2], 0.2] });
+      } else if (a.what === 'way') {
+        const way = g.gates.find((w) => w.x === a.x && w.y === a.y), other = g.gates.find((w) => w !== way);
+        if (way && other) {
+          this.wasLeaving = way.remove;
+          this.label = way.remove ? 'Keep this entrance after all' : other.why ? 'Take down: not yet' : 'Take down this entrance';
+          this.tip = way.remove || !other.why || other.why === '-' ? '' : `The other one will not do yet: ${other.why}`;
+          const sp = g.gateSpan(way.level, way.x), c = way.remove ? PALE : RED;
+          shapes.push({ x: sp.x0 - 0.05, y: way.y, z: GATE_Z - 0.4, sx: sp.x1 - sp.x0 + 1.1, sy: sp.h + 0.05, sz: 0.6, tint: [c[0], c[1], c[2], other.why && !way.remove ? 0.08 : 0.2] });
+        }
       } else if (a.what === 'thing') {
         this.label = 'Take down';
         shapes.push(this.wholeOf(a.x, a.y, a.z, [RED[0], RED[1], RED[2], 0.16]));
@@ -1651,7 +1710,10 @@ export class Marker {
         this.label = 'Cancel';
         this.tip = a.kind === 'mark' || a.kind === 'plan' ? 'Shift-click: the whole order' : '';
         if (a.kind === 'fell') shapes.push({ x: a.x + 0.5 - TREE_WIDE / 2, y: a.y, z: a.z + 0.5 - TREE_WIDE / 2, sx: TREE_WIDE, sy: TREE_TALL, sz: TREE_WIDE, tint: [PALE[0], PALE[1], PALE[2], 0.24] });
-        else shapes.push(this.wholeOf(a.x, a.y, a.z, [PALE[0], PALE[1], PALE[2], 0.24]));
+        else if (a.z === GATE_Z - 1 && g.gatePlan && a.kind === 'struct' && a.x === g.gatePlan.x && a.y === g.gatePlan.y && !g.structAt.has(cellKey(a.x, a.y, a.z))) {
+          const sp = g.gateSpan(g.gatePlan.level, a.x);
+          shapes.push({ x: sp.x0 - 0.02, y: a.y, z: GATE_Z - 0.98, sx: sp.x1 - sp.x0 + 1.04, sy: sp.h + 0.02, sz: 1, tint: [PALE[0], PALE[1], PALE[2], 0.24] });
+        } else shapes.push(this.wholeOf(a.x, a.y, a.z, [PALE[0], PALE[1], PALE[2], 0.24]));
       }
     }
     if (!this.input.down[0]) this.digging = false;
@@ -1690,18 +1752,28 @@ export class Marker {
     const [r, g, b] = def.colour;
     if (def.how === 'gate') {
       // What it would be is shown where it would stand: the opening of the next gate, on the face of the cliff.
+      // (Pointing at the face away from any entrance: a new one, there. Pointing at neither: the one everybody comes by.)
       this.hover = null;
-      const gm = this.game, next = gm.nextGate;
-      if (!next || gm.gatePlan) {
-        this.label = next ? `${next.name} · building` : 'The great gate stands';
-        this.tip = next ? '' : '';
+      const gm = this.game, spot = seeing ? this.gateSpot() : null;
+      const at = spot ? spot.at : gm.way, x = spot ? spot.x : gm.way.x, y = spot ? spot.y : gm.way.y;
+      this.tip = '';
+      if (gm.gatePlan) {
+        this.label = `${GATES[gm.gatePlan.level].name} · building`;
         this.actors.setPreview([], 0, 0, 0);
         return;
       }
-      const sp = gm.gateSpan(next.level);
-      this.label = `${next.name} · ${next.w} wide × ${next.h} high · ${gateCost(next.level)}`;
-      this.tip = 'Click to build';
-      this.actors.setPreview([onFace(0, 0, 1, sp.x0, GROUND, GATE_Z - 1, sp.x1, GROUND + sp.h - 1, GATE_Z - 1)], r, g, b, 0.26);
+      const level = at ? at.level + 1 : Math.max(1, gm.gateLevel);
+      if (level >= GATES.length) {
+        this.label = 'The greatest gate stands here already';
+        this.actors.setPreview([], 0, 0, 0);
+        return;
+      }
+      const next = GATES[level], sp = gm.gateSpan(level, x), why = at ? '' : gm.gateWhy(x, y);
+      if (at) this.label = `${next.name} · ${next.w} wide × ${next.h} high · ${gateCost(level)}`;
+      else this.label = why ? `New entrance · ${why}` : `New entrance · ${y - GROUND} above the road · ${next.name} · ${gateCost(level)}`;
+      if (!why) this.tip = at ? 'Click to build' : 'Click to build · the old one stays until everybody can use this one';
+      const c = why ? [0.5, 0.5, 0.5] : [r, g, b];
+      this.actors.setPreview([onFace(0, 0, 1, sp.x0, y, GATE_Z - 1, sp.x1, y + sp.h - 1, GATE_Z - 1)], c[0], c[1], c[2], why ? 0.14 : 0.26);
       return;
     }
     if (def.how === 'spot') {

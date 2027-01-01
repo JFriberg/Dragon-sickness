@@ -55,7 +55,9 @@ interface Saved {
   gateBroken?: boolean;
   /** Which gate stands - none, or the first to the third - and the one that is being built, with what has been brought for it. */
   gateLevel?: number;
-  gatePlan?: { level: number; got: number[] } | null;
+  gatePlan?: { level: number; got: number[]; x?: number; y?: number } | null;
+  /** The ways in, the one everybody comes by first: where each is, and how its gate stands. */
+  gates?: { x: number; y: number; level: number; shut: boolean; broken: boolean; old: boolean; remove: boolean }[];
   /** The hour and the days gone; whether the dwarfs keep the gate; and whether the market was robbed last night. */
   hour: number;
   days: number;
@@ -194,7 +196,8 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     gateShut: game.gateShut,
     gateBroken: game.gateBroken,
     gateLevel: game.gateLevel,
-    gatePlan: game.gatePlan ? { level: game.gatePlan.level, got: [...game.gatePlan.got] } : null,
+    gatePlan: game.gatePlan ? { ...game.gatePlan, got: [...game.gatePlan.got] } : null,
+    gates: game.gates.map((g) => ({ x: g.x, y: g.y, level: g.level, shut: g.shut, broken: g.broken, old: game.isOld(g), remove: g.remove })),
     hour: game.hour,
     days: game.days,
     gateKept: game.gateKept,
@@ -281,6 +284,7 @@ export function restore(s: Saved): Game {
   game.reach = s.reach ?? (s.unlocked ? 10 : 0);
   game.felled = s.felled ?? 0;
   game.branch = s.branch === true;
+  if (s.gates && s.gates.length > 0) game.restoreWays(s.gates);
   game.gateShut = s.gateShut;
   game.gateSwing = s.gateShut ? 0 : 1;
   game.hour = s.hour ?? game.hour;

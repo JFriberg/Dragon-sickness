@@ -6,7 +6,7 @@ import { ARMS_CARRY, BOW_STAND, CROSSBOW, CROSSBOW_FORE, HALBERD_GRIP, KING_RACK
 import { GOBLIN_KINDS, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
 import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
-import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
+import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, stilts, timberFrame, timberLeaf } from '../art/gate';
 import { JAMB, doorLib } from '../art/door';
 import { BOWL, CUP, MUG_HOLD, meetLib } from '../art/meet';
 import { HOIST_BAIL, HOIST_DRUM, hoistLib } from '../art/hoist';
@@ -15,7 +15,7 @@ import { DRESSED } from '../art/stone';
 import { FOLK_GEAR, flatOf, flatten, propLib, type PropGeo } from '../art/props';
 import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
-import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
+import { BULK, COAL, GOLD, IRON, OPAQUE, PASS, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
 import { CHEST, FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, MEAD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
 import { A_BUILD, A_CLIMB, A_DIG, A_DRINK, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_SIT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
@@ -66,6 +66,22 @@ const SIDES = [
   [0, 1],
   [-1, 0],
 ];
+
+/**
+ * A way in through the face of the mountain as it is drawn: its leaves, each about its hinge (`side` -1 and 1), and what
+ * does not move (`side` 0) - the stones and creepers of the bare hole, the frame of a wooden gate, the scaffold of
+ * one that is being built. (`pz`: how far before the plane the gate hangs in this part turns - a wooden leaf turns on
+ * its hinge pins.) `key`: which gate is hung, which is being built, and how much has been brought for that: when it
+ * changes, the parts are changed.
+ */
+interface GateView {
+  leaves: { mesh: THREE.Mesh; geo: PropGeo; lit: THREE.BufferAttribute; hx: number; side: number; pz: number }[];
+  y: number;
+  key: string;
+  swing: number;
+  shake: number;
+  age: number;
+}
 
 /** Many copies of one model, each with its own place, colour and light. */
 class Batch {
@@ -400,7 +416,6 @@ export class ActorsView {
   private readonly awningWrecks: Batch;
   private readonly barrowWrecks: Batch;
   private readonly stars: Batch;
-  private leafShake = 0;
   /** How much of a stride each of them is taking: its legs stop when it has to wait. */
   private readonly gait = new Map<number, number>();
   /** How far each goblin has taken hold of what it climbs: 0 on its feet, 1 on the rope. */
@@ -439,17 +454,8 @@ export class ActorsView {
   private cupLeft = 1;
   /** Which way each figure was last drawn facing, so that it turns and does not flip. */
   private readonly facing = new Map<number, number>();
-  /**
-   * The gate as it stands: its leaves, each about its hinge (`side` -1 and 1), and what does not move
-   * (`side` 0) - the stones and creepers of the bare hole, the frame of a wooden gate, the scaffold of
-   * one that is being built.
-   */
-  /** (`pz`: how far before the plane the gate hangs in this part turns - a wooden leaf turns on its hinge pins.) */
-  private readonly leaves: { mesh: THREE.Mesh; geo: PropGeo; lit: THREE.BufferAttribute; hx: number; side: number; pz: number }[] = [];
-  private leafSwing = -1;
-  private leafAge = 0;
-  /** Which gate is hung, which is being built on it, and how much has been brought for that: when it changes, the parts are changed. */
-  private gateKey = '';
+  /** The ways in as they are drawn: see `GateView`. */
+  private readonly gateViews = new Map<string, GateView>();
   private readonly gateParts = new Map<string, PropGeo>();
   private readonly gateLeaves: THREE.BufferGeometry[];
   private readonly leafMat: THREE.Material;
@@ -672,13 +678,14 @@ export class ActorsView {
    * creepers; for a wooden one, its frame and its two leaves; for the great gate, its leaves alone - the
    * frame of that is cut in the rock. And before any of them, the scaffold of the next, if it is being built.
    */
-  private hangGate(level: number, building: number, stock: number, sealed = false): void {
-    for (const L of this.leaves) {
+  private hangGate(view: GateView, x0: number, level: number, building: number, stock: number, sealed = false, down = 0): void {
+    for (const L of view.leaves) {
       this.group.remove(L.mesh);
       L.mesh.geometry.dispose();
     }
-    this.leaves.length = 0;
-    const x0 = GATE_X - 1, wide = GATES[level].w;
+    view.leaves.length = 0;
+    if (level < 0 && !building) return;
+    const wide = GATES[Math.max(0, level)].w;
     const hang = (geo: PropGeo, hx: number, side: number, pz = 0): void => {
       const bg = new THREE.BufferGeometry();
       const nor = new Float32Array(geo.n * 4), col = new Float32Array(geo.n * 4);
@@ -696,9 +703,11 @@ export class ActorsView {
       mesh.frustumCulled = false;
       mesh.matrixAutoUpdate = false;
       this.group.add(mesh);
-      this.leaves.push({ mesh, geo, lit, hx, side, pz });
+      view.leaves.push({ mesh, geo, lit, hx, side, pz });
     };
-    if (level === 0) {
+    if (level < 0) {
+      // A new way in, that is only being built: nothing but its scaffold.
+    } else if (level === 0) {
       // The dwarfs clear the stones and the creepers away when they set about a door.
       // (And there is no mouth to hang them about until the cleft is cut: in the opening the cliff is whole.)
       if (!building && !sealed) hang(this.gatePart('mouth', () => caveMouth(wide)), x0, 0);
@@ -723,37 +732,64 @@ export class ActorsView {
       const sx0 = great ? -1.42 : -0.62, sx1 = great ? next.w + 1.42 : next.w + 0.62;
       const walk = great ? 4.26 : next.h + 0.45, high = great ? 6.3 : next.h + 1.25;
       hang(this.gatePart(`scaffold${building}:${stock}`, () => scaffold(sx0, sx1, high, walk, stock, great)), x0, 0);
+      if (down > 0) hang(this.gatePart(`stilts${great ? 1 : next.w}:${down}`, () => stilts(sx0, sx1, down)), x0, 0);
     }
   }
 
   /** Hang the leaves of the gate as far open as they stand, and light them. */
-  private drawGate(game: Game, dt: number): void {
+  private drawGates(game: Game, dt: number): void {
     const plan = game.gatePlan;
     const done = game.gateDone;
     const stock = plan ? (done >= 0.66 ? 2 : done >= 0.3 ? 1 : 0) : 0;
-    const key = `${game.gateLevel}:${plan ? plan.level : 0}:${stock}:${game.sealed ? 1 : 0}`;
-    if (key !== this.gateKey) {
-      this.gateKey = key;
-      this.hangGate(game.gateLevel, plan ? plan.level : 0, stock, game.sealed);
-      this.leafSwing = -1;
+    const seen = new Set<string>();
+    let over = false;
+    for (const g of game.gates) {
+      const here = plan !== null && plan.x === g.x && plan.y === g.y;
+      if (here) over = true;
+      seen.add(`${g.x}:${g.y}`);
+      this.drawGate(game, g, g.level, here ? plan.level : 0, stock, dt);
     }
-    const swing = game.gateSwing;
-    this.leafAge += dt;
+    if (plan && !over) {
+      seen.add(`${plan.x}:${plan.y}`);
+      this.drawGate(game, { x: plan.x, y: plan.y, swing: 1, struck: -1000 }, -1, plan.level, stock, dt);
+    }
+    for (const [at, view] of this.gateViews) {
+      if (seen.has(at)) continue;
+      this.hangGate(view, 0, -1, 0, 0);
+      this.gateViews.delete(at);
+    }
+  }
+
+  private drawGate(game: Game, g: { x: number; y: number; swing: number; struck: number }, level: number, building: number, stock: number, dt: number): void {
+    const at = `${g.x}:${g.y}`;
+    let view = this.gateViews.get(at);
+    if (!view) this.gateViews.set(at, (view = { leaves: [], y: g.y, key: '', swing: -1, shake: 0, age: 0 }));
+    // (High up in the face, its scaffold stands on the ground below.)
+    let down = 0;
+    if (building) while (down < 20 && PASS[game.world.get(g.x, g.y - 1 - down, GATE_Z)]) down++;
+    const key = `${level}:${building}:${stock}:${game.sealed ? 1 : 0}:${down}`;
+    if (key !== view.key) {
+      view.key = key;
+      this.hangGate(view, g.x - 1, level, building, stock, game.sealed, down);
+      view.swing = -1;
+    }
+    const swing = g.swing;
+    view.age += dt;
     // Struck from outside, the leaves shake on their hinges for a moment.
-    const since = game.time - game.gateStruck;
+    const since = game.time - g.struck;
     const shake = since >= 0 && since < 0.5 ? Math.exp(-since * 8) * Math.sin(since * 62) * 0.045 : 0;
-    if (swing === this.leafSwing && this.leafAge < 0.5 && shake === 0 && this.leafShake === 0) return;
-    this.leafShake = shake;
-    this.leafSwing = swing;
-    this.leafAge = 0;
+    if (swing === view.swing && view.age < 0.5 && shake === 0 && view.shake === 0) return;
+    view.shake = shake;
+    view.swing = swing;
+    view.age = 0;
     const w = this.world;
     // Eased, so that they start and stop gently; open, they stand out from the face like wings.
     const e = swing * swing * (3 - 2 * swing);
-    for (const L of this.leaves) {
+    for (const L of view.leaves) {
       const a = L.side * (e * 1.95 - shake * (1 - e));
       const ca = Math.cos(a), sa = Math.sin(a);
       const hz = GATE_Z + 0.08 + L.pz;
-      L.mesh.matrix.makeRotationY(a).setPosition(L.hx, GROUND, hz);
+      L.mesh.matrix.makeRotationY(a).setPosition(L.hx, view.y, hz);
       L.mesh.matrixWorldNeedsUpdate = true;
       const g = L.geo, arr = L.lit.array as Float32Array;
       for (let v = 0; v < g.n; v++) {
@@ -761,11 +797,11 @@ export class ActorsView {
         const nx = g.nor[v * 3], ny = g.nor[v * 3 + 1], nz = g.nor[v * 3 + 2];
         // Where this corner is, and a good step out from it the way it faces: the light is read there.
         const wx = L.hx + x * ca + z * sa + (nx * ca + nz * sa) * 1.2;
-        const wy = GROUND + y + ny * 0.6;
+        const wy = view.y + y + ny * 0.6;
         let wz = hz - x * sa + z * ca + (-nx * sa + nz * ca) * 1.2;
         // What stands still stands out of doors, against the cliff: its light is never read in the rock.
         if (L.side === 0) wz = Math.max(GATE_Z + 0.01, wz);
-        const l = w.lightAt(Math.floor(wx), Math.max(GROUND, Math.floor(wy)), Math.floor(wz));
+        const l = w.lightAt(Math.floor(wx), Math.max(view.y, Math.floor(wy)), Math.floor(wz));
         arr[v * 4] = skyOf(l) / SKY_MAX;
         arr[v * 4 + 1] = Math.min(1, warmOf(l) / LAMP_MAX);
         arr[v * 4 + 2] = Math.min(1, coldOf(l) / LAMP_MAX);
@@ -2353,7 +2389,7 @@ export class ActorsView {
     for (const t of game.traders) this.drawTrader(game, t, alpha, time, dt);
     this.drawWrecks(game);
     for (const b of this.folk) b.end();
-    this.drawGate(game, dt);
+    this.drawGates(game, dt);
     this.drawBolts(dt);
 
     const r = this.rocks;
