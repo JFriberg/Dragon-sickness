@@ -182,21 +182,6 @@ flat in int vKind;
 flat in float vMark;
 out vec4 outColor;
 ${FINISH_FN}
-// A mark like a rune: a stem, and strokes off it that differ from stone to stone.
-float seg(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a, ba = b - a;
-  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
-}
-float rune(vec2 uv, float seed) {
-  vec2 p = (uv - 0.5) * 2.0;
-  float d = seg(p, vec2(0.0, -0.6), vec2(0.0, 0.6));
-  float a = floor(seed * 3.0), b = floor(fract(seed * 3.0) * 3.0), c = fract(seed * 9.0);
-  float y1 = 0.45 - a * 0.25, y2 = -0.05 - b * 0.22;
-  d = min(d, seg(p, vec2(0.0, y1), vec2(0.38, y1 - 0.3)));
-  d = min(d, seg(p, vec2(0.0, y2), vec2(c > 0.5 ? -0.38 : 0.38, y2 + (c > 0.25 ? 0.3 : -0.3))));
-  if (c > 0.6) d = min(d, seg(p, vec2(0.0, y1), vec2(-0.38, y1 - 0.3)));
-  return 1.0 - smoothstep(0.07, 0.11, d);
-}
 void main() {
   if (vWorld.y > uCut + 0.002) discard;
   float vDist = length(vView);
@@ -347,12 +332,6 @@ void main() {
     alb *= mix(0.7, 1.0, smoothstep(0.0, 0.1, abs(fract(inner.x * 3.0 + lump) - 0.5)));
   } else if (vKind == 10 || vKind == 14) {
     alb *= grit * (0.94 + 0.1 * m) * mix(0.5, 1.0, smoothstep(0.0, 0.07, min(e.x, e.y)));
-    if (vKind == 14 && abs(vN.y) < 0.5) {
-      float r = rune(uv, hash13(cell + 5.5));
-      float pulse = 0.7 + 0.3 * sin(uTime * 0.9 + cell.x * 2.1 + cell.y);
-      alb = mix(alb, vec3(0.02, 0.06, 0.07), r);
-      emis += vec3(0.25, 1.0, 0.9) * r * pulse * 1.1;
-    }
   } else if (vKind == 11) {
     alb *= 0.93 + 0.1 * h;
     emis += vec3(0.6, 0.7, 0.9) * step(0.985, h) * lum * 0.25;

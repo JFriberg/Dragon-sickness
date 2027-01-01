@@ -302,7 +302,8 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
       for (const s of g.structs.values()) if (s.kind === 'door') g.toggleDoor(s, false);
     }
   } else if (name === 'watch' || name === 'lift') {
-    // A hold that keeps watch. A hall behind the gate, with two guard stands by its way in; a balcony cut in
+    // A hold that keeps watch. A hall behind the gate, with two guard stands by its way in, and two crossbow
+    // stands along its east wall, near the steps; a balcony cut in
     // the face of the cliff over the gate, battlements along its edge - half of rock, half of dressed stone -
     // and a flight of steps up to it from within. At the back of the hall two ways to a strongroom with coin
     // in it: a wooden gate in the one, a metal gate in the other. And a mead barrel, with kegs in the stores.
@@ -348,6 +349,8 @@ export function demo(g: Game, name: string, seconds: number, gate = -1): void {
     g.planStruct('irongate', GATE_X + 3, GROUND, hz - 12, 2);
     g.planStruct('guard', GATE_X - 3, GROUND, hz - 1, 2);
     g.planStruct('guard', GATE_X + 2, GROUND, hz - 1, 2);
+    g.planStruct('xbow', GATE_X + 7, GROUND, hz - 7, 1);
+    g.planStruct('xbow', GATE_X + 7, GROUND, hz - 9, 1);
     g.planStruct('meet', GATE_X - 5, GROUND, hz - 7, 1);
     if (name === 'lift') {
       // A shaft in the floor of the hall, twelve deep, with a room at its foot and rock marked to be dug

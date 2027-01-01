@@ -2,8 +2,8 @@
 // their barrows, rock on its way down, the works the dwarfs have built and what lies in the stockpiles,
 // what has been planned and not yet built, and the shape being marked out.
 import * as THREE from 'three';
-import { ARMS_CARRY, CROSSBOW, CROSSBOW_FORE, HALBERD_GRIP, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
-import { GOBLIN_SIZE, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
+import { ARMS_CARRY, BOW_STAND, CROSSBOW, CROSSBOW_FORE, HALBERD_GRIP, KING_RACK, RACK, SPEAR, armsLib } from '../art/arms';
+import { GOBLIN_KINDS, GOBLIN_SKIN, JOINT_G, goblinParts } from '../art/goblin';
 import { CHEST_SHOWS, GEM_TINT, TREASURY, chestSlots, coinStep, hoardLib } from '../art/hoard';
 import { CARRY, JOINT, LOAD, dwarfLook, dwarfParts } from '../art/dwarf';
 import { LEAF_PIVOT, caveMouth, plankFrame, plankLeaf, scaffold, timberFrame, timberLeaf } from '../art/gate';
@@ -17,7 +17,7 @@ import { MINT_ARM, MINT_PRESS, worksLib } from '../art/works';
 import { JOINT_V, villagerLook, villagerParts } from '../art/villager';
 import { BULK, COAL, GOLD, IRON, OPAQUE, PILLAR, R_ARMOUR, R_COAL, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, isBigPillar, isFine, plain, stairDir } from '../sim/blocks';
 import { FACES, FURNACE_CFG, GATES, GATE_X, GATE_Z, GROUND, GUARD, HOARD, PILE, RAID, SMELT, TICK, WAR, cellKey, isDoor, isRack, keyX, keyY, keyZ, type StructKind } from '../sim/config';
-import { A_BUILD, A_CLIMB, A_DIG, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
+import { A_BUILD, A_CLIMB, A_DIG, A_DRINK, A_FELL, A_HEW, A_LIFT, A_RIG, A_SHOOT, A_SIT, A_TEND, A_WALK, type BuildPlan, type Dwarf, type Game, type Struct, type Trader } from '../sim/game';
 import { LAMP_MAX, SKY_MAX, coldOf, skyOf, warmOf, type World } from '../sim/world';
 import { flatMaterial, modelMaterial } from './shaders';
 import { bear, borne, type Bearing, type Borne } from './bearing';
@@ -32,6 +32,12 @@ const vGX = new THREE.Vector3(), vGY = new THREE.Vector3(), vGZ = new THREE.Vect
 /** How the two arms of a guard are laid on what it holds: the one at +x, and the other. */
 const guardHold = { aRx: 0, aRy: 0, aLen: 1, bRx: 0, bRy: 0, bLen: 1 };
 const smoothStep = (t: number): number => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t));
+/**
+ * A crossbow dwarf on its bench: how far behind where it stood it sits; how its thigh and its shin are turned;
+ * and where its crossbow lies, in its own frame - across its knees, its butt by its right hip and its bow out
+ * to the left - with where its two hands are on it.
+ */
+const SEAT = { back: 1 - BOW_STAND.seatZ + 0.02, thigh: 1.5, shin: 0.04, x: -0.03, y: 0.59, z: 0.43, turn: 0.85, a: [0.13, 0.64, 0.37], b: [-0.13, 0.635, 0.3] };
 const eT = new THREE.Euler();
 const cT = new THREE.Color();
 const STAR = new THREE.Color(1, 1, 1);
@@ -238,8 +244,8 @@ function fullness(kind: number, n: number): number {
   if (kind === R_ARMOUR) return Math.min(3, Math.max(0, n - 1));
   if (kind === R_SHIELD) return n <= 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : 3;
   if (kind === R_SPEAR) return n <= 1 ? 0 : n <= 3 ? 1 : n <= 7 ? 2 : 3;
-  // Kegs too: one, three, five, and six or more.
-  if (kind === R_MEAD) return n <= 1 ? 0 : n <= 3 ? 1 : n <= 5 ? 2 : 3;
+  // Kegs too - each as great as the cask in the hall: one, two, three, and four or more.
+  if (kind === R_MEAD) return Math.min(3, Math.max(0, n - 1));
   if (kind === R_TORCH || kind === R_LANTERN || kind === R_LADDER) return n <= 2 ? 0 : n <= 5 ? 1 : n <= 11 ? 2 : 3;
   return Math.min(3, Math.max(0, Math.ceil((n / (PILE * BULK[kind])) * 4) - 1));
 }
@@ -303,7 +309,14 @@ export class ActorsView {
   private readonly borne: Borne = borne();
   // What stands on the weapon racks.
   private readonly rackSuits: Batch;
-  /** A guard's: its halberd, its crossbow - unspanned, and spanned with a bolt on it - and the bolts in the air. */
+  /** A guard's halberd; a crossbow dwarf's coat of mail, sleeves and hat, and its crossbow - unspanned, and spanned with a bolt on it - and the bolts in the air. */
+  private readonly mail: Batch;
+  private readonly mailSleeve: Batch;
+  private readonly mailHat: Batch;
+  /** What is on a crossbow stand while its dwarf is off duty. */
+  private readonly bowGear: Batch;
+  /** How far each crossbow dwarf is sat down on its bench: 0 on its feet, 1 seated. */
+  private readonly sitAmt = new Map<number, number>();
   private readonly halberd: Batch;
   private readonly crossbow: Batch;
   private readonly crossbowSpanned: Batch;
@@ -338,11 +351,12 @@ export class ActorsView {
   private readonly rCudgel: Batch;
   private readonly rSack: Batch;
   // The small folk of the woods.
-  private readonly gBody: Batch;
-  private readonly gHead: Batch;
+  // The goblins: one of three bodies, one of three heads, and one of three things in the fist, for each.
+  private readonly gBody: Batch[];
+  private readonly gHead: Batch[];
   private readonly gArm: Batch;
   private readonly gLeg: Batch;
-  private readonly gKnife: Batch;
+  private readonly gWeapon: Batch[];
   private readonly gSack: Batch;
   private readonly awnings: Batch;
   private readonly barrows: Batch;
@@ -354,6 +368,8 @@ export class ActorsView {
   private leafShake = 0;
   /** How much of a stride each of them is taking: its legs stop when it has to wait. */
   private readonly gait = new Map<number, number>();
+  /** How far each goblin has taken hold of what it climbs: 0 on its feet, 1 on the rope. */
+  private readonly hang = new Map<number, number>();
   private readonly tables: Batch[];
   /** How far each of those who beat on the gate has stepped in towards it: eased. */
   private readonly lunge = new Map<number, number>();
@@ -455,6 +471,10 @@ export class ActorsView {
     this.crossbowSpanned = new Batch(al.crossbowSpanned, 8, mat, g);
     this.boltB = new Batch(al.bolt, 16, mat, g);
     this.guardGear = new Batch(al.guardGear, 4, mat, g);
+    this.bowGear = new Batch(al.bowGear, 4, mat, g);
+    this.mail = new Batch(al.mail, 8, mat, g);
+    this.mailSleeve = new Batch(al.mailSleeve, 16, mat, g);
+    this.mailHat = new Batch(al.mailHat, 8, mat, g);
     const ml = meetLib();
     this.meetKegs = new Batch(ml.keg, 4, mat, g);
     this.mug = new Batch(ml.mug, 36, mat, g);
@@ -463,7 +483,7 @@ export class ActorsView {
     this.figures = [
       this.body, this.gear, this.head, ...this.hats, ...this.beards, this.arm, this.hand, this.thigh, this.shin, this.boot, this.pick, this.hammer, this.axe, this.pack, this.pickBack, this.ladderBack, ...this.loads, this.lantern, this.hood,
       this.helm, this.cuirass, this.armPlate, this.cuisse, this.greave, this.sabaton, this.shield, this.spear, this.kingHelm, this.mug, this.pipe, this.puff,
-      this.halberd, this.crossbow, this.crossbowSpanned,
+      this.halberd, this.crossbow, this.crossbowSpanned, this.mail, this.mailSleeve, this.mailHat,
     ];
     const v = villagerParts();
     this.vBody = new Batch(v.body, 8, mat, g);
@@ -483,11 +503,11 @@ export class ActorsView {
     this.rCudgel = new Batch(v.cudgel, 4, mat, g);
     this.rSack = new Batch(v.sack, 4, mat, g);
     const gp = goblinParts();
-    this.gBody = new Batch(gp.body, 12, mat, g);
-    this.gHead = new Batch(gp.head, 12, mat, g);
+    this.gBody = gp.bodies.map((b) => new Batch(b, 12, mat, g));
+    this.gHead = gp.heads.map((b) => new Batch(b, 12, mat, g));
     this.gArm = new Batch(gp.arm, 24, mat, g);
     this.gLeg = new Batch(gp.leg, 24, mat, g);
-    this.gKnife = new Batch(gp.knife, 12, mat, g);
+    this.gWeapon = gp.weapons.map((b) => new Batch(b, 12, mat, g));
     this.gSack = new Batch(gp.sack, 12, mat, g);
     const rock = box(1, 1, 1, { c: 0x6a6762, vary: 0.1 });
     rock.translate(0.5, 0.5, 0.5);
@@ -502,7 +522,7 @@ export class ActorsView {
     this.stars = new Batch(lib.star, 24, mat, g);
     this.folk = [
       this.vBody, this.vTrim, this.vHead, ...this.vOvers, ...this.vHairs, ...this.vFaces, ...this.vHats, this.vArm, this.vHand, this.vLeg, this.vBoot,
-      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, this.gBody, this.gHead, this.gArm, this.gLeg, this.gKnife, this.gSack,
+      this.rCloak, this.rCowl, this.rMask, this.rCudgel, this.rSack, ...this.gBody, ...this.gHead, this.gArm, this.gLeg, ...this.gWeapon, this.gSack,
       this.barrows, ...this.tables, this.awnings,
       this.tableWrecks, this.awningWrecks, this.barrowWrecks, this.stars,
     ];
@@ -529,6 +549,9 @@ export class ActorsView {
       // The guard stand: bare, as the racks are; what is on it is drawn over it.
       plain('guard', al.guardStand);
       this.ghostGeo.set('guard', merge([al.guardStand.clone(), al.guardGear.clone(), al.rackSuit.clone()]));
+      // And the crossbow stand, likewise.
+      plain('xbow', al.bowStand);
+      this.ghostGeo.set('xbow', merge([al.bowStand.clone(), al.bowGear.clone()]));
       // The iron furnace and the stone furnace have the same bins before them: the coal in them is one model.
       const coal = fg.coal.map(mk);
       const forge = lib.forge.map(mk), kiln = wl.kiln.map(mk), gold = wl.goldForge.map(mk), mint = mk(wl.mint);
@@ -805,16 +828,19 @@ export class ActorsView {
    * `wall` is how far it is into its place in the wall of shields (0 not at all, 1 set), `tier` which rank
    * of it (1 the front, 2 behind; 3 in the single line), and `jab` how far its spear is out in a thrust (0 drawn back, 1 at its full reach).
    * `crown` is for the king: his helm is his own.
-   * `rest` is what it is at where the idle gather: 0 nothing, 1 talk, 2 a pipe, 3 a mug.
-   * `guard` is for one that stands guard: it goes in the same plate, with a halberd in both hands and a
-   * crossbow on its back - or, when it shoots, the crossbow in its hands and the halberd on its back; `span`
-   * is then how long it is to its next bolt (1 just loosed, 0 ready), and `jab` the kick of the bolt just
-   * gone - or, with the halberd, how far a blow of it has come down.
+   * `rest` is what it is at where the idle gather: 0 nothing, 1 talk, 2 a pipe, 3 a mug - and 4 a cup that is
+   * being drunk now, at the cask.
+   * `guard` is for one that stands guard: it goes in the same plate, with a halberd in both hands; `jab` is
+   * then how far a blow of it has come down.
+   * `bow` is for a crossbow dwarf: a coat of ring mail over its own clothes and a hat of iron, its crossbow
+   * on its back - or, when it shoots, in its hands: `span` is then how long it is to its next bolt (1 just
+   * loosed, 0 ready), and `jab` the kick of the bolt just gone. Seated (`A_SIT`), it is on the bench behind
+   * it, the bow across its knees.
    */
   private drawFigure(
     id: number, look: number, px: number, py: number, pz: number, face: number, act: number, swing: number,
     ph: number, pace: number, holds: number, load: number, visitor: boolean, stun: boolean, time: number, dt: number, lifted = 0,
-    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false, rest = 0, guard = false, span = 0,
+    carry = -1, ladders = 0, armed = false, bare = false, wall = 0, tier = 1, jab = 0, crown = false, rest = 0, guard = false, span = 0, bow = false,
   ): void {
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
     const L = dwarfLook(look);
@@ -831,7 +857,8 @@ export class ActorsView {
     let held = 0;
     let inHand = false;
     let gHeld = false, gun = false, gLow = 0, gPitch = 0, gChop = 0;
-    const going = act === A_WALK || act <= 0;
+    const sit = bow ? this.seated(id, act === A_SIT && !stun ? 1 : 0, dt) : 0;
+    const going = act === A_WALK || act <= 0 || act === A_SIT;
     if (C && !stun && lifted < 0.5) held = going && !C.shoulder ? 1 : 2;
     const yaw = this.turned(id, face, dt);
     // Breath: it is never quite still.
@@ -932,9 +959,11 @@ export class ActorsView {
             headYaw *= 0.35;
             headPitch = 0.02;
           } else {
-            // A mug in its fist: held before it, and every so often lifted, tipped and lowered.
-            const c = (time * 0.15 + id * 0.41) % 1;
-            const sip = c < 0.34 ? Math.min(1, Math.sin((c / 0.34) * Math.PI) * 1.6) : 0;
+            // A mug in its fist: held before it, and every so often lifted, tipped and lowered - and one that is
+            // at its cup now lifts it as often as it has breath between.
+            const c = rest === 4 ? (time * 0.34 + id * 0.41 + 0.93) % 1 : (time * 0.15 + id * 0.41) % 1;
+            const long = rest === 4 ? 0.62 : 0.34;
+            const sip = c < long ? Math.min(1, Math.sin((c / long) * Math.PI) * 1.6) : 0;
             armR = MUG_HOLD - 1.22 * sip;
             yawR = -0.62 * sip;
             headYaw *= 1 - sip;
@@ -942,10 +971,16 @@ export class ActorsView {
           }
         }
       }
-      if (guard && held === 0 && tool === 0 && lifted < 0.5) {
-        // A guard. Where its two fists are, in its own frame - and so where what they hold is.
-        gun = act === A_SHOOT;
-        if (gun) {
+      if ((guard || bow) && held === 0 && tool === 0 && lifted < 0.5) {
+        // One of the watch. Where its two fists are, in its own frame - and so where what they hold is.
+        gun = bow && act === A_SHOOT;
+        if (sit > 0.01) {
+          // On its bench: its hands come to the crossbow across its knees; it looks about it still.
+          vGA.set(0.315 + (SEAT.a[0] - 0.315) * sit, 0.45 + (SEAT.a[1] - 0.45) * sit, 0.03 + (SEAT.a[2] - 0.03) * sit);
+          vGB.set(-0.315 + (SEAT.b[0] + 0.315) * sit, 0.45 + (SEAT.b[1] - 0.45) * sit, 0.03 + (SEAT.b[2] - 0.03) * sit);
+          lean += 0.06 * sit;
+          roll *= 1 - sit;
+        } else if (gun) {
           // The crossbow at its shoulder, levelled: lowered between bolts, to span it, and brought up again.
           gLow = smoothStep((span - 0.12) / 0.14) * smoothStep((0.94 - span) / 0.08);
           gPitch = 1.15 * gLow - 0.1 * jab * (1 - gLow);
@@ -957,7 +992,7 @@ export class ActorsView {
           headYaw = 0;
           headPitch = 0.05 + 0.3 * gLow;
           lean += 0.16 * gLow;
-        } else {
+        } else if (guard) {
           // The halberd across its body, head up over the shoulder at +x: brought down before it in a blow.
           const q = act === A_HEW ? jab : 0;
           const sway = act === A_WALK ? Math.sin(ph) * 0.02 * pace : breath * 0.006;
@@ -966,9 +1001,11 @@ export class ActorsView {
           lean += 0.2 * q;
           gChop = q;
         }
-        gHeld = true;
-        this.reach(1, vGA, 0);
-        this.reach(-1, vGB, 1);
+        if (guard || gun || sit > 0.01) {
+          gHeld = true;
+          this.reach(1, vGA, 0);
+          this.reach(-1, vGB, 1);
+        }
       }
       if (armed && !guard && held === 0 && tool === 0 && lifted < 0.5 && (act === A_WALK || act <= 0)) {
         // Its hands are free: the shield in the hand at +x - a figure that faces +z has its left there - and the
@@ -1014,6 +1051,12 @@ export class ActorsView {
       }
       mB.makeRotationFromEuler(eT.set(lean, hold ? yaw - hold.turn : yaw, roll, 'YXZ'));
     }
+    if (sit > 0) {
+      // Down on the bench behind it: its thighs on the seat, whatever its size.
+      py = fy - (JOINT.hipY * L.tall - BOW_STAND.seatY - 0.082 * L.broad) * sit;
+      px -= Math.sin(yaw) * SEAT.back * sit;
+      pz -= Math.cos(yaw) * SEAT.back * sit;
+    }
     mB.scale(vS.set(L.broad, L.tall, L.broad));
     // One who is lifted stands on the shoulders of the one who lifts.
     const sinY = Math.sin(yaw), cosY = Math.cos(yaw);
@@ -1024,11 +1067,13 @@ export class ActorsView {
     if (armed) this.part(this.cuirass, 0, 0, 0, 0, WHITE, chest);
     else {
       this.part(this.body, 0, 0, 0, 0, cloth, chest);
-      this.part(this.gear, 0, 0, 0, 0);
+      // (A crossbow dwarf has its coat of mail over its clothes, and its belt over that.)
+      this.part(bow ? this.mail : this.gear, 0, 0, 0, 0, WHITE, bow ? chest : 1);
     }
     const NY = JOINT.neckY * chest;
     this.part(this.head, 0, NY, 0, headPitch, WHITE, 1, headYaw);
     if (armed) this.part(crown ? this.kingHelm : this.helm, 0, NY, 0, headPitch, WHITE, 1, headYaw);
+    else if (bow) this.part(this.mailHat, 0, NY, 0, headPitch, WHITE, 1, headYaw);
     else if (!visitor) this.part(this.hats[L.hat], 0, NY, 0, headPitch, L.hat === 1 ? cloth : WHITE, 1, headYaw);
     this.part(this.beards[L.beard], 0, NY, 0, headPitch + beardA, hair, 1, headYaw);
     const SY = JOINT.shoulderY * chest;
@@ -1040,9 +1085,9 @@ export class ActorsView {
         this.limb(b, JOINT.shoulderX, SY, 0, hold.sRx, hold.sRy, hold.sLen, c);
       }
     } else if (gHeld) {
-      // A guard's arms, laid on its halberd or its crossbow.
+      // The arms of one of the watch, laid on its halberd or its crossbow.
       const G = guardHold;
-      for (const b of [this.arm, this.hand, this.armPlate]) {
+      for (const b of [this.arm, this.hand, bow ? this.mailSleeve : this.armPlate]) {
         const c = b === this.arm ? cloth : WHITE;
         this.limb(b, JOINT.shoulderX, SY, 0, G.aRx, G.aRy, G.aLen, c);
         this.limb(b, -JOINT.shoulderX, SY, 0, G.bRx, G.bRy, G.bLen, c);
@@ -1056,6 +1101,9 @@ export class ActorsView {
         // Plate over the sleeves: the dwarf's own colour still shows at the upper arm.
         this.part(this.armPlate, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
         this.part(this.armPlate, JOINT.shoulderX, SY, 0, armR, WHITE, 1, 0, rollR);
+      } else if (bow) {
+        this.part(this.mailSleeve, -JOINT.shoulderX, SY, 0, armL, WHITE, 1, 0, rollL);
+        this.part(this.mailSleeve, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
       }
     }
     // Its legs: the one at -x and the one at +x. They swing all of a piece as it goes; one that bears arms in the
@@ -1063,6 +1111,9 @@ export class ActorsView {
     if (hold) {
       this.legOf(-1, hold.legA, hold.shinA, hold.footA, hold.splay, armed);
       this.legOf(1, hold.legB, hold.shinB, hold.footB, hold.splay, armed);
+    } else if (sit > 0.01) {
+      // Seated: its thighs along the bench, its shins down before it, its feet flat and a little apart.
+      for (const s of [-1, 1]) this.legOf(s, -s * legA * (1 - sit) - SEAT.thigh * sit, -s * legA * (1 - sit) - SEAT.shin * sit, -s * legA * (1 - sit), 0.16 * sit, false);
     } else {
       this.legOf(-1, legA, legA, legA, 0, armed);
       this.legOf(1, -legA, -legA, -legA, 0, armed);
@@ -1070,7 +1121,7 @@ export class ActorsView {
     if (tool === 1 && !stun) this.part(this.pick, JOINT.shoulderX, SY, 0, armR);
     else if (tool === 2 && !stun) this.part(this.hammer, JOINT.shoulderX, SY, 0, armR);
     else if (tool === 3 && !stun) this.part(this.axe, JOINT.shoulderX, SY, 0, armR);
-    if (rest === 3 && !stun) this.part(this.mug, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
+    if (rest >= 3 && !stun && held === 0 && !armed && lifted < 0.5) this.part(this.mug, JOINT.shoulderX, SY, 0, armR, WHITE, 1, yawR, rollR);
     else if (rest === 2 && !stun) {
       this.part(this.pipe, 0, NY, 0, headPitch, WHITE, 1, headYaw);
       // Its smoke: three puffs, one after another, that rise from the bowl, swell, and thin away.
@@ -1082,7 +1133,23 @@ export class ActorsView {
         this.part(this.puff, bx + Math.sin(t * 5 + k * 2.1 + id) * 0.035 * t, NY + BOWL.y + 0.03 + t * 0.5, bz + 0.02 + t * 0.06, 0, WHITE, Math.max(0.01, s));
       }
     }
-    if (!armed) {
+    if (bow) {
+      // A crossbow dwarf has left its bag with its tools: its crossbow is on its back, or in its hands, or across its knees.
+      if (!stun) {
+        const l0 = this.lit[0], l1 = this.lit[1], l2 = this.lit[2];
+        if (gHeld && gun) {
+          mT.makeRotationX(gPitch).setPosition(vGX.x, vGX.y, vGX.z);
+          (span < 0.12 ? this.crossbowSpanned : this.crossbow).add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+        } else if (sit > 0.5) {
+          mT.makeRotationFromEuler(eT.set(0.08, SEAT.turn, 0, 'YXZ')).setPosition(SEAT.x, SEAT.y, SEAT.z);
+          this.crossbow.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+        } else {
+          // On its back: its bow across its shoulders, a little askew, as a thing is that hangs by a strap.
+          mT.makeRotationFromEuler(eT.set(-Math.PI / 2, 0, 0.32, 'ZXY')).setPosition(0.03, 0.9 - CROSSBOW * CROSSBOW_FORE + 0.06, -0.3);
+          this.crossbow.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
+        }
+      }
+    } else if (!armed) {
       // The bag on its back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand behind it.
       // (One who goes in armour has left bag, pick and ladders behind.)
       this.part(this.pack, 0, 0, 0, 0);
@@ -1090,28 +1157,15 @@ export class ActorsView {
       for (let k = 0; k < ladders && k < 2; k++) this.part(this.ladderBack, k * 0.03, 0, -k * 0.065, 0, WHITE, 1, 0, k * 0.13 - 0.05);
     } else if (guard) {
       if (!stun) {
-        const l0 = this.lit[0], l1 = this.lit[1], l2 = this.lit[2];
-        const bow = gun && span < 0.12 ? this.crossbowSpanned : this.crossbow;
-        if (gHeld && gun) {
-          // The crossbow in its hands; the halberd on its back, its head over its shoulder.
-          mT.makeRotationX(gPitch).setPosition(vGX.x, vGX.y, vGX.z);
-          bow.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
-          mT.makeRotationFromEuler(eT.set(0.07, 0, 0.13, 'YXZ')).setPosition(-0.1, 0.06, -0.3);
-          this.halberd.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
-        } else {
-          if (gHeld) {
-            // The halberd, from the lower fist to the upper: its blade forward - and, as a blow comes down, under it.
-            vGY.subVectors(vGA, vGB).normalize();
-            vGX.set(0, -gChop, 1 - gChop).normalize();
-            vGX.addScaledVector(vGY, -vGX.dot(vGY)).normalize();
-            vGZ.crossVectors(vGX, vGY);
-            mT.makeBasis(vGX, vGY, vGZ).setPosition(vGB.x - vGY.x * HALBERD_GRIP[0], vGB.y - vGY.y * HALBERD_GRIP[0], vGB.z - vGY.z * HALBERD_GRIP[0]);
-          } else mT.makeRotationFromEuler(eT.set(0.07, 0, 0.13, 'YXZ')).setPosition(-0.1, 0.06, -0.3);
-          this.halberd.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
-          // The crossbow on its back: its bow across its shoulders, a little askew, as a thing is that hangs by a strap.
-          mT.makeRotationFromEuler(eT.set(-Math.PI / 2, 0, 0.32, 'ZXY')).setPosition(0.03, 0.9 - CROSSBOW * CROSSBOW_FORE + 0.06, -0.265);
-          this.crossbow.add(mO.multiplyMatrices(mB, mT), l0, l1, l2);
-        }
+        if (gHeld) {
+          // The halberd, from the lower fist to the upper: its blade forward - and, as a blow comes down, under it.
+          vGY.subVectors(vGA, vGB).normalize();
+          vGX.set(0, -gChop, 1 - gChop).normalize();
+          vGX.addScaledVector(vGY, -vGX.dot(vGY)).normalize();
+          vGZ.crossVectors(vGX, vGY);
+          mT.makeBasis(vGX, vGY, vGZ).setPosition(vGB.x - vGY.x * HALBERD_GRIP[0], vGB.y - vGY.y * HALBERD_GRIP[0], vGB.z - vGY.z * HALBERD_GRIP[0]);
+        } else mT.makeRotationFromEuler(eT.set(0.07, 0, 0.13, 'YXZ')).setPosition(-0.1, 0.06, -0.3);
+        this.halberd.add(mO.multiplyMatrices(mB, mT), this.lit[0], this.lit[1], this.lit[2]);
       }
     } else if (!stun) {
       // Shield and spear are of one size, whoever bears them: they are set in the frame of its place, not of its body.
@@ -1134,7 +1188,7 @@ export class ActorsView {
       else this.part(this.loads[carry], -0.37, 1.0 - C.y, -C.z, 0);
     }
     // The lantern at its belt swings as it goes. (One that goes in armour has left it with its bag.)
-    if (!armed) this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
+    if (!armed && !bow) this.part(this.lantern, JOINT.lampX, JOINT.lampY, JOINT.lampZ, lampA, WHITE, 1, 0, roll * 2);
     if (visitor) this.part(this.hood, 0, 0, 0, 0);
   }
 
@@ -1150,6 +1204,15 @@ export class ActorsView {
   }
 
   /** How far a figure is into its place in the wall of shields: towards `want`, a little at a time. */
+  /** How far a crossbow dwarf is sat down, eased: it steps back and sits, and gets up again, in a moment. */
+  private seated(id: number, want: number, dt: number): number {
+    const was = this.sitAmt.get(id) ?? 0;
+    const now = was + (want - was) * Math.min(1, dt * 5);
+    if (now > 0.003 || want > 0) this.sitAmt.set(id, now);
+    else if (was > 0) this.sitAmt.delete(id);
+    return now > 0.003 || want > 0 ? now : 0;
+  }
+
   private walled(id: number, want: number, dt: number): number {
     const was = this.wallAmt.get(id) ?? 0;
     const now = was + (want - was) * Math.min(1, dt * 4.5);
@@ -1169,7 +1232,7 @@ export class ActorsView {
     this.drawFigure(
       d.id, d.look, px, py, pz, d.face + d.turn, d.act, d.swing, time * 9.5 + d.id * 1.7, 1, holds, d.load, d.visitor, d.stun > 0, time, dt, d.lifted,
       loadOf(d.pack), d.pack[R_LADDER] ?? 0, d.armed || d.guard, kind === 'arm' || kind === 'feed', wall, game.line ? 3 : d.rank === 2 ? 2 : 1, ActorsView.thrust(game.time - d.thrust, set),
-      false, d.md <= 0 && !d.task ? d.rest : 0, d.guard, d.guard ? Math.max(0, Math.min(1, d.shotT / (WAR.every * GUARD.reload))) : 0,
+      false, d.md <= 0 && !d.task ? d.rest : d.act === A_DRINK && !d.load ? 4 : 0, d.guard, d.bow ? Math.max(0, Math.min(1, d.shotT / (WAR.every * GUARD.reload))) : 0, d.bow,
     );
   }
 
@@ -1192,7 +1255,19 @@ export class ActorsView {
    */
   private drawTrader(game: Game, t: Trader, alpha: number, time: number, dt: number): void {
     if (t.gob) {
-      this.drawGoblin(t, alpha, time, dt);
+      // Hand over hand on the rope of a lift, or on a ladder: it is going straight up or down, or hangs in a shaft.
+      const climbs = t.dead <= 0 && ((t.md > 0 && t.fx === t.x && t.fz === t.z && t.fy !== t.y) || game.nav.afloat(t.x, t.y, t.z));
+      // (In the shaft of a lift, the rope is down the middle of it: it hangs from that, its face to it.)
+      let ropeX = NaN, ropeZ = NaN;
+      if (climbs) {
+        for (const s of game.lifts) {
+          if (t.x < s.x || t.x > s.x + 1 || t.z < s.z || t.z > s.z + 1) continue;
+          ropeX = s.x + 1;
+          ropeZ = s.z + 1;
+          break;
+        }
+      }
+      this.drawGoblin(t, alpha, time, dt, climbs, ropeX, ropeZ);
       return;
     }
     // One who beats on the gate stands a cell out from it, and steps in to reach it.
@@ -1419,18 +1494,35 @@ export class ActorsView {
   }
 
   /**
-   * One of the small folk of the woods: scuttling, bent over, its knuckles near the floor; hopping before
-   * a shut gate; both hands in the gold; at the shields with its knife; flat on its back - or off with a sack.
+   * One of the goblins of the woods: loping, bent over, its claws near the floor; hopping before a shut
+   * gate; both hands in the gold; at the shields with what it has in its fist; hand over hand up a rope;
+   * flat on its back - or off with a sack.
    */
-  private drawGoblin(t: Trader, alpha: number, time: number, dt: number): void {
-    const px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha;
+  private drawGoblin(t: Trader, alpha: number, time: number, dt: number, climbs = false, ropeX = NaN, ropeZ = NaN): void {
+    let px = t.ox + (t.rx - t.ox) * alpha, pz = t.oz + (t.rz - t.oz) * alpha;
     let py = t.oy + (t.ry - t.oy) * alpha;
     this.lightAt(Math.floor(px), Math.floor(py + 0.3), Math.floor(pz));
-    const yaw = this.turned(t.id, t.face, dt);
+    // It takes hold, and lets go, in a moment - not all at once.
+    const was = this.hang.get(t.id) ?? 0;
+    const hang = was + ((climbs ? 1 : 0) - was) * Math.min(1, dt * 8);
+    if (hang > 0.002 || climbs) this.hang.set(t.id, hang);
+    else if (was > 0) this.hang.delete(t.id);
+    let face = t.face;
+    if (climbs && ropeX === ropeX) {
+      // On the rope of a lift: in to the middle of the shaft, as near as four of them can hang at one height.
+      const dx = ropeX - px, dz = ropeZ - pz, l = Math.hypot(dx, dz);
+      if (l > 0.05) {
+        face = Math.atan2(dx, dz);
+        px += (dx / l) * Math.min(l, 0.36) * hang;
+        pz += (dz / l) * Math.min(l, 0.36) * hang;
+      }
+    }
+    const yaw = this.turned(t.id, face, dt);
     const stride = this.gait.get(t.id) ?? 0;
     const pace = stride + ((t.md > 0 ? 1 : 0) - stride) * Math.min(1, dt * 9);
     this.gait.set(t.id, pace);
-    const ph = time * 10.5 + t.id * 1.9;
+    // (Longer legs than it had: fewer strides to the same ground.)
+    const ph = time * 8.2 + t.id * 1.9;
     const J = JOINT_G;
     const tint = GOBLIN_SKIN[t.look % GOBLIN_SKIN.length];
     let legA = 0, armL = 0.25, armR = 0.25, lean = 0.3, headPitch = -0.2, headYaw = 0, lie = 0;
@@ -1442,19 +1534,19 @@ export class ActorsView {
       armR = 0.25 + (-1.2 - 0.25) * lie;
       legA = 0.3 * lie;
     } else if (t.job === 7) {
-      // At the shields: it stabs, and jumps back.
+      // At the shields: it hews down at them, and jumps back.
       const f = Math.max(0, Math.min(1, t.strikeT / WAR.goblin.every));
-      armR = f > 0.3 ? -0.6 - 0.9 * (1 - f) : -1.9 + 0.8 * (f / 0.3);
+      armR = f > 0.3 ? -1.0 - 1.5 * (1 - f) : -2.5 + 1.9 * (f / 0.3);
       armL = -0.7;
       lean = f > 0.3 ? 0.2 : 0.5;
-      py += f > 0.3 ? 0 : 0.08;
+      py += f > 0.3 ? 0 : 0.1;
     } else if (pace > 0.05) {
-      // It scuttles: quick short legs, long arms swinging low.
-      legA = Math.sin(ph) * 0.85 * pace;
+      // It lopes: long bent legs, long arms swinging low.
+      legA = Math.sin(ph) * 0.7 * pace;
       armL = 0.25 + legA * 0.6;
       armR = 0.25 - legA * 0.6;
       lean = 0.3 + 0.12 * pace;
-      py += Math.abs(Math.cos(ph)) * 0.06 * pace;
+      py += Math.abs(Math.cos(ph)) * 0.08 * pace;
       headYaw = Math.sin(w * 2) * 0.3;
     } else if (t.job === 5) {
       // At a door, or the gate: both fists on it by turns, and its whole weight after them.
@@ -1462,11 +1554,11 @@ export class ActorsView {
       armL = -1.7 + s * 0.6;
       armR = -1.7 - s * 0.6;
       lean = 0.38 + Math.abs(s) * 0.14;
-      py += Math.max(0, s) * 0.05;
+      py += Math.max(0, s) * 0.07;
       headPitch = -0.3;
     } else if (t.state === 11 || t.state === 12) {
       // By their fire: squatting on their heels round it, long hands to the flames, heads never still.
-      py -= 0.16;
+      py -= 0.24;
       legA = 0.5;
       armL = -1.2 + Math.sin(w * 2.1) * 0.12;
       armR = -1.25 + Math.sin(w * 1.7 + 1) * 0.12;
@@ -1483,7 +1575,7 @@ export class ActorsView {
     } else if (t.state === 6) {
       // Kept out, or waiting its turn: it hops from foot to foot, looks about it, and shakes a fist.
       const hop = Math.max(0, Math.sin(time * 7 + t.id * 2.1));
-      py += hop * 0.11;
+      py += hop * 0.15;
       legA = Math.sin(time * 7 + t.id * 2.1) * 0.25;
       armR = -2.2 + Math.sin(time * 12 + t.id) * 0.35;
       headYaw = Math.sin(w * 1.7) * 0.6;
@@ -1494,17 +1586,29 @@ export class ActorsView {
     }
     const sy = Math.sin(yaw), cy = Math.cos(yaw);
     mB.makeRotationFromEuler(eT.set(lean * (1 - lie) - lie * 1.5, yaw, 0, 'YXZ'));
-    // As tall as a dwarf when it stands up straight - which it never does - and half as broad: all arms and legs.
-    const size = 0.97 + ((t.look >> 4) % 5) * 0.015;
-    mB.scale(vS.set(GOBLIN_SIZE.broad * size, GOBLIN_SIZE.tall * size, GOBLIN_SIZE.broad * size));
-    mB.setPosition(px + sy * lie * 0.32, py + lie * 0.2, pz + cy * lie * 0.32);
-    this.part(this.gBody, 0, 0, 0, 0, tint);
-    this.part(this.gHead, 0, J.neckY, 0.02, headPitch, tint, 1, headYaw);
+    if (hang > 0.002 && t.dead <= 0) {
+      // On a rope, or a ladder: upright against it, one long arm over the other, its knees drawn up by turns, and its face to where it is going.
+      const s = Math.sin(time * 6.5 + t.id * 1.9);
+      armL += (-2.75 + s * 0.45 - armL) * hang;
+      armR += (-2.75 - s * 0.45 - armR) * hang;
+      legA += (s * 0.55 - legA) * hang;
+      lean += (0.06 - lean) * hang;
+      headPitch += ((t.y > t.fy ? -0.55 : 0.3) - headPitch) * hang;
+      headYaw *= 1 - hang;
+    }
+    // A head and more over a dwarf, bent as it is, and no broader: all arms and legs. Each is of a size of its
+    // own, and is put together of a body, a head and a thing to kill with of its own.
+    const size = 0.95 + ((t.look >> 4) % 5) * 0.02;
+    const kb = (t.look >> 7) % GOBLIN_KINDS, kh = (t.look >> 10) % GOBLIN_KINDS, kw = (t.look >> 13) % GOBLIN_KINDS;
+    mB.scale(vS.set(size, size, size));
+    mB.setPosition(px + sy * lie * 0.5, py + lie * 0.3, pz + cy * lie * 0.5);
+    this.part(this.gBody[kb], 0, 0, 0, 0, tint);
+    this.part(this.gHead[kh], 0, J.neckY, 0.02, headPitch, tint, 1, headYaw);
     this.part(this.gArm, -J.shoulderX, J.shoulderY, 0, armL, tint);
     this.part(this.gArm, J.shoulderX, J.shoulderY, 0, armR, tint);
     this.part(this.gLeg, -J.hipX, J.hipY, 0, legA - lean * 0.6 * (1 - lie), tint);
     this.part(this.gLeg, J.hipX, J.hipY, 0, -legA - lean * 0.6 * (1 - lie), tint);
-    if (t.dead <= 0 && t.state !== 8) this.part(this.gKnife, J.shoulderX, J.shoulderY, 0, armR);
+    if (t.dead <= 0 && t.state !== 8) this.part(this.gWeapon[kw], J.shoulderX, J.shoulderY, 0, armR);
     if (t.loot > 0 && t.dead <= 0) this.part(this.gSack, 0, 0, 0, -0.1);
   }
 
@@ -1547,7 +1651,7 @@ export class ActorsView {
     // His look is where his eyes point; a figure faces the other way about from that.
     this.drawFigure(
       -1, k.look, k.x + game.kingLx, k.y, k.z + game.kingLz, k.face + Math.PI, walking ? A_WALK : game.kingAct, game.kingSwing, k.stride * 4.6, Math.min(1, k.pace * 1.2), 0, 0, false, down, time, dt, 0,
-      -1, 0, game.kingArmed, false, wall, game.line ? 3 : 1, ActorsView.thrust(game.time - game.kingThrust, set), true, walking ? 0 : game.kingRest,
+      -1, 0, game.kingArmed, false, wall, game.line ? 3 : 1, ActorsView.thrust(game.time - game.kingThrust, set), true, walking ? 0 : game.kingCup > 0 ? 4 : game.kingRest,
     );
   }
 
@@ -1663,9 +1767,9 @@ export class ActorsView {
       b.reserve(n);
       b.begin();
     }
-    const onRacks = [this.rackSuits, this.rackShields, this.rackSpears, this.kingSuits, this.guardGear, this.meetKegs];
+    const onRacks = [this.rackSuits, this.rackShields, this.rackSpears, this.kingSuits, this.guardGear, this.bowGear, this.meetKegs];
     for (const b of onRacks) {
-      b.reserve(b === this.guardGear || b === this.meetKegs ? n : racks * RACK.cols.length + guards);
+      b.reserve(b === this.guardGear || b === this.bowGear || b === this.meetKegs ? n : racks * RACK.cols.length + guards);
       b.begin();
     }
     this.forgeSeen = 0;
@@ -1696,6 +1800,7 @@ export class ActorsView {
         this.guardGear.add(mO, this.lit[0], this.lit[1], this.lit[2]);
         this.rackSuits.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       }
+      if (s.kind === 'xbow' && s.arms[0] > 0) this.bowGear.add(mO, this.lit[0], this.lit[1], this.lit[2]);
       if (isDoor(s.kind)) {
         // A door is seen from both sides: it is lit by the brighter of them.
         const l0 = this.lit[0], l1 = this.lit[1], l2 = this.lit[2];

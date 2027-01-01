@@ -24,8 +24,10 @@ stave_d = Skin(0x5c4228, rough=0.9)
 hoop = Skin(0x3a3d44, metal=0.85, rough=0.45)
 wax = Skin(0xe2b23c, rough=0.55, glow=0.1)
 
-# As it is carried and stored: its length, and how thick it is at the belly.
-KEG = (0.5, 0.19)
+# A keg of mead: its length, and how thick it is at the belly. It is one size wherever it is seen - on the
+# merchant's barrow and stall, on a dwarf's shoulder, in the stores, and on the trestle in the hall (the cask
+# of `make_meet` in carry.py is of these measures).
+KEG = (0.64, 0.265)
 
 
 def staves(p, n):
@@ -34,7 +36,7 @@ def staves(p, n):
     return p
 
 
-def keg(length=KEG[0], r=KEG[1], seg=10, n=10, bung=True):
+def keg(length=KEG[0], r=KEG[1], seg=12, n=12, bung=True):
     """Standing on its end on the origin, its bung towards +x."""
     L, e = length, r * 0.8
     belly = loft([(0, e, e), (L * 0.16, r * 0.93, r * 0.93), (L * 0.38, r, r), (L * 0.62, r, r), (L * 0.84, r * 0.93, r * 0.93), (L, e, e)], stave, seg=seg, steps=1, caps='none')

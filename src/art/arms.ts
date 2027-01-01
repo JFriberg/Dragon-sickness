@@ -296,7 +296,7 @@ function spearParts(): Geo[] {
   ];
 }
 
-// ---- what a guard has: a halberd for both hands, a crossbow on its back, and bolts for it ---------------------------
+// ---- what the watch has: a guard a halberd for both hands; a crossbow dwarf its crossbow, and bolts for it ----------
 // (Made in Blender - `halberd_pieces` and what follows it in art/blender/arms.py; these stand in for them.)
 
 /** The halberd, from butt to point; and where on its shaft the two hands have it. */
@@ -306,8 +306,13 @@ export const HALBERD_GRIP = [0.5, 1.05] as const;
 export const CROSSBOW = 0.62;
 export const CROSSBOW_FORE = 0.56;
 export const BOLT = 0.36;
-/** The guard stand: where the halberd stands on it, and where the crossbow hangs. */
-export const GUARD_STAND = { plinth: 0.14, suitZ: 0.2, postZ: -0.36, bowX: -0.19, bowY: 1.66, halX: 0.25, halZ: -0.3 };
+/** The guard stand: where the halberd stands on it. */
+export const GUARD_STAND = { plinth: 0.14, suitZ: 0.2, postZ: -0.36, halX: 0.25, halZ: -0.3 };
+/**
+ * The crossbow stand: a bench of stone before, with a back to it - how high its seat is, and how far before the
+ * middle of the cell - and behind that a post with a bar for the coat of mail and a knob for the hat.
+ */
+export const BOW_STAND = { seatY: 0.175, seatZ: 0.28, backZ: 0.025, backY: 0.52, postZ: -0.3, barY: 1.18, topY: 1.4 };
 
 /** Standing on its butt at the origin, its blade towards +x. */
 function halberdParts(): Geo[] {
@@ -358,26 +363,97 @@ function crossbowParts(spanned: boolean): Geo[] {
   return parts;
 }
 
-/** A cell of floor: a stump for the suit, a post behind it for the crossbow, a cup and a fork for the halberd. */
+/** A cell of floor: a stump for the suit, a post behind it, a cup and a fork for the halberd. */
 function guardStand(): Geo {
   const G = GUARD_STAND;
   const parts: Geo[] = [at(box(0.94, G.plinth, 0.94, stoneD, 0.02), 0, G.plinth / 2, 0)];
   parts.push(at(cyl(0.085, 0.1, 0.5, 8, rough), 0, G.plinth + 0.25, G.suitZ), at(box(0.4, 0.1, 0.16, rough, 0.02), 0, G.plinth + 0.52, G.suitZ), at(ball(0.1, rough, 6, 5), 0, G.plinth + 0.75, G.suitZ));
-  parts.push(at(box(0.1, 1.8 - G.plinth, 0.1, oakD, 0.012), 0, (1.8 + G.plinth) / 2, G.postZ), at(box(0.56, 0.07, 0.07, oakD, 0.01), -0.03, 1.6, G.postZ));
-  parts.push(at(cyl(0.014, 0.014, 0.12, 6, plateD).rotateX(Math.PI / 2), G.bowX, G.bowY + 0.045, G.postZ + 0.08));
+  parts.push(at(box(0.1, 1.42 - G.plinth, 0.1, oakD, 0.012), 0, (1.42 + G.plinth) / 2, G.postZ));
   parts.push(at(cyl(0.05, 0.055, 0.04, 8, plateD), G.halX, G.plinth + 0.02, G.halZ), at(box(G.halX + 0.02, 0.03, 0.03, plateD), G.halX / 2, 1.22, G.postZ + 0.02));
   for (const s of [-1, 1]) parts.push(at(box(0.016, 0.05, 0.1, plateD), G.halX + s * 0.04, 1.22, G.halZ + 0.01));
   return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
 }
 
-/** What stands on it besides the suit: the halberd in its fork, the crossbow hung by its stirrup. */
+/** What stands on it besides the suit: the halberd in its fork. */
 function guardGear(): Geo {
   const G = GUARD_STAND;
   const hal = model(halberdParts(), false);
   hal.rotateY(0.6).translate(G.halX, G.plinth + 0.03, G.halZ);
+  return model([hal], false);
+}
+
+// ---- the crossbow dwarf: a coat of ring mail, a hat of iron, a quiver; and its stand, with a bench of stone -------------
+// (Made in Blender - `mail_pieces` and what follows it in art/blender/arms.py; these stand in for them.)
+
+const mail: Skin = { c: 0x6b7179, metal: 0.8, rough: 0.55, vary: 0.3, smooth: false };
+const mailD: Skin = { c: 0x5a6068, metal: 0.8, rough: 0.6, vary: 0.3, smooth: false };
+const hide: Skin = { c: 0x5a4029, vary: 0.08 };
+
+/** A quiver on its foot, with the vanes of its bolts in its mouth. */
+function quiverParts(): Geo[] {
+  return [at(cyl(0.058, 0.046, 0.3, 8, hide), 0, 0.15, 0), at(cyl(0.062, 0.062, 0.03, 8, plateD), 0, 0.287, 0), at(cyl(0.03, 0.03, 0.08, 6, { c: 0xb8a070, vary: 0.1 }), 0, 0.34, 0)];
+}
+
+/** The coat and the mantle of mail, from the feet: over the dwarf's own tunic, whose hem shows under it. */
+function coatParts(): Geo[] {
+  const coat = lathe([[0.322, 0.372], [0.3, 0.45], [0.282, 0.53], [0.3, 0.6], [0.308, 0.72], [0.3, 0.8]], 12, mail, 'none');
+  coat.scale(1, 1, 0.71).translate(0, 0, 0.004);
+  const mantle = lathe([[0.408, 0.752], [0.398, 0.82], [0.314, 0.9], [0.204, 0.95], [0.15, 0.975]], 12, mailD, 'none');
+  mantle.scale(1, 1, 0.65).translate(0, 0, -0.006);
+  return [coat, mantle];
+}
+
+function mailParts(): Geo[] {
+  const belt = cyl(0.296, 0.296, 0.066, 12, leather);
+  belt.scale(1, 1, 0.71);
+  const parts = [...coatParts(), at(belt, 0, 0.502, 0.004), at(cyl(0.15, 0.155, 0.035, 10, hide), 0, 0.972, 0)];
+  const q = model(quiverParts(), false);
+  q.rotateX(-0.3).rotateZ(-0.16).translate(-0.35, 0.27, -0.03);
+  parts.push(q);
+  return parts;
+}
+
+/** Hanging from the shoulder, over the sleeve: a short sleeve of mail, and a bracer of hide. */
+function mailSleeveParts(): Geo[] {
+  return [lathe([[0.106, -0.2], [0.11, -0.12], [0.113, -0.05], [0.111, 0.01], [0.098, 0.05], [0.056, 0.082], [0, 0.094]], 10, mail, 'none'), at(cyl(0.106, 0.095, 0.075, 10, hide), 0, -0.225, 0)];
+}
+
+/** About the neck: a hat of iron with a broad brim, the stone in its brow, and a hood of mail under it. */
+function mailHatParts(): Geo[] {
+  const B = HELM_RIM - JOINT.neckY;
+  const hood = lathe([[0.25, -0.2], [0.19, 0.02]], 12, mailD, 'none');
+  return [
+    at(lathe([[0.2, 0.012], [0.197, 0.07], [0.166, 0.135], [0.1, 0.178], [0, 0.194]], 10, plate, 'none'), 0, B, 0),
+    at(lathe([[0.32, -0.03], [0.205, 0.016], [0.198, 0.03]], 10, plateD, 'none'), 0, B, 0),
+    at(lathe([[0.19, 0.012], [0.32, -0.03]], 10, { c: 0x24272c, vary: 0 }, 'none'), 0, B, 0),
+    at(ico(0.028, 1, { c: 0x7ff5ea, glow: 1.3, vary: 0 }), 0, B + 0.085, 0.19),
+    at(hood, 0, B, -0.03),
+  ];
+}
+
+/** A cell of floor: the bench before, with its back; behind, a post with a bar and a knob. */
+function bowStand(): Geo {
+  const W = BOW_STAND;
+  const parts: Geo[] = [at(box(0.92, 0.085, 0.36, stone, 0.02), 0, W.seatY - 0.0425, W.seatZ)];
+  for (const s of [-1, 1]) parts.push(at(box(0.15, W.seatY - 0.085, 0.3, stoneD, 0.016), s * 0.3, (W.seatY - 0.085) / 2, W.seatZ));
+  parts.push(at(box(0.94, W.backY, 0.11, stoneD, 0.02), 0, W.backY / 2, W.backZ), at(box(0.94, 0.14, 0.4, stoneD, 0.02), 0, 0.07, W.postZ + 0.03));
+  parts.push(at(box(0.09, W.topY - 0.14, 0.09, oakD, 0.012), 0, (W.topY + 0.14) / 2, W.postZ), at(box(0.56, 0.06, 0.06, oakD, 0.01), 0, W.barY, W.postZ), at(ball(0.07, oak, 6, 5), 0, W.topY + 0.03, W.postZ));
+  return model(parts, { dist: 0.3, strength: 0.7, ground: 0 });
+}
+
+/** What is on it off duty: the coat on its bar and the hat on the knob; the crossbow stood on the bench, and the quiver by it. */
+function bowGear(): Geo {
+  const W = BOW_STAND;
+  const coat = model(coatParts(), false);
+  coat.scale(0.94, 1, 0.5).translate(0, W.barY + 0.03 - 0.9, W.postZ + 0.01);
+  const hat = model(mailHatParts(), false);
+  hat.translate(0, W.topY + 0.06 - (HELM_RIM - JOINT.neckY + 0.15), W.postZ);
+  const lean = 0.2;
   const bow = model(crossbowParts(false), false);
-  bow.rotateX(-Math.PI / 2).translate(G.bowX, G.bowY - CROSSBOW * CROSSBOW_FORE - 0.01, G.postZ + 0.1);
-  return model([hal, bow], false);
+  bow.rotateX(-X90 - lean).translate(-0.17, W.seatY + CROSSBOW * 0.44 * Math.cos(lean) + 0.02, W.seatZ + 0.08 - CROSSBOW * 0.44 * Math.sin(lean));
+  const q = model(quiverParts(), false);
+  q.rotateX(-0.22).translate(0.3, W.seatY, W.seatZ - 0.02);
+  return model([coat, hat, bow, q], false);
 }
 
 // ---- what a dwarf carries of them, and how they lie in the stores ------------------------------------------------
@@ -692,9 +768,16 @@ export interface ArmsLib {
   crossbow: Geo;
   crossbowSpanned: Geo;
   bolt: Geo;
-  /** The guard stand, bare; and the halberd and the crossbow as they stand on it. (Its suit is a rack's.) */
+  /** The guard stand, bare; and the halberd as it stands on it. (Its suit is a rack's.) */
   guardStand: Geo;
   guardGear: Geo;
+  /** A crossbow dwarf's: the coat of mail from the feet, a sleeve of it from the shoulder, the hat about the neck. */
+  mail: Geo;
+  mailSleeve: Geo;
+  mailHat: Geo;
+  /** The crossbow stand, bare; and what is on it while its dwarf is off duty. */
+  bowStand: Geo;
+  bowGear: Geo;
 }
 
 let lib: ArmsLib | null = null;
@@ -729,6 +812,11 @@ export function armsLib(): ArmsLib {
     bolt: m('bolt', () => model(boltParts(), false)),
     guardStand: m('guardStand', () => guardStand()),
     guardGear: m('guardGear', () => guardGear()),
+    mail: m('mail', () => model(mailParts(), { dist: 0.3, strength: 0.55, ground: null })),
+    mailSleeve: m('mailSleeve', () => model(mailSleeveParts(), noAO)),
+    mailHat: m('mailHat', () => model(mailHatParts(), { dist: 0.3, strength: 0.6, ground: null })),
+    bowStand: m('bowStand', () => bowStand()),
+    bowGear: m('bowGear', () => bowGear()),
   };
   return lib;
 }

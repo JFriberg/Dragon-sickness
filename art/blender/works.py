@@ -44,7 +44,6 @@ steel = Skin(0x6f7682, metal=0.85, rough=0.4)
 oak = Skin(0x8a6642, rough=0.9)
 oak_d = Skin(0x5c4129, rough=0.9)
 brass = Skin(0xd8a640, metal=0.9, rough=0.35)
-RUNE = Skin(0x4ff0e0, glow=0.7, edge=0, ao=0)
 RAW = (0x5f5e5d, 0x6a6865, 0x545352, 0x625f5b, 0x57595c)
 DRESSED_TONES = (0x5a5958, 0x686766, 0x4f4e4d)
 
@@ -284,17 +283,14 @@ def forge_pieces(lit):
         for s in (-1, 1):
             for i in range(3):
                 ps += turned([rivet((i - 1) * d * 0.3, y, 0, 0.02, stud_iron)], s * X90, z=ZC, far=w / 2 - 0.002)
-    # The crown: a collar of stone with the old writing round it, a coping, and the throat of the flue open within.
+    # The crown: a collar of stone bound with a third band of iron, a coping, and the throat of the flue open within.
     ps.append(stone(0.98, 0.36, 0.8, body, 11, bevel=0.016).at(0, 3.44, ZC))
-    ps.append(box(1.0, 0.018, 0.82, RUNE).at(0, 3.44, ZC))
-    for turn, half in ((0, 0.49), (X90, 0.4), (-X90, 0.4), (PI, 0.49)):
-        far = 0.4 if half > 0.45 else 0.49
-        n = 9 if half > 0.45 else 7
-        for i in range(n):
-            hgt = 0.045 + rr(i + int(far * 100), 3) * 0.06
-            up = (i * 7 + int(turn * 3)) % 3 - 1
-            x = (i - (n - 1) / 2) * (half * 1.72 / n)
-            ps += turned([box(0.016, hgt, 0.012, RUNE).rot('z', (rr(i, 6) - 0.5) * 0.5 * (i % 2)).at(x, 3.44 + up * hgt / 2, 0.007)], turn, z=ZC, far=far)
+    ps.append(box(1.02, 0.06, 0.84, iron, bevel=0.012).at(0, 3.44, ZC))
+    for i in range(3):
+        ps.append(rivet((i - 1) * 0.3, 3.44, ZC + 0.42 - 0.002, 0.02, stud_iron))
+    for s in (-1, 1):
+        for i in range(2):
+            ps += turned([rivet((i - 0.5) * 0.34, 3.44, 0, 0.02, stud_iron)], s * X90, z=ZC, far=0.51 - 0.002)
     ps.append(stone(1.14, 0.14, 0.96, dark, 12, bevel=0.022).at(0, 3.69, ZC))
     for s in (-1, 1):
         ps.append(stone(0.86, 0.2, 0.14, body, 13 + s, bevel=0.016).at(0, 3.86, ZC + s * 0.28))

@@ -160,8 +160,8 @@ def make_loads():
     # The mark of what is in it, stamped on its front: a coin.
     coins.append(cyl(0.04, 0.04, 0.006, Skin(0xc98a14, metal=0.6, rough=0.5, glow=0.08), seg=8).rot('x', math.pi / 2).rot('x', -0.08).at(0, 0.62, 0.463))
     out.append(P('load11', coins, ao=(0.12, 0.45), edge=0.35))
-    # Mead: a keg on the right shoulder, its bung up.
-    out.append(P('load12', each(kegs.lying(), lambda g: g.at(0.37, 1.0, 0)), ao=(0.12, 0.45), edge=0.35))
+    # Mead: a keg on the shoulder, its bung up - as great as the cask on the trestle, which it is to be.
+    out.append(P('load12', each(kegs.lying(), lambda g: g.at(0.45, 0.975, 0)), ao=(0.12, 0.45), edge=0.35))
     return out
 
 

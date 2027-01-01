@@ -101,6 +101,12 @@ export class Nav {
    */
   rides = true;
 
+  /**
+   * May the way go up and down the shaft of a lift, cage or no cage? For the goblins it may: they go hand
+   * over hand by its rope. Set to true while one of them looks for its way, and set back.
+   */
+  ropes = false;
+
   /** In the shaft of a lift, with nothing underfoot but the cage: a place to pass through, and never one to stop in. */
   afloat(x: number, y: number, z: number): boolean {
     const w = this.w;
@@ -196,7 +202,7 @@ export class Nav {
     const onFloor = SOLID[below] === 1 || CLIMB[below] === 1;
     const onClimb = CLIMB[here] === 1;
     // In the cage of a lift - or where it stands, at the foot of its shaft.
-    const rides = this.rides;
+    const rides = this.rides || this.ropes;
     const onRide = rides && (here & 0x7f) === HOIST;
     // A flight of stairs is walked under a roof that slopes as it does: going down it, the head needs no
     // more room than the flight was cut with.
@@ -251,8 +257,9 @@ export class Nav {
     if (y + 2 < WY && PASS[w.get(x, y + 2, z)]) {
       if (onClimb || CLIMB[w.get(x, y + 1, z)]) {
         this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.rung;
-      } else if (onRide && (w.get(x, y + 1, z) & 0x7f) === HOIST) {
-        // Up with the cage.
+      } else if (onRide && (w.get(x, y + 1, z) & 0x7f) === HOIST && (!this.ropes || (w.get(x, y, z + 1) & 0x7f) === HOIST)) {
+        // Up with the cage. (Those who go by its rope keep to one side of the shaft going up, and to the
+        // other going down: no two of them meet on it face to face, with no way past.)
         this.nx[n] = x; this.ny[n] = y + 1; this.nz[n] = z; this.nc[n++] = COST.ride;
       } else if (rig && this.bare(x, y, z) && (!(this.shun || this.fast) || SOLID[below] !== 1 || !w.dig.has(x, y - 1, z) || this.canRig(x, y, z))) {
         // A new ladder in the cell it is in: against a wall, or stood on what it stands on itself - the
@@ -272,7 +279,7 @@ export class Nav {
         } else if (rig && this.canRig(x, y - 1, z)) {
           this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = this.rungCost(x, y - 1, z);
         }
-      } else if (onRide && (below & 0x7f) === HOIST) {
+      } else if (onRide && (below & 0x7f) === HOIST && (!this.ropes || (w.get(x, y, z - 1) & 0x7f) === HOIST)) {
         // Down with the cage.
         this.nx[n] = x; this.ny[n] = y - 1; this.nz[n] = z; this.nc[n++] = COST.ride;
       } else if (rig && !onClimb && PASS[below] && this.canRig(x, y - 1, z)) {

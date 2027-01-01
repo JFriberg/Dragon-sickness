@@ -2,11 +2,11 @@
 // Nothing in here knows about the screen; it can be run headless (scripts/simtest.ts).
 import {
   AIR, BLOCK, BULK, BUSH, CAVERN, CLIMB, COAL, DIGGABLE, DUG, FINE, GATEWORK, GATE_SHUT, GOLD, GRASS, HARD, HOIST, IRON, LADDER, LANTERN, LANTERN_OUT, NATURAL, OPAQUE, PASS, PATH, PILLAR,
-  PILLAR_BIG, RES_NAME, RUBBLE, RUNE, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STAIR_DX,
+  PILLAR_BIG, RES_NAME, RUBBLE, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD, SOLID, STAIRS, STAIR_DX,
   STAIR_DZ, TORCH, TORCH_OUT, TREE, WORKS, FIRE, CRENEL, WORKS_FIRE, WORKS_LIT, YIELD, isBigPillar, isDug, isStairs, isVoid, plain,
 } from './blocks';
 import {
-  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, MEAD, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
+  ARMS, BODY, CAGE, CAMP, DAY, DOORS, GATE_IRON, GUARD, LAYER, MEAD, MERCHANT, isDoor, isRack, rackHolds, KEEP, SEAMS, STRAIGHT, DWARF, FACES, GOBLIN, HOARD, MEET, PEDLAR, WAR, FURNACE_CFG, GATE, GATES, GATE_X, GATE_Z, GROUND, LIGHT_CFG, MARKET, MARK_MAX, KING_DIG, PIECES, PILE, RAID, RECIPES, ROAD_Z, SEAM_GIVES, SMELT, START_KIT, STRUCTS, SUPPORT, TRADES,
   TREE_CFG, CS, CS3, CS_MASK, WX, WY, WZ, cellKey, keyX, keyY, keyZ, pieceCost, type PieceId, type SmeltDef, type StructKind,
 } from './config';
 import { Nav, type Found, type GoalFn } from './nav';
@@ -38,6 +38,8 @@ export const A_DRINK = 11;
 /** A guard: levelling its crossbow and loosing a bolt; and a blow of its halberd. */
 export const A_SHOOT = 12;
 export const A_HEW = 13;
+/** Sitting: a crossbow dwarf on the bench of its stand, the bow across its knees. */
+export const A_SIT = 14;
 
 export type TaskKind = 'dig' | 'build' | 'works' | 'timber' | 'raze' | 'feed' | 'fuel' | 'craft' | 'haul' | 'gather' | 'fell' | 'ladders' | 'lift' | 'visit' | 'leave' | 'gate' | 'arm' | 'tend' | 'trade' | 'drink' | 'guard';
 
@@ -75,6 +77,28 @@ export interface Bidding {
   /** How often in a row nobody found anything to do at it, and until when it is left out of the sharing for that. */
   fails: number;
   until: number;
+  /**
+   * The order it is taken in (see `LAYER`): its cells in layers, counted from where the rock showed when
+   * it was bidden - or, of what is built, from what it is built on - and which layer each is in. Null while
+   * nothing of it shows; `tried` is when that was last looked at.
+   */
+  shells: number[][] | null;
+  depth: Map<number, number> | null;
+  tried: number;
+  /** How many rows under the top one of the layer in hand may be dug with it: none, where the rock shows from above. */
+  band: number;
+  /** The first layer there is anything left of; the layer in hand; the top row of it (of what is built, the lowest) - and when that was worked out. */
+  from: number;
+  at: number;
+  far: number;
+  row: number;
+  atT: number;
+  /** How far past the layer in hand anybody may go, for want of anything to do there; when that was last let go; and when anything was last done here. */
+  slack: number;
+  slackT: number;
+  doneT: number;
+  /** When a search last passed work over here because it was not its turn. */
+  gatedT: number;
 }
 
 /** Whatever walks: where it is, and the step it is taking. */
@@ -275,7 +299,9 @@ export interface Dwarf extends Mover {
    * last shot or struck at (by number, or -1), and when; and when it last looked for such a place.
    */
   guard: boolean;
-  /** The guard stand it is posted at, by number, or -1. */
+  /** A crossbow dwarf: it has taken up the ring mail, the crossbow and the quiver of the crossbow stand it is posted at. */
+  bow: boolean;
+  /** The guard stand or the crossbow stand it is posted at, by number, or -1. */
   stand: number;
   shotT: number;
   perch: number;
@@ -583,7 +609,7 @@ export type GameEvent =
   | { type: 'bolt'; x: number; y: number; z: number; tx: number; ty: number; tz: number; hit: boolean }
   | { type: 'hew'; x: number; y: number; z: number }
   /** The guards: one has taken its post; they have seen somebody coming; it is quiet again. */
-  | { type: 'guard'; what: 'posted' | 'alarm' | 'clear' | 'none'; name: string }
+  | { type: 'guard'; what: 'posted' | 'alarm' | 'clear' | 'none'; name: string; bow?: boolean }
   | { type: 'fall'; x: number; y: number; z: number; first: boolean }
   | { type: 'land'; x: number; y: number; z: number }
   | { type: 'cavern'; x: number; y: number; z: number }
@@ -624,6 +650,7 @@ export type GameEvent =
   | { type: 'trade'; give: number; n: number; get: number; m: number; x: number; y: number; z: number }
   /** A keg is set up on a mead barrel's trestle; a cask has run dry; and the dwarfs go without. */
   | { type: 'mead'; what: 'tapped' | 'dry' | 'none' | 'nobody' }
+  | { type: 'cup'; what: 'taken' | 'down' | 'done'; n: number }
   | { type: 'hail'; id: number; name: string; text: string }
   | { type: 'hint'; what: 'bench' | 'wood' | 'road' | 'yard' | 'gate' | 'lowgate' | 'furnaces' | 'rack' | 'arms' | 'coins' | 'hoard' | 'blockway' | 'nochest' | 'lift' }
   | { type: 'out'; x: number; y: number; z: number }
@@ -653,6 +680,8 @@ const BLAME = [
   'Shut your gate at night - or trade with the bats.', 'Is there no law in this hall? I am going home.',
 ];
 // What a dwarf says who has gone without its cup of mead.
+/** What one says who has its cup with the king. */
+const CHEER = ['To the king!', 'To the hoard!', 'A cup with the king - that is a day.', 'Long beard to him!', 'And one for the mountain.'];
 const DRY = [
   'A dry throat makes a long day.', 'No mead again? Hm.', 'My grandfather dug on mead, not on water.', 'A hall without mead is a hole in the ground.', 'I could do with a cup, that is all I am saying.',
   'Stone dust in the throat, and nothing to wash it down.', 'When is the mead coming, do you know?', 'Ten of us, and not a keg in the house.',
@@ -704,7 +733,10 @@ const PARDON = ['By your leave, my king.', 'Your pardon, sire.', 'Begging your p
 const SORRY = ['Sorry, my king!', 'Forgive me, sire - I am in your way.', 'Your pardon, my king. I will shift.', 'Oh! My king. Beg pardon.', 'Out of the king\'s way, you lump - sorry, sire.', 'I did not see you, my king. Sorry!', 'A thousand pardons, sire.'];
 const SORRY_TALL = ['Beg pardon, your majesty.', 'Oh - sorry, little king. I did not see you down there.', 'Mind yourself, your majesty. My fault.', 'Pardon me, sire.', 'Sorry, sorry - after you, your majesty.'];
 /** What a guard on duty says to him. */
-const HAIL_GUARD = ['All quiet at the gate, my king.', 'Nothing gets by {n}, sire.', 'The watch is kept, my king.', 'Bolts enough, and a sharp edge, sire.', 'Eyes on the road, my king.'];
+const HAIL_BOW = ['A full quiver, my king.', 'The string is dry and the eye is good, sire.', 'Let them come within forty paces, my king.', '{n} keeps the wall, sire.'];
+/** The stands of the watch: a dwarf is posted at each while the gate is kept. */
+const isPost = (k: StructKind): boolean => k === 'guard' || k === 'xbow';
+const HAIL_GUARD = ['All quiet at the gate, my king.', 'Nothing gets by {n}, sire.', 'The watch is kept, my king.', 'A sharp edge and a shut gate, sire.', 'Eyes on the road, my king.'];
 const HAIL_FIRST = ['I am {n}, my king. My pick is yours.', '{n}, sire, at your service and your hall\'s.', 'King {k}! {n}, come to dig for you.'];
 
 /**
@@ -1055,6 +1087,13 @@ export class Game {
   kingRest = 0;
   /** The king is about, under the mountain: the dwarfs greet him as he passes. */
   kingIn = false;
+  /** The king has a cup of mead in his hand: the seconds of it that are left (0: he has none), and the cask it is of. */
+  kingCup = 0;
+  kingCupOf = -1;
+  private cupX = 0;
+  private cupZ = 0;
+  private cupT = 0;
+  private cupSaid = -1000;
   /** Coal kept back from the furnaces, so that smelting never puts the lights out. */
   keptCoal = 0;
   /** The lowest level dug to, in levels below the gate. */
@@ -1479,9 +1518,9 @@ export class Game {
       const stone = (x: number, y: number, id: number): void => {
         if (NATURAL[w.get(x, y, gz)]) w.set(x, y, gz, id);
       };
-      for (let y = y0; y <= y0 + 4; y++) for (const x of [x0 - 1, x1 + 1]) stone(x, y, y === y0 + 2 ? RUNE : GATEWORK);
+      for (let y = y0; y <= y0 + 4; y++) for (const x of [x0 - 1, x1 + 1]) stone(x, y, GATEWORK);
       for (let x = x0 - 1; x <= x1 + 1; x++) stone(x, y0 + 4, GATEWORK);
-      for (let x = x0; x <= x1; x++) stone(x, y0 + 5, x === x0 + 1 ? RUNE : GATEWORK);
+      for (let x = x0; x <= x1; x++) stone(x, y0 + 5, GATEWORK);
     }
     if (level < 1) this.gateShut = false;
     else if (shut) this.bar(true);
@@ -1539,7 +1578,7 @@ export class Game {
     if (this.time - this.gateHurtAt > GATE.settle) this.gateHurt = 0;
     this.gateHurtAt = this.time;
     this.gateHurt += dt;
-    if (this.gateHurt < GATES[this.gateLevel].holds) return false;
+    if (this.gateHurt < GATES[this.gateLevel].holds - 1e-6) return false;
     this.gateHurt = 0;
     this.gateWant = -1;
     this.setGate(false, by);
@@ -1665,7 +1704,7 @@ export class Game {
     const gx = GATE_X, gy = GROUND, gz = GATE_Z - 2;
     // (With somebody coming it is a guard who runs, if one is anywhere near.)
     const far = (d: Dwarf): number => Math.abs(d.x - gx) + Math.abs(d.z - gz) + Math.abs(d.y - gy) * 1.5 - (d.guard && this.alarm ? 40 : 0);
-    const able = this.dwarfs.filter((d) => d.stun <= 0 && d.up === 0 && d.mate < 0 && d.act !== A_RIG && !this.calls.has(d.id));
+    const able = this.dwarfs.filter((d) => d.stun <= 0 && d.up === 0 && d.mate < 0 && d.act !== A_RIG && !d.bow && !this.calls.has(d.id));
     able.sort((a, b) => far(a) - far(b));
     for (let i = 0; i < able.length && i < 2; i++) {
       const d = able[i];
@@ -1714,7 +1753,7 @@ export class Game {
       wait: this.rng.next() * 0.6, fails: 0, lost: 0, seen: -1, seenAt: 0, stun: 0, swing: 0, visitor: false,
       up: 0, lifted: 0, mate: -1, say: '', sayT: 0, hailAt: -1000, hails: 0, ladderFail: -1000, highFail: -1000, fairFail: -1000, bidFail: -1000, wayFail: -1000, wayT: -1000, strandAt: -1000, outTo: -1, outAt: -1000, haulSeen: -1, haulAt: -1000, tidyFail: -1000, sawBusy: false, offAt: -1000, clearAt: -1000, feedFail: -1000, rubbleFail: -1000, armed: false, rackFail: -1000, benchFail: -1000,
       rest: 0, restT: 0, idleT: 0, meetT: -1000, meetGo: false,
-      tradeFail: -1000, thirstAt: Infinity, cupSpan: -1, drinkFail: -1000, dry: false, guard: false, stand: -1, shotT: 0, perch: -1, mark: -1, markT: -1000, perchAt: -1000,
+      tradeFail: -1000, thirstAt: Infinity, cupSpan: -1, drinkFail: -1000, dry: false, guard: false, bow: false, stand: -1, shotT: 0, perch: -1, mark: -1, markT: -1000, perchAt: -1000,
       hp: WAR.hp, hurtT: -1000, thrust: -1000, strikeT: 0, rank: 0, slot: -1, post: -1, called: false, free: false, off: 0, lagT: 0, heldT: 0,
     };
   }
@@ -2748,7 +2787,16 @@ export class Game {
     const o: Bidding = {
       x0: Math.min(b.x0, b.x1), y0: Math.min(b.y0, b.y1), z0: Math.min(b.z0, b.z1),
       x1: Math.max(b.x0, b.x1), y1: Math.max(b.y0, b.y1), z1: Math.max(b.z0, b.z1), build, fails: 0, until: -1000,
+      shells: null, depth: null, tried: -1000, band: 0, from: 0, at: 0, far: 0, row: 0, atT: -1000, slack: 0, slackT: -1000, doneT: this.time, gatedT: -1000,
     };
+    // (What it shares with one given before is its own now: the layers of that one are counted afresh.)
+    for (const p of this.biddings) {
+      if (p.build === build && p.shells && p.x0 <= o.x1 && p.x1 >= o.x0 && p.y0 <= o.y1 && p.y1 >= o.y0 && p.z0 <= o.z1 && p.z1 >= o.z0) {
+        p.shells = null;
+        p.depth = null;
+        p.tried = -1000;
+      }
+    }
     // One that lies wholly within the new one is the same work bidden again.
     for (let i = this.biddings.length - 1; i >= 0; i--) {
       const p = this.biddings[i];
@@ -2766,6 +2814,236 @@ export class Game {
       if (o.build === build && x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1 && z >= o.z0 && z <= o.z1) return o;
     }
     return null;
+  }
+
+  // ---- a layer at a time ---------------------------------------------------------------------------------
+
+  /**
+   * The layers of a bidding. Of what is to be dug: every column of it, by how far in it stands from a
+   * column whose rock shows - from above, or from beside. (Where it shows from above, that is every column:
+   * then the layers are the levels, by the order of the rows.) What no such way leads to is in no layer, and
+   * is anybody's. Of what is to be built - of rock, stone and the like: what hangs on a wall has no order -
+   * every row from the lowest, and of each row first what lies furthest in from its open sides.
+   */
+  private shellsOf(o: Bidding): void {
+    o.tried = this.time;
+    const w = this.world, dig = w.dig;
+    const mine = new Set<number>();
+    if (o.build) {
+      for (const [k, plan] of this.builds) {
+        const x = keyX(k), y = keyY(k), z = keyZ(k);
+        if (SOLID[plan.id] === 1 && x >= o.x0 && x <= o.x1 && y >= o.y0 && y <= o.y1 && z >= o.z0 && z <= o.z1 && this.bidOf(k, true) === o) mine.add(k);
+      }
+    } else {
+      let n = 0;
+      all: for (let y = o.y0; y <= o.y1; y++) for (let z = o.z0; z <= o.z1; z++) for (let x = o.x0; x <= o.x1; x++) {
+        if (++n > MARK_MAX) break all;
+        if (!dig.has(x, y, z) || !SOLID[w.get(x, y, z)]) continue;
+        const k = cellKey(x, y, z);
+        if (this.bidOf(k, false) === o) mine.add(k);
+      }
+    }
+    const depth = new Map<number, number>();
+    if (!o.build) {
+      // By columns: the ones that show, and then a cell in at a time.
+      const cols = new Map<number, number>();
+      const has = new Set<number>();
+      let frontC: number[] = [], above = false;
+      for (const k of mine) {
+        const x = keyX(k), y = keyY(k), z = keyZ(k), c = k & 0xffff;
+        has.add(c);
+        if (cols.has(c)) continue;
+        const up = PASS[w.get(x, y + 1, z)] === 1;
+        if (up || PASS[w.get(x + 1, y, z)] === 1 || PASS[w.get(x - 1, y, z)] === 1 || PASS[w.get(x, y, z + 1)] === 1 || PASS[w.get(x, y, z - 1)] === 1) {
+          cols.set(c, 0);
+          frontC.push(c);
+          if (up) above = true;
+        }
+      }
+      if (frontC.length === 0) {
+        o.shells = null;
+        o.depth = null;
+        return;
+      }
+      let far = 0;
+      while (frontC.length > 0) {
+        const next: number[] = [];
+        far++;
+        for (const c of frontC) {
+          const x = c & 255, z = c >> 8;
+          for (let i = 0; i < 4; i++) {
+            const nx = x + SIDE_X[i], nz = z + SIDE_Z[i];
+            if (nx < 0 || nz < 0 || nx >= WX || nz >= WZ) continue;
+            const nc = nx + (nz << 8);
+            if (!has.has(nc) || cols.has(nc)) continue;
+            cols.set(nc, far);
+            next.push(nc);
+          }
+        }
+        frontC = next;
+      }
+      const shells: number[][] = [];
+      for (const k of mine) {
+        const dep = cols.get(k & 0xffff);
+        if (dep === undefined) continue;
+        depth.set(k, dep);
+        (shells[dep] ??= []).push(k);
+      }
+      for (let i = 0; i < shells.length; i++) shells[i] ??= [];
+      o.shells = shells;
+      o.depth = depth;
+      o.band = above ? 0 : LAYER.band;
+      o.from = 0;
+      o.atT = -1000;
+      return;
+    }
+    if (mine.size < 2) {
+      o.shells = null;
+      o.depth = null;
+      return;
+    }
+    // How far in from the open sides of its row each piece lies: none, where its row is shut in all round.
+    const rim = new Map<number, number>();
+    let front: number[] = [];
+    for (const k of mine) {
+      const x = keyX(k), y = keyY(k), z = keyZ(k);
+      for (let i = 0; i < 4; i++) {
+        const nx = x + SIDE_X[i], nz = z + SIDE_Z[i];
+        if (nx < 0 || nz < 0 || nx >= WX || nz >= WZ || mine.has(cellKey(nx, y, nz)) || !PASS[w.get(nx, y, nz)]) continue;
+        rim.set(k, 0);
+        front.push(k);
+        break;
+      }
+    }
+    for (let far = 1; front.length > 0; far++) {
+      const next: number[] = [];
+      for (const k of front) {
+        const x = keyX(k), y = keyY(k), z = keyZ(k);
+        for (let i = 0; i < 4; i++) {
+          const nx = x + SIDE_X[i], nz = z + SIDE_Z[i];
+          if (nx < 0 || nz < 0 || nx >= WX || nz >= WZ) continue;
+          const nk = cellKey(nx, y, nz);
+          if (!mine.has(nk) || rim.has(nk)) continue;
+          rim.set(nk, far);
+          next.push(nk);
+        }
+      }
+      front = next;
+    }
+    // The rows from the lowest; in each, the furthest in first. (The top of a column that stands under a
+    // roof goes with the piece beneath it: it is set from beside that, not from within its own row.)
+    const groups = new Map<number, number[]>();
+    for (const k of mine) {
+      const x = keyX(k), y = keyY(k), z = keyZ(k);
+      const row = !mine.has(k + 65536) && mine.has(k - 65536) && SOLID[w.get(x, y + 1, z)] === 1 ? y - 1 : y;
+      const g = row * 1024 + 1023 - Math.min(1023, rim.get(k) ?? 0);
+      const list = groups.get(g);
+      if (list) list.push(k);
+      else groups.set(g, [k]);
+    }
+    const shells: number[][] = [];
+    for (const g of [...groups.keys()].sort((a, b) => a - b)) {
+      for (const k of groups.get(g)!) depth.set(k, shells.length);
+      shells.push(groups.get(g)!);
+    }
+    o.shells = shells;
+    o.depth = depth;
+    o.band = 0;
+    o.from = 0;
+    o.atT = -1000;
+  }
+
+  /** Which layer of a bidding is in hand, and which row of it: the first there is anything left of that could be done. */
+  private layerAt(o: Bidding): void {
+    if (this.time - o.atT < 0.4) return;
+    o.atT = this.time;
+    const sh = o.shells!, w = this.world, dig = w.dig;
+    let at = sh.length, row = o.build ? Infinity : -Infinity;
+    for (let i = o.from; i < sh.length; i++) {
+      let any = false, free = false;
+      for (const k of sh[i]) {
+        const x = keyX(k), y = keyY(k), z = keyZ(k);
+        if (o.build) {
+          const plan = this.builds.get(k);
+          if (!plan) continue;
+          any = true;
+          // (A piece that cannot be set as things stand is not waited for.)
+          if (!this.canPlace(plan, x, y, z)) continue;
+          if (y < row) row = y;
+        } else {
+          if (!dig.has(x, y, z)) continue;
+          any = true;
+          // (Nor is rock that is left alone for now - a step somebody climbs out by, until a ladder stands in its stead - or that something stands on.)
+          if (this.kept(k) || this.isStep(k) || this.structAt.has(k + 65536)) continue;
+          // (Nor what no pick can be got at yet: rock with rock on every side of it.)
+          let open = false;
+          for (let j = 0; j < 18 && !open; j += 3) open = PASS[w.get(x + NB[j], y + NB[j + 1], z + NB[j + 2])] === 1;
+          if (!open) continue;
+          if (y > row) row = y;
+        }
+        free = true;
+      }
+      if (!any && i === o.from) o.from++;
+      if (free) {
+        at = i;
+        break;
+      }
+    }
+    o.at = at;
+    if (at > o.far) {
+      // The work has moved on, further than it had got before: what was let go of the order is taken back, a step at a time.
+      o.far = at;
+      if (o.slack > 0) o.slack--;
+    }
+    o.row = row;
+  }
+
+  /** Is it the turn of this cell of a bidding - to be dug, or to have its piece set? */
+  private layerOk(o: Bidding, key: number, y: number): boolean {
+    if (!o.shells) {
+      if (this.time - o.tried > 3) this.shellsOf(o);
+      if (!o.shells) return true;
+    }
+    const dep = o.depth!.get(key);
+    if (dep === undefined) return true;
+    this.layerAt(o);
+    if (dep < o.at) return true;
+    const ok = o.build ? dep <= o.at + o.slack : o.slack === 0 ? dep === o.at && y >= o.row - o.band : dep <= o.at + o.slack - 1;
+    if (!ok) {
+      o.gatedT = this.time;
+      this.gated = true;
+    }
+    return ok;
+  }
+
+  /** A search passed work over because it was not its turn. (Set by `layerOk`; looked at by whoever searched.) */
+  private gated = false;
+  /** When somebody last went for ladders to get at work with. */
+  private rigFetchAt = -1000;
+
+  /**
+   * Somebody looked for work in vain, saw nobody at any, and was kept from some by the order of the
+   * layers: where nothing has been done for a while, the order is let go a step. Says whether it was.
+   */
+  private loosen(): boolean {
+    let any = false;
+    const wait = this.time - this.rigFetchAt < LAYER.fetch ? LAYER.fetch : LAYER.wait;
+    for (const o of this.biddings) {
+      if (o.gatedT !== this.time || this.time - o.doneT < wait || this.time - o.slackT < LAYER.wait) continue;
+      o.slack++;
+      o.slackT = this.time;
+      any = true;
+    }
+    return any;
+  }
+
+  /** Something was done at a cell: if it is of a bidding, the work there goes on. */
+  private layerDone(key: number, build: boolean): void {
+    if (this.biddings.length === 0) return;
+    const o = this.bidOf(key, build);
+    if (!o) return;
+    o.doneT = this.time;
+    o.atT = -1000;
   }
 
   /** Has the bidding a cell is of as many at it as its share? (Asked while `fairOn` only.) */
@@ -3194,8 +3472,8 @@ export class Game {
   raise(s: Struct): void {
     const w = this.world;
     s.built = true;
-    // (A guard stand is built with what a guard wears and carries on it.)
-    if (s.kind === 'guard') s.arms[0] = 1;
+    // (A guard stand is built with what a guard wears and carries on it: and a crossbow stand likewise.)
+    if (isPost(s.kind)) s.arms[0] = 1;
     // What lay on the ground a stockpile is built on is in it from the first.
     const had: number[] = new Array(R_COUNT).fill(0);
     if (s.kind === 'yard') {
@@ -3330,6 +3608,11 @@ export class Game {
     if (changed) this.workVersion++;
   }
 
+  /** One of those who climb the rope of a lift, and are not carried by its cage: a goblin. */
+  private ropeHand(m: Mover): boolean {
+    return (m as Trader).gob === true;
+  }
+
   /** The lift whose shaft a cell is in, if it is in one. */
   private hoistOf(x: number, y: number, z: number): Struct | null {
     for (const s of this.hoists) {
@@ -3401,6 +3684,8 @@ export class Game {
    * for the cage to come, or to stop. (At the foot of the shaft there is a floor, walked on like any other.)
    */
   private cageHolds(m: Mover, tx: number, ty: number, tz: number): boolean {
+    // (A goblin waits for no cage: it goes up and down the shaft by the rope, hand over hand.)
+    if (this.ropeHand(m)) return false;
     const w = this.world;
     const to = (w.get(tx, ty, tz) & 0x7f) === HOIST, from = (w.get(m.x, m.y, m.z) & 0x7f) === HOIST;
     if (!to && !from) return false;
@@ -3493,7 +3778,7 @@ export class Game {
           moving = true;
           continue;
         }
-        if (m.tall) continue;
+        if (m.tall || this.ropeHand(m)) continue;
         const wish = this.wishOf(m);
         if (!floorless) {
           if (wish !== 1) continue;
@@ -5147,9 +5432,20 @@ export class Game {
     this.dropTask(d);
     d.wait = 0.2;
     if (!s || s.held <= 0) return;
-    s.held--;
     d.thirstAt = Infinity;
     d.dry = false;
+    // With the king, cup in hand, near by: it is drunk to him.
+    if (this.kingCup > 0 && this.time - this.cupSaid > 2.5 && d.sayT <= 0 && Math.abs(d.x + 0.5 - this.king.x) + Math.abs(d.z + 0.5 - this.king.z) < MEAD.join) {
+      this.cupSaid = this.time;
+      d.say = CHEER[this.rng.int(CHEER.length)];
+      d.sayT = 3.5;
+    }
+    this.drawCup(s);
+  }
+
+  /** A cup is drawn from a cask: one the less in it - and when that was the last, a keg is wanted. */
+  private drawCup(s: Struct): void {
+    s.held--;
     if (s.held === 0) {
       this.siteCells(s, true);
       this.events.push({ type: 'mead', what: this.total[R_MEAD] > 0 ? 'dry' : 'none' });
@@ -5157,6 +5453,104 @@ export class Game {
     }
     // (How full it is shows in how it is drawn, a quarter at a time.)
     if (s.held === 0 || s.held % (MEAD.cups / 4) === 0) this.structVersion++;
+  }
+
+  /** Why the king cannot take a cup of this cask now - or nothing, if he can. */
+  kingCupWhy(s: Struct): string {
+    if (s.kind !== 'meet' || !s.built || s.remove) return 'There is no cask there';
+    if (s.held <= 0) return 'The cask is empty';
+    if (this.kingDown > 0) return 'The king is down';
+    if (this.kingArmed) return 'Not under arms: his hands are full of shield and spear';
+    const k = this.king;
+    if (Math.abs(s.x + 0.5 - k.x) > MEAD.by || Math.abs(s.z + 0.5 - k.z) > MEAD.by || Math.abs(s.y - k.y) > 1.6) return 'The king must stand by the cask to take a cup';
+    return '';
+  }
+
+  /**
+   * The king takes a cup of mead at a cask he stands by. It lasts him a while - unless he walks off, which
+   * puts it down - and those near by who have not had theirs this day or night come and have it with him.
+   * Says why not, or nothing if he has it (or had it in his hand already).
+   */
+  kingSip(s: Struct): string {
+    if (this.kingCup > 0) return '';
+    const why = this.kingCupWhy(s);
+    if (why) return why;
+    const k = this.king;
+    this.kingWay.length = 0;
+    this.kingWi = 0;
+    this.kingDigAt = -1;
+    this.kingCup = MEAD.king;
+    this.kingCupOf = s.id;
+    this.cupX = k.x;
+    this.cupZ = k.z;
+    this.cupT = 1;
+    this.drawCup(s);
+    this.events.push({ type: 'cup', what: 'taken', n: this.cupCompany() });
+    return '';
+  }
+
+  /** He puts it down. */
+  kingCupDown(): void {
+    if (this.kingCup <= 0) return;
+    this.kingCup = 0;
+    this.kingCupOf = -1;
+    this.events.push({ type: 'cup', what: 'down', n: 0 });
+  }
+
+  /**
+   * Those near the king who have not had their cup this day or night: their time for it has come now, and
+   * what they were about is left where it is. (A guard or a crossbow dwarf leaves its post for it as it
+   * does for its own - and not while the alarm is up.) How many of them there were.
+   */
+  private cupCompany(): number {
+    const k = this.king, span = this.cupSpanNo;
+    let any = false;
+    for (const s of this.structs.values()) if (s.kind === 'meet' && s.built && !s.remove && s.held > 0 && !s.lost) any = true;
+    if (!any) return 0;
+    let n = 0;
+    for (const d of this.dwarfs) {
+      if (d.armed || d.called || d.visitor || d.stun > 0 || d.lifted > 0) continue;
+      if (Math.abs(d.x + 0.5 - k.x) > MEAD.join || Math.abs(d.z + 0.5 - k.z) > MEAD.join || Math.abs(d.y - k.y) > 2.5) continue;
+      const t = d.task;
+      if (t && (t.kind === 'drink' || t.kind === 'arm' || t.kind === 'lift')) continue;
+      // It has had its cup - this day or night, that is: one whose time was still that of the last has not.
+      const had = d.cupSpan === span && d.thirstAt === Infinity && !d.dry;
+      if (had || (d.cupSpan === span && d.thirstAt <= this.time)) continue;
+      d.cupSpan = span;
+      d.thirstAt = this.time;
+      d.drinkFail = -1000;
+      d.dry = false;
+      if (t && t.kind !== 'guard') {
+        this.dropTask(d);
+        d.wait = 0;
+      }
+      n++;
+    }
+    if (n > 0) this.workVersion++;
+    return n;
+  }
+
+  /** A step of time with a cup in the king's hand. */
+  private kingCups(dt: number): void {
+    const k = this.king;
+    // He has walked off from where he took it - or been sent off, or taken arms, or been struck down: it is put down.
+    if (Math.hypot(k.x - this.cupX, k.z - this.cupZ) > 0.3 || this.kingWalking || this.kingArmed || this.kingDown > 0) {
+      this.kingCupDown();
+      return;
+    }
+    this.kingCup -= dt;
+    if (this.kingCup <= 0) {
+      this.kingCup = 0;
+      this.kingCupOf = -1;
+      this.events.push({ type: 'cup', what: 'done', n: 0 });
+      return;
+    }
+    // Whoever comes near while he has it is of the company too.
+    this.cupT -= dt;
+    if (this.cupT <= 0) {
+      this.cupT = 1;
+      this.cupCompany();
+    }
   }
 
   /** One who went without says so, where the hold is big enough to mind - not often; and it is said to the king once a day. */
@@ -5228,7 +5622,8 @@ export class Game {
     };
     for (const d of this.dwarfs) put(d);
     if (this.visitor) put(this.visitor);
-    for (const t of this.traders) put(t);
+    // (One of a band that was struck down lies on the floor: it is stepped over.)
+    for (const t of this.traders) if (t.dead <= 0) put(t);
     // What goes before one of the tall folk, or stands beside it at its table, is in the way as it is itself.
     // What a barrow is over comes before what is only on its trader's way: of two who meet head on, each
     // keeps the cell its own barrow stands in, and the other goes round that as it does round the trader.
@@ -5399,7 +5794,7 @@ export class Game {
     for (const t of this.traders) {
       if (!near(t)) continue;
       // One who lies on the floor is stepped over.
-      if (t.state === 3) continue;
+      if (t.state === 3 || t.dead > 0) continue;
       out.push({ id: t.id, x: t.rx, y: t.ry, z: t.rz, r: t.raid ? BODY.raider : BODY.tall, kind: t.raid ? 2 : now < t.thinT ? 1 : 0 });
     }
     return out;
@@ -5879,7 +6274,7 @@ export class Game {
     for (let i = 0; i < n && !any; i++) any = gen.outdoors(keyX(path[i]), keyY(path[i]), keyZ(path[i]));
     if (!any) return null;
     const nav = this.nav;
-    nav.head = this.headOf(m);
+    this.fit(m);
     const out: number[] = [], via: number[] = [];
     let cx = m.x, cy = m.y, cz = m.z, i = -1;
     const open = (k: number): boolean => gen.outdoors(keyX(k), keyY(k), keyZ(k));
@@ -5927,7 +6322,7 @@ export class Game {
       ax = cx + 0.5 + via[via.length - 2];
       az = cz + 0.5 + via[via.length - 1];
     }
-    nav.head = 2;
+    this.unfit();
     path.length = 0;
     for (const k of out) path.push(k);
     return via;
@@ -5978,9 +6373,9 @@ export class Game {
   /** Can a mover take the step from one cell to the next as things are, with nothing to put up first? */
   private canGo(m: Mover, x: number, y: number, z: number, tx: number, ty: number, tz: number): boolean {
     const nav = this.nav;
-    nav.head = this.headOf(m);
+    this.fit(m);
     const ok = nav.canStep(x, y, z, tx, ty, tz) && nav.rungFor(x, y, z, tx, ty, tz) < 0;
-    nav.head = 2;
+    this.unfit();
     return ok;
   }
 
@@ -5990,7 +6385,11 @@ export class Game {
    */
   private beginStep(m: Mover, tx: number, ty: number, tz: number, squeeze: boolean): void {
     const from = cellKey(m.x, m.y, m.z);
-    if (this.occ.get(from) === m) this.occ.delete(from);
+    if (this.occ.get(from) === m) {
+      this.occ.delete(from);
+      // (One it stood in one place with, as the two of a lift do, is there still.)
+      if (!m.tall) for (const o of this.dwarfs) if (o !== m && o.x === m.x && o.y === m.y && o.z === m.z) this.occ.set(from, o);
+    }
     const vertical = tx === m.x && tz === m.z;
     // Where in the cell it makes for: on a way that runs straight, out of doors, that need not be the
     // middle of it - but it is, where somebody near would be too near.
@@ -6058,6 +6457,7 @@ export class Game {
    */
   private exchange(a: Mover, b: Mover): boolean {
     if (a.md > 0 || !this.movable(b)) return false;
+    if (this.shares(a) || this.shares(b)) return false;
     // (Each from the middle of its cell: one left standing off it moves there first.)
     if (a.ex !== 0 || a.ez !== 0 || b.ex !== 0 || b.ez !== 0) return false;
     // Not with the same one again, straight away: once is passing, twice is dancing.
@@ -6121,9 +6521,9 @@ export class Game {
       // (Whatever has been looked for in this step of time already: this is one short look, and there is no doing without it.)
       const end = path[path.length - 1];
       const nav = this.nav;
-      nav.head = this.headOf(m);
+      this.fit(m);
       const f = now === end ? null : nav.pathTo(m.x, m.y, m.z, keyX(end), keyY(end), keyZ(end), false, 4000);
-      nav.head = 2;
+      this.unfit();
       this.searchNodes += nav.lastNodes;
       m.path = f ? f.path : [];
       m.pi = 0;
@@ -6153,7 +6553,7 @@ export class Game {
     if (!m.tall && this.time - m.roundT < DWARF.roundEvery) return null;
     const end = m.path[m.path.length - 1];
     const nav = this.nav;
-    nav.head = this.headOf(m);
+    this.fit(m);
     // Whoever stands there counts as standing still, whatever they are about - and all of them: one behind a barrow is three cells long.
     const cells = this.cellsOf(o, this.cellsB);
     const added: number[] = [];
@@ -6180,7 +6580,7 @@ export class Game {
       if (f && f.path.length > 0 && f.path.length <= path.length - m.pi + most && !cells.some((c) => f.path.includes(c))) out = f.path;
     }
     for (const c of added) nav.busy.delete(c);
-    nav.head = 2;
+    this.unfit();
     // A way that begins by running into somebody else who stands there is no way round. (The tall folk are let by.)
     if (out && !m.tall) {
       for (let i = 0; i < out.length && i < 4; i++) {
@@ -6389,11 +6789,13 @@ export class Game {
    * is not waiting, or comes round on itself further along: then it is a line, and is waited in.
    */
   private ringOf(m: Mover, o: Mover): Mover[] | null {
-    if (m.tall || m.md > 0 || m.pi >= m.path.length) return null;
+    // (Goblins make rings among themselves like anybody, where some go in as others come out. The rest of the tall folk go by other ways.)
+    const big = (e: Mover): boolean => (this.ropeHand(m) ? !this.ropeHand(e) : e.tall);
+    if (big(m) || m.md > 0 || m.pi >= m.path.length) return null;
     const ring: Mover[] = [m];
     let e = o;
     for (;;) {
-      if (ring.length > 5 || e.tall || e === this.kingM || e.md > 0 || e.pi >= e.path.length) return null;
+      if (ring.length > 5 || big(e) || e === this.kingM || e.md > 0 || e.pi >= e.path.length) return null;
       ring.push(e);
       const k = e.path[e.pi];
       const next = this.inWay(e, keyX(k), keyY(k), keyZ(k));
@@ -6417,7 +6819,7 @@ export class Game {
     // and when all have stepped, no two of them are in each other.
     for (let i = 0; i < n; i++) {
       const a = ring[i];
-      if (a.pass !== -1 || !this.movable(a) || a.ex !== 0 || a.ez !== 0) return false;
+      if (a.pass !== -1 || !this.movable(a) || a.ex !== 0 || a.ez !== 0 || this.shares(a)) return false;
       const t = (a as Dwarf).task;
       if (t && t.kind === 'lift') return false;
       const k = a.path[a.pi];
@@ -6434,8 +6836,16 @@ export class Game {
         const kb = ring[j].path[ring[j].pi];
         if (kb === k || kb === k + 65536 || kb === k - 65536) return false;
       }
-      // (Two keep each to its right as they turn: not beside others who are squeezing past each other.)
+      // (Two keep each to its right as they turn: not beside others who are squeezing past each other - nor,
+      // across a corner, into the cell beside it where somebody stands, or is only just leaving.)
       if (n === 2) {
+        if (tx !== a.x && tz !== a.z) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const c1 = this.occ.get(cellKey(a.x, a.y + dy, tz)), c2 = this.occ.get(cellKey(tx, a.y + dy, a.z));
+            if ((c1 && !ring.includes(c1)) || (c2 && !ring.includes(c2))) return false;
+          }
+          if (this.stillIn(a.x, tz, a.y, ty) || this.stillIn(tx, a.z, a.y, ty)) return false;
+        }
         for (let s = 0; s < AROUND.length; s += 2) {
           for (let dy = -1; dy <= 1; dy++) {
             const b = this.occ.get(cellKey(a.x + AROUND[s], a.y + dy, a.z + AROUND[s + 1]));
@@ -6522,7 +6932,9 @@ export class Game {
     // (One of the block, out of doors, is as the king is: it keeps its place, and is gone round.)
     const king = o === this.kingM || (!o.tall && (o as Dwarf).free);
     // One behind a barrow is three cells long, and the king is the king: there is no changing places with either.
-    const long = m.tall || o.tall || king;
+    // (Two goblins wheel nothing, and are of one band: they change places like anybody - at the foot of a
+    // rope, or in a doorway, where one is going in as the other comes out with its sack.)
+    const long = (m.tall || o.tall || king) && !(this.ropeHand(m) && this.ropeHand(o));
     // How long it stands before it thinks again: not all of a line at the same moment.
     const patience = DWARF.patience + (m.id % 5);
     if (!long && going) {
@@ -6649,6 +7061,11 @@ export class Game {
     if (isVoid(id)) return true;
     // What something stands on is left alone.
     if (this.structAt.has(key + 65536)) return false;
+    // A layer at a time: what lies further in waits its turn. (What has come down, and what the dwarfs marked of themselves, has none.)
+    if (LAYER.on && this.biddings.length > 0 && !this.rubbleOnly && !this.fallenMarks.has(key) && !this.seamMarks.has(key)) {
+      const o = this.bidOf(key, false);
+      if (o && !this.layerOk(o, key, y)) return false;
+    }
     // What the dwarfs marked of themselves is dug only while that brings nothing down.
     if (this.seamMarks.size > 0 && this.seamMarks.has(key)) {
       let safe = this.seamMemo.get(key);
@@ -6684,6 +7101,13 @@ export class Game {
    */
   private held(x: number, y: number, z: number): boolean {
     const key = cellKey(x, y, z);
+    // (Where the king's bidding is taken a layer at a time, that order is the rule: the rock over a layer's
+    // foot is of the layers behind it, and is got at from ladders when their turn comes. Only where the
+    // order has been let go - there are no ladders to be had - is rock kept to climb by, as of old.)
+    if (LAYER.on && this.biddings.length > 0) {
+      const o = this.bidOf(key, false);
+      if (o && o.shells && o.slack === 0 && o.depth!.has(key)) return false;
+    }
     const known = this.heldMemo.get(key);
     if (known !== undefined) return known;
     const w = this.world, dig = w.dig;
@@ -7298,6 +7722,7 @@ export class Game {
 
   /** It goes to the stores for ladders. */
   private fetchLadders(d: Dwarf): void {
+    this.rigFetchAt = this.time;
     const n = Math.min(DWARF.ladders, this.avail(R_LADDER));
     // A full pack has no room for a ladder: so much of what it carries is set down where it stands, to be
     // carried in later. (It keeps its load while it works - and would else come for ladders in vain, for ever.)
@@ -7593,6 +8018,11 @@ export class Game {
     const plan = this.builds.get(key);
     if (plan) {
       if (!this.canPlace(plan, x, y, z)) return 0;
+      // From what it is built on outwards, and the lowest first.
+      if (LAYER.on && this.biddings.length > 0) {
+        const o = this.bidOf(key, true);
+        if (o && !this.layerOk(o, key, y)) return 0;
+      }
       for (const [kind, n] of pieceCost(plan.piece, plan.id)) if (d.pack[kind] + this.avail(kind) < n) return 0;
       return 2;
     }
@@ -8029,6 +8459,7 @@ export class Game {
       // Enough looking has been done for this step of time: next time, then.
       if (this.searchNodes >= SEARCH_BUDGET) return;
       this.seeker = d;
+      this.gated = false;
       // Every fourth try it looks all round, in case what is nearest as the crow flies cannot be got at.
       // Work that others have in hand will not be found by looking further afield: then it is done less often.
       const wide = d.fails % 4 === 3 && (!d.sawBusy || d.fails % 12 === 11);
@@ -8063,12 +8494,22 @@ export class Game {
         }
       }
       if (!f) f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
+      // (Before it turns to coal and ore of its own finding: what the king has bidden, and only the order of
+      // the layers keeps it from - or those who wait would dig at the seams for ever, and never at that.)
+      if (!f && bidden && !this.sawBusy && this.gated && this.loosen() && this.searchNodes < SEARCH_BUDGET) {
+        f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
+      }
       this.noSeams = false;
       if (!f && bidden) {
         const busy = this.sawBusy;
         d.bidFail = this.time;
         f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
         this.sawBusy = this.sawBusy || busy;
+      }
+      // Nothing, nobody seen at any, and work passed over because it was not its turn: where that has
+      // stood still a while the order is let go a step, and it looks once more.
+      if (!f && !this.sawBusy && this.gated && this.loosen() && this.searchNodes < SEARCH_BUDGET) {
+        f = this.wayTo(d, this.goalJob, 'job', w.dig, this.sites, d.fails % 3, wide, true);
       }
       d.sawBusy = this.sawBusy;
       // The way there is by a ladder or a narrow place that enough are on their way through already: one
@@ -8150,8 +8591,8 @@ export class Game {
       // (And one who has come back with ladders for it goes on with it.)
       if ((this.time - this.wayWant < 12 || (this.wayPlan !== null && this.time - this.wayPlanAt < 120 && d.pack[R_LADDER] > 0)) && this.ladderWay(d)) return;
       d.fails++;
-      // Work that another dwarf has in hand is not work that cannot be got at.
-      d.lost = this.sawBusy ? 0 : d.lost + 1;
+      // Work that another dwarf has in hand is not work that cannot be got at: nor is work that waits its turn.
+      d.lost = this.sawBusy || this.gated ? 0 : d.lost + 1;
     }
     d.seen = this.workVersion;
     d.seenAt = this.time;
@@ -8588,7 +9029,9 @@ export class Game {
     if (plan) for (const p of plan) if (keyX(p) === x && keyZ(p) === z) way = true;
     // (When ladders are short, work near by does not keep one up that leads to none of it.)
     const short = this.time - this.ladderShort < 60;
-    if (way || this.onRungs(rungs, null) || (!short && (w.dig.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3) || this.sites.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3)))) {
+    // (Nor does it keep one up that stands where a piece is to be set, once nothing else there can be: it is in the way.)
+    const inWay = this.rungInWay(rungs);
+    if (way || this.onRungs(rungs, null) || (!short && !inWay && (w.dig.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3) || this.sites.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3)))) {
       this.rungUse.set(pick, this.time);
       return;
     }
@@ -8614,6 +9057,24 @@ export class Game {
     this.unrigAt = this.time;
     this.planVersion++;
     this.workVersion++;
+  }
+
+  /**
+   * Does a ladder of the dwarfs' own stand in the way of what is to be built: in a cell a piece is
+   * planned for, with no piece near it left that could be set as things are - and nothing to dig there?
+   */
+  private rungInWay(rungs: number[]): boolean {
+    let own = false;
+    for (const k of rungs) if (this.builds.has(k)) own = true;
+    if (!own) return false;
+    const x = keyX(rungs[0]), y = keyY(rungs[0]), z = keyZ(rungs[0]), top = y + rungs.length - 1;
+    if (this.world.dig.any(x - 3, y - 12, z - 3, x + 3, top + 12, z + 3)) return false;
+    for (const [k, plan] of this.builds) {
+      const px = keyX(k), py = keyY(k), pz = keyZ(k);
+      if (px < x - 3 || px > x + 3 || pz < z - 3 || pz > z + 3 || py < y - 12 || py > top + 12) continue;
+      if (this.canPlace(plan, px, py, pz)) return false;
+    }
+    return true;
   }
 
   /**
@@ -8770,6 +9231,7 @@ export class Game {
     const id = w.real(x, y, z);
     w.dig.set(x, y, z, false);
     this.removals.delete(key);
+    this.layerDone(key, false);
     // (Dug by the king himself, it is nobody's any more: whoever was coming for it finds it gone.)
     if (!d || this.claims.get(key) === d.id) this.claims.delete(key);
     if ((id & 0x7f) === CAVERN) {
@@ -9060,6 +9522,7 @@ export class Game {
       }
       this.builds.delete(key);
       this.sites.set(x, y, z, false);
+      this.layerDone(key, true);
       const was = this.world.get(x, y, z);
       if (solid) this.world.set(x, y, z, plan.id);
       else {
@@ -9664,7 +10127,13 @@ export class Game {
     const ease = Math.min(1, dt * 10);
     m.lx += (m.sx - m.lx) * ease;
     m.lz += (m.sz - m.lz) * ease;
-    if (m.sx === 0 && m.sz === 0 && Math.abs(m.lx) + Math.abs(m.lz) < 0.004) m.lx = m.lz = 0;
+    if (m.sx === 0 && m.sz === 0) {
+      if (Math.abs(m.lx) + Math.abs(m.lz) < 0.004) m.lx = m.lz = 0;
+    } else if (Math.abs(m.sx - m.lx) + Math.abs(m.sz - m.lz) < 0.03) {
+      // (The last of it at once: two who meet at a run are past each other before it has all crept in.)
+      m.lx = m.sx;
+      m.lz = m.sz;
+    }
     // One who squeezes by turns to face the other, back to the wall: a dwarf is broader than it is deep.
     let want = 0;
     if (!m.tall) {
@@ -9796,6 +10265,21 @@ export class Game {
     }
     d.pi++;
     this.beginStep(d, tx, ty, tz, false);
+    // One who has let another down from its shoulders, and goes up a step while that one is up there still,
+    // comes to the height it is at: they lean out of each other's way, as two do who slip past each other.
+    if (ty > d.fy && (tx !== d.fx || tz !== d.fz) && d.pass === -1) {
+      for (const e of this.dwarfs) {
+        if (e === d || e.lifted < 0.3 || e.up > 0 || e.md > 0 || e.pass !== -1 || e.x !== d.fx || e.y !== d.fy || e.z !== d.fz) continue;
+        const l = Math.hypot(tx - d.fx, tz - d.fz), px = (-(tz - d.fz) / l) * DWARF.aside, pz = ((tx - d.fx) / l) * DWARF.aside;
+        d.pass = e.id;
+        d.sx = px;
+        d.sz = pz;
+        e.pass = d.id;
+        e.sx = -px;
+        e.sz = -pz;
+        break;
+      }
+    }
     // The last step of one who comes to lift another: up the other goes, as this one steps in under it.
     const t = d.task;
     if (t && t.kind === 'lift' && d.pi >= d.path.length) {
@@ -9808,12 +10292,31 @@ export class Game {
     }
   }
 
+  /**
+   * Does somebody else stand in the very cell this one does? So do the two of a lift, until they have stepped
+   * apart - and only one of them is known to be there: whoever took its place would be in the other.
+   */
+  private shares(m: Mover): boolean {
+    if (m.tall) return false;
+    for (const o of this.dwarfs) if (o !== m && o.x === m.x && o.y === m.y && o.z === m.z) return true;
+    return false;
+  }
+
+  /** Does somebody still stand under one who has been lifted? */
+  private stoodOn(d: Dwarf): boolean {
+    for (const o of this.dwarfs) {
+      if (o !== d && o.up === 0 && o.lifted < 0.02 && o.ry - d.ry > -0.6 && o.ry - d.ry < 1.1 && Math.hypot(o.rx - d.rx, o.rz - d.rz) < 0.5) return true;
+    }
+    return false;
+  }
+
   private updateDwarf(d: Dwarf, dt: number): void {
     d.ox = d.rx;
     d.oy = d.ry;
     d.oz = d.rz;
-    // Up on another's shoulders quickly; down again more slowly, while the one below steps out from under.
-    d.lifted += (d.up - d.lifted) * Math.min(1, dt * (d.up > d.lifted ? 7 : 4));
+    // Up on another's shoulders quickly; down again more slowly, once the one below is stepping out from
+    // under - not before: it would come down through it.
+    if (d.up >= d.lifted || d.lifted < 0.02 || !this.stoodOn(d)) d.lifted += (d.up - d.lifted) * Math.min(1, dt * (d.up > d.lifted ? 7 : 4));
     if (d.sayT > 0) d.sayT -= dt;
     if (d.stun > 0) {
       d.stun -= dt;
@@ -10238,6 +10741,20 @@ export class Game {
   }
 
   /**
+   * The pathfinder, made ready for one mover: the room it wants over its head - and for a goblin, the
+   * ropes of the lifts as ways up and down. `unfit` puts it back as the dwarfs have it.
+   */
+  private fit(m: Mover): void {
+    this.nav.head = this.headOf(m);
+    this.nav.ropes = this.ropeHand(m);
+  }
+
+  private unfit(): void {
+    this.nav.head = 2;
+    this.nav.ropes = false;
+  }
+
+  /**
    * The king is sent somewhere on foot, by the one who looks on from above: to a cell, and to the place in
    * it that was pointed at (`px`, `pz`), if one was. `ang`: which way the block is to face when it stands
    * there - not a number for the way it gets there (or, with the shields up, the way it faces now: a wall
@@ -10545,7 +11062,18 @@ export class Game {
         this.ranks();
         // Facing the way he came out, until he is sent somewhere.
         if (this.unitAim !== this.unitAim && this.kingWi >= this.kingWay.length) this.unitAng = Math.atan2(-Math.sin(k.face), -Math.cos(k.face));
-      } else this.unform();
+      } else {
+        // Under the mountain again: the shields come down, and stay down until they are bidden up again.
+        if (this.wall) {
+          this.wall = false;
+          this.line = false;
+          this.jabAsk = false;
+          this.jabHeld = false;
+          this.events.push({ type: 'wall', on: false, line: false });
+          this.structVersion++;
+        }
+        this.unform();
+      }
     }
     if (this.formed && this.ranked !== this.bandOf().reduce((n, d) => n + (d.free ? 1 : 0), 0)) this.ranks();
     if (this.kingDown > 0) {
@@ -11186,6 +11714,15 @@ export class Game {
     }
     t.hp = 0;
     t.dead = WAR.lie;
+    // It lies where it fell, in nobody's way: whoever comes by steps over it.
+    t.md = 0;
+    t.mt = 0;
+    t.pass = -1;
+    t.path = [];
+    t.pi = 0;
+    this.unclaim(t);
+    const at = cellKey(t.x, t.y, t.z);
+    if (this.occ.get(at) === t) this.occ.delete(at);
     t.foe = -1;
     t.say = '';
     t.sayT = 0;
@@ -11266,9 +11803,9 @@ export class Game {
     t.aim = -1;
     if (t.state === 5) {
       const at = t.gob ? this.gobPost(t.spot) : this.raidPost(t.spot);
-      this.nav.head = this.headOf(t);
+      this.fit(t);
       const f = this.nav.pathTo(t.x, t.y, t.z, at[0], at[1], at[2], false, 30000);
-      this.nav.head = 2;
+      this.unfit();
       if (f) this.go(t, f.path);
       else this.raidOut(t);
     } else if (t.state === 7) {
@@ -11279,9 +11816,9 @@ export class Game {
     else if (t.state === 13) this.leave(t);
     else if ((t.state === 11 || t.state === 12) && t.home >= 0) {
       // Back to its place by the fire.
-      this.nav.head = this.headOf(t);
+      this.fit(t);
       const f = this.nav.pathTo(t.x, t.y, t.z, keyX(t.home), keyY(t.home), keyZ(t.home), true, 8000);
-      this.nav.head = 2;
+      this.unfit();
       this.go(t, f ? f.path : []);
     } else this.go(t, [], false);
   }
@@ -11326,9 +11863,9 @@ export class Game {
     // Not near enough yet: up to it.
     if (t.pi >= t.path.length || this.time - t.frayT > 0.8) {
       t.frayT = this.time;
-      this.nav.head = this.headOf(t);
+      this.fit(t);
       const f = this.nav.pathTo(t.x, t.y, t.z, m.x, m.y, m.z, true, 6000);
-      this.nav.head = 2;
+      this.unfit();
       if (!f || f.path.length === 0) {
         // No way to it: it lets it be.
         if (!f) {
@@ -11682,6 +12219,7 @@ export class Game {
       for (let dz = -r; dz <= r && !spot; dz++) for (let dx = -r; dx <= r && !spot; dx++) {
         if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
         const x = cx + dx, z = cz + dz, y = gen.heightAt(x, z);
+        if (Math.hypot(x - GATE_X, z - GATE_Z) < CAMP.far) continue;
         if (this.firePlace(x, y, z)) spot = [x, y, z];
       }
     }
@@ -11815,9 +12353,9 @@ export class Game {
     t.door = -1;
     const ex = side ? WX - 4 : 3, ez = c ? c.z : Math.max(t.z, GATE_Z + 6);
     const to = this.nav.nearestStand(ex, this.world.gen.heightAt(ex, ez), ez, 6);
-    this.nav.head = this.headOf(t);
+    this.fit(t);
     const f = to ? this.nav.pathTo(t.x, t.y, t.z, to[0], to[1], to[2], false, 90000) : null;
-    this.nav.head = 2;
+    this.unfit();
     if (f) this.go(t, f.path, false);
     else this.go(t, this.wayOut(t, side), false);
   }
@@ -11869,9 +12407,9 @@ export class Game {
     t.hit -= dt;
     if (t.hit > 0) return true;
     const at = c.gob ? this.gobPost(t.spot) : this.raidPost(t.spot);
-    this.nav.head = this.headOf(t);
+    this.fit(t);
     const f = this.nav.pathTo(t.x, t.y, t.z, at[0], at[1], at[2], false, 60000);
-    this.nav.head = 2;
+    this.unfit();
     if (!f) {
       // (No way down from here: it looks again in a while.)
       t.hit = 6;
@@ -11967,14 +12505,18 @@ export class Game {
     t.job = 5;
     t.door = s.id;
     t.hit -= dt;
+    let blow = false;
     if (t.hit <= 0) {
       t.hit = RAID.bangEvery * (0.8 + this.rng.next() * 0.4);
+      blow = true;
       this.events.push({ type: 'blow', x: s.x, y: s.y + 1, z: s.z, what: 'gate' });
     }
     const holds = s.kind === 'door' ? DOORS.holds.door : s.kind === 'ingate' ? DOORS.holds.ingate : 0;
     if (holds <= 0) return;
-    s.hurt += dt;
-    if (s.hurt < holds) return;
+    // (A plank door stands so many blows of those who rob, and no more: the small folk wear it down by being at it.)
+    if (s.kind === 'door' && !t.gob) s.hurt += blow ? holds / RAID.hits : 0;
+    else s.hurt += dt;
+    if (s.hurt < holds - 1e-6) return;
     s.hurt = 0;
     s.broken = true;
     s.on = false;
@@ -11985,16 +12527,18 @@ export class Game {
 
   // ---- guards ----------------------------------------------------------------------------------------------
   //
-  // While the dwarfs keep the gate, a dwarf is posted at every guard stand: it takes the armour, the halberd
-  // and the crossbow off it, and stands by it. With a guard on duty the gate stands open day and night. When
-  // one of a band that has left its fire comes within sight of the way in, the gate is shut - a guard runs
-  // to it, if one is near - and every guard goes up to a place over the gate, if there is one it can get to
-  // and see the ground before the gate from, and shoots: a bolt, and a while to span the bow again. Whoever
-  // of them gets in under the mountain is gone for with the halberd. When it has been quiet for a little, the
-  // gate is opened again.
+  // While the dwarfs keep the gate, a dwarf is posted at every guard stand - it takes the armour and the
+  // halberd off it, and stands by it - and at every crossbow stand: it takes the ring mail, the crossbow and
+  // the quiver, and sits on the bench. With a guard on duty the gate stands open day and night. When one of
+  // a band that has left its fire comes within sight of the way in, the alarm is given: the gate is shut - a
+  // guard runs to it - and the guards hold it; every crossbow dwarf goes to a wall with battlements, if there
+  // is one it can get to, and shoots from there: a bolt, and a while to span the bow again. Whoever of them
+  // gets in under the mountain is gone for with the halberd. When it has been quiet for a little, the guards
+  // open the gate again. By day and by night each of the watch leaves its post once for its cup of mead.
 
-  /** How many guards are at their posts, with their arms on. */
+  /** How many guards are at their posts, with their arms on: and how many crossbow dwarfs. */
   guards = 0;
+  bowmen = 0;
   /** Somebody of a band is in sight of the way in - or was, a moment ago. */
   alarm = false;
   private alarmAt = -1000;
@@ -12019,9 +12563,9 @@ export class Game {
   /** The guards, once a second: who is posted where; whether anybody is coming; and the gate. */
   private tendGuards(): void {
     const want = this.gateKept && this.gateLevel > 0;
-    let on = 0;
+    let on = 0, bows = 0;
     for (const s of this.structs.values()) {
-      if (s.kind !== 'guard') continue;
+      if (!isPost(s.kind)) continue;
       let g = s.keeper >= 0 ? this.byId(s.keeper) : null;
       if (g && g.stand !== s.id) g = null;
       if (!g) s.keeper = -1;
@@ -12038,12 +12582,14 @@ export class Game {
           continue;
         }
         if (g.guard && g.stun <= 0) on++;
-        // (Knocked down, or called off to the gate: it takes its post up again.)
+        if (g.bow && g.stun <= 0) bows++;
+        // (Knocked down, or called off to the gate: it takes its post up again. So it does when it has had its cup -
+        // or at once, if the alarm is given while it is gone for it.)
         const t = g.task;
-        if (g.stun <= 0 && (!t || (t.kind !== 'guard' && t.kind !== 'gate'))) {
+        if (g.stun <= 0 && (!t || (t.kind !== 'guard' && t.kind !== 'gate' && !(t.kind === 'drink' && !this.alarm)))) {
           this.dropTask(g);
           if (g.load > 0) this.unload(g);
-          g.task = { kind: 'guard', cell: -1, need: null, stage: g.guard ? 1 : 0, who: s.id };
+          g.task = { kind: 'guard', cell: -1, need: null, stage: g.guard || g.bow ? 1 : 0, who: s.id };
           g.wait = 0;
           this.go(g, []);
         }
@@ -12090,9 +12636,10 @@ export class Game {
     for (const d of this.dwarfs) {
       if (d.stand < 0) continue;
       const s = this.structs.get(d.stand);
-      if (s && s.kind === 'guard' && s.keeper === d.id) continue;
+      if (s && isPost(s.kind) && s.keeper === d.id) continue;
       d.stand = -1;
       d.guard = false;
+      d.bow = false;
       d.perch = -1;
       d.mark = -1;
       if (d.task && d.task.kind === 'guard') this.dropTask(d);
@@ -12103,9 +12650,13 @@ export class Game {
       this.guards = on;
       this.structVersion++;
     }
-    // Whom they see.
+    if (bows !== this.bowmen) {
+      this.bowmen = bows;
+      this.structVersion++;
+    }
+    // Whom they see: a guard gives the alarm, or a crossbow dwarf. (The gate is the guards' to shut and to open.)
     let seen = false, inside = false;
-    if (on > 0) {
+    if (on + bows > 0) {
       const gx = this.doorX, gz = GATE_Z;
       for (const t of this.traders) {
         if (!this.hostile(t)) continue;
@@ -12115,15 +12666,45 @@ export class Game {
       }
     }
     if (seen) this.alarmAt = this.time;
-    const alarm = on > 0 && this.time - this.alarmAt <= GUARD.calm;
+    const alarm = on + bows > 0 && this.time - this.alarmAt <= GUARD.calm;
     if (alarm !== this.alarm) {
       this.alarm = alarm;
+      this.crenelsAt = -1000;
       this.events.push({ type: 'guard', what: alarm ? 'alarm' : 'clear', name: '' });
       // Quiet again: the gate the guards shut is opened.
       if (!alarm && this.gateShut && this.gateBy === 2 && !this.gateBroken) this.gateWant = 0;
     }
     // Somebody coming, and the gate open: shut it in their faces, while none of them is in yet.
-    if (alarm && seen && !inside && !this.gateShut && this.gateLevel > 0 && !this.gateBroken && !this.gateDown && this.gateWant !== 1) this.gateWant = 1;
+    if (alarm && on > 0 && seen && !inside && !this.gateShut && this.gateLevel > 0 && !this.gateBroken && !this.gateDown && this.gateWant !== 1) this.gateWant = 1;
+  }
+
+  /** How far a crossbow dwarf shoots from where it stands: so many cells, and one more for every cell above the ground, up to so many more. */
+  bowReach(y: number): number {
+    return GUARD.range + Math.min(GUARD.rise, Math.max(0, y - GROUND));
+  }
+
+  private crenels: number[] = [];
+  private crenelsAt = -1000;
+
+  /** Every place to stand behind a battlement, anywhere about the gate: looked for afresh now and then. */
+  private battlements(): number[] {
+    if (this.time - this.crenelsAt < 10) return this.crenels;
+    this.crenelsAt = this.time;
+    const w = this.world, nav = this.nav, gx = Math.floor(this.doorX);
+    const seen = new Set<number>();
+    for (let y = GROUND; y <= GROUND + GUARD.wallUp; y++) {
+      for (let z = GATE_Z - 10; z <= GATE_Z + GUARD.wallOut; z++) {
+        for (let x = Math.max(1, gx - GUARD.wallOut); x <= Math.min(WX - 2, gx + GUARD.wallOut); x++) {
+          if (plain(w.get(x, y, z) & 0x7f) !== CRENEL) continue;
+          for (let i = 0; i < 4; i++) {
+            const px = x + SIDE_X[i], pz = z + SIDE_Z[i];
+            if (nav.stands(px, y, pz)) seen.add(cellKey(px, y, pz));
+          }
+        }
+      }
+    }
+    this.crenels = [...seen];
+    return this.crenels;
   }
 
   /** Is there a clear line from one point to another: nothing in it but air - and battlements, which are looked over and shot over? */
@@ -12145,18 +12726,31 @@ export class Game {
   }
 
   /**
-   * Where a guard that stands in this cell shoots from, at something over there: its eye - leant out as
-   * far as the edge of its ledge, or of the battlement before it, towards what it shoots at.
+   * Where a crossbow dwarf that stands in this cell shoots from, at something over there: its eye - leant
+   * out over the edge of its ledge, or right over the battlement before it, towards what it shoots at. (Over
+   * a battlement it sees down the face of the wall: whoever is at the foot of it is not safe there.)
    */
   private eyeAt(x: number, y: number, z: number, tx: number, tz: number): [number, number, number] {
     const ex = x + 0.5, ey = y + 1.15, ez = z + 0.5;
     const dx = tx - ex, dz = tz - ez, l = Math.hypot(dx, dz);
     if (l < 0.01) return [ex, ey, ez];
+    // A battlement before it, on the side its mark is: it leans straight out over that, to just past its far
+    // edge - and along it towards the mark, as far as its own place goes. From there it sees all the foot of the wall.
+    const zFirst = Math.abs(dz) >= Math.abs(dx);
+    for (let i = 0; i < 2; i++) {
+      const alongZ = i === 0 ? zFirst : !zFirst;
+      const s = Math.sign(alongZ ? dz : dx);
+      if (s === 0) continue;
+      const fb = this.world.get(x + (alongZ ? 0 : s), y, z + (alongZ ? s : 0)) & 0x7f;
+      if (fb < 16 || plain(fb) !== CRENEL) continue;
+      const side = Math.max(-0.45, Math.min(0.45, alongZ ? dx : dz));
+      return alongZ ? [ex + side, ey, ez + s * 1.52] : [ex + s * 1.52, ey, ez + side];
+    }
     // Out to the far edge of the next cell that way, if there is nothing there but air or a battlement.
     const sx = Math.abs(dx) > Math.abs(dz) * 0.5 ? Math.sign(dx) : 0, sz = Math.abs(dz) > Math.abs(dx) * 0.5 ? Math.sign(dz) : 0;
     const id = this.world.get(x + sx, y, z + sz), b = id & 0x7f;
     if (!(b < 16 ? b !== GATE_SHUT : plain(b) === CRENEL)) return [ex, ey, ez];
-    const lean = 0.95;
+    const lean = b >= 16 ? 1.48 : 0.95;
     return [ex + (dx / l) * lean, ey, ez + (dz / l) * lean];
   }
 
@@ -12167,9 +12761,10 @@ export class Game {
   }
 
   /**
-   * A place over the gate for a guard to shoot from: somewhere to stand up there - a ledge, a balcony cut
-   * in the face of the cliff, the top of a wall - that it can get to, that no other guard has, and from
-   * which the ground before the gate is seen. Or -1.
+   * A place for a crossbow dwarf to shoot from: behind a battlement - on a balcony cut in the face of the
+   * cliff, on the top of a wall - that it can get to and no other has; first of all one from which the
+   * ground before the gate is seen, within its reach. Where there is no battlement anywhere, a bare ledge
+   * over the gate that sees the ground before it will do. Or -1.
    */
   private findPerch(d: Dwarf): number {
     const nav = this.nav, gx = Math.floor(this.doorX);
@@ -12177,21 +12772,31 @@ export class Game {
     for (const o of this.dwarfs) if (o !== d && o.perch >= 0) taken.add(o.perch);
     const aims: [number, number, number][] = [[this.doorX, GROUND + 1, GATE_Z + 1.5], [this.doorX, GROUND + 1, GATE_Z + 5.5], [this.doorX - 3, GROUND + 1, GATE_Z + 4.5], [this.doorX + 3, GROUND + 1, GATE_Z + 4.5]];
     const found: { k: number; s: number }[] = [];
-    for (let y = GROUND + 2; y <= GROUND + GUARD.perch; y++) {
-      for (let z = GATE_Z - 4; z <= GATE_Z + 3; z++) {
-        for (let x = gx - 8; x <= gx + 8; x++) {
-          if (!nav.stands(x, y, z)) continue;
-          const k = cellKey(x, y, z);
-          if (taken.has(k) || this.structAt.has(k)) continue;
-          let sees = 0;
-          for (const a of aims) if (this.shotAt(x, y, z, a[0], a[1], a[2])) sees++;
-          if (sees === 0) continue;
-          found.push({ k, s: Math.abs(x + 0.5 - this.doorX) + (y - GROUND) * 0.6 + Math.abs(z - GATE_Z) - sees * 2 });
+    const walls = this.battlements();
+    for (const k of walls) {
+      if (taken.has(k) || this.structAt.has(k)) continue;
+      const x = keyX(k), y = keyY(k), z = keyZ(k), far = this.bowReach(y);
+      let sees = 0;
+      for (const a of aims) if (Math.hypot(a[0] - x - 0.5, a[2] - z - 0.5) <= far && this.shotAt(x, y, z, a[0], a[1], a[2])) sees++;
+      found.push({ k, s: Math.abs(x + 0.5 - this.doorX) + (y - GROUND) * 0.6 + Math.abs(z - GATE_Z) - sees * 12 });
+    }
+    if (walls.length === 0) {
+      for (let y = GROUND + 2; y <= GROUND + GUARD.perch; y++) {
+        for (let z = GATE_Z - 4; z <= GATE_Z + 3; z++) {
+          for (let x = gx - 8; x <= gx + 8; x++) {
+            if (!nav.stands(x, y, z)) continue;
+            const k = cellKey(x, y, z);
+            if (taken.has(k) || this.structAt.has(k)) continue;
+            let sees = 0;
+            for (const a of aims) if (this.shotAt(x, y, z, a[0], a[1], a[2])) sees++;
+            if (sees === 0) continue;
+            found.push({ k, s: Math.abs(x + 0.5 - this.doorX) + (y - GROUND) * 0.6 + Math.abs(z - GATE_Z) - sees * 2 });
+          }
         }
       }
     }
     found.sort((a, b) => a.s - b.s);
-    for (let i = 0; i < found.length && i < 5; i++) {
+    for (let i = 0; i < found.length && i < 6; i++) {
       const k = found[i].k;
       if (cellKey(d.x, d.y, d.z) === k) return k;
       const f = nav.pathTo(d.x, d.y, d.z, keyX(k), keyY(k), keyZ(k), false, 20000);
@@ -12216,10 +12821,11 @@ export class Game {
   /** A guard gives its arms back to its stand - or, where that is gone, lays them by - and is a dwarf like another again. */
   private standDown(d: Dwarf, s: Struct | null): void {
     d.guard = false;
+    d.bow = false;
     d.stand = -1;
     d.perch = -1;
     d.mark = -1;
-    if (s && s.kind === 'guard') {
+    if (s && isPost(s.kind)) {
       s.arms[0] = 1;
       if (s.keeper === d.id) s.keeper = -1;
     }
@@ -12230,22 +12836,28 @@ export class Game {
   }
 
   /**
-   * A guard at its work. 0: on its way to its stand, for its arms. 1: at its post. 2: somebody is coming -
-   * a blow at whoever is within reach of the halberd; after whoever is under the mountain; and else up to
-   * its place over the gate, to shoot. 9: stood down - back to the stand, and its arms on it again.
+   * One of the watch at its work. 0: on its way to its stand, for its arms. 1: at its post - a guard on its
+   * feet by its stand, a crossbow dwarf on its bench - but for the while it is gone for its cup of mead.
+   * 2: somebody is coming. A guard: a blow at whoever is within reach of the halberd; after whoever is
+   * under the mountain; and else behind the gate, to hold it. A crossbow dwarf: to its place behind a
+   * battlement, and shooting - or, with none to go to, from where it stands. 9: stood down - back to the
+   * stand, and its arms on it again.
    */
   private doGuard(d: Dwarf, t: Task, dt: number): void {
     const s = this.structs.get(t.who ?? -1) ?? null;
     d.act = A_IDLE;
     if (d.shotT > 0) d.shotT -= dt;
     if (d.strikeT > 0) d.strikeT -= dt;
-    const stands = !!s && s.kind === 'guard' && s.built;
-    const beside = stands && this.besideGoal(s!, d)(d.x, d.y, d.z) === 1;
+    const stands = !!s && isPost(s.kind) && s.built;
+    const bowman = !!s && s.kind === 'xbow';
+    // (A crossbow dwarf has its place before the bench, to sit on it: or beside it, where that cannot be got to.)
+    const place = !stands ? null : bowman && (t.left ?? 0) < 2 ? this.frontGoal(s!, d) : this.besideGoal(s!, d);
+    const beside = !!place && place(d.x, d.y, d.z) === 1;
     const toStand = (): boolean => {
       if (beside) return true;
       if (this.time - d.markT < 1.2) return false;
       d.markT = this.time;
-      const f = this.nav.find(d.x, d.y, d.z, this.besideGoal(s!, d), false, 20000, s!.x, s!.y, s!.z);
+      const f = this.nav.find(d.x, d.y, d.z, place!, false, 20000, s!.x, s!.y, s!.z);
       this.searchNodes += this.nav.lastNodes;
       if (f && f.path.length > 0) this.go(d, f.path);
       else if (!f) t.left = (t.left ?? 0) + 1;
@@ -12253,7 +12865,7 @@ export class Game {
     };
     if (!stands || s!.remove || t.stage === 9) {
       // Stood down. Back to the stand with its arms, if it wears them and the stand is there - and can be got to.
-      if (d.guard && stands && !beside && (t.left ?? 0) < 4 && !toStand()) return;
+      if ((d.guard || d.bow) && stands && !beside && (t.left ?? 0) < 4 && !toStand()) return;
       this.standDown(d, s);
       return;
     }
@@ -12267,16 +12879,24 @@ export class Game {
         }
         return;
       }
-      t.left = 0;
       if (d.load > 0) this.unload(d);
-      d.guard = true;
+      d.guard = !bowman;
+      d.bow = bowman;
       s!.arms[0] = 0;
       t.stage = 1;
       d.perchAt = -1000;
       this.structVersion++;
-      this.events.push({ type: 'guard', what: 'posted', name: d.name });
+      this.events.push({ type: 'guard', what: 'posted', name: d.name, bow: bowman });
       return;
     }
+    // (Where it stands to its stand: its back to it, looking out.)
+    const out = (): number => Math.atan2(d.x + 0.5 - (s!.x + s!.sx / 2), d.z + 0.5 - (s!.z + s!.sz / 2));
+    const turnTo = (want: number): boolean => {
+      let turn = want - d.face;
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
+      d.face += turn * Math.min(1, dt * 6);
+      return Math.abs(turn) < 0.12;
+    };
     if (t.stage === 1) {
       if (this.alarm) {
         t.stage = 2;
@@ -12284,14 +12904,11 @@ export class Game {
         return;
       }
       d.mark = -1;
+      // Its cup of mead, by day and by night: it leaves its post for that, and is back when it has drunk.
+      if (this.time >= d.thirstAt && d.md <= 0 && this.drinkFirst(d)) return;
       if (!toStand()) return;
-      t.left = 0;
-      // At its post: its back to the stand, looking out.
-      const cx = s!.x + s!.sx / 2, cz = s!.z + s!.sz / 2;
-      const want = Math.atan2(d.x + 0.5 - cx, d.z + 0.5 - cz);
-      let turn = want - d.face;
-      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-      d.face += turn * Math.min(1, dt * 6);
+      // At its post: a guard on its feet; a crossbow dwarf on the bench, where it has got to the front of it.
+      if (turnTo(out()) && bowman && (t.left ?? 0) < 2 && d.md <= 0) d.act = A_SIT;
       return;
     }
     // Somebody is coming.
@@ -12299,6 +12916,10 @@ export class Game {
       t.stage = 1;
       d.mark = -1;
       d.markT = -1000;
+      return;
+    }
+    if (bowman) {
+      this.doBow(d, t, toStand, out, turnTo);
       return;
     }
     // Whoever is within reach of the halberd has it.
@@ -12330,7 +12951,14 @@ export class Game {
       this.guardTo(d, inn.x, inn.y, inn.z, true);
       return;
     }
-    // Else up over the gate, and shooting.
+    // Else behind the gate, to hold it.
+    d.mark = -1;
+    const at = this.freeNear(Math.floor(this.doorX), GROUND, GATE_Z - 3, d, 2);
+    if (at && this.guardTo(d, at[0], at[1], at[2])) d.face = 0;
+  }
+
+  /** A crossbow dwarf when somebody is coming: to its place behind a battlement - or, with none, by its stand - and a bolt at the nearest it sees within its reach. */
+  private doBow(d: Dwarf, t: Task, toStand: () => boolean, out: () => number, turnTo: (want: number) => boolean): void {
     if (d.perch >= 0 && !this.nav.stands(keyX(d.perch), keyY(d.perch), keyZ(d.perch))) d.perch = -1;
     if (d.perch < 0 && this.time - d.perchAt > 8) {
       d.perchAt = this.time;
@@ -12341,19 +12969,16 @@ export class Game {
       }
     }
     if (d.perch < 0) {
-      // Nowhere to shoot from: behind the gate, with the halberd.
-      d.mark = -1;
-      const at = this.freeNear(Math.floor(this.doorX), GROUND, GATE_Z - 3, d, 2);
-      if (at && this.guardTo(d, at[0], at[1], at[2])) d.face = 0;
-      return;
-    }
-    if (!this.guardTo(d, keyX(d.perch), keyY(d.perch), keyZ(d.perch))) {
+      // Nowhere to shoot from: it stands by its bench, and shoots at whoever comes in sight of that.
+      if (!toStand()) return;
+    } else if (!this.guardTo(d, keyX(d.perch), keyY(d.perch), keyZ(d.perch))) {
       // (No way up there any more: another place is looked for.)
       if (d.pi >= d.path.length && this.time - d.markT < 0.05) d.perch = -1;
       return;
     }
-    // At its place: the nearest it can see, within range.
-    let mark: Trader | null = null, markD: number = GUARD.range;
+    if (d.md > 0) return;
+    // At its place: the nearest it can see, within its reach.
+    let mark: Trader | null = null, markD: number = this.bowReach(d.y);
     for (const o of this.traders) {
       if (!this.hostile(o)) continue;
       const dd = Math.hypot(o.rx - d.rx, o.rz - d.rz);
@@ -12362,10 +12987,9 @@ export class Game {
       mark = o;
     }
     if (!mark) {
+      // Nobody to shoot at: it looks out, its bow levelled.
       d.mark = -1;
-      let turn = 0 - d.face;
-      turn = Math.atan2(Math.sin(turn), Math.cos(turn));
-      d.face += turn * Math.min(1, dt * 6);
+      if (turnTo(d.perch >= 0 ? 0 : out())) d.act = A_SHOOT;
       return;
     }
     d.face = Math.atan2(mark.rx - d.rx, mark.rz - d.rz);
@@ -12454,14 +13078,39 @@ export class Game {
     return out;
   }
 
+  /** When one of them that waits last found no way to the gold, and which doors were shut then. */
+  private gobNoneT = -1000;
+  private gobNoneShut = '';
+
+  /** Which of the doors within are shut, in a word. */
+  private doorsShut(): string {
+    let out = '';
+    for (const s of this.structs.values()) if (s.built && s.on && isDoor(s.kind)) out += s.id + ' ';
+    return out;
+  }
+
   /**
    * In at the open way, to a place of its own beside where the gold lies nearest. False if the way is
    * shut, there is no way to any of it - or every place by it has one of them at it already.
    */
-  private gobIn(t: Trader): boolean {
+  private gobIn(t: Trader, waiting = false): boolean {
     if (!this.wayOpen) return false;
-    const f = this.wayToCoins(t.x, t.y, t.z, t) ?? this.wayToCoins(t.x, t.y, t.z, t, true);
-    if (!f) return false;
+    // Where there was no way a moment ago, and no door has been opened or shut since, those who wait do not
+    // all look again each second: to find that there is none, everything that can be walked to is gone over.
+    const shut = waiting ? this.doorsShut() : '';
+    const before = waiting && shut === this.gobNoneShut && this.time - this.gobNoneT < 30;
+    if (before && this.time - this.gobNoneT < GOBLIN.look) return false;
+    // (Then the way through shut doors is looked for first: if there is none by that, there is none.)
+    const through = before ? this.wayToCoins(t.x, t.y, t.z, t, true) : null;
+    const f = before && !through ? null : this.wayToCoins(t.x, t.y, t.z, t) ?? through ?? this.wayToCoins(t.x, t.y, t.z, t, true);
+    if (!f) {
+      if (waiting) {
+        this.gobNoneT = this.time;
+        this.gobNoneShut = shut;
+      }
+      return false;
+    }
+    this.gobNoneT = -1000;
     t.state = 7;
     t.aim = f.aim;
     t.job = 0;
@@ -12500,9 +13149,12 @@ export class Game {
     // through one of iron, which nobody beats down.)
     nav.doors = doors;
     nav.barred = doors ? this.ironShut() : null;
+    // (No goblin works a lift - but the rope of one is a way up and down like any other, to them.)
     const rides = nav.rides;
     nav.rides = false;
+    nav.ropes = true;
     const f = nav.find(x, y, z, goal, false, 30000, keyX(near), keyY(near), keyZ(near));
+    nav.ropes = false;
     nav.rides = rides;
     nav.doors = true;
     nav.barred = null;
@@ -12570,7 +13222,7 @@ export class Game {
         if (t.hit >= 1) {
           // (Once a second: is the way open now, and a place by the gold free?)
           t.hit = 0;
-          if (this.wayOpen && this.gobIn(t)) return true;
+          if (this.wayOpen && this.gobIn(t, true)) return true;
         }
         // (They do not give up: they are here until the day, or the night, they came in is over.)
         return true;
@@ -12731,7 +13383,7 @@ export class Game {
   /** The way out for one who is leaving: to where the road passes the gate, and along it to an end. Empty if there is none. */
   private wayOut(m: Mover, side: number): number[] {
     const nav = this.nav;
-    nav.head = this.headOf(m);
+    this.fit(m);
     let out: number[] = [];
     const road = this.roadIn(side);
     // One who stands on the road already - the merchant who stopped on it - goes on along it from where it
@@ -12750,7 +13402,7 @@ export class Game {
         for (const k of back) out.push(k);
       }
     }
-    nav.head = 2;
+    this.unfit();
     return out;
   }
 
@@ -13133,9 +13785,9 @@ export class Game {
       return;
     }
     t.state = 9;
-    this.nav.head = this.headOf(t);
+    this.fit(t);
     const f = this.nav.pathTo(t.x, t.y, t.z, keyX(t.home), keyY(t.home), keyZ(t.home), true, 60000);
-    this.nav.head = 2;
+    this.unfit();
     if (f) this.go(t, f.path, false);
     else this.go(t, [], false);
   }
@@ -13144,7 +13796,12 @@ export class Game {
   private rob(): void {
     if (this.robbed) return;
     this.robbed = true;
-    for (const t of this.traders) if (!t.raid && t.state < 2) this.sendHome(t);
+    // (One who was still on its way turns for home. One at its table stays there while they are about: it packs up when they are gone.)
+    for (const t of this.traders) {
+      if (t.raid) continue;
+      if (t.state === 0) this.sendHome(t);
+      else if (t.state === 1) t.t = Math.min(t.t, 0);
+    }
     this.structVersion++;
     this.sayRaid('robbed', 4);
   }
@@ -13219,10 +13876,10 @@ export class Game {
       if (t.job === 5) {
         this.gateStruck = this.time;
         this.events.push({ type: 'blow', x: t.x, y: GROUND + 1, z: GATE_Z - 1, what: 'gate' });
+        // A gate they are strong enough for gives at the tenth blow: then it hangs open, and they are in - if there is anything in there for them.
+        if (this.gateLevel >= 1 && this.gateLevel <= RAID.breaks && this.batter(GATES[this.gateLevel].holds / RAID.hits, 'raiders')) this.sayRaid('forced', 64);
       }
     }
-    // A gate they are strong enough for gives under it, in the end: then it hangs open, and they are in - if there is anything in there for them.
-    if (t.job === 5 && this.gateLevel <= RAID.breaks && this.batter(dt, 'raiders')) this.sayRaid('forced', 64);
     if (this.time - this.raidShout >= RAID.shoutEvery && t.sayT <= 0 && this.rng.next() < dt * 1.5) {
       this.raidShout = this.time;
       t.say = TAUNTS[this.rng.int(TAUNTS.length)];
@@ -13530,7 +14187,8 @@ export class Game {
         t.say = BLAME[this.rng.int(BLAME.length)];
         t.sayT = 3.6;
       }
-      if (t.t <= 0) {
+      // (It does not set out for home while any of them is still about.)
+      if (t.t <= 0 && this.foes === 0) {
         t.late = false;
         t.bare = true;
         this.sendHome(t);
@@ -13548,7 +14206,9 @@ export class Game {
       const busy = t.asked.some((n) => n > 0) && t.t > -90;
       // With its gold spent and its goods sold it has nothing to stay for.
       const sold = t.purse <= 0 && t.wares <= 0 && !t.asked.some((n) => n > 0);
-      if (t.lone ? (t.t <= 0 && !busy) || this.night || sold : ((t.t <= 0 && !busy) || sold ? !this.gateShut : false) || !m || !m.open) {
+      // And nobody takes the road while a band is about - by its fire, or out from it: it stays until they are gone.
+      const clear = this.foes === 0;
+      if (t.lone ? clear && ((t.t <= 0 && !busy) || this.night || sold) : (clear && ((t.t <= 0 && !busy) || sold) ? !this.gateShut : false) || !m || !m.open) {
         const way = this.wayToGo(t);
         if (!way) return true;
         this.sendHome(t, way);
@@ -13576,6 +14236,15 @@ export class Game {
       t.face = this.stall(m, t.spot).face;
       this.events.push({ type: 'trader', came: true });
       this.structVersion++;
+      return true;
+    }
+    if (t.state === 2 && !t.lone && t.z < GATE_Z - 1 && this.foes > 0) {
+      // It had set out for home, and is under the mountain still, when there is word of a band: it does not
+      // go out to them. Back to its table - or, if it has none any more, it stands where it is until they are gone.
+      if (!t.bare && this.time - (t.goT ?? -1000) > 2) {
+        t.goT = this.time;
+        this.turnBack(t);
+      }
       return true;
     }
     const key = t.path[t.pi];
@@ -13647,6 +14316,7 @@ export class Game {
       const t = d.task;
       const lines =
         d.guard ? HAIL_GUARD
+        : d.bow ? HAIL_BOW
         : d.hails === 0 && this.rng.next() < 0.5 ? HAIL_FIRST
         : this.rng.next() < 0.45 ? HAIL
         : !t ? HAIL_IDLE
@@ -14072,6 +14742,7 @@ export class Game {
     this.support.tick(this.time, dt);
     this.tendFallen(dt);
     if (this.kingDigAt >= 0) this.kingDigs(dt);
+    if (this.kingCup > 0) this.kingCups(dt);
     this.foes = 0;
     for (const t of this.traders) if (t.raid && t.dead <= 0) this.foes++;
     this.kingWalk(dt);
@@ -14259,8 +14930,9 @@ export class Game {
         return d.act === A_DRINK ? 'Drinking a cup of mead' : 'Going for a cup of mead';
       case 'guard':
         if (t.stage === 9) return 'Standing down';
-        if (!d.guard) return 'Going to stand guard';
-        return d.act === A_SHOOT ? 'Shooting from its post' : d.act === A_HEW ? 'Fighting with its halberd' : t.stage === 2 ? (d.perch >= 0 ? 'Watching from the wall' : 'Holding the gate') : 'Standing guard';
+        if (!d.guard && !d.bow) return this.structs.get(t.who ?? -1)?.kind === 'xbow' ? 'Going to its crossbow stand' : 'Going to stand guard';
+        if (d.bow) return d.act === A_SHOOT && d.mark >= 0 ? 'Shooting' : d.act === A_SIT ? 'Keeping watch, its crossbow across its knees' : t.stage === 2 ? (d.perch >= 0 ? 'Watching from the wall' : 'Watching, its crossbow spanned') : 'Keeping watch';
+        return d.act === A_HEW ? 'Fighting with its halberd' : t.stage === 2 ? 'Holding the gate' : 'Standing guard';
       default:
         return 'At the gate';
     }
@@ -14350,7 +15022,7 @@ export class Game {
     s.on = on;
     if (isDoor(kind)) s.swing = on ? 0 : 1;
     // (A guard stand has its arms on it until a dwarf is posted at it again.)
-    if (kind === 'guard' && built) s.arms[0] = 1;
+    if (isPost(kind) && built) s.arms[0] = 1;
     if (got && !built) for (let k = 0; k < R_COUNT; k++) s.got[k] = Math.max(0, got[k] ?? 0);
     if (kind === 'market') {
       this.planWalls(s);

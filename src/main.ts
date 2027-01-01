@@ -713,6 +713,12 @@ function useThing(): boolean {
     game.toggleFurnace(s);
     sound.click();
     return true;
+  } else if (s.kind === 'meet') {
+    // The king takes a cup where he stands by the cask: no panel, and the mouse stays as it is.
+    const why = game.kingSip(s);
+    if (why) hud.toast(`${why}.`, 'bad', 5);
+    else sound.click();
+    return true;
   } else if (s.kind === 'bench' || s.kind === 'smithy') hud.openBench(s.kind);
   else if (s.kind === 'rack' || s.kind === 'kingrack') hud.openRack(s);
   else if (isDoor(s.kind)) {
@@ -1018,12 +1024,12 @@ function hear(e: GameEvent): void {
       sound.stab(Math.max(0.25, nearness(e.x, e.y, e.z)));
       break;
     case 'guard':
-      if (e.what === 'posted') hud.toast(`${e.name} stands guard.`, '', 5);
+      if (e.what === 'posted') hud.toast(e.bow ? `${e.name} takes up the crossbow.` : `${e.name} stands guard.`, '', 5);
       else if (e.what === 'alarm') {
         sound.warn();
-        hud.toast('The guards have seen them coming!', 'bad', 7);
-      } else if (e.what === 'clear') hud.toast('All quiet: the guards open the gate again.', 'good', 6);
-      else hud.toast('The guards have no place over the gate to shoot from: dig a ledge or a balcony above it, open to the front, and set battlements on its edge.', '', 14);
+        hud.toast(game.guards > 0 ? 'The watch has seen them coming: the guards shut the gate!' : 'The watch has seen them coming!', 'bad', 7);
+      } else if (e.what === 'clear') hud.toast(game.guards > 0 ? 'All quiet: the guards open the gate again.' : 'All quiet again.', 'good', 6);
+      else hud.toast('The crossbow dwarfs have no battlement to shoot from: build battlements on a wall or a ledge that looks out over the gate, with a way up to them.', '', 14);
       break;
     case 'mead':
       if (e.what === 'tapped') {
@@ -1032,6 +1038,10 @@ function hear(e: GameEvent): void {
       } else if (e.what === 'dry') hud.toast('A cask has run dry: a keg is fetched from the stores.', '', 6);
       else if (e.what === 'none') hud.toast(game.dwarfs.length >= MEAD.need ? 'There is no mead, and the dwarfs grumble. A merchant sells it: 2 kegs for 1 gold.' : 'There is no mead. A merchant sells it: 2 kegs for 1 gold.', 'bad', 10);
       else hud.toast(`Nobody new comes to a hold of ${MEAD.need} with no mead: buy kegs of a merchant, and build a mead barrel (3).`, 'bad', 12);
+      break;
+    case 'cup':
+      if (e.what === 'taken') hud.toast(e.n > 0 ? `The king takes a cup. ${e.n === 1 ? 'One near by comes' : `${e.n} near by come`} to have theirs with him.` : 'The king takes a cup.', '', 6);
+      else if (e.what === 'down') hud.toast('The king puts his cup down.', '', 4);
       break;
     case 'razed':
       hud.toast(`${STRUCTS[e.kind].name} taken down.`, '', 4);
@@ -1508,7 +1518,7 @@ function speak(titled: boolean, alpha: number): void {
     // The tall folk say their piece over their own heads: those who were robbed, and those who did it.
     for (const t of game.traders) {
       if (t.sayT <= 0 || !t.say) continue;
-      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 1.75 : 2.3), t.oz + (t.rz - t.oz) * alpha);
+      vSay.set(t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 2.3 : 2.3), t.oz + (t.rz - t.oz) * alpha);
       if (vSay.distanceToSquared(cam.position) > 70 * 70) continue;
       vSay.project(cam);
       if (vSay.z > 1 || vSay.z < -1) continue;
@@ -1540,6 +1550,14 @@ function speak(titled: boolean, alpha: number): void {
     vSay.set((k & 255) + 0.5, (k >> 16) + 0.5, ((k >> 8) & 255) + 0.5).project(cam);
     if (vSay.z < 1 && vSay.z > -1) bars.push({ id: -6000000, x: (vSay.x * 0.5 + 0.5) * canvas.clientWidth, y: (-vSay.y * 0.5 + 0.5) * canvas.clientHeight - 26, part: game.kingDigT / game.kingDigOf, kind: 'dig' });
   }
+  if (!titled && game.kingCup > 0) {
+    // The king's cup: how much of it he has drunk, over the cask it is of.
+    const s = game.structs.get(game.kingCupOf), cam = stage.camera;
+    if (s) {
+      vSay.set(s.x + 0.5, s.y + 1.45, s.z + 0.5).project(cam);
+      if (vSay.z < 1 && vSay.z > -1) bars.push({ id: -6000001, x: (vSay.x * 0.5 + 0.5) * canvas.clientWidth, y: (-vSay.y * 0.5 + 0.5) * canvas.clientHeight, part: 1 - game.kingCup / MEAD.king, kind: 'dig' });
+    }
+  }
   if (!titled && (game.fells.size > 0 || game.gatePlan || fight || smithing.length > 0 || game.lostMarks.length > 0)) {
     const cam = stage.camera, c = cam.position, w = game.world;
     const wd = canvas.clientWidth, ht = canvas.clientHeight;
@@ -1566,7 +1584,7 @@ function speak(titled: boolean, alpha: number): void {
         if (!t.raid || t.dead > 0) continue;
         const full = t.gob ? WAR.goblin.hp : WAR.raider.hp;
         if (t.hp >= full) continue;
-        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 1.6 : 2.15), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
+        put(-3000000 - t.id, t.ox + (t.rx - t.ox) * alpha, t.oy + (t.ry - t.oy) * alpha + (t.gob ? 2.2 : 2.15), t.oz + (t.rz - t.oz) * alpha, t.hp / full, 'foe');
       }
     }
     for (const [key, done] of game.fells) {

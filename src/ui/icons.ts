@@ -136,6 +136,8 @@ export const TOOL_ICON: Readonly<Record<string, string>> = {
   crenel: line('<path d="M3 20V9h4v4h3V9h4v4h3V9h4v11z"/>'),
   // a guard stand: a halberd upright on its foot
   guard: line('<path d="M12 21V3M8 21h8M12 5c3 0 5 2 5 5-2-1-3.500-1.500-5-1.500M12 6L9 8.500"/>'),
+  // a crossbow stand: a crossbow, its bow uppermost and its string drawn
+  xbow: line('<path d="M12 3v18M4 9c5-5 11-5 16 0M4 9l8 6 8-6M9.500 21h5"/>'),
 };
 
 /** The smaller menus within a group, each by what it is called by (see `ToolSub`). */

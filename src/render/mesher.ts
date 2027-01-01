@@ -216,7 +216,7 @@ function colour(id: number, wx: number, wy: number, wz: number, side: number): v
     case GATEWORK:
     case RUNE:
       cr = 0x8e * v; cg = 0x8a * v; cb = 0x84 * v;
-      ck = id === RUNE ? KIND.rune : KIND.gate;
+      ck = KIND.gate;
       return;
     case STONE:
     default:
