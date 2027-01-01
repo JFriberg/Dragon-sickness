@@ -8,7 +8,7 @@ gold - the rest is rock, light and what the roof will bear.
 Five dwarfs on a road, with what they could carry, and a hole in the foot of a mountain with
 nothing behind it but rock. Mark out a tunnel and they cut it. Ten cells in, you go under the
 mountain yourself, as their king and on your own feet. Build a gate for the hole, and a better
-one after it. Every ten minutes someone comes up the road and asks to join. Deeper down there
+one after it. Most days somebody comes up the road and asks to join. Deeper down there
 is gold: strike it into coin, heap the coin in a hoard, hang gates before it, and post guards
 at the way in.
 
@@ -328,13 +328,13 @@ goblins on their way (see *Night* and *Goblins* below).
   tall folk of the valley. Your own folk and the merchants go through a shut gate as if it were
   not there; it stops the king until he opens it (a click with no menu open, or `G` right
   before it), and it stops bandits and goblins on their way in - not on their way out. **A
-  wooden gate they beat down**, bandits and goblins alike, in forty seconds of one of them at
-  it; it then hangs open, askew, and will not shut until the dwarfs have hung it again - which
+  wooden gate they beat down**, bandits and goblins alike: it has a life of 250 (see *The life of
+  a gate* below); it then hangs open, askew, and will not shut until the dwarfs have hung it again - which
   they do by themselves once nobody of the band is left about, for a quarter of its wood:
   three. **A metal gate holds**: nobody beats it down, and what lies behind it is safe. Both
   are taken down like any of the works: in *Build*, a click on them. (The one-cell **door** of
   earlier games is not built any more; one that hangs in an old game still works, and is
-  beaten down in a quarter of a minute by goblins - and by bandits at their tenth blow.) The gate in the face of the mountain is the
+  beaten down by goblins at their twentieth blow - and by bandits at their tenth.) The gate in the face of the mountain is the
   **entrance gate**.
 - **Goblins.** When more than a hundred coins can be got at and the way in stands open - or is
   shut with no more than a gate they can beat down - ten goblins come for them: gaunt, bent
@@ -597,7 +597,11 @@ goblins on their way (see *Night* and *Goblins* below).
   within nine cells of it under arms. **A gate that has been beaten down** hangs open and will
   not shut. Once those who broke it are gone the dwarfs hang it again by themselves, for a
   quarter of the wood it was built of: 5 for the plank door, 10 for the timber gate, 15 for
-  the great gate. If the gate is opened while they stand there, by the king or by a dwarf
+  the great gate. **The life of a gate** hangs over it in a bar, and in numbers, from the first
+  blow on it: 100 for the plank door, 700, 3750, 6000, and 10,000 for the gate of the king. A
+  blow of a bandit takes 10 and one of a goblin 5, and each is shown as it falls - **as a 0 when
+  it does nothing**, because the gate is too strong for whoever strikes it. Left alone for eight
+  seconds it comes back to itself, a tenth of its life each second. If the gate is opened while they stand there, by the king or by a dwarf
   pushing through, they are in. The king shuts it himself (`G`, at the gate), or the dwarfs
   **keep** it (`K`): then the nearest of them runs to shut it at nightfall - it still has to
   get there - and one opens it at daybreak. With a **guard stand** built, keeping the gate is
@@ -663,9 +667,15 @@ goblins on their way (see *Night* and *Goblins* below).
   short - and at most thirty coal, thirty-eight iron and twenty-four gold. A dig twenty-five
   cells each way holds some 600 cells of coal, 700 of iron and 300 of gold at the very least,
   wherever it is made.
-- **Newcomers.** One who comes up the road waits two and a half minutes for an answer, and
-  goes away again without one. There is room for thirty dwarfs. **From ten dwarfs on, nobody
-  new comes to a hold with no mead**: see *Mead*.
+- **Newcomers** come by the day. You begin with five dwarfs; none come on the second day, two on
+  the third, and one on each of the fourth, fifth and sixth: **ten when the first week is out**.
+  Two come on the eighth day, three on the ninth, one on the twelfth and four on the
+  fourteenth: **twenty after two weeks**. From then on **five come in the course of each week**, on days
+  that fall as they will - none on most, and it may be all five on one - until the hold is full
+  at **fifty**. Those of one day come up the road together, by daylight, and ask at the gate once all
+  of them are there. Welcome them or send them away; if nobody answers within a minute, they come
+  in. **From ten dwarfs on, nobody new comes to a hold with no mead** (see *Mead*): those who were
+  kept away come when there is some.
 - **The king.** The dwarfs know him: they greet him as he comes by, each in its own way.
 - **Mead.** A **mead barrel** (a trestle under a hanging sign; one cell of floor under the
   mountain; 2 wood) is a place for a keg. **Kegs are bought of the merchants**, two for a
@@ -773,6 +783,13 @@ without the fine detail of the stone, with a nearer dark, and with the ground fl
 everywhere; the middle one shapes the ground less far out than the highest. A game that cannot hold
 twenty-four frames a second steps down by itself, once, and says so.
 
+## The page of numbers
+
+`info/` beside the game (<https://games.novadra.eu/dragon-sickness/info>) lists the life, the blows
+and the armour of everybody and of everything that is built. `src/info.ts` writes it out of
+`src/sim/config.ts` each time the game is built, so it says what the game does; the dev server has it
+at `/info` too.
+
 ## Working on it
 
 ```bash
@@ -788,7 +805,7 @@ npm run build       # the game, built into dist/
 | `art/blender` | Shapes made in Blender, as scripts: the dwarf (`dwarf.py`), the land - its trees, what grows low, what lies on the ground, and the tiles the faces of its cells are laid with (`land.py`) - and the kit they are made with (`dskit.py`). They write `src/art/models/*.bin`, which `src/art/models.ts` reads before anything is drawn; see the README there |
 | `src/art` | Shapes made in code: the dwarf, the people of the valley, the goblins (`goblin.ts`), what is built (`stone.ts` has the two colours of what is built: of rock and of stone), the gates (`gate.ts`), doors and inner gates (`door.ts`), the furnaces and the mint (`works.ts`), coin on the floor, the chest, and what lies in the hoard (`hoard.ts`), the mead barrel (`meet.ts`), and armour, shields, spears, the king's helm, the armourer's bench and the rack (`arms.ts`) |
 | `src/ui` | The mouse and keys, the marking tools (`marker.ts`), and what is written on the screen (`hud.ts`) |
-| `src/save.ts`, `src/audio.ts`, `src/demo.ts` | Keeping the game in the browser; sound, all of it made in code; and the ready-made states below |
+| `src/save.ts`, `src/audio.ts`, `src/demo.ts`, `src/info.ts` | Keeping the game in the browser; sound, all of it made in code; the ready-made states below; and the page of numbers |
 | `scripts` | `simtest.ts`; `traffic.ts`, which measures how long thirty dwarfs take through one narrow place, and how often they change places to and fro; and `release.mjs`, which puts together what is published |
 
 For looking at a state without playing up to it, the address takes `?demo=hall&run=120`

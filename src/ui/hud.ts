@@ -4,7 +4,7 @@ import './hud.css';
 import type { Quality } from '../render/stage';
 import { FINE, RES_NAME, R_ARMOUR, R_COAL, R_COUNT, R_GOLD, R_GOLD_ORE, R_IRON, R_LADDER, R_LANTERN, R_MEAD, R_NUGGET, R_ORE, R_ROCK, R_SHIELD, R_SPEAR, R_STONE, R_TORCH, R_WOOD } from '../sim/blocks';
 import { ARMS, DAY, DWARF, GATE, GATES, GROUND, MERCHANT, RECIPES, STRUCTS, TRADES, WAR, pieceCost } from '../sim/config';
-import type { Game, Struct, Trader } from '../sim/game';
+import { sayAll, type Game, type Struct, type Trader } from '../sim/game';
 import { GROUP_ICON, ICON, RES_ICON, SUB_ICON, TOOL_ICON } from './icons';
 import { GROUPS, isSub, toolKeys, type Marker, type ToolDef, type ToolId } from './marker';
 
@@ -995,7 +995,7 @@ export class Hud {
   }
 
   /** How far along a piece of work is, as a small bar over it: `part` from nought to one. */
-  bars(list: readonly { id: number; x: number; y: number; part: number; kind?: string }[]): void {
+  bars(list: readonly { id: number; x: number; y: number; part: number; kind?: string; text?: string }[]): void {
     if (list.length === 0 && this.meters.size === 0) return;
     const seen = new Set<number>();
     for (const s of list) {
@@ -1013,6 +1013,7 @@ export class Hud {
         b.part = part;
         b.fill.style.width = `${part}%`;
       }
+      if (s.text !== undefined && b.e.dataset.n !== s.text) b.e.dataset.n = s.text;
       b.e.style.transform = `translate(${Math.round(s.x)}px, ${Math.round(s.y)}px) translate(-50%, -50%)`;
     }
     for (const [id, b] of this.meters) {
@@ -1265,7 +1266,10 @@ export class Hud {
       this.warnText.set(`${ICON.folk}<b>${baffled}</b> cannot reach ${baffled === 1 ? 'its' : 'their'} work`);
     }
     this.knock.classList.toggle('hide', !g.knocking);
-    if (g.knocking && g.visitor) this.knockText.set(`<b>${g.visitor.name}</b> asks to join you.`);
+    if (g.knocking) {
+      const v = g.visitors;
+      this.knockText.set(v.length > 1 ? `<b>${v.length} dwarfs</b> ask to join you: ${sayAll(v.map((d) => d.name))}.` : `<b>${v[0]?.name ?? ''}</b> asks to join you.`);
+    }
     // (A message stands clear of a knock at the gate.)
     this.word.classList.toggle('low', g.knocking);
     // A band on its way: how far the wait has got. Here: how many of it are left - and for a moment, that none is.

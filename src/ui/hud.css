@@ -105,6 +105,7 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .hit { position: absolute; left: 0; top: 0; color: #ffe08a; font: 800 20px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 1px 3px #000, 0 2px 8px rgba(0, 0, 0, 0.7); white-space: nowrap; will-change: transform, opacity; }
 .hit.band, .hit.king { color: #ff6a52; font-size: 17px; }
 .hit.king { font-size: 22px; }
+.hit.gate { color: #ffb45c; font-size: 16px; }
 
 #guide { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); max-width: min(620px, 64vw); padding: 7px 12px; text-align: center; font-family: var(--serif); font-size: 15px; color: #f4ead2; }
 #ui #guide, #ui #label, #ui #warn, #ui .toast { pointer-events: none; }
@@ -262,6 +263,10 @@ kbd { display: inline-block; min-width: 14px; padding: 0 4px; border: 1px solid 
 .meter.hp { width: 34px; height: 6px; }
 .meter.hp i { background: linear-gradient(#b9e3ff, #5c9fd6); transition: width 0.12s linear; }
 .meter.foe { width: 34px; height: 6px; }
+/* A gate, or a door: its life, in so many words as well. */
+.meter.gate { width: 104px; height: 10px; }
+.meter.gate i { background: linear-gradient(#f3c77a, #b9772a); transition: width 0.12s linear; }
+.meter.gate::after { content: attr(data-n); position: absolute; left: 50%; bottom: 100%; transform: translateX(-50%); padding-bottom: 2px; font: 700 12px/1 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-variant-numeric: tabular-nums; color: #ffe9c2; text-shadow: 0 0 3px #000, 0 1px 3px #000; white-space: nowrap; }
 /* The king's own pick: how far through the rock it is. */
 .meter.dig { width: 72px; height: 9px; }
 /* What nobody can get to: a red mark, and no bar. */

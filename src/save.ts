@@ -38,7 +38,11 @@ interface Saved {
   /** Which making of the land the game was begun in (see `LAND`). A game written down before there were two has none: it is the first. */
   land?: number;
   time: number;
-  nextKnock: number;
+  /** When somebody was next to knock, in a game written down before they came by the day. */
+  nextKnock?: number;
+  /** How many are still to come to join, and the last day whose newcomers were counted in. */
+  joins?: number;
+  joinDay?: number;
   unlocked: boolean;
   deepest: number;
   dug: number;
@@ -179,7 +183,8 @@ export function snapshot(game: Game, camera: CameraState): Saved {
     seed: game.seed,
     land: game.world.gen.land,
     time: game.time,
-    nextKnock: game.nextKnock,
+    joins: game.joinsDue,
+    joinDay: game.joinDay,
     unlocked: game.unlocked,
     deepest: game.deepest,
     dug: game.dug,
@@ -269,7 +274,7 @@ export function restore(s: Saved): Game {
     }
   }
   game.time = s.time;
-  game.nextKnock = Math.max(s.nextKnock, s.time + 30);
+
   game.unlocked = s.unlocked;
   game.deepest = s.deepest;
   game.dug = s.dug;
@@ -280,6 +285,9 @@ export function restore(s: Saved): Game {
   game.gateSwing = s.gateShut ? 0 : 1;
   game.hour = s.hour ?? game.hour;
   game.days = s.days ?? 0;
+  // (A game written down before they came by the day: from the next day on, as if it had always been so.)
+  game.joinDay = s.joinDay ?? game.days + 1;
+  game.joinOwed = s.joins ?? 0;
   game.gateKept = s.gateKept === true;
   // (A save from before gates were built has the great gate: it stood from the first, then.)
   game.restoreGate(s.gateLevel ?? 3, s.gatePlan ?? null);

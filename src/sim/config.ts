@@ -59,11 +59,9 @@ export const SUPPORT = {
 
 export const DWARF = {
   start: 5,
-  max: 30,
-  /** Seconds between two knocks at the gate. */
-  knockEvery: 600,
-  /** How long one waits at the gate for an answer. */
-  knockWait: 150,
+  max: 50,
+  /** How long those who would join wait at the gate for an answer, before they come in without one. */
+  knockWait: 60,
   /** Cells a second. */
   walk: 3.1,
   loaded: 2.5,
@@ -127,6 +125,14 @@ export const DWARF = {
   pastKing: 0.36,
   kingLean: 0.2,
 };
+
+/**
+ * Those who come to join. How many on each day of the first two weeks - ten dwarfs at the end of the first, twenty
+ * at the end of the second; from the third week on, `week` in the course of each, on days that fall as they
+ * will. They come up the road together when the day is `at` along, and until `until`. Those who are kept away - there
+ * is no mead, or no way to the gate - come when they can: it is asked again every `again` seconds.
+ */
+export const JOIN = { days: [0, 0, 2, 1, 1, 1, 0, 2, 3, 0, 0, 1, 0, 4] as readonly number[], week: 5, at: 0.3, until: 0.62, again: 20 };
 
 /** Path costs, in cells of level walking. */
 export const COST = {
@@ -467,8 +473,9 @@ export const GATE = {
   tall: 2,
   /** A gate that was beaten down is hung again for this part of the wood it was built of. */
   mend: 0.25,
-  /** Beating that is left off for this many seconds is forgotten: the leaves settle. */
+  /** A gate or a door that has been left alone for this many seconds comes back to itself: so much of its life each second. */
   settle: 8,
+  regain: 0.1,
 };
 
 /** A gate: how wide and how high the way through it is, and what it costs to build. */
@@ -479,10 +486,10 @@ export interface GateDef {
   h: number;
   cost: readonly (readonly [number, number])[];
   /**
-   * How much beating it stands, shut, from those strong enough to break it at all (see `RAID.breaks` and
-   * `GOBLIN.breaks`): in seconds of one of them at it. Three at it break it in a third of the time.
+   * Its life, shut: what the blows of those who can hurt it at all (see `RAID.breaks` and `GOBLIN.breaks`) take
+   * from it, until it gives. To all the others it is as if of rock.
    */
-  holds: number;
+  hp: number;
   blurb: string;
 }
 
@@ -491,12 +498,12 @@ export interface GateDef {
  * foot of the cliff that the dwarfs found, two cells wide and two high.
  */
 export const GATES: readonly GateDef[] = [
-  { level: 0, name: 'Cave mouth', w: 2, h: 2, cost: [], holds: 0, blurb: 'A hole in the foot of the cliff. Nothing shuts it.' },
-  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], holds: 36, blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes. Bandits and goblins beat it down.' },
-  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], holds: 110, blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows. It holds against bandits; a band of goblins beats it down.' },
-  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], holds: 600, blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone. It holds against bandits; a band of goblins beats it down in a minute.' },
-  { level: 4, name: 'Iron gate', w: 3, h: 4, cost: [[R_IRON, 60], [R_WOOD, 20]], holds: 0, blurb: 'The same way in, with leaves of black iron plate riveted over oak. Nobody beats it down.' },
-  { level: 5, name: 'Gate of the king', w: 3, h: 4, cost: [[R_IRON, 80], [R_STONE, 40], [R_GOLD, 200]], holds: 0, blurb: 'Leaves of iron inlaid with gold, the runes of the hold on them. Nobody beats it down - and it is seen from the far side of the valley.' },
+  { level: 0, name: 'Cave mouth', w: 2, h: 2, cost: [], hp: 0, blurb: 'A hole in the foot of the cliff. Nothing shuts it.' },
+  { level: 1, name: 'Plank door', w: 2, h: 2, cost: [[R_WOOD, 20]], hp: 100, blurb: 'Two cells wide and two high, of wood. It shuts - but the tall folk of the valley cannot stoop through it: no trader comes. Bandits and goblins beat it down.' },
+  { level: 2, name: 'Timber gate', w: 2, h: 3, cost: [[R_WOOD, 40]], hp: 700, blurb: 'Two cells wide and three high, of wood: high enough for the folk of the valley and their barrows. It holds against bandits; a band of goblins beats it down.' },
+  { level: 3, name: 'Great gate', w: 3, h: 4, cost: [[R_WOOD, 60], [R_IRON, 10]], hp: 3750, blurb: 'Three cells wide and four high, of oak bound with iron, in a frame of carved stone. It holds against bandits; a band of goblins beats it down in a minute.' },
+  { level: 4, name: 'Iron gate', w: 3, h: 4, cost: [[R_IRON, 60], [R_WOOD, 20]], hp: 6000, blurb: 'The same way in, with leaves of black iron plate riveted over oak. Nobody beats it down.' },
+  { level: 5, name: 'Gate of the king', w: 3, h: 4, cost: [[R_IRON, 80], [R_STONE, 40], [R_GOLD, 200]], hp: 10000, blurb: 'Leaves of iron inlaid with gold, the runes of the hold on them. Nobody beats it down - and it is seen from the far side of the valley.' },
 ];
 /** The first gate that is of iron and not of wood: from it on, no gate is beaten down. */
 export const GATE_IRON = 4;
@@ -506,8 +513,6 @@ export const RAID = {
   n: 3,
   /** The strongest gate they beat down when they find it shut: the plank door, and nothing above it. */
   breaks: 1,
-  /** A plank door - the one in the way in, or one within - gives at so many blows of theirs, whoever of them strikes them. */
-  hits: 10,
   /**
    * Of the nights there is a market to rob: on this part of them they light a fire in the woods at
    * nightfall, and come to the gate, whether it is shut or not; on the rest nobody comes at all.
@@ -607,11 +612,11 @@ export const rackHolds = (k: StructKind): number => (k === 'kingrack' ? ARMS.kin
 /** A door, or a gate within - of wood or of iron: hung in a way through under the mountain, and shut or open. */
 export const isDoor = (k: StructKind): boolean => k === 'door' || k === 'ingate' || k === 'irongate';
 /**
- * What a shut door within stands of beating, from those who have come to rob, in seconds of one of them
- * at it - a gate of iron stands it for ever (0). One that was beaten down hangs open until it is mended:
- * for `mend` of the wood it was built of, once they are gone.
+ * The life of a shut door within, for the blows of those who have come to rob: on a gate of iron they do
+ * nothing. One that was beaten down hangs open until it is mended: for `mend` of the wood it was built of,
+ * once they are gone.
  */
-export const DOORS = { holds: { door: 14, ingate: 40, irongate: 0 }, mend: 0.25 };
+export const DOORS = { hp: { door: 100, ingate: 250, irongate: 4000 }, mend: 0.25 };
 
 export interface StructDef {
   kind: StructKind;
