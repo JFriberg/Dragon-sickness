@@ -8,7 +8,7 @@
 // down arrows) says how deep it is to go, is it shown in the round. The same from above and from inside.
 import * as THREE from 'three';
 import type { ActorsView, Slab } from '../render/actors';
-import { AIR, BLOCK_NAME, CAVERN, LADDER, LANTERN, LANTERN_OUT, NATURAL, RES_KEY, RES_NAME, RUBBLE, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_FIRE, WORKS_LIT, isVoid } from '../sim/blocks';
+import { AIR, BLOCK_NAME, CAVERN, CRENEL, FINE, LADDER, LANTERN, LANTERN_OUT, NATURAL, PASS, RES_KEY, RES_NAME, RUBBLE, R_GOLD, SOLID, STAIR_DX, STAIR_DZ, TORCH, TORCH_OUT, WORKS, WORKS_FIRE, WORKS_LIT, isVoid } from '../sim/blocks';
 import { CHEST, FACES, GATES, GATE_Z, GROUND, HOARD, MARK_SIDE, MARKET, SMELT, STRUCTS, TRADES, TREE_CFG, WAR, WX, WY, WZ, cellKey, isDoor, type PieceId, type StructKind } from '../sim/config';
 import { blockSpot, slopeLayers, type Box, type Game, type Struct, type StructSite, type Trader } from '../sim/game';
 import type { Hit } from '../sim/world';
@@ -94,7 +94,7 @@ export const GROUPS: ToolGroup[] = [
       { id: 'pillar', name: 'Pillar', hint: 'Click a floor: one pillar is planned there, up to the roof.', piece: 'pillar', colour: CYAN, how: 'pillar' },
       { id: 'bigpillar', name: 'Great pillar', hint: 'Click a floor: one pillar two cells by two is planned up to the roof. It holds the roof twice as far out.', piece: 'bigpillar', colour: CYAN, how: 'pillar' },
       { id: 'stairs', name: 'Stairs', hint: 'Drag across a floor and let go: a flight is built that climbs away from you - or point at a ledge, and it climbs up to it. Scroll up for more steps; then click.', piece: 'stairs', colour: CYAN, how: 'flight' },
-      { id: 'crenel', name: 'Battlement', hint: 'Drag along the top of a wall, or a ledge, and let go: a battlement in each cell - a low sill with a tooth on it. Nobody walks through it; a dwarf sees over it, and a crossbow dwarf shoots over it: at the alarm they go to stand behind them.', piece: 'crenel', colour: CYAN, how: 'cell' },
+      { id: 'crenel', name: 'Battlement', hint: 'Drag along the edge of a ledge, or the top of a wall, and let go: a battlement in each cell - a low sill with a tooth on it. Over the gate, dig a balcony first; then point at its edge from out of doors, or from within. Nobody walks through it; a dwarf sees over it, and a crossbow dwarf shoots over it: at the alarm they go to stand behind them.', piece: 'crenel', colour: CYAN, how: 'cell' },
     ],
   },
   {
@@ -132,7 +132,7 @@ export const GROUPS: ToolGroup[] = [
       {
         sub: 'treasury', name: 'Treasury', hint: 'The treasury: a mint to strike the coins, and a chest to keep them in.',
         tools: [
-          { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). It takes one nugget of gold at a time and strikes it into 400 coins, one a second. Then it waits until a dwarf has carried them to the treasury.', struct: 'mint', colour: GREEN, how: 'works' },
+          { id: 'mint', name: 'Mint', hint: 'Click a floor under the mountain - it wants six cells along a wall, two deep and two high (R turns it). A dwarf works it, and only while he stands at the press is coin struck: 400 of one nugget, one a second. Another carries the coin to the treasury chest; with 400 in it, it waits for that.', struct: 'mint', colour: GREEN, how: 'works' },
           { id: 'hoard', name: 'Treasury chest', hint: `Click a floor under the mountain: the chest is set down there, two cells long (R turns it). The dwarfs bring the coins to it, and ${HOARD.cell * CHEST.cells} fill it - what comes after that they heap about it, in a pile that grows out and up. There is one chest: set it down somewhere else and it is moved, and the coins after it.`, colour: GOLDEN, how: 'spot' },
         ],
       },
@@ -253,6 +253,8 @@ function onFace(nx: number, ny: number, nz: number, x0: number, y0: number, z0: 
   return s;
 }
 
+/** A battlement to be: its sill, and the tooth on that. */
+const tooth = (x: number, y: number, z: number): Slab[] => [{ x: x + 0.01, y, z: z + 0.01, sx: 0.98, sy: 0.46, sz: 0.98 }, { x: x + 0.18, y: y + 0.46, z: z + 0.18, sx: 0.64, sy: 0.52, sz: 0.64 }];
 const slabOf = (b: Box): Slab => ({ x: b.x0, y: b.y0, z: b.z0, sx: b.x1 - b.x0 + 1, sy: b.y1 - b.y0 + 1, sz: b.z1 - b.z0 + 1 });
 
 export class Marker {
@@ -467,6 +469,8 @@ export class Marker {
         return foot;
       }
     }
+    // A battlement stands on the edge of a ledge, which from below is never seen: it is found from what is.
+    if (hit && hit.ny !== 1 && this.tool === 'crenel') return this.brinkOf(hit) ?? hit;
     // On a slope out of doors it is as often the side of a step that is pointed at as the top of one: the
     // ground at its foot is meant.
     if (hit && hit.ny === 0 && how === 'area' && w.gen.outdoors(hit.x + hit.nx, hit.y, hit.z + hit.nz)) return this.footOf(hit) ?? hit;
@@ -481,6 +485,57 @@ export class Marker {
     while (y > hit.y - 8 && y > 2 && !SOLID[w.get(x, y - 1, z)]) y--;
     if (!SOLID[w.get(x, y - 1, z)]) return null;
     return { x, y: y - 1, z, nx: 0, ny: 1, nz: 0, t: hit.t, id: w.get(x, y - 1, z) };
+  }
+
+  /**
+   * The ledge, or the top of a wall, that is meant by pointing at the side of it, at the wall behind it or at the
+   * roof over it: the top of the last cell of its floor before the drop. From out of doors nothing else can be
+   * seen of a balcony over the gate. Null, if there is none there.
+   */
+  private brinkOf(hit: Hit): Hit | null {
+    const w = this.game.world;
+    const open = (x: number, y: number, z: number): boolean => PASS[w.get(x, y, z)] === 1;
+    const toothed = (x: number, y: number, z: number): boolean => (w.get(x, y, z) & 0x7f & ~FINE) === CRENEL;
+    const on = (x: number, y: number, z: number): Hit => {
+      // The way it looks out: along that it is not dragged, but only across.
+      this.wallX = hit.nx;
+      this.wallZ = hit.nz;
+      return { x, y, z, nx: 0, ny: 1, nz: 0, t: hit.t, id: w.get(x, y, z) };
+    };
+    let { x, y, z } = hit;
+    let ox = hit.nx, oz = hit.nz;
+    if (hit.ny === 0) {
+      // The side of it: up to the top, if that is not far.
+      for (let k = 0; k <= 6 && SOLID[w.get(x, y + k, z)]; k++) {
+        if (!open(x, y + k + 1, z)) continue;
+        return toothed(x, y + k, z) ? null : on(x, y + k, z);
+      }
+      x += ox;
+      z += oz;
+    } else {
+      // The roof over it: what lies between there and the eye.
+      const d = this.dir;
+      if (Math.abs(d.x) >= Math.abs(d.z)) ox = d.x > 0 ? -1 : 1;
+      else oz = d.z > 0 ? -1 : 1;
+      y--;
+    }
+    // Down to its floor, and out along that to the edge of it.
+    for (let k = 0; k < 5 && open(x, y - 1, z); k++) y--;
+    if (!SOLID[w.get(x, y - 1, z)]) return null;
+    for (let k = 0; k < 8; k++) {
+      const nx = x + ox, nz = z + oz;
+      if (toothed(nx, y, nz)) return null;
+      if (!open(nx, y, nz)) break;
+      if (!SOLID[w.get(nx, y - 1, nz)]) {
+        const at = on(x, y - 1, z);
+        this.wallX = ox;
+        this.wallZ = oz;
+        return at;
+      }
+      x = nx;
+      z = nz;
+    }
+    return null;
   }
 
   /** The tree that the cursor's ray passes through first, if it passes through one before it has gone `far`. */
@@ -929,7 +984,11 @@ export class Marker {
       return;
     }
     const hit = this.pick();
-    if (!hit || !this.begins(hit)) return;
+    if (!hit) return;
+    if (!this.begins(hit)) {
+      if (this.tool === 'crenel') this.onApply?.(0, this.tool, 'There is no ledge there for a battlement: dig a balcony into the rock first, and point at the edge of it');
+      return;
+    }
     const def = toolOf(this.tool)!;
     this.anchor = hit;
     this.cx = hit.x;
@@ -954,6 +1013,10 @@ export class Marker {
       const q = this.quad(hit);
       this.cx = q.x;
       this.cz = q.z;
+    }
+    if (this.tool === 'crenel') {
+      this.ledgeX = this.wallX;
+      this.ledgeZ = this.wallZ;
     }
     if (def.how === 'steps' || def.how === 'flight') {
       // On a floor the flight runs away from the eye.
@@ -1113,6 +1176,18 @@ export class Marker {
     const a = this.anchor!;
     this.ray();
     const o = this.origin, d = this.dir;
+    if (this.tool === 'crenel' && (this.ledgeX !== 0 || this.ledgeZ !== 0)) {
+      // Along the edge of a ledge that is looked up at: how far along its face, and never in or out of it.
+      const lx = this.ledgeX !== 0, out = lx ? this.ledgeX : this.ledgeZ;
+      const dn = lx ? d.x : d.z;
+      if (Math.abs(dn) < 1e-4) return;
+      const t = ((lx ? a.x : a.z) + (out > 0 ? 1 : 0) - (lx ? o.x : o.z)) / dn;
+      if (t <= 0 || t > 600) return;
+      const lim = MARK_SIDE - 1;
+      if (lx) this.cz = clamp(Math.floor(o.z + d.z * t), Math.max(0, a.z - lim), Math.min(WZ - 1, a.z + lim));
+      else this.cx = clamp(Math.floor(o.x + d.x * t), Math.max(0, a.x - lim), Math.min(WX - 1, a.x + lim));
+      return;
+    }
     // The plane lies on the outer side of the anchor cell.
     const pn = a.nx !== 0 ? a.x + (a.nx > 0 ? 1 : 0) : a.ny !== 0 ? a.y + (a.ny > 0 ? 1 : 0) : a.z + (a.nz > 0 ? 1 : 0);
     const dn = a.nx !== 0 ? d.x : a.ny !== 0 ? d.y : d.z;
@@ -1348,6 +1423,10 @@ export class Marker {
           if (n === 0) why = 'There is no room for a step there';
           break;
         }
+        case 'crenel':
+          for (const b of this.boxes) n += g.planBuild(this.tool, b, 0, this.fine);
+          if (n === 0) why = 'A battlement stands on the edge of a ledge or the top of a wall, where nothing else is in the way';
+          break;
         case 'block':
         case 'pillar':
         case 'bigpillar':
@@ -1678,6 +1757,14 @@ export class Marker {
         return;
       }
       // What a press here would begin with: shown flat, on the face.
+      if (this.tool === 'crenel') {
+        // In the round, where it would stand: from below, the top of a ledge is not to be seen.
+        const ok = this.begins(hit) && this.game.bearsCrenel(hit.x, hit.y + 1, hit.z);
+        this.label = ok ? `Battlement of ${this.fine ? 'stone' : 'rock'}` : this.begins(hit) ? 'Battlement · something is in the way' : 'Battlement · no ledge there: dig a balcony first';
+        this.tip = ok ? 'Drag along the edge' : '';
+        this.actors.setPreview(ok ? tooth(hit.x, hit.y + 1, hit.z) : [onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], ok ? r : RED[0], ok ? g : RED[1], ok ? b : RED[2], ok ? 0.34 : 0.2);
+        return;
+      }
       if (!this.begins(hit)) {
         this.actors.setPreview([onFace(hit.nx, hit.ny, hit.nz, hit.x, hit.y, hit.z, hit.x, hit.y, hit.z)], 0.5, 0.5, 0.5, 0.12);
         return;
@@ -1750,6 +1837,16 @@ export class Marker {
         this.actors.setPreview(shapes, r, g, b, 0.22);
         return;
       }
+      if (this.tool === 'crenel') {
+        const teeth: Slab[] = [];
+        this.eachFront((x, y, z) => {
+          if (this.game.bearsCrenel(x, y, z)) teeth.push(...tooth(x, y, z));
+        });
+        this.label = `Battlement of ${this.fine ? 'stone' : 'rock'}${teeth.length <= 2 ? '' : ` × ${teeth.length / 2}`}`;
+        this.tip = teeth.length ? 'Let go to build' : '';
+        this.actors.setPreview(teeth.length ? teeth : [flat], teeth.length ? r : RED[0], teeth.length ? g : RED[1], teeth.length ? b : RED[2], teeth.length ? 0.34 : 0.3);
+        return;
+      }
       this.actors.setPreview([flat], r, g, b, 0.3);
       return;
     }
@@ -1795,7 +1892,9 @@ export class Marker {
       if (def) {
         const mint = def.perCoal === 0;
         const inn = RES_NAME[def.in].toLowerCase(), out = RES_NAME[def.out].toLowerCase();
-        const state = s.lit ? (mint ? 'striking coins' : `burning ${inn}`) : s.on ? `${mint ? 'ready' : 'lit'}, and waiting for ${mint ? inn : `${inn} and coal`}` : mint ? 'stopped' : 'banked';
+        // (The mint has coin in it that waits for a chest, or is full; or a nugget ready, and nobody at the press.)
+        const halted = mint && s.on && !s.lit && s.made >= def.plate ? 'full: the coin is to be carried to the treasury chest' : mint && s.on && !s.lit && s.held > 0 ? 'waiting for the dwarf who works it' : '';
+        const state = halted ? halted : s.lit ? (mint ? 'striking coins' : `burning ${inn}`) : s.on ? `${mint ? 'ready' : 'lit'}, and waiting for ${mint ? inn : `${inn} and coal`}` : mint ? 'stopped' : 'banked';
         const holds = `${s.held} ${inn}${mint ? '' : `, ${s.coal} coal`}, ${s.made} ${out}`;
         return `${STRUCTS[s.kind].name} · ${state} · ${holds}`;
       }

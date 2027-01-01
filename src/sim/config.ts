@@ -352,12 +352,12 @@ export const WAR = {
 };
 /**
  * The hoard. The treasury chest takes the first of the coins, `cell` to each of its two places; what it has
- * no room for is heaped about it, in one great pile: `cell` coins raise one place of that by `up`, and the
- * pile grows out and up together - so steep that a place takes `steep` of a cell further out for each `cell`
- * coins more that lie on it - as far as `wide` cells from the chest, and up to the roof. From `great` coins
- * on, it is a great hoard. A place as high as `wade` or more is not walked over.
+ * no room for is heaped about it, in one great pile with one slope to it (see `heap.ts`): `cell` coins fill
+ * one place as high as `up`, and the pile grows out and up together as far as `wide` cells from the chest, and
+ * up to the roof. From `great` coins on, it is a great hoard. A place as high as `wade` or more is not walked
+ * over.
  */
-export const HOARD = { cell: 500, great: 100000, up: 0.34, steep: 0.35, wide: 12, wade: 0.3 };
+export const HOARD = { cell: 500, great: 100000, up: 0.34, wide: 12, wade: 0.3 };
 /** The treasury chest the hoard is begun in: two places of it, side by side. There is one. */
 export const CHEST = { cells: 2 };
 /** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
@@ -631,7 +631,7 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   kiln: { kind: 'kiln', name: 'Stone furnace', w: 2, d: 2, h: 2, cost: [[R_ROCK, 6]], work: 4, blurb: 'Burns rock into pale stone: one in twenty seconds, four to a coal.' },
   bigkiln: { kind: 'bigkiln', name: 'Large stone furnace', w: 6, d: 2, h: 3, cost: [[R_STONE, 40], [R_IRON, 10]], work: 14, blurb: 'Six wide, two deep and three high. It burns rock into stone as fast as three stone furnaces, and one dwarf keeps it.' },
   goldforge: { kind: 'goldforge', name: 'Gold furnace', w: 4, d: 4, h: 8, cost: [[R_ROCK, 40], [R_IRON, 6]], work: 12, blurb: 'Four by four, and eight high. Melts gold ore into nuggets: one of one ore and one coal, in a minute.' },
-  mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second.' },
+  mint: { kind: 'mint', name: 'Mint', w: 6, d: 2, h: 2, cost: [[R_ROCK, 12], [R_IRON, 4]], work: 8, blurb: 'Six wide, two deep. Strikes coins of gold nuggets: four hundred of one, a coin a second, while a dwarf works it.' },
   smithy: { kind: 'smithy', name: "Armourer's bench", w: 3, d: 1, h: 2, cost: [[R_ROCK, 8], [R_IRON, 4]], work: 6, blurb: 'Three wide. An armourer works here for as long as there is iron, something asked for, and a rack to fill: a spear in a minute, a shield in two, a suit of armour in five.' },
   rack: { kind: 'rack', name: 'Weapon rack', w: 3, d: 1, h: 2, cost: [[R_ROCK, 8]], work: 5, blurb: 'Of stone, three wide. It holds four suits of armour, four shields and four spears, ready to be taken up.' },
   kingrack: { kind: 'kingrack', name: "King's rack", w: 2, d: 1, h: 3, cost: [[R_ROCK, 10], [R_IRON, 2]], work: 6, blurb: "Of stone, two wide and three high: the king's own armour, shield and spear, and his helm. There is one, and only there is the call to arms given." },
@@ -691,7 +691,7 @@ export const MEET = {
 };
 
 /**
- * A work that turns one thing into another by itself, once it is fed: the three furnaces, and the mint.
+ * A work that turns one thing into another, once it is fed, while a dwarf keeps it: the furnaces, and the mint.
  */
 export interface SmeltDef {
   /** What goes in, and what comes out. */
@@ -711,7 +711,7 @@ export interface SmeltDef {
   bring: number;
   /** How many it turns out for one coal: none, if it burns no coal. */
   perCoal: number;
-  /** How much lies on its plate before it stops; and when there is this much it is carried off to the stores. */
+  /** How much lies on its plate before it stops; and when there is this much it is carried off: to the stores by its keeper - or, from the mint, to the treasury chest by another. */
   plate: number;
   clearAt: number;
   /** What it is said to be doing. */
@@ -723,8 +723,14 @@ export const SMELT: Partial<Record<StructKind, SmeltDef>> = {
   bigkiln: { in: R_ROCK, out: R_STONE, time: 20, gives: 1, batch: 3, hold: 60, bring: 8, low: 48, coalLow: 12, hopper: 24, perCoal: 4, plate: 48, clearAt: 8, verb: 'Burning' },
   furnace: { in: R_ORE, out: R_IRON, time: 60, gives: 1, hold: 10, bring: 4, perCoal: 1, plate: 20, clearAt: 8, verb: 'Smelting' },
   goldforge: { in: R_GOLD_ORE, out: R_NUGGET, time: 60, gives: 1, hold: 10, bring: 4, perCoal: 1, plate: 12, clearAt: 4, verb: 'Melting' },
-  mint: { in: R_NUGGET, out: R_GOLD, time: 400, gives: 400, hold: 1, bring: 1, perCoal: 0, plate: 400, clearAt: 400, verb: 'Striking' },
+  mint: { in: R_NUGGET, out: R_GOLD, time: 400, gives: 400, hold: 1, bring: 1, perCoal: 0, plate: 400, clearAt: 100, verb: 'Striking' },
 };
+
+/**
+ * The mint: how far along its front, from the middle of it, its press stands - which its keeper works, and without
+ * him no coin is struck - and the chest the coin falls into, where those come who carry it to the treasury.
+ */
+export const MINT = { press: 0.15, chest: 2.2 };
 
 /** The most cells one stroke of the marker takes. */
 export const MARK_MAX = 24000;

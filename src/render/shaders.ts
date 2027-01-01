@@ -37,7 +37,7 @@ export const U = {
   uSee: { value: new THREE.Vector4(0, 0, 0, 0) },
 };
 
-const COMMON = /* glsl */ `
+export const COMMON = /* glsl */ `
 precision highp float;
 precision highp int;
 uniform float uTime;
@@ -51,7 +51,7 @@ const vec3 LAMP_SIZE = vec3(${LAMP_VOL.x}.0, ${LAMP_VOL.y}.0, ${LAMP_VOL.z}.0);
 `;
 
 /** How bright each of the three lights is at a corner, from its strength of 0..1. */
-const LIGHT_FN = /* glsl */ `
+export const LIGHT_FN = /* glsl */ `
 vec3 curve(vec3 l) {
   return (pow(vec3(0.8), 15.0 * (1.0 - l)) - 0.0352) / 0.9648;
 }
@@ -80,7 +80,7 @@ vec3 lightAt(vec3 lit, vec3 n, vec3 world) {
 `;
 
 /** From light to what goes on the screen. */
-const FINISH_FN = /* glsl */ `
+export const FINISH_FN = /* glsl */ `
 float hash12(vec2 p) {
   vec3 p3 = fract(vec3(p.xyx) * 0.1031);
   p3 += dot(p3, p3.yzx + 33.33);
