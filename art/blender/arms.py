@@ -17,7 +17,7 @@ import dskit  # noqa: E402
 import dwarf  # noqa: E402
 
 from dskit import Piece, Skin, ball, box, cone, cyl, loft, part, rock, torus, tube  # noqa: E402
-from dwarf import blade, tri  # noqa: E402
+from dwarf import band, blade, tri  # noqa: E402
 
 GROUP = 'arms'
 X90 = math.pi / 2
@@ -471,28 +471,23 @@ def crossbow_pieces(loaded=False):
     return ps
 
 
-# The guard stand: a cell of floor. A stump for the suit, as on the racks; behind it a post with a peg in its head
-# that the crossbow hangs from by its stirrup, its bow over the helm like a pair of horns; and at the post's
-# side a cup and a fork that the halberd stands in. By those two it is told from a rack at a glance.
-GUARD = dict(plinth=0.14, suitZ=0.2, postZ=-0.36, bowX=-0.19, bowY=1.66, halX=0.25, halZ=-0.3)
+# The guard stand: a cell of floor. A stump for the suit, as on the racks; behind it a post of oak, and at the
+# post's side a cup and a fork that the halberd stands in, its head high over the helm. By the halberd it is
+# told from a rack at a glance.
+GUARD = dict(plinth=0.14, suitZ=0.2, postZ=-0.36, halX=0.25, halZ=-0.3)
 
 
 def guard_stand_pieces():
     G = GUARD
     ps = [chisel(box(0.94, G['plinth'], 0.94, stone_d, bevel=0.022)).at(0, G['plinth'] / 2, 0)]
     stump(ps, 0, G['plinth'], G['suitZ'])
-    # The post: oak, squared, on a foot of iron; a cross-piece under its head, and the peg.
-    post = box(0.1, 1.8 - G['plinth'], 0.1, oak_d, bevel=0.014).at(0, (1.8 + G['plinth']) / 2, G['postZ'])
+    # The post: oak, squared, on a foot of iron, with a cap of iron on its head.
+    top = 1.42
+    post = box(0.1, top - G['plinth'], 0.1, oak_d, bevel=0.014).at(0, (top + G['plinth']) / 2, G['postZ'])
     post.tint(0x3a2a1a, 0.5, lambda v: tri(v[:, 1] * 17 + v[:, 0] * 30) * 0.7)
     ps.append(post)
     ps.append(box(0.15, 0.09, 0.15, plate_d, bevel=0.012).at(0, G['plinth'] + 0.045, G['postZ']))
-    ps.append(box(0.13, 0.04, 0.13, plate_d, bevel=0.01).at(0, 1.82, G['postZ']))
-    ps.append(box(0.56, 0.07, 0.07, oak_d, bevel=0.012).at(-0.03, 1.6, G['postZ']))
-    for s in (-1, 1):
-        ps.append(box(0.2, 0.05, 0.05, oak_d, bevel=0.008).rot('z', s * 0.785).at(s * 0.1, 1.5, G['postZ']))
-    # The peg, at the end of the cross-piece: the crossbow hangs clear of the post, where it can be seen whole.
-    ps.append(cyl(0.014, 0.014, 0.12, plate_d, seg=6).rot('x', X90).at(G['bowX'], G['bowY'] + 0.045, G['postZ'] + 0.08))
-    ps.append(cyl(0.024, 0.024, 0.012, plate_d, seg=6).rot('x', X90).at(G['bowX'], G['bowY'] + 0.045, G['postZ'] + 0.14))
+    ps.append(box(0.13, 0.04, 0.13, plate_d, bevel=0.01).at(0, top + 0.02, G['postZ']))
     # For the halberd: a cup of iron in the plinth, and a fork on an arm from the post.
     ps.append(cyl(0.05, 0.055, 0.04, plate_d, seg=8).at(G['halX'], G['plinth'] + 0.02, G['halZ']))
     ps.append(box(G['halX'] + 0.02, 0.03, 0.03, plate_d).at(G['halX'] / 2, 1.22, G['postZ'] + 0.02))
@@ -502,11 +497,166 @@ def guard_stand_pieces():
 
 
 def guard_gear_pieces():
-    """What stands on it besides the suit: the halberd in its fork, and the crossbow hung from the peg."""
+    """What stands on it besides the suit: the halberd in its fork."""
     G = GUARD
-    ps = each(halberd_pieces(), lambda g: g.rot('y', 0.6).at(G['halX'], G['plinth'] + 0.03, G['halZ']))
-    # (Hung by the stirrup: its fore end up, its top to the post.)
-    ps += each(crossbow_pieces(), lambda g: g.rot('x', -X90).at(G['bowX'], G['bowY'] - CROSSBOW * 0.56 - 0.01, G['postZ'] + 0.1))
+    return each(halberd_pieces(), lambda g: g.rot('y', 0.6).at(G['halX'], G['plinth'] + 0.03, G['halZ']))
+
+
+# ---- the crossbow dwarf: a coat of ring mail, a hat of iron, a quiver; and its stand, with a bench of stone -------------
+
+# Ring mail: duller than plate and never of one tone - each ring catches the light by itself. It is made in narrow
+# rows, each hanging a little over the one beneath, of two tones that are near each other, and every face of it of
+# its own: at a distance a grey that glitters, not stripes. Its hems are cut in points, as mail is.
+mail = Skin(0x6b7179, metal=0.8, rough=0.55, vary=0.3, flat=True)
+mail_d = Skin(0x5a6068, metal=0.8, rough=0.6, vary=0.3, flat=True)
+hide = Skin(0x5a4029, rough=0.8)
+vane = Skin(0xb8a070, rough=0.9)
+
+# The coat over a dwarf's tunic, from above its hem to under the arms; and the mantle of mail over the shoulders.
+# (The hem of the tunic and the points of its own mantle are left to show: by their colour a dwarf is known.)
+COAT = [(0.372, 0.322, 0.234), (0.45, 0.3, 0.214), (0.53, 0.282, 0.196), (0.6, 0.3, 0.212), (0.72, 0.308, 0.208), (0.8, 0.3, 0.19)]
+MANTLE = [(0.752, 0.408, 0.264), (0.82, 0.398, 0.254), (0.9, 0.314, 0.204), (0.95, 0.204, 0.154), (0.975, 0.15, 0.128)]
+
+
+def shape_at(rows, y):
+    if y <= rows[0][0]:
+        return rows[0][1], rows[0][2]
+    for a, b in zip(rows, rows[1:]):
+        if y <= b[0]:
+            t = (y - a[0]) / (b[0] - a[0])
+            return a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t
+    return rows[-1][1], rows[-1][2]
+
+
+def mail_rows(y0, y1, n, ring, seg=20, lap=0.006, cz=0.004, power=2.6, dag=0.0, teeth=10):
+    """Rows of mail from y0 up to y1, over a shape given by `ring(y)`: each stands out a little at its foot. The
+    lowest may be cut in points `dag` deep."""
+    ps = []
+    h = (y1 - y0) / n
+    for i in range(n):
+        a, b = y0 + i * h, y0 + (i + 1) * h
+        (ax, az), (bx, bz) = ring(a), ring(b)
+        row = loft([(a, ax + lap, az + lap, 0, cz, power), (b + 0.005, bx, bz, 0, cz, power)], mail if i % 2 == 0 else mail_d, seg=seg, steps=1, caps='none')
+        if i == 0 and dag > 0:
+            def cut(v, a=a):
+                low = v[:, 1] < a + 0.001
+                v[:, 1] -= dag * tri(np.arctan2(v[:, 2], v[:, 0]) * (teeth / 2)) * low
+                return v
+            row.warp(cut)
+        ps.append(row)
+    return ps
+
+
+def coat_pieces():
+    """The mail itself: the coat, and the mantle over the shoulders."""
+    ps = mail_rows(COAT[0][0], COAT[-1][0], 13, lambda y: shape_at(COAT, y)[:2], dag=0.03, teeth=20)
+    ps += mail_rows(MANTLE[0][0], MANTLE[-1][0], 6, lambda y: shape_at(MANTLE, y)[:2], cz=-0.006, power=2.3, dag=0.028, teeth=16)
+    return ps
+
+
+def quiver_pieces():
+    """A quiver standing on its foot at the origin: a tube of hide bound with iron, and the vanes of a dozen bolts in its mouth."""
+    ps = [cyl(0.058, 0.046, 0.3, hide, seg=8).at(0, 0.15, 0)]
+    ps.append(cyl(0.062, 0.062, 0.03, plate_d, seg=8).at(0, 0.287, 0))
+    ps.append(cyl(0.05, 0.05, 0.025, plate_d, seg=8).at(0, 0.014, 0))
+    for i in range(7):
+        a = i * 0.9
+        r = 0.03 if i < 6 else 0.0
+        x, z = math.cos(a) * r, math.sin(a) * r
+        ps.append(cyl(0.008, 0.008, 0.1, oak, seg=4).at(x, 0.33, z))
+        for t in (0.4, -0.4):
+            ps.append(box(0.002, 0.07, 0.03, vane).rot('y', a + t).at(x, 0.345, z))
+    return ps
+
+
+def mail_pieces():
+    """From the feet, over the dwarf's own clothes: a coat of ring mail to the thigh, a collar of hide, a broad
+    belt; and a strap from the left shoulder to the quiver at the right hip."""
+    ps = coat_pieces()
+    ps.append(band(0.955, 0.99, 0.155, 0.13, hide, n=2.2, seg=14, lip=0.01))
+    bx, bz = shape_at(COAT, 0.5)
+    ps.append(band(0.468, 0.536, bx + 0.012, bz + 0.012, leather, seg=16, lip=0.008, cz=0.004))
+    ps.append(box(0.1, 0.085, 0.03, plate_l, bevel=0.01).at(0, 0.502, bz + 0.016))
+    ps.append(box(0.045, 0.034, 0.034, plate_d, bevel=0.006).at(0, 0.502, bz + 0.022))
+    # The strap of the quiver: from under the mantle at the left, across the breast and the back, down to the right hip.
+    for s in (1, -1):
+        path = [(0.25, 0.77, s * 0.16), (0.1, 0.69, s * 0.222), (-0.1, 0.6, s * 0.226), (-0.29, 0.52, s * 0.1)]
+        ps.append(tube(path, 0.028, strap, sides=4, steps=2, squash=0.3, up=(0, 0, s)))
+    ps += each(quiver_pieces(), lambda g: g.rot('x', -0.3).rot('z', -0.16).at(-0.35, 0.27, -0.03))
+    return ps
+
+
+def mail_sleeve_pieces():
+    """Hanging from the shoulder, over the sleeve: a short sleeve of mail, in three rows; and a bracer of hide on the forearm."""
+    arm = [(-0.18, 0.106, 0.106), (-0.12, 0.11, 0.11), (-0.05, 0.113, 0.113), (0.01, 0.111, 0.111), (0.05, 0.098, 0.098)]
+    ps = mail_rows(arm[0][0], arm[-1][0], 6, lambda y: shape_at(arm, y), seg=10, lap=0.005, cz=0.0, power=2.0, dag=0.022, teeth=10)
+    ps.append(loft([(0.05, 0.1, 0.1), (0.082, 0.056, 0.056), (0.094, 0.004, 0.004)], mail_d, seg=10, steps=1, caps='none'))
+    ps.append(loft([(-0.262, 0.094, 0.096), (-0.19, 0.106, 0.108)], hide, seg=10, steps=1, caps='none'))
+    for y in (-0.247, -0.205):
+        ps.append(torus(0.1, 0.007, leather, seg=10, sides=4).at(0, y, 0))
+    return ps
+
+
+def mail_hat_pieces():
+    """About the neck. A hat of iron with a broad brim, hammered out of one piece - the hat of one who looks up and
+    out from a wall, and must not be dazzled or hit from above; under it a hood of mail to the shoulders, open
+    at the face; and in its brow the stone the dwarfs are seen by in the dark."""
+    ps = [loft([(B + 0.012, 0.2, 0.2), (B + 0.07, 0.197, 0.197), (B + 0.135, 0.166, 0.166), (B + 0.178, 0.1, 0.1), (B + 0.194, 0.02, 0.02)], plate, seg=10, steps=1, caps='none').grad(0.9, 1.06)]
+    # The brim: down and out all round, a little longer before and behind.
+    ps.append(loft([(B - 0.03, 0.31, 0.33), (B - 0.022, 0.312, 0.332), (B + 0.016, 0.205, 0.205), (B + 0.03, 0.198, 0.198)], plate_d, seg=10, steps=1, caps='none'))
+    ps.append(loft([(B - 0.03, 0.31, 0.33), (B + 0.012, 0.19, 0.19)], Skin(0x24272c, rough=0.8, edge=0), seg=10, steps=1, caps='none').outward())
+    ps.append(torus(0.2, 0.011, plate_l, seg=10, sides=4).at(0, B + 0.03, 0))
+    for i in range(10):
+        a = (i + 0.5) / 10 * math.tau
+        ps.append(rivet(math.sin(a) * 0.2, B + 0.048, math.cos(a) * 0.2, 0.01))
+    ps.append(ball(0.028, Skin(0x7ff5ea, glow=1.3, flat=True, edge=0, ao=0), sub=1).scale(1, 1.2, 0.7).at(0, B + 0.085, 0.19))
+    ps.append(torus(0.031, 0.007, trim, seg=8, sides=4).rot('x', X90).scale(1, 1.2, 1).at(0, B + 0.085, 0.187))
+    # The hood of mail: three rows from the hat to the shoulders, cut away before the face.
+    hood = mail_rows(B - 0.2, B + 0.02, 5, lambda y: (0.19 + (B + 0.02 - y) * 0.3, 0.19 + (B + 0.02 - y) * 0.26), seg=14, lap=0.006, cz=0.0, power=2.0, dag=0.02, teeth=14)
+    for g in hood:
+        g.f = [q for q in g.f if not all(g.v[i][2] > 0.105 for i in q)]
+    return ps + hood
+
+
+# The crossbow stand: a cell of floor. Before: a bench of stone, low, as a dwarf sits - a slab on two blocks, and
+# a slab on edge behind it for the back. Behind that, on a foot of stone: a post of oak with a bar across it, on
+# which the coat of mail hangs by its shoulders, and a knob on its head for the hat. Off duty the crossbow stands
+# on the bench against the back, and the quiver beside it; on duty the bench has a dwarf on it.
+# (The seat is at the height of a dwarf's thigh when its feet are on the floor.)
+BOW = dict(seatY=0.175, seatZ=0.28, backZ=0.025, backY=0.52, postZ=-0.3, barY=1.18, topY=1.4)
+
+
+def bow_stand_pieces():
+    W = BOW
+    ps = [chisel(box(0.92, 0.085, 0.36, stone, bevel=0.02)).at(0, W['seatY'] - 0.0425, W['seatZ'])]
+    for s in (-1, 1):
+        ps.append(chisel(box(0.15, W['seatY'] - 0.085, 0.3, stone_d, bevel=0.016)).at(s * 0.3, (W['seatY'] - 0.085) / 2, W['seatZ']))
+    ps.append(chisel(box(0.94, W['backY'], 0.11, stone_d, bevel=0.022)).at(0, W['backY'] / 2, W['backZ']))
+    ps.append(chisel(box(0.94, 0.14, 0.4, stone_d, bevel=0.022)).at(0, 0.07, W['postZ'] + 0.03))
+    post = box(0.09, W['topY'] - 0.14, 0.09, oak_d, bevel=0.013).at(0, (W['topY'] + 0.14) / 2, W['postZ'])
+    post.tint(0x3a2a1a, 0.5, lambda v: tri(v[:, 1] * 17 + v[:, 0] * 30) * 0.7)
+    ps.append(post)
+    ps.append(box(0.14, 0.08, 0.14, plate_d, bevel=0.012).at(0, 0.18, W['postZ']))
+    ps.append(box(0.56, 0.06, 0.06, oak_d, bevel=0.012).at(0, W['barY'], W['postZ']))
+    for s in (-1, 1):
+        ps.append(box(0.17, 0.045, 0.045, oak_d, bevel=0.008).rot('z', s * 0.785).at(s * 0.085, W['barY'] - 0.09, W['postZ']))
+    ps.append(ball(0.075, oak, sub=1).scale(1, 0.8, 1).at(0, W['topY'] + 0.03, W['postZ']))
+    return ps
+
+
+def bow_gear_pieces():
+    """What is on it off duty: the coat on its bar with the sleeves hanging, the hat on the knob; the crossbow stood on
+    the bench against the back, its bow uppermost, and the quiver by it."""
+    W = BOW
+    up = W['barY'] + 0.03 - 0.9
+    coat = coat_pieces() + [band(0.955, 0.99, 0.155, 0.13, hide, n=2.2, seg=14, lip=0.01)]
+    ps = each(coat, lambda g: g.scale(0.94, 1, 0.5).at(0, up, W['postZ'] + 0.01))
+    for s in (-1, 1):
+        ps += each(mail_sleeve_pieces()[:-3], lambda g: g.scale(1, 1, 0.6).rot('z', s * 0.12).at(s * 0.3, W['barY'] + 0.0, W['postZ'] + 0.01))
+    ps += each(mail_hat_pieces(), lambda g: g.at(0, W['topY'] + 0.06 - (B + 0.15), W['postZ']))
+    lean = 0.2
+    ps += each(crossbow_pieces(), lambda g: g.rot('x', -X90 - lean).at(-0.17, W['seatY'] + CROSSBOW * 0.44 * math.cos(lean) + 0.02, W['seatZ'] - 0.02 - CROSSBOW * 0.44 * math.sin(lean) + 0.1))
+    ps += each(quiver_pieces(), lambda g: g.rot('x', -0.22).at(0.3, W['seatY'], W['seatZ'] - 0.02))
     return ps
 
 
@@ -784,6 +934,11 @@ def build():
     obs.append(P('bolt', bolt_pieces(), ao=None, edge=0.35))
     obs.append(P('guardStand', guard_stand_pieces(), ao=(0.3, 0.7), edge=0.4, ground=0.0))
     obs.append(P('guardGear', guard_gear_pieces(), ao=(0.2, 0.5), edge=0.45))
+    obs.append(P('mail', mail_pieces(), ao=(0.3, 0.55), edge=0.35))
+    obs.append(P('mailSleeve', mail_sleeve_pieces(), ao=(0.2, 0.5), edge=0.35))
+    obs.append(P('mailHat', mail_hat_pieces(), ao=(0.3, 0.6), edge=0.4))
+    obs.append(P('bowStand', bow_stand_pieces(), ao=(0.3, 0.7), edge=0.4, ground=0.0))
+    obs.append(P('bowGear', bow_gear_pieces(), ao=(0.2, 0.5), edge=0.4))
     return {o.name: len(o.data.polygons) for o in obs}
 
 
@@ -820,6 +975,19 @@ def lineup(group='preview'):
     st('xbow', 'crossbow', (22.5, 0.9, 0))
     st('xbow1', 'crossbowSpanned', (23.4, 0.9, 0))
     st('bolt', 'bolt', (24.1, 0.9, 0))
+    # The crossbow stand, full and bare; and a dwarf in the mail, by one in plate.
+    st('bstand', 'bowStand', (26, 0, 0))
+    st('bgear', 'bowGear', (26, 0, 0))
+    st('bstand0', 'bowStand', (27.5, 0, 0))
+    bx = 29.2
+    st('mail', 'mail', (bx, 0, 0))
+    st('mhat', 'mailHat', (bx, NK, 0))
+    for s in (-1, 1):
+        st('msl%d' % s, 'mailSleeve', (bx + s * SHOULDER_X, 0.9, 0))
+    for n, m, at in (('body', 'body', (0, 0, 0)), ('head', 'head', (0, NK, 0)), ('b0', 'beard1', (0, NK, 0)), ('hand1', 'hand', (SHOULDER_X, 0.9, 0)), ('hand-1', 'hand', (-SHOULDER_X, 0.9, 0)),
+                     ('arm1', 'arm', (SHOULDER_X, 0.9, 0)), ('arm-1', 'arm', (-SHOULDER_X, 0.9, 0)), ('thigh1', 'thigh', (0.115, 0.42, 0)), ('thigh-1', 'thigh', (-0.115, 0.42, 0)),
+                     ('shin1', 'shin', (0.115, 0.42 - KNEE, 0)), ('shin-1', 'shin', (-0.115, 0.42 - KNEE, 0)), ('boot1', 'boot', (0.115, 0.42 - ANKLE, 0)), ('boot-1', 'boot', (-0.115, 0.42 - ANKLE, 0))):
+        dskit.stand('a.m.' + n, m, (bx + at[0], at[1], at[2]), dye=(0.48, 0.17, 0.15) if n in ('body', 'arm1', 'arm-1') else (1, 1, 1), group=group)
     # A dwarf under the armour, to see that it fits.
     for n, m, at in (('head', 'head', (0, NK, 0)), ('b0', 'beard0', (0, NK, 0)), ('hand1', 'hand', (SHOULDER_X, 0.9, 0)), ('hand-1', 'hand', (-SHOULDER_X, 0.9, 0)), ('arm1', 'arm', (SHOULDER_X, 0.9, 0)), ('arm-1', 'arm', (-SHOULDER_X, 0.9, 0)), ('thigh1', 'thigh', (0.115, 0.42, 0)), ('thigh-1', 'thigh', (-0.115, 0.42, 0)), ('shin1', 'shin', (0.115, 0.42 - KNEE, 0)), ('shin-1', 'shin', (-0.115, 0.42 - KNEE, 0)),
                      ('boot1', 'boot', (0.115, 0.42 - ANKLE, 0)), ('boot-1', 'boot', (-0.115, 0.42 - ANKLE, 0))):

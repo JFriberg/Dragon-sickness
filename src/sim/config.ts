@@ -250,6 +250,20 @@ export const STRAIGHT = { on: true, reach: 40, road: 7, off: 0.4, apart: 0.6, st
  */
 export const SEAMS = { batch: 6, every: 1.5, far: 60, on: true };
 
+/**
+ * What the king bids be dug is taken a layer at a time. Rock that shows from above - a pit, a floor that
+ * is lowered - goes a level at a time, the top one first. Rock that shows only from beside - the face of
+ * a tunnel, the wall of a hall - goes a cell in at a time, all the height of it, and of that the top
+ * `band` + 1 rows first: from ladders, where they stand higher than a dwarf reaches, which come down again
+ * when the rows are done. What is built goes up a row at a time from the lowest, and in each row from the
+ * inside out: what lies deepest in first, and last what can be set from without - so that nothing is walled
+ * in unset. (Under a roof, the top row goes with the one beneath it: nobody can stand in it.)
+ * Where nothing of the layer in hand can be got at - nobody saw anyone at it, and nothing has been done
+ * at the bidding for `wait` seconds (`fetch`, while somebody is gone for ladders) - the order is let go a
+ * step at a time, until the work moves on.
+ */
+export const LAYER = { on: true, band: 2, wait: 4, fetch: 30 };
+
 /** The king's band, and those it fights. */
 export const WAR = {
   hp: 100,
@@ -266,7 +280,7 @@ export const WAR = {
   reach: 3,
   /** Those who come to rob: a blow of a cudgel, and how far it reaches. */
   raider: { hp: 100, hit: 10, every: 1 },
-  goblin: { hp: 40, hit: 5, every: 0.8 },
+  goblin: { hp: 100, hit: 5, every: 0.8 },
   foeReach: 1.55,
   /** They go for one of the band who is this near, and between them and the gate. */
   see: 7,
@@ -331,6 +345,8 @@ export const CHEST = { cells: 2 };
 /** The small folk of the woods, who come for the gold when there is more of it than this and the way in stands open. */
 export const GOBLIN = {
   n: 10,
+  /** Seconds before those who wait look again for a way to the gold, where there was none and no door has moved. */
+  look: 4,
   /** The strongest gate they beat down when they find it shut: every gate of wood, the great gate with them. Gates of iron hold. */
   breaks: 3,
   gold: 100,
@@ -345,7 +361,7 @@ export const GOBLIN = {
   first: 90,
   /** They make up their minds at daybreak or at nightfall, and word of it comes at once: so many seconds later they are here. */
   after: 180,
-  wood: { dx: 25, dz: 31 },
+  wood: { dx: 46, dz: 30 },
 };
 /** The four ways the block can face: into the mountain, east, out from it, west. */
 export const FACES: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0]];
@@ -408,8 +424,10 @@ export const PEDLAR = { at: 0.04, stay: 360, off: 5 };
  * Mead. A keg holds so many cups. Every dwarf draws one by day and one by night, at a time of its own.
  * A hold of `need` dwarfs or more that has none gets no newcomers, and its dwarfs say so - softly.
  * `sip`: the seconds a cup takes. `grumble`: at least so many seconds between two of them saying it.
+ * The king takes a cup when he is bidden to, standing within `by` of the cask: it lasts him `king` seconds,
+ * unless he walks off from it; and those within `join` of him who have not had theirs come and have it with him.
  */
-export const MEAD = { cups: 200, need: 10, sip: 4, grumble: 45 };
+export const MEAD = { cups: 200, need: 10, sip: 4, grumble: 45, king: 30, by: 2.6, join: 9 };
 
 /** A day and a night, in seconds; how much of it is light; and the hour a new game begins at (0 is sunrise). */
 export const DAY = { len: 1500, light: 0.72, start: 0.1 };
@@ -470,13 +488,15 @@ export const RAID = {
   n: 3,
   /** The strongest gate they beat down when they find it shut: the plank door, and nothing above it. */
   breaks: 1,
+  /** A plank door - the one in the way in, or one within - gives at so many blows of theirs, whoever of them strikes them. */
+  hits: 10,
   /**
    * Of the nights there is a market to rob: on this part of them they light a fire in the woods at
    * nightfall, and come to the gate, whether it is shut or not; on the rest nobody comes at all.
    */
   door: 0.5,
   /** Where in the woods they come out of: so far to one side of the gate's line, and so far out from it. */
-  wood: { dx: 21, dz: 33 },
+  wood: { dx: 34, dz: 41 },
   /**
    * Before a shut gate they stand a cell out from its leaves, not in the doorway - and are drawn stepping
    * in so far to beat on them.
@@ -561,7 +581,7 @@ export function pieceCost(piece: PieceId, id: number): readonly (readonly [numbe
 // ---- works ---------------------------------------------------------------------------------------------
 // Things bigger than a cell: so wide across the front, so deep, so high.
 
-export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard' | 'hoist';
+export type StructKind = 'yard' | 'bench' | 'furnace' | 'market' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack' | 'door' | 'ingate' | 'irongate' | 'meet' | 'brazier' | 'guard' | 'xbow' | 'hoist';
 /** A weapon rack: the dwarfs', or the king's own. */
 export const isRack = (k: StructKind): boolean => k === 'rack' || k === 'kingrack';
 /** How many of each kind of arms a rack holds. */
@@ -600,7 +620,8 @@ export const STRUCTS: Record<StructKind, StructDef> = {
   ingate: { kind: 'ingate', name: 'Wooden gate', w: 2, d: 1, h: 3, cost: [[R_WOOD, 12], [R_IRON, 4]], work: 8, blurb: 'Two leaves of timber, two cells wide and three high: for a way the tall folk of the valley use, or the mouth of a vault. Shut, it keeps out all but your own folk - until bandits or goblins beat it down.' },
   irongate: { kind: 'irongate', name: 'Metal gate', w: 2, d: 1, h: 3, cost: [[R_IRON, 20], [R_WOOD, 4]], work: 10, blurb: 'Two leaves of iron bars and plate, two cells wide and three high. Shut, nobody beats it down: what lies behind it is safe.' },
   meet: { kind: 'meet', name: 'Mead barrel', w: 1, d: 1, h: 2, cost: [[R_WOOD, 2]], work: 3, blurb: 'A trestle under a sign, for a keg of mead out of the stores: two hundred cups of it. Every dwarf draws one by day and one by night; and those with nothing to do come here to talk and light a pipe.' },
-  guard: { kind: 'guard', name: 'Guard stand', w: 1, d: 1, h: 2, cost: [[R_IRON, 8], [R_WOOD, 4]], work: 6, blurb: 'A stand with a suit of armour, a halberd and a crossbow on it. While the gate is kept (K) a dwarf takes them up and stands guard: the gate stays open day and night, and is shut when an attacker is seen. From a balcony over the gate the guard shoots; with the gate down, the halberd.' },
+  guard: { kind: 'guard', name: 'Guard stand', w: 1, d: 1, h: 2, cost: [[R_IRON, 8], [R_WOOD, 4]], work: 6, blurb: 'A stand with a suit of armour and a halberd on it. While the gate is kept (K) a dwarf takes them up and stands guard: the gate stays open day and night, and the guard shuts it when an attacker is seen, and opens it again. Whoever beats the gate down has the halberd.' },
+  xbow: { kind: 'xbow', name: 'Crossbow stand', w: 1, d: 1, h: 2, cost: [[R_ROCK, 6], [R_IRON, 4], [R_WOOD, 4]], work: 6, blurb: 'A bench of stone with a coat of ring mail, a crossbow and a quiver by it. While the gate is kept (K) a dwarf sits here with the crossbow. At the alarm it goes up to a wall with battlements and shoots at whoever comes for the gate: twenty cells, and a cell further for every cell it stands above the ground - to forty.' },
   brazier: { kind: 'brazier', name: 'Fire bowl', w: 2, d: 2, h: 2, cost: [[R_IRON, 3], [R_COAL, 2]], work: 5, blurb: 'A wide bowl of black iron on a foot, two cells by two, with a fire of coal in it. The brightest light there is: it is seen thirty-six cells off. The dwarfs keep it fed.' },
   hoist: { kind: 'hoist', name: 'Lift', w: 2, d: 2, h: 3, cost: [[R_WOOD, 10], [R_IRON, 4]], work: 8, blurb: 'A head frame of timber over a hole two cells by two, with a winding drum on it, and a cage on a rope. The cage goes up and down the hole as far as it is dug, and takes four: the dwarfs ride it wherever that is quicker than their legs.' },
   market: { kind: 'market', name: 'Market', w: 20, d: 20, h: 5, cost: [[R_ROCK, 80]], work: 0, blurb: 'A hall under the mountain, twenty by twenty and five high, walled round. Traders come in by the gate and set up their tables.' },
@@ -620,16 +641,20 @@ export const CAGE = { hop: 0.3, dwell: 0.45, patience: 3, deep: 160, near: 1.3, 
  * there first, about one fire, when word of them comes. They set out from it; they go back to it; and
  * when the day or the night they came in is over they leave it, and the land.
  * `near`: one under arms who comes this near the fire is gone for. `ring`: how far from it they sit.
+ * `far`: no fire is lit nearer the way in than this.
  */
-export const CAMP = { near: 9, ring: 2, least: 150 };
+export const CAMP = { near: 9, ring: 2, least: 150, far: 50 };
 
 /**
- * A guard: posted at a guard stand while the gate is kept. It shuts the gate when one who has come to rob
- * is within `see` of it, and opens it when none has been for `calm` seconds. From a place above the
- * gate it shoots at whoever is within `range`: a bolt does `bolt`, one for every `reload` thrusts of a
- * spear. Its halberd does `halberd` at the pace of a spear, to whoever is within `reach`.
+ * The watch, while the gate is kept. A guard - posted at a guard stand, in plate, with a halberd - shuts
+ * the gate when one who has come to rob is within `see` of it, and opens it when none has been for `calm`
+ * seconds; its halberd does `halberd` at the pace of a spear, to whoever is within `reach`. A crossbow
+ * dwarf - posted at a crossbow stand, in ring mail - goes at the alarm to a wall with battlements within
+ * `wallOut` cells of the gate and `wallUp` above it (failing one, a ledge up to `perch` over the gate), and
+ * shoots at whoever is within `range` cells and one more for every cell it stands above the ground, up
+ * to `rise` more: a bolt does `bolt`, one for every `reload` thrusts of a spear.
  */
-export const GUARD = { see: 30, calm: 6, range: 22, bolt: 50, reload: 4, halberd: 50, reach: 2.4, perch: 9 };
+export const GUARD = { see: 45, calm: 6, range: 20, rise: 20, bolt: 50, reload: 4, halberd: 50, reach: 2.4, perch: 9, wallOut: 24, wallUp: 26 };
 
 /** Where those with nothing to do gather. */
 export const MEET = {

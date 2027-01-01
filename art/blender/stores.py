@@ -1062,21 +1062,28 @@ def glint():
 # ---- all of it ------------------------------------------------------------------------------------------------------------------
 
 def mead_pile(s):
-    """Kegs laid on two bearers, their heads to the front: three, two on those, and one on top."""
+    """Kegs of mead, each as great as the cask in the hall: one on its side on two bearers, chocked; then two stood
+    on end, corner to corner; then a third laid across the two; and for more than that, a fourth stood on it."""
     import keg as kegs
-    L, r = kegs.KEG[0], 0.15
-    n = (1, 3, 5, 6)[s]
+    L, r = kegs.KEG
     bearer = Skin(0x5a4029, rough=0.9, vary=0.1)
-    ps = [box(0.96, 0.045, 0.07, bearer, bevel=0.01).at(0, 0.0225, z) for z in (-0.15, 0.15)]
-    spots = [(0, 0), (-1, 0), (1, 0), (-0.5, 1), (0.5, 1), (0, 2)]
-    for i, (c, row) in enumerate(spots[:n]):
-        x, y = c * (r * 2 + 0.006), 0.04 + row * r * 1.74
-        ps += each(kegs.lying(L, r, turn=(rr(i, 3) - 0.5) * 1.6, seg=8, n=8), lambda g: g.rot('y', (rr(i, 4) - 0.5) * 0.06).at(x, y, (rr(i, 5) - 0.5) * 0.03))
-    # Chocks under the outermost of the bottom row.
-    lo = 0 if n == 1 else 1
-    for sx in (-1, 1):
-        for z in (-0.15, 0.15):
-            ps.append(kegs.chock(sx * (lo * (r * 2 + 0.006) + r * 0.82), z, sx, bearer).at(0, 0.045, 0))
+    if s == 0:
+        ps = [box(0.7, 0.045, 0.07, bearer, bevel=0.01).at(0, 0.0225, z) for z in (-0.17, 0.17)]
+        ps += each(kegs.lying(L, r, turn=0.5), lambda g: g.at(0, 0.04, 0))
+        for sx in (-1, 1):
+            for z in (-0.17, 0.17):
+                ps.append(kegs.chock(sx * r * 0.82, z, sx, bearer).at(0, 0.045, 0))
+        return ps
+    d = 0.2
+    ps = each(kegs.keg(L, r), lambda g: g.rot('y', 0.7).at(-d, 0, -d))
+    ps += each(kegs.keg(L, r), lambda g: g.rot('y', 2.4).at(d, 0, d))
+    if s >= 2:
+        # Across the two, along the line from the one to the other: it lies in the dip between their chimes.
+        ps += each(kegs.lying(L, r, turn=-0.6), lambda g: g.rot('y', math.pi / 4).at(0, L - 0.012, 0))
+        for k in (-1, 1):
+            ps.append(box(0.06, 0.045, 0.12, bearer, bevel=0.008).rot('y', math.pi / 4).at(k * 0.13, L + 0.02, -k * 0.13))
+    if s >= 3:
+        ps += each(kegs.keg(0.3, 0.125, seg=10, n=8), lambda g: g.rot('y', 1.3).at(0.02, L + 2 * r - 0.02, 0.0))
     return ps
 
 

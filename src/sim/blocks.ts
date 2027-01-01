@@ -65,7 +65,7 @@ export const SNOW = 35;
  * through it, but it is seen over, and shot over: a dwarf behind it looks out between the merlons.
  */
 export const CRENEL = 37;
-/** A stone of the gate with a rune cut in it, which gives a little light. */
+/** A stone of the gate that had a mark cut in it once: in a game kept from then it is a stone of the gate like the rest. */
 export const RUNE = 36;
 /**
  * A great pillar, two cells by two: four of them, PILLAR_BIG + q, where q says which quarter a cell is
@@ -197,7 +197,6 @@ for (const dug of [0, DUG]) {
 }
 EMIT_WARM[MAGMA] = 30;
 EMIT_COLD[CRYSTAL] = 22;
-EMIT_COLD[RUNE] = 16;
 
 HARD[SOIL] = 0.7;
 HARD[GRASS] = 0.7;
@@ -273,7 +272,7 @@ export const BLOCK_NAME: Record<number, string> = {
   [PILLAR_BIG + 2]: 'Great pillar',
   [PILLAR_BIG + 3]: 'Great pillar',
   [GATEWORK]: 'The gate',
-  [RUNE]: 'Rune stone',
+  [RUNE]: 'Gate stone',
   [GATE_SHUT]: 'The gate',
   [TREE]: 'Tree',
   [BUSH]: 'Bush',

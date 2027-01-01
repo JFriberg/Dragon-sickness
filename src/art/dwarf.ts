@@ -378,13 +378,13 @@ export function dwarfParts(): DwarfParts {
   // what stands in for it here is the heap of the coffer in a sack.)
   const bag = [at(cyl(0.09, 0.15, 0.24, 9, { c: 0x8f6d45, vary: 0.06 }), 0, 0.62, 0.33), at(cyl(0.085, 0.05, 0.06, 9, { c: 0x8f6d45, vary: 0.06 }), 0, 0.77, 0.33), ...coffer.slice(-6).map((g) => g.translate(0, 0.07, 0))];
   const coinLoad = model(bag, { dist: 0.12, strength: 0.45, ground: null });
-  // Mead: a keg on the shoulder, hooped.
+  // Mead: a keg on the shoulder, hooped - as great as the cask on the trestle, which it is to be.
   const kegLoad = model(
     [
-      at(cyl(0.16, 0.19, 0.25, 10, { c: 0x7a5a36, vary: 0.08 }).rotateX(Math.PI / 2), 0.37, 1.19, -0.125),
-      at(cyl(0.19, 0.16, 0.25, 10, { c: 0x7a5a36, vary: 0.08 }).rotateX(Math.PI / 2), 0.37, 1.19, 0.125),
-      ...[-0.15, 0.15].map((z) => at(cyl(0.192, 0.192, 0.035, 10, ironDark).rotateX(Math.PI / 2), 0.37, 1.19, z)),
-      at(cyl(0.03, 0.036, 0.03, 6, { c: 0xe2b23c, glow: 0.1, vary: 0 }), 0.37, 1.385, 0),
+      at(cyl(0.212, 0.265, 0.32, 12, { c: 0x7a5a36, vary: 0.08 }).rotateX(Math.PI / 2), 0.45, 1.24, -0.16),
+      at(cyl(0.265, 0.212, 0.32, 12, { c: 0x7a5a36, vary: 0.08 }).rotateX(Math.PI / 2), 0.45, 1.24, 0.16),
+      ...[-0.19, 0.19].map((z) => at(cyl(0.268, 0.268, 0.04, 12, ironDark).rotateX(Math.PI / 2), 0.45, 1.24, z)),
+      at(cyl(0.03, 0.036, 0.03, 6, { c: 0xe2b23c, glow: 0.1, vary: 0 }), 0.45, 1.51, 0),
     ],
     { dist: 0.12, strength: 0.45, ground: null },
   );

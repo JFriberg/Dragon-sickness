@@ -85,7 +85,7 @@ Under the mountain a way still goes from one cell to the next.
 `G` shuts and opens the entrance gate, once one is built - with the king's own hand, so only
 while he stands within six cells of it. The dwarfs still push through a shut gate; it stops the
 king, the traders, and those who come by night. `K` has the dwarfs keep it instead - and posts
-a guard at every guard stand: see *Night* and *Guards* under [What to know](#what-to-know).
+a guard at every guard stand and a crossbow dwarf at every crossbow stand: see *Night* and *Guards* under [What to know](#what-to-know).
 Until there is a gate, both keys only say that there is none. The same `G` opens and shuts a
 wooden gate or a metal gate that the king stands right before.
 
@@ -111,7 +111,7 @@ keys. `Esc` again, or a click beside it, puts it away.
 | `1` **Dig** | Flat, Up stairs, Down stairs |
 | `2` **Blocks** | Block, Pillar, Great pillar, Stairs, Battlement - of rock or of stone |
 | `3` **Build** | Workbench, **Furnace ▸** (Stone furnace, Iron furnace, Gold furnace), Market, Stockpile, **Gates ▸** (Entrance, Wooden gate, Metal gate), **Light ▸** (Torch, Lantern, Fire bowl), **Treasury ▸** (Mint, Treasury chest), Mead barrel, Lift |
-| `4` **Arms** | Armourer's bench, Weapon rack, King's rack, Guard stand |
+| `4` **Arms** | Armourer's bench, Weapon rack, King's rack, Guard stand, Crossbow stand |
 
 At the top are the counts of what is in the stores: rock, stone, coal, ore, iron, wood,
 **gold** - the coin - and kegs of mead, and gold ore and nuggets once there are any. Torches, lanterns, ladders
@@ -161,8 +161,8 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   built, to either side and overhead. See [Gates within](#what-to-know).
 - **Battlement** is dragged along the top of a wall or the edge of a ledge, like a block: one
   in each cell. See [Battlements](#what-to-know).
-- **Guard stand** is set down by one click on a floor under the mountain, one cell of it. See
-  [Guards](#what-to-know).
+- **Guard stand** and **Crossbow stand** are each set down by one click on a floor under the
+  mountain, one cell of it. See [Guards](#what-to-know).
 - **Treasury chest** is set down by one click on a floor under the mountain, two cells long:
   that is where the coin is kept from then on. See [The hoard](#what-to-know).
 - **Mead barrel** is set down by one click on a floor under the mountain.
@@ -180,7 +180,7 @@ held, so what is pointed at is the middle of the view: hold the button and turn 
   from it, a click on an order of that group takes it back (`Shift`-click: the whole order),
   and a click on what was built from that group takes it down: digging in *Dig*; blocks,
   pillars, stairs and battlements in *Blocks*; the works, the gates, the lights, the mead
-  barrel and the treasury chest in *Build*; the benches, racks and guard stands of *Arms*. In
+  barrel and the treasury chest in *Build*; the benches, racks, guard stands and crossbow stands of *Arms*. In
   another group, or
   with none open, the same click leaves them alone. **One click does it**: nothing is asked
   twice.
@@ -207,6 +207,14 @@ goblins on their way (see *Night* and *Goblins* below).
   from the bottom up, and carry it back to the stores; whoever stands about where it leads is
   called out first. A ladder you asked for stays. If something marked cannot be reached at
   all, the game says so.
+- **A layer at a time.** A big dig is taken in order, and not as a maze. **A pit** goes down
+  level by level: no level is begun while more of the one over it stands than the step they
+  climb out by. **A tunnel that is high and wide** goes in one cell at a time, all the height
+  of it, from the top down - from ladders, which come down again when that slice is out - so
+  that nothing of it is left standing behind them. With no ladders to be had the order gives
+  way rather than the work stand still. **What is built** goes up the same way: a row at a
+  time from the floor, and each row from the middle outwards, so that no piece is walled in
+  before it is set; a pit is filled in from the bottom.
 - **The lift** (*Build*; 10 wood and 4 iron) is for a deep mine. Dig a hole two cells by two,
   as deep as it is to go, and click the floor at its edge: a head frame of timber is set over
   the hole, with a winding drum on it, and a **cage** hangs in the shaft on a rope. The cage
@@ -216,8 +224,10 @@ goblins on their way (see *Night* and *Goblins* below).
   time, and one who is aboard moves over on the deck to let the next on. Nobody stands under
   it: at the foot of the shaft, too, they wait beside it until it is down. As the king you walk
   onto the deck: **Space** takes it up and **Ctrl** down, and it comes to you when you stand by
-  the shaft. Nobody else works it - not a trader, a bandit or a goblin - so a shaft with no
-  other way down is a way they cannot take. Lamps and ladders in the shaft are left where
+  the shaft. Nobody else works it - not a trader, a bandit or a goblin - so for the tall folk
+  a shaft with no other way down is a way they cannot take. **Goblins can**: the cage does
+  not carry them, but they go down the shaft hand over hand, whether the cage is up or down,
+  and up again with their sacks - a lift keeps no goblin from the gold. Lamps and ladders in the shaft are left where
   they are. Taken down (in *Build*, a click on it), the shaft is a hole again.
 - **Several biddings at once.** Dig here, dig there and build a third thing, and the dwarfs
   share themselves out between the three: each gets its share of those who dig and build, so
@@ -306,13 +316,17 @@ goblins on their way (see *Night* and *Goblins* below).
   three. **A metal gate holds**: nobody beats it down, and what lies behind it is safe. Both
   are taken down like any of the works: in *Build*, a click on them. (The one-cell **door** of
   earlier games is not built any more; one that hangs in an old game still works, and is
-  beaten down in a quarter of a minute.) The gate in the face of the mountain is the
+  beaten down in a quarter of a minute by goblins - and by bandits at their tenth blow.) The gate in the face of the mountain is the
   **entrance gate**.
 - **Goblins.** When more than a hundred coins can be got at and the way in stands open - or is
-  shut with no more than a gate they can beat down - ten goblins come for them: small, bent,
-  long in the arm, with ears that stand out and eyes that shine. Each carries off up to ten
-  coins. **They make up their minds as night falls or as day breaks**, and not between. Then
-  **they pitch a camp**: one fire among the trees on one bank of the valley, with the ten of
+  shut with no more than a gate they can beat down - ten goblins come for them: gaunt, bent
+  and ash-grey, half as tall again as a dwarf, long in the arm and clawed, with eyes like
+  embers. No two need be alike: one is bare and starved with a ridge of bone down its back,
+  one in scraps of black iron, one in a ragged cloak; one bare-headed and scarred, one in a
+  spiked iron helm, one under a horned beast's skull; and they come with cleavers, clubs full
+  of nails and hooked blades. Each carries off up to ten coins. **They make up their minds as night falls or as day breaks**, and not between. Then
+  **they pitch a camp**: one fire among the trees on one bank of the valley, fifty cells or
+  more from the gate, with the ten of
   them squatting round it, and word of it comes at once, *a
   message* in the middle of the view, which `Enter` puts away. **Three minutes after it they
   set out**, time enough to arm and go out to meet them. A goblin's head in the upper right
@@ -321,7 +335,8 @@ goblins on their way (see *Night* and *Goblins* below).
   **They do not give up.** If the gate stands open they go straight in. If it is shut they
   beat on it: the plank door, the timber gate and the great gate come down - the great gate in
   about a minute - and the **iron gate** and the **gate of the king** hold. Inside they beat
-  down every wooden gate between them and the gold; a metal gate stops them. Each stuffs its
+  down every wooden gate between them and the gold; a metal gate stops them, and a lift shaft
+  does not - they climb down it. Each stuffs its
   sack and **goes back to the fire**, and there they sit until the day or the night they came
   in is over: then they break camp, walk off the land and are gone - and only then is what
   they carried counted as stolen. Whatever they are at when that hour comes, at the gate or
@@ -408,7 +423,7 @@ goblins on their way (see *Night* and *Goblins* below).
     rank; one who is kept from its place by another changes places with it, and does not push
     through. Standing down out of doors, each takes the cell it stands in or steps to the
     nearest that is nobody's, by a way that crosses nobody else's.
-- **Fighting.** Everybody has a hundred points of life but a goblin, which has forty. Armour
+- **Fighting.** Everybody has a hundred points of life - a goblin and a bandit too. Armour
   takes a part of every blow: fifty in a hundred, wherever it comes from - and with the
   shields up, ninety-nine in a hundred of one that comes from in front. A spear does a hundred
   and reaches three cells, a bandit's cudgel ten, a goblin's knife five. Shields down, each
@@ -422,9 +437,11 @@ goblins on their way (see *Night* and *Goblins* below).
   It is said once, the first time the shields go up.
   A spear goes home at its full reach, in whoever is nearest before it; a thrust at nobody
   costs nothing. Bandits and goblins go for whoever of the block stands between
-  them and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone; one of
+  them and the gate, or has drawn their blood. One of theirs that is struck down lies a little and is gone -
+  and is in nobody's way while it lies: everybody walks over the fallen. One of
   yours, or the king, is down for nine seconds and gets up with half. With nobody about to
-  fight, the block mends.
+  fight, the block mends. **The shield wall and the shield line are for the open**: where the
+  king goes in under the mountain again, the shields come down of themselves.
 - **The start.** There is no camp and no stockpile. What the dwarfs brought - coal, iron, wood,
   a few torches and ladders - lies in heaps beside the road, and counts as yours where it lies.
   What is dug is carried until a dwarf has eight of it, and is then set down in a heap
@@ -438,8 +455,9 @@ goblins on their way (see *Night* and *Goblins* below).
   back is for tools: the pick is strapped to it whenever it is not in hand, and ladders stand
   behind it. Under arms there is no bag: a shield on the left arm, by a grip a hand can be seen
   to hold, and a spear in the right fist.
-- **How tall they are.** A dwarf stands 1.4 m, and so does a goblin when it straightens up;
-  the people of the valley - merchants and bandits - stand 1.8 m.
+- **How tall they are.** A dwarf stands 1.4 m; the people of the valley - merchants and
+  bandits - stand 1.8 m; a goblin stands 2.1 m, half as tall again as a dwarf, and goes bent:
+  it still gets through wherever a dwarf does.
 - **Stockpiles** (four cells by four and one high, behind a stone fence, under the mountain;
   4 rock). A place
   in one holds sixty of one thing. Rock may take half the places and no more, so that there is
@@ -525,13 +543,15 @@ goblins on their way (see *Night* and *Goblins* below).
   so, and the coin is not put away.
 - **Before there is a market** one travelling merchant comes along the road each day, by day,
   and stops before the way in for six minutes, a barrow of logs and kegs beside it. It does
-  the same five trades, with the same five gold either way. Click it to trade.
+  the same five trades, with the same five gold either way. Click it to trade. **No merchant
+  takes the road while bandits or goblins are about** - by their fire, or out from it: one
+  whose time is up stays where it is, on the road or at its table, until they are gone.
 - **Night.** A day is twenty-five minutes: eighteen of light and seven of dark, shown by the
   clock in the lower left corner. Once there is a market, three **bandits** may come out of the
   woods by night: hooded and cloaked in the colours of the dark, a red cloth over the face and
   a cudgel in the fist - nobody takes them for traders. One night in two they come; the other,
   nobody does. On a night they come, **they pitch a camp at nightfall**: one fire among the
-  trees on one bank of the valley, and the three of them sitting by it. **Word of the camp
+  trees on one bank of the valley, fifty cells or more from the gate, and the three of them sitting by it. **Word of the camp
   comes at once** - *a message*, in the middle of the view, which `Enter` puts away - and
   **they set out three minutes after it**, with four minutes of the night left to them. A
   hooded head in the upper right corner fills a bar until then; once they are on their way it
@@ -540,13 +560,14 @@ goblins on their way (see *Night* and *Goblins* below).
   and each goes for a merchant at its table: strikes it down, and breaks up its stall and its
   barrow. A wooden gate in their way under the mountain they beat down. The merchants lie
   where they fell until the bandits are gone from under the mountain. Then they come round,
-  say that they have been robbed and what they think of the keeping of the gate, and go home
+  say that they have been robbed and what they think of the keeping of the gate, and - once
+  the bandits have left the land, not before - go home
   without their barrows; what was broken lies in the market until the next nightfall, and no
   merchant comes the day after. One that has robbed goes off with a full sack on its back -
   **back to the fire**, where they sit until the night is over; then they break camp and walk
   off the land. If the gate is shut the bandits stand before it - a step out from the leaves,
   not in the doorway - and beat on it and shout, the leaves shaking under the blows, **until
-  the night is over**: a **plank door** they beat down, and every gate from the **timber
+  the night is over**: a **plank door** gives at their **tenth blow**, and every gate from the **timber
   gate** up holds against them. (They come only where there is a market, and a market wants
   the timber gate.) At daybreak they leave off, wherever they are, and go. **They can be gone
   after by their fire**, before they set out or when they are back: they go for whoever comes
@@ -560,28 +581,39 @@ goblins on their way (see *Night* and *Goblins* below).
   the guards' work: see *Guards*. Bandits who are inside when the gate is shut open it on
   their way out. A shut gate is still the surest defence; the others are the guards, and the
   block.
-- **Guards.** A **guard stand** (one cell of floor under the mountain; 8 iron and 4 wood) is a
-  stump and a post with a suit of plate, a **halberd** and a **crossbow** on it; it is built
-  with them, and there may be as many stands as you like. **While the gate is kept (`K`)**
-  the nearest dwarf - one with nothing to do before one at work - takes up the arms of each
-  stand and stands guard by it, at all hours: the same armour as the king's band, the halberd in both hands
-  and the crossbow on its back, and no shield or spear. **With a guard on duty the gate
-  stands open day and night**: nobody shuts it at nightfall. When a guard sees one who has
-  come to rob within thirty cells of the gate, the alarm is given and **the guards shut the
-  gate**. Then each goes up to **a place over the gate** to shoot from - a balcony cut in the
-  face of the cliff, a ledge, the top of a wall: anywhere up there that it can walk to, one
-  guard to a place, from which the ground before the gate is seen - and **shoots**: a bolt
-  takes fifty points of life, at whoever is within twenty-two cells, one for every four
-  thrusts of a spear (a crossbow has to be spanned again). With nowhere to shoot from, they
-  hold the gate from within, and the game says so. **If the gate is beaten down** they go at
-  whoever comes in **with the halberd**: a blow takes fifty, at the pace of a spear. When
-  nobody of the band has been in sight for six seconds they open the gate again and go back
-  to their stands. With `K` off they stand down, and the arms are on the stands again. A
-  game is saved with the arms on the stands, and they are taken up again when it is read.
+- **Guards.** There are two kinds of soldier on the watch, each with a stand of its own, and
+  there may be as many of either as you like. A **guard stand** (one cell of floor under the
+  mountain; 8 iron and 4 wood) is a stump and a post with a suit of plate and a **halberd**
+  on it. A **crossbow stand** (one cell; 6 rock, 4 iron and 4 wood) is a **bench of stone**
+  with a shirt of ring mail, a **crossbow** and a quiver by it. Both are built with their
+  arms. **While the gate is kept (`K`)** the nearest dwarf - one with nothing to do before
+  one at work - takes up the arms of each stand, at all hours. **A guard** stands by its
+  stand in full armour, the same as the king's band wears, the halberd in both hands, and no
+  shield or spear: **the gate is the guards' work**. With a guard on duty it stands open day
+  and night; nobody shuts it at nightfall. **A crossbow dwarf** wears ring mail and a mail
+  hat, and **sits on its bench** with the crossbow across its knees. When one of the watch
+  sees one who has come to rob within forty-five cells of the gate, the alarm is given:
+  **the guards shut the gate** and hold it from behind, and **the crossbow dwarfs go up to
+  any wall with battlements** that they can walk to - within twenty-four cells of the gate
+  and up to twenty-six over it - one to a battlement, and **shoot** at whoever comes on. A
+  bolt takes fifty points of life, half of what a goblin or a bandit has, one for every four
+  thrusts of a spear (a crossbow has to be spanned again). **A crossbow reaches twenty
+  cells, and one more for every cell its dwarf stands above the ground before the gate, up
+  to forty** at twenty cells up; higher than that gives no more. Behind a battlement it
+  leans out over the sill, and so sees those at the foot of the wall and at the gate itself.
+  With no battlement to be got to it takes a ledge with a view, and failing that shoots from
+  beside its bench at whoever comes in sight - the game says that there is no battlement.
+  **If the gate is beaten down** the guards go at whoever comes in **with the halberd**: a
+  blow takes fifty, at the pace of a spear. When nobody of the band has been in sight for
+  six seconds the guards open the gate again and all go back to their stands. **Guards and
+  crossbow dwarfs go for their cup of mead like anybody**, one by day and one by night, and
+  leave their posts for it, arms and all - but not while the alarm is up. With `K` off they
+  stand down, and the arms are on the stands again. A game is saved with the arms on the
+  stands, and they are taken up again when it is read.
 - **Battlements.** A **battlement** (one rock; of stone, one stone) is a block for the top
   of a wall or the edge of a ledge: a low sill with a tooth on it. Nobody walks through it. A
   dwarf is short: over a plain block it sees nothing, and over the sill of a battlement it
-  sees out - and a guard shoots over it at whoever is before the gate, and is behind it
+  sees out - and a crossbow dwarf shoots over it at whoever is before the gate, and is behind it
   for those below. It stands only on something solid, and is dug away like any block.
 - **Room.** There is one dwarf to a cell, and one trader. Where two meet in a narrow place one
   waits, or goes round, or they squeeze past each other; none stands in another, and none in
@@ -614,7 +646,9 @@ goblins on their way (see *Night* and *Goblins* below).
 - **Mead.** A **mead barrel** (a trestle under a hanging sign; one cell of floor under the
   mountain; 2 wood) is a place for a keg. **Kegs are bought of the merchants**, two for a
   gold, and lie in the stockpiles like anything else; a dwarf carries one to the trestle on
-  its shoulder and taps it, and when it has run dry the next is fetched. **A keg holds two
+  its shoulder and taps it, and when it has run dry the next is fetched. A keg is the same
+  size wherever it is seen - on the merchant's barrow and stall, on a shoulder, in the stores
+  and on the trestle. **A keg holds two
   hundred cups.** Every dwarf goes for **one cup by day and one by night**, at a time of its
   own, between two pieces of work, and stands a few seconds over it. (In a game just begun or
   read back, and for one who has just come up the road, that is a time in what is left of the
@@ -623,7 +657,10 @@ goblins on their way (see *Night* and *Goblins* below).
   now and then; with fewer than ten nobody minds. A dwarf that has had nothing to do for a few
   seconds also walks to the nearest barrel and stands about there with the others: they
   talk, light a pipe, and now and then one of them says something. Work takes them away at
-  once. Several barrels may stand. It is taken down like any of the works: in *Build*, a
+  once. **The king takes a cup too**: standing by a barrel with mead in it, and not under
+  arms, click the barrel with no menu open. He drinks for thirty seconds, a bar over the
+  barrel showing how long he has - walking off puts the cup down - and every dwarf within
+  nine cells who has not had its cup this day or night comes and has it with him. Several barrels may stand. It is taken down like any of the works: in *Build*, a
   click on it.
 - **The valley.** The way in lies at the head of a green valley. A level floor of meadow runs
   south from it; to either hand the ground rises - against the cliff itself as a green
@@ -652,7 +689,8 @@ torches and lanterns, an entrance gate that is built five times over, the market
 merchants, a merchant on the road before there is one, trade that the dwarfs carry to the
 table and home, day and night, bandits out of the woods, goblins after the gold, the camps
 both pitch three minutes before they come and go back to, guard stands and the guards who
-keep the gate with crossbow and halberd, battlements, mead to buy and to drink, a red mark on
+keep the gate with the halberd, crossbow stands and the crossbow dwarfs who shoot from the
+battlements, mead to buy and to drink - the king's cup among it - digging and building a layer at a time, a red mark on
 what cannot be got to, cave-ins, the king
 and the camera outside, the cut, newcomers, saving, and sound.
 
@@ -742,7 +780,7 @@ and his twelve before the way in, shields down and shields up), `?demo=coins` (e
 rows), `?demo=hoard` and `?demo=greathoard` (a hoard that has spread, and one of more than a
 hundred thousand), `?demo=doors` and `?demo=vault` (a door and an inner gate planned, and
 hung before a hoard), `?demo=watch` (a balcony with battlements over the gate, two guard
-stands with the gate kept, a wooden and a metal gate before a strongroom, and kegs in the
+stands and two crossbow stands with the gate kept, a mead barrel, a wooden and a metal gate before a strongroom, and kegs in the
 stores), `?demo=meetplan` and `?demo=meet` (a mead barrel planned, and
 standing, with a dozen idle dwarfs), `?demo=bowl` (a fire bowl burning in a hall with no other
 light, and one that is out), `?demo=ladders` (a pit marked in a hall's floor and a

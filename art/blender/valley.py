@@ -282,28 +282,27 @@ def wood_for_sale(k):
 
 
 def mead_for_sale(k):
-    """On the far half: kegs. Each stall sets its own out its own way - which is all that one stall is known from another by."""
+    """On the far half: a keg of mead, of the size of the cask the dwarfs set on their trestle - it is that cask they
+    buy. Each stall sets its own out its own way - which is all that one stall is known from another by."""
     ps = []
-    L, r = 0.4, 0.15
+    L, r = kegs.KEG
 
-    def stood(x, z, turn=0.0):
-        return [p.rot('y', turn).at(x, TOP, z) for p in kegs.keg(L, r)]
-
-    def laid(x, z, y=0.0, turn=0.0):
-        return [p.at(x, TOP + y, z) for p in kegs.lying(L, r, turn=turn)]
+    def laid(x, z, turn=0.0, yaw=0.0):
+        out = [p.rot('y', yaw).at(x, TOP, z) for p in kegs.lying(L, r, turn=turn)]
+        return out + [kegs.chock(s * r * 0.8, dz, s).rot('y', yaw).at(x, TOP, z) for s in (-1, 1) for dz in (-0.16, 0.16)]
 
     if k == 0:
-        ps += stood(0.61, -0.17, 0.4) + stood(0.79, 0.17, 2.1)
+        # On its side with its head to the front, chocked: the one that is drawn from.
+        ps += laid(0.7, 0.0, 0.4)
     elif k == 1:
-        # One on its side with its head to the front, chocked: the one that is drawn from.
-        ps += laid(0.7, 0.02)
-        ps += [kegs.chock(0.7 + s * 0.13, 0.02, s).at(0, TOP, 0) for s in (-1, 1)]
+        ps += laid(0.7, 0.0, -0.7, 0.12)
+        # A small one stood on it, for those who would taste before they buy.
+        ps += [p.rot('y', 2.6).at(0.7, TOP + 2 * r - 0.01, -0.05) for p in kegs.keg(0.22, 0.095, seg=10, n=8)]
     elif k == 2:
-        # A great one, and a small one stood on its head.
-        ps += stood(0.69, -0.02, 1.2)
-        ps += [p.rot('y', 2.6).at(0.7, TOP + L, 0.0) for p in kegs.keg(0.26, 0.105, seg=10, n=8)]
+        # Stood on its end.
+        ps += [p.rot('y', 1.2).at(0.7, TOP, 0.0) for p in kegs.keg(L, r)]
     else:
-        ps += stood(0.69, 0.02, 0.9)
+        ps += laid(0.7, 0.0, 1.5, -0.1)
     return ps
 
 
@@ -563,8 +562,9 @@ def wheel(R=0.3):
 
 
 def barrow_pieces():
-    """Pushed towards +z: one wheel before, two shafts behind; and what it has come to sell - cut wood in the bottom
-    of the tray, and two kegs of mead lying across on that, under a rope."""
+    """Pushed towards +z: one wheel before, two shafts behind; and what it has come to sell - a keg of mead that
+    fills the tray, under two ropes: as great as the cask the dwarfs set on their trestle, for it is that cask
+    they buy; and cut wood, a bundle of it across the shafts behind."""
     ps = [p.at(0, 0.3, 0.72) for p in wheel()]
     ps.append(cyl(0.022, 0.022, 0.66, iron, seg=6).rot('z', X90).at(0, 0.3, 0.72))
     for k in (-1, 1):
@@ -580,14 +580,19 @@ def barrow_pieces():
         ps.append(cyl(0.031, 0.031, 0.2, Skin(0x3f2c1c, vary=0.06), seg=6).rot('x', X90).at(0, 0, -0.83).rot('x', 0.2).at(k * 0.3, 0.6, -0.2))
         ps.append(bx(0.05, 0.62, 0.05, woodD, k * 0.3, 0.31, -0.3))
     ps.append(bx(0.6, 0.04, 0.04, woodD, 0, 0.2, -0.3))
-    # The load.
+    # The load. (All of this is made smaller with the barrow: the keg is made so much greater here.)
+    L, r = kegs.KEG[0] / FOLK, kegs.KEG[1] / FOLK
+    zc = 0.09
+    for g in kegs.lying(L, r, turn=0.5):
+        ps.append(g.at(0, 0.548, zc))
+    for z in (zc - 0.24, zc + 0.24):
+        rr_ = r * 0.985 + 0.012
+        arc = [(math.sin(a) * rr_, 0.548 + r + math.cos(a) * rr_, z) for a in np.linspace(-2.0, 2.0, 9)]
+        ps.append(tube([(-0.36, 0.72, z)] + arc + [(0.36, 0.72, z)], 0.014, cord, sides=4, steps=1))
     for i in range(3):
-        g = log(0.085, 0.8 + (rr(i, 1) - 0.5) * 0.06, Skin(0x7a5a3a if i % 2 else 0x6a4c30, vary=0.1), n=7).rot('y', i * 0.9).rot('x', X90)
-        ps.append(g.at(-0.17 + (i % 3) * 0.17, 0.66, 0.08 + (rr(i, 2) - 0.5) * 0.04))
-    for i, z in enumerate((-0.13, 0.3)):
-        for g in kegs.lying(0.54, 0.2, turn=0.7 - i * 1.5):
-            ps.append(g.rot('y', X90 + (i - 0.5) * 0.08).at(0, 0.735, z))
-        ps.append(tube([(-0.31, 0.7, z), (-0.275, 0.9, z), (-0.16, 1.1, z), (0, 1.15, z), (0.16, 1.1, z), (0.275, 0.9, z), (0.31, 0.7, z)], 0.014, cord, sides=4, steps=1))
+        g = log(0.075, 0.72 + (rr(i, 1) - 0.5) * 0.06, Skin(0x7a5a3a if i % 2 else 0x6a4c30, vary=0.1), n=7).rot('y', i * 0.9).rot('z', X90)
+        ps.append(g.at((rr(i, 2) - 0.5) * 0.04, 0.72 + (0.125 if i == 2 else 0), -0.56 - (i % 2) * 0.15 + (0.075 if i == 2 else 0)))
+    ps.append(tube([(0.12, 0.66, -0.74), (0.12, 0.78, -0.75), (0.12, 0.92, -0.64), (0.12, 0.78, -0.52), (0.12, 0.66, -0.53)], 0.012, cord, sides=4, steps=1))
     for p in ps:
         p.scale(FOLK)
     return ps
@@ -667,12 +672,6 @@ def gate_pieces(side):
     for z in (-1, 1):
         ps.append(torus(0.11, 0.02, steel, seg=8, sides=4).rot('x', X90).rot('x', -z * 0.12).at(d * 1.18, 1.45, z * 0.118))
         ps.append(bx(0.05, 0.05, 0.05, iron, d * 1.18, 1.565, z * 0.1))
-    # Runes down the meeting edge, that show in the dark.
-    rune = Skin(0x4ff0e0, glow=1.2, edge=0, ao=0)
-    for z in (-0.07, 0.07):
-        ps.append(bx(0.05, 0.62, 0.02, rune, d * 1.3, 2.62, z))
-        ps.append(box(0.2, 0.05, 0.02, rune).rot('z', -d * 0.5).at(d * 1.225, 2.8, z))
-        ps.append(box(0.15, 0.05, 0.02, rune).rot('z', -d * 0.5).at(d * 1.245, 2.55, z))
     return ps
 
 

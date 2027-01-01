@@ -16,7 +16,7 @@ import type { Input } from './input';
 
 export type ToolId =
   | 'none' | 'dig' | 'up' | 'down' | 'hand' | 'block' | 'pillar' | 'bigpillar' | 'stairs' | 'bench' | 'furnace' | 'market' | 'yard' | 'gate' | 'kiln' | 'goldforge' | 'mint' | 'smithy' | 'rack' | 'kingrack'
-  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'hoist';
+  | 'torch' | 'lantern' | 'brazier' | 'meet' | 'remove' | 'cancel' | 'fell' | 'hoard' | 'door' | 'ingate' | 'irongate' | 'crenel' | 'guard' | 'xbow' | 'hoist';
 
 export interface ToolDef {
   id: ToolId;
@@ -94,7 +94,7 @@ export const GROUPS: ToolGroup[] = [
       { id: 'pillar', name: 'Pillar', hint: 'Click a floor: one pillar is planned there, up to the roof.', piece: 'pillar', colour: CYAN, how: 'pillar' },
       { id: 'bigpillar', name: 'Great pillar', hint: 'Click a floor: one pillar two cells by two is planned up to the roof. It holds the roof twice as far out.', piece: 'bigpillar', colour: CYAN, how: 'pillar' },
       { id: 'stairs', name: 'Stairs', hint: 'Drag across a floor and let go: a flight is built that climbs away from you - or point at a ledge, and it climbs up to it. Scroll up for more steps; then click.', piece: 'stairs', colour: CYAN, how: 'flight' },
-      { id: 'crenel', name: 'Battlement', hint: 'Drag along the top of a wall, or a ledge, and let go: a battlement in each cell - a low sill with a tooth on it. Nobody walks through it; a dwarf sees over it, and a guard shoots over it.', piece: 'crenel', colour: CYAN, how: 'cell' },
+      { id: 'crenel', name: 'Battlement', hint: 'Drag along the top of a wall, or a ledge, and let go: a battlement in each cell - a low sill with a tooth on it. Nobody walks through it; a dwarf sees over it, and a crossbow dwarf shoots over it: at the alarm they go to stand behind them.', piece: 'crenel', colour: CYAN, how: 'cell' },
     ],
   },
   {
@@ -146,7 +146,8 @@ export const GROUPS: ToolGroup[] = [
       { id: 'smithy', name: "Armourer's bench", hint: 'Click a floor under the mountain - it wants three cells along a wall (R turns it). Suits of armour, great shields and spears are made at it, of iron and wood.', struct: 'smithy', colour: STEEL, how: 'works' },
       { id: 'rack', name: 'Weapon rack', hint: 'Click a floor under the mountain - it wants three cells along a wall (R turns it). It keeps four suits of armour, four shields and four spears; for the dwarfs who are called to arms.', struct: 'rack', colour: STEEL, how: 'works' },
       { id: 'kingrack', name: "King's rack", hint: "Click a floor under the mountain - it wants two cells along a wall, three high (R turns it). It keeps the king's own armour, shield and spear, and there is only ever one. Here, and nowhere else, the call to arms is given: click it.", struct: 'kingrack', colour: STEEL, how: 'works' },
-      { id: 'guard', name: 'Guard stand', hint: 'Click a floor under the mountain (R turns it): a stand with heavy armour, a halberd and a crossbow on it. While the dwarfs keep the gate (K), one of them is posted at it. With a guard on duty the gate stands open day and night: the guard shuts it when a band comes in sight, shoots from a place over the gate if there is one to stand on, and goes for whoever gets in with the halberd. Build one near the gate - and as many as you like.', struct: 'guard', colour: STEEL, how: 'works' },
+      { id: 'guard', name: 'Guard stand', hint: 'Click a floor under the mountain (R turns it): a stand with heavy armour and a halberd on it. While the dwarfs keep the gate (K), one of them is posted at it. With a guard on duty the gate stands open day and night: the guard gives the alarm and shuts it when a band comes in sight, opens it again when all is quiet, and goes for whoever gets in with the halberd. Build one near the gate - and as many as you like.', struct: 'guard', colour: STEEL, how: 'works' },
+      { id: 'xbow', name: 'Crossbow stand', hint: 'Click a floor under the mountain (R turns it; leave the cell before it free): a bench of stone with a coat of ring mail, a crossbow and a quiver by it. While the dwarfs keep the gate (K), one of them sits here with the crossbow. At the alarm it goes to a wall with battlements and shoots at whoever comes for the gate: 20 cells, and one more for every cell it stands above the ground - to 40. Build battlements where they look out over the gate, and a way up to them.', struct: 'xbow', colour: STEEL, how: 'works' },
     ],
   },
 ];
@@ -1773,7 +1774,8 @@ export class Marker {
       if (s.kind === 'meet') {
         const n = this.game.gatheredAt(s);
         if (this.game.meetRoom(s) === 0) return 'Mead barrel · no open floor beside it';
-        return `Mead barrel · ${n}`;
+        if (this.game.kingCup > 0 && this.game.kingCupOf === s.id) return `Mead barrel · ${n} · the king has his cup`;
+        return this.game.kingCupWhy(s) ? `Mead barrel · ${n}` : `Mead barrel · ${n} · click: the king takes a cup`;
       }
       if (s.kind === 'rack') return `Weapon rack · ${s.arms[0]} armour · ${s.arms[1]} shields · ${s.arms[2]} spears`;
       if (s.kind === 'kingrack') {

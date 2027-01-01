@@ -29,7 +29,7 @@ R2 = math.sqrt(2)
 # The colours of props.ts (`C`) and stone.ts.
 DRESSED, FINE_STONE = 0x5f5e5d, 0xbdb7ab
 RAW = [0x5f5e5d, 0x6a6865, 0x545352, 0x625f5b, 0x57595c]
-C_FLAME, C_CORE, C_GLASS, C_EMBER, C_RUNE = 0xff7a1a, 0xffd66e, 0xffc45e, 0xff5a14, 0x4ff0e0
+C_FLAME, C_CORE, C_GLASS, C_EMBER = 0xff7a1a, 0xffd66e, 0xffc45e, 0xff5a14
 
 wood = Skin(0x7d5c3d, rough=0.85)
 wood_d = Skin(0x5a4029, rough=0.85)
@@ -402,8 +402,8 @@ JOINT = 0.012  # how far a drum is drawn in where it meets the next
 
 def pillar_pieces(foot, head):
     """One level of a pillar of dressed stone, eight-sided: where one level stands on another the drums meet in a
-    groove; the lowest stands on a plinth and a moulded base, the highest carries a capital and an abacus, with a
-    band of the old writing under it."""
+    groove; the lowest stands on a plinth and a moulded base, the highest carries a capital and an abacus, over a
+    plain necking between two fillets."""
     rows = []
     if foot:
         rows += [(0.115, 0.4), (0.13, 0.44), (0.158, 0.45), (0.185, 0.43), (0.205, 0.36), (0.228, 0.345), (0.245, SHAFT)]
@@ -422,36 +422,7 @@ def pillar_pieces(foot, head):
         ps.append(chisel(box(0.94, 0.12, 0.94, stone, bevel=0.014)).at(0, 0.06, 0))
     if head:
         ps.append(chisel(box(0.96, 0.12, 0.96, stone, bevel=0.014)).at(0, 0.94, 0))
-        ps += rune_band(0.666, 0.701, 0.304, C_RUNE, 0.7, 8, 0.0, TAU, 0.0, 0.0)
     return ps
-
-
-def rune_band(y0, y1, r, colour, glow, n, a0, a1, cx, cz, marks=2):
-    """A band of the old script let into a pillar: it glows, and what is written shows dark across it."""
-    lit = Skin(colour, glow=glow, edge=0, ao=0.3)
-    cut = Skin(0x243a3a, rough=0.9, edge=0, ao=0)
-    pt = lambda a, rr, y: (cx + rr * math.cos(a), y, cz + rr * math.sin(a))  # noqa: E731
-    v, f, mv, mf = [], [], [], []
-    for i in range(n + 1):
-        a = a0 + (a1 - a0) * i / n
-        v += [pt(a, r, y0), pt(a, r, y1)]
-    for i in range(n):
-        f.append((2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2))
-        # The letters: upright strokes and slanted ones, no two faces alike.
-        pa, pb = np.array(pt(a0 + (a1 - a0) * i / n, r, 0)), np.array(pt(a0 + (a1 - a0) * (i + 1) / n, r, 0))
-        out = (pa + pb) / 2 - (cx, 0, cz)
-        out = out / np.linalg.norm(out) * 0.004
-        h = y1 - y0
-        for k in range(marks):
-            t = (k + 0.5 + ((i * 7 + k * 3) % 5 - 2) * 0.06) / marks
-            slant = ((i + k) % 3 - 1) * 0.07
-            w = 0.045 / marks + 0.012
-            q = len(mv)
-            for tt, yy in ((t - w / 2 - slant, y0 + h * 0.08), (t + w / 2 - slant, y0 + h * 0.08), (t + w / 2 + slant, y1 - h * 0.08), (t - w / 2 + slant, y1 - h * 0.08)):
-                p = pa + (pb - pa) * tt + out
-                mv.append((p[0], yy, p[2]))
-            mf.append((q, q + 3, q + 2, q + 1))
-    return [Piece(v, f, lit), Piece(mv, mf, cut)]
 
 
 BIG_R = 0.735  # the shaft of a great pillar, in the hollow of a flute
@@ -517,7 +488,6 @@ def pillar_big_pieces(foot, head):
         ps.append(arc([(0.47, 0.73), (0.47, 0.772), (0.476, 0.79), (0.49, 0.79), (0.49, 0.748), (0.54, 0.748), (0.54, 0.79), (0.554, 0.79), (0.562, 0.772),
                        (0.61, 0.782), (0.69, 0.825), (0.76, 0.91), (0.795, 0.945), (0.825, 0.945)], stone_f, n=10))
         ps.append(chisel(corner_slab(0.82, 1.0, stone, under=True)))
-        ps += rune_band(0.493, 0.537, 0.752, 0x5fb8b0, 0.22, 8, math.pi, math.pi * 1.5, 0.5, 0.5, marks=3)
     elif not foot:
         ps.append(arc([(0.455, 0.73), (0.455, 0.768), (0.468, 0.79), (0.532, 0.79), (0.545, 0.768), (0.545, 0.73)], stone_f, n=10))
     return ps

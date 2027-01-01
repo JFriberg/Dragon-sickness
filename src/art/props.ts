@@ -21,7 +21,6 @@ export const C = {
   flameCore: 0xffd66e,
   glass: 0xffc45e,
   ember: 0xff5a14,
-  rune: 0x4ff0e0,
   coal: 0x15161a,
   ore: 0x8a4a2c,
   bar: 0x6f7682,
@@ -203,8 +202,6 @@ function pillar(foot: boolean, head: boolean): Geo {
   if (head) {
     parts.push(at(cyl(0.44, 0.31, 0.14, 8, stone), 0, 0.81, 0));
     parts.push(at(box(0.96, 0.12, 0.96, stone), 0, 0.94, 0));
-    // A band of old writing under the capital, that never quite goes dark.
-    parts.push(at(cyl(0.308, 0.308, 0.035, 8, { c: C.rune, glow: 0.7 }, true), 0, 0.68, 0));
   } else if (!foot) {
     parts.push(at(cyl(0.315, 0.315, 0.05, 8, stone, true), 0, 0.5, 0));
   }
@@ -233,8 +230,6 @@ function pillarBig(foot: boolean, head: boolean): Geo {
   if (head) {
     parts.push(arc(0.76, 0.94, 0.62, 0.82));
     parts.push(at(box(1, 0.18, 1, stone), 0, 0.91, 0));
-    // A band of the old script under the capital: it glows, but only just.
-    parts.push(arc(0.748, 0.748, 0.53, 0.56, { c: 0x5fb8b0, glow: 0.22 }));
   } else if (!foot) {
     parts.push(arc(0.77, 0.77, 0.47, 0.53));
   }
@@ -506,9 +501,9 @@ function forge(state: Fire): Geo {
   for (const sx of [-1, 1]) parts.push(at(taper(box(0.32, 1.9, 0.32, dark), 0.55), sx * 0.82, 1.17, -0.82));
   // Iron bands.
   for (const [w, d, y] of [[1.66, 1.22, 1.5], [1.3, 1.02, 2.48]]) parts.push(at(box(w, 0.07, d, iron), 0, y, ZC));
-  // The crown: a collar of stone with a band of the old writing under it, and the throat of the flue within.
+  // The crown: a collar of stone with a band of iron round it, and the throat of the flue within.
   parts.push(at(box(0.98, 0.36, 0.8, body), 0, 3.44, ZC));
-  parts.push(at(box(1.0, 0.035, 0.82, { c: C.rune, glow: 0.7 }), 0, 3.3, ZC));
+  parts.push(at(box(1.02, 0.06, 0.84, iron), 0, 3.44, ZC));
   parts.push(at(box(1.14, 0.14, 0.96, dark), 0, 3.69, ZC));
   parts.push(at(box(0.86, 0.2, 0.7, body), 0, 3.86, ZC));
   parts.push(at(box(0.56, 0.03, 0.42, hot), 0, 3.965, ZC));
@@ -1081,12 +1076,6 @@ export function gateLeaf(side: number): Geo {
     ring.rotateX(Math.PI / 2);
     parts.push(at(ring, dir * 1.18, 1.45, z));
   }
-  // Runes down the meeting edge, that show in the dark.
-  for (const z of [-0.07, 0.07]) {
-    parts.push(at(box(0.05, 0.62, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.3, 2.62, z));
-    parts.push(at(box(0.2, 0.05, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.24, 2.78, z));
-    parts.push(at(box(0.14, 0.05, 0.02, { c: C.rune, glow: 1.2 }), dir * 1.26, 2.5, z));
-  }
   return made('valley', side < 0 ? 'gate0' : 'gate1', () => model(parts, false));
 }
 
@@ -1467,14 +1456,17 @@ function piles(): Geo[][] {
   }
 
   // Each stage as it was made in Blender (`art/blender/stores.py`), or as it is built here when it was not.
-  // Kegs: each a belly, a hoop round it, and a seal of yellow wax on its head.
+  // Kegs, each as great as the cask in the hall: a belly, a hoop round it, and a seal of yellow wax on its head.
+  // Two stood on end, corner to corner; a third laid across the two; and a small one stood on that.
   const meadAll: Geo[] = [];
-  for (const [c, row] of [[0, 0], [-1, 0], [1, 0], [-0.5, 1], [0.5, 1], [0, 2]]) {
-    const x = c * 0.306, y = 0.19 + row * 0.26;
-    meadAll.push(at(cyl(0.15, 0.15, 0.5, 9, { c: 0x7a5a36, vary: 0.08 }).rotateX(X90), x, y, 0));
-    meadAll.push(at(cyl(0.155, 0.155, 0.3, 9, iron, true).rotateX(X90), x, y, 0));
-    meadAll.push(at(cyl(0.05, 0.05, 0.01, 6, { c: 0xe2b23c, glow: 0.1, vary: 0 }).rotateX(X90), x, y, 0.252));
-  }
+  const kegOf = (L: number, r: number): Geo[] => [
+    cyl(r * 0.95, r * 0.95, L, 10, { c: 0x7a5a36, vary: 0.08 }),
+    cyl(r, r, L * 0.55, 10, iron, true),
+    at(cyl(r * 0.3, r * 0.3, 0.01, 6, { c: 0xe2b23c, glow: 0.1, vary: 0 }), 0, L / 2 + 0.003, 0),
+  ];
+  for (const [x, z] of [[-0.2, -0.2], [0.2, 0.2]]) for (const g of kegOf(0.64, 0.265)) meadAll.push(at(g, x, 0.32, z));
+  for (const g of kegOf(0.64, 0.265)) meadAll.push(at(g.rotateX(X90).rotateY(Math.PI / 4), 0, 0.64 + 0.265 - 0.012, 0));
+  for (const g of kegOf(0.3, 0.125)) meadAll.push(at(g, 0.02, 0.64 + 0.53 - 0.02 + 0.15, 0));
   const from = (name: string, stages: (() => Geo)[]): Geo[] => stages.map((g, s) => made('stores', `${name}${s}`, g));
   return [
     from('rock', stage(rockAll, quarters(rockAll.length))),
@@ -1496,8 +1488,8 @@ function piles(): Geo[][] {
     from('nugget', stage(nuggetAll, quarters(nuggetAll.length))),
     // Suits of armour, shields and spears, as they lie until they are carried to a rack.
     ...armsLib().piles,
-    // Mead: kegs laid three, two and one, their heads to the front.
-    from('mead', stage(meadAll, [1, 3, 5, 6].map((n) => n * 3))),
+    // Mead: one keg, two, three, and four or more.
+    from('mead', stage(meadAll, [1, 2, 3, 4].map((n) => n * 3))),
   ];
 }
 

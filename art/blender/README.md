@@ -11,13 +11,15 @@ Nothing is kept in a `.blend` file: the script is the model.
 | `arms.py` | Arms, all of dark iron: helm and the king's helm, cuirass, arm plates, and the leg's plates in three pieces to go with the leg's (`cuisse`, `greave`, `sabaton`); the spear, bound with leather for all the length a hand has it by (`SPEAR_BOUND`: in the wall the front rank grips the fore end of it and the rear rank the after end, which brings both ranks' points to one line); and the shield - a metre high, pointed at the foot, with a cut in its top for a spear. Its measures are `SHIELD`, the same numbers as `SHIELD` in `src/art/arms.ts`: the game stands two courses of them into a wall by those numbers (`foot`, `lap`, `notch`), so a change to one is a change to the other. `wall_pieces()` stands such a wall up in Blender, to see that it closes. Also the racks, the armourer's bench, and arms as they lie in heaps |
 | `stores.py` | What is kept and what lies about - among it the treasury chest (`treasury`: closed on every side, lid and all, since the king can look into it from close by) and the coin in it, a stack for every number from one to ten (`pile1` to `pile10`): the game sets them side by side, so that every coin in the chest is drawn and none besides |
 | `works.py` | The works - among them the three furnaces, each in three states: cold with black coals (`forge0`, `kiln0`, `gold0`), at work with flames (`forge1`, ...), and lit but waiting, with red coals and no flame (`forge2`, ...) - and the fire bowl, out and burning (`bowl0`, `bowl1`) |
-| `keg.py` | A keg of mead, one design for every place it is seen: short and full in the belly, four black hoops, and yellow wax over the bung and in a seal on each head. It makes pieces only - `valley.py` (stall and barrow), `stores.py` (the piles of kegs), and `carry.py` (on a shoulder, on the trestle) each put them where they want them and write their own file |
+| `keg.py` | A keg of mead, one design and one size (`KEG`: 0.64 long, 0.265 at the belly - the cask on the trestle) for every place it is seen: short and full in the belly, four black hoops, and yellow wax over the bung and in a seal on each head. It makes pieces only - `valley.py` (stall and barrow), `stores.py` (the piles of kegs), and `carry.py` (on a shoulder, on the trestle) each put them where they want them and write their own file |
 | `hoist.py` | The lift, in the parts the game moves apart: the head `frame` over the mouth of a shaft two cells by two (four posts shod in iron, plates and knees, the drum's bearings, a brass bell); the `drum`, modelled about its axle - timber wound with hemp between two spoked iron wheels - which the game turns as the rope is paid out; the `cage` (a plank deck, four posts in iron shoes, an iron top ring and four bail rods to an eye, a small lantern), with its deck at the origin; a metre of `rope` hanging from the origin, drawn once for every metre paid out; and a cell's height of the four corner `guide`s, drawn once for every level of the shaft. The measures the game leans on are at the top of the script (`DRUM`, `BAIL`, `POST`) and repeated in `src/art/hoist.ts`; `lineup()` stands it twice, cage up and cage down |
 | `land.py` | The land itself: pines, broad trees and birches turned gold (three sizes of each, and two of every one), what grows low, what lies on the ground near to (the fringe of a bank, sward, pebbles, scree, the rim of a snowfield), and the tiles that the faces of the cells are laid with |
 
 Parts that came with the camps, the trade and the guards, and where they are made: in `arms.py` the guard's
-`halberd`, `crossbow` and `crossbowSpanned`, a `bolt`, the `guardStand` (stump and post) and the `guardGear`
-that hangs on it; in `fittings.py` the battlement, of rock and of stone (`crenel_raw_pieces`, `crenel_pieces`: a
+`halberd`, the `crossbow` and `crossbowSpanned`, a `bolt`, the `guardStand` (stump and post) and the `guardGear`
+that hangs on it (plate and a halberd), and what the crossbow dwarf has: a shirt of ring mail with its sleeve and a
+mail hat (`mail`, `mailSleeve`, `mailHat`), the `bowStand` (a bench of stone and a post) and the `bowGear` on it
+(the mail, a crossbow and a quiver); in `fittings.py` the battlement, of rock and of stone (`crenel_raw_pieces`, `crenel_pieces`: a
 sill and one tooth, the same from both sides); in `gates.py` the leaves of the metal gate (`ironLeaf_0`,
 `ironLeaf_1`: plate below, a grille above, for the wooden gate's frame); in `valley.py` the leaves of the two
 iron entrance gates (`gateIron0/1`: black plate and spikes; `gateKing0/1`: the same with a gold border, a
@@ -72,6 +74,14 @@ A tile (`tile()` in `land.py`) is a panel a metre square that looks towards +z, 
 they lie together.
 
 ## Working on one family while others work on theirs
+
+The goblins (`goblin.py`) are modelled at the size they are drawn, two metres and a hand: three bodies
+(`body0..2`), three heads (`head0..2`) and three weapons (`weapon0..2`: a cleaver, a club full of nails, a
+hooked blade) about one set of joints (`J`, the same numbers as `JOINT_G` in `src/art/goblin.ts`), and one
+`arm`, `leg` and `sack`; the game puts one of each together for every goblin.
+
+Nothing built carries a glowing rune mark any more: the turquoise signs are out of `fittings.py`, `works.py`
+and `valley.py`. (The gold runes on the gate of the king are gold, and stay.)
 
 Every family has its own script, its own group of parts in Blender and its own file of models: `goblin.py`,
 `villager.py`, `carry.py` (what is carried, and the gathering place), `arms.py`, and so on. A script clears and
